@@ -442,6 +442,10 @@ export interface SessionRecorder {
   resumable(sessionId: string, identity?: string): boolean;
   /** Records an identity's runtime settings (JSON), kept until it detaches on purpose. */
   saveSettings(identity: string, settings: string): void;
+  /** Records what the session under an identity made (`chat:message`, `poll:<id>`), for routing. */
+  noteMade?(identity: string, keys: readonly string[]): void;
+  /** The identity that made a message or poll, if recorded. */
+  madeBy?(key: string): string | undefined;
   settings(identity: string): string | undefined;
 }
 
@@ -528,10 +532,10 @@ export class SidecarServer {
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
   readonly #wrapperButtons = new Map<string, ConnectionId>();
   /**
-   * Who made what (creator routing, #225): messages sessions sent with buttons
-   * or a reaction subscription (`chat:message`) and polls (`poll:<id>`), by
-   * harness session id, newest last. Kept in memory only: after a sidecar
-   * restart their presses and votes go to the front desk.
+   * Who made what (creator and reply routing, #225): messages sessions sent
+   * (`chat:message`) and polls (`poll:<id>`), by harness session id, newest
+   * last. The store keeps the same by identity ({@link SessionRecorder.noteMade}),
+   * so it outlives a sidecar restart; this covers sessions without one.
    */
   readonly #created = new Map<string, string>();
   /** The coarse status of wrapped sessions' topics, by thread. */
@@ -590,8 +594,9 @@ export class SidecarServer {
   /**
    * Routes a forwarded Telegram message to a session, or says nobody is
    * there. Provisional routing (#225, step 2): the owner's message in a
-   * wrapped session's own topic goes to that session's wrapper; everything
-   * else goes to the front desk, the oldest attached session.
+   * wrapped session's own topic goes to that session's wrapper; a reply to a
+   * message a session sent goes to that session (rule 2); everything else
+   * goes to the front desk, the oldest attached session.
    */
   async deliverMessage(message: IncomingMessage): Promise<boolean> {
     const attached = this.#attachments.attached;
@@ -621,14 +626,39 @@ export class SidecarServer {
       await this.#notice("no-session", message.chat.id, NO_SESSION_REPLY, message.chat.threadId);
       return false;
     }
-    const wrapper = this.#wrappers.get(attached.sessionId);
     const target =
       this.#topicWrapper(message) ??
-      (wrapper !== undefined && this.#forWrapper(message, wrapper.threadId)
-        ? wrapper.connection
-        : attached.connection);
+      this.#connectionFor(this.#replyTarget(message) ?? attached, message);
     this.#write(target, { type: "event", event: { type: "message", ...message } });
     return true;
+  }
+
+  /** Where a message for a session goes: its wrapper, when the message is for it, else its bridge. */
+  #connectionFor(session: Registration, message: IncomingMessage): ConnectionId {
+    const wrapper = this.#wrappers.get(session.sessionId);
+    return wrapper !== undefined && this.#forWrapper(message, wrapper.threadId)
+      ? wrapper.connection
+      : session.connection;
+  }
+
+  /**
+   * The session a reply goes to (rule 2 of the routing design, #225): the one
+   * that sent the message it replies to, while it is attached. In private
+   * chats only the owner's replies are routed so; anyone else's DM goes to the
+   * front desk, whatever it replies to.
+   */
+  #replyTarget(message: IncomingMessage): Registration | undefined {
+    if (message.replyTo === undefined || message.ephemeral !== undefined) {
+      return undefined;
+    }
+    const owner = this.#options.ownerChatId;
+    if (
+      message.chat.type === "private" &&
+      (message.chat.id !== owner || message.from.id !== owner)
+    ) {
+      return undefined;
+    }
+    return this.#madeBySession(createdKey(message.chat.id, message.replyTo));
   }
 
   /**
@@ -789,7 +819,7 @@ export class SidecarServer {
     }
     const creator = this.#creatorOf(event);
     const attached =
-      (creator === undefined ? undefined : this.#attachments.attachedSession(creator)) ??
+      (creator === undefined ? undefined : this.#madeBySession(creator)) ??
       this.#attachments.attached;
     if (attached !== undefined) {
       this.#write(attached.connection, { type: "event", event });
@@ -798,25 +828,49 @@ export class SidecarServer {
     }
   }
 
-  /** The session that made what an event is about (creator routing), if remembered. */
+  /** The creator-routing key of what an event is about, if it has one. */
   #creatorOf(event: SessionEvent): string | undefined {
     switch (event.type) {
       case "button-press":
-        return event.ephemeral === true
-          ? undefined
-          : this.#created.get(createdKey(event.chatId, event.messageId));
+        return event.ephemeral === true ? undefined : createdKey(event.chatId, event.messageId);
       case "reaction":
-        return this.#created.get(createdKey(event.chatId, event.messageId));
+        return createdKey(event.chatId, event.messageId);
       case "poll-vote":
       case "poll-closed":
-        return this.#created.get(`poll:${event.poll.id}`);
+        return `poll:${event.poll.id}`;
       default:
         return undefined;
     }
   }
 
-  /** Remembers which session made a message or poll, for creator routing; the oldest go first. */
+  /**
+   * The attached session that made a message or poll: by the identity the
+   * store recorded (which outlives a sidecar restart and a harness's new
+   * session id), else by the harness session this sidecar remembers.
+   */
+  #madeBySession(key: string): Registration | undefined {
+    const identity = this.#options.sessions?.madeBy?.(key);
+    if (identity !== undefined) {
+      for (const attached of this.#attachments.attachedAll()) {
+        if (this.#identities.get(attached.sessionId)?.id === identity) {
+          return attached;
+        }
+      }
+    }
+    const sessionId = this.#created.get(key);
+    return sessionId === undefined ? undefined : this.#attachments.attachedSession(sessionId);
+  }
+
+  /** Remembers which session made a message or poll, for creator and reply routing. */
   #noteCreated(sessionId: string, keys: string[]): void {
+    const identity = this.#identities.get(sessionId)?.id;
+    if (identity !== undefined && keys.length > 0) {
+      try {
+        this.#options.sessions?.noteMade?.(identity, keys);
+      } catch (error) {
+        this.#log(`recording what session ${sessionId} made failed: ${(error as Error).message}`);
+      }
+    }
     for (const key of keys) {
       this.#created.delete(key);
       this.#created.set(key, sessionId);
@@ -1862,7 +1916,7 @@ export class SidecarServer {
               this.#options.reactions?.subscribe(chatId, messageId);
             }
           }
-          if (request.buttons !== undefined || request.notifyReactions === true) {
+          if (request.toUserId === undefined) {
             this.#noteCreated(
               sessionId,
               sent.messageIds.map((messageId) => createdKey(chatId, messageId)),
@@ -2201,11 +2255,8 @@ export class SidecarServer {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
         }
-        if (
-          request.toUserId === undefined &&
-          (request.buttons !== undefined || request.notifyReactions === true)
-        ) {
-          // Its presses and reactions come back to this session (creator routing).
+        if (request.toUserId === undefined) {
+          // Replies, presses and reactions come back to this session (creator and reply routing).
           this.#noteCreated(
             sessionId,
             sent.messageIds.map((messageId) => createdKey(chatId, messageId)),
@@ -2268,6 +2319,11 @@ export class SidecarServer {
           this.#respond(connection, id, "send-failed", error as Error);
           return;
         }
+        // Replies to what it forwarded come back to this session (reply routing).
+        this.#noteCreated(
+          sessionId,
+          messageIds.map((messageId) => createdKey(chatId, messageId)),
+        );
         this.#write(connection, { type: "response", id, ok: true, sent: { messageIds } });
         return;
       }

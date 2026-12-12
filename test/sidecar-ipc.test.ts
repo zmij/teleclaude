@@ -264,6 +264,52 @@ describe("sidecar IPC with several sessions", () => {
     await vi.waitFor(() => expect(a.events).toContainEqual(press(messageId)));
   });
 
+  it("routes a reply to the session that sent the message it answers", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    await ctl({ type: "attach", sessionId: "b" });
+    allowedChats.add(GROUP_CHAT);
+    const inDm = (await ctl({ type: "send", sessionId: "b", text: "plain, no buttons" })).sent
+      ?.messageIds[0] as number;
+    const inGroup = (await ctl({ type: "send", sessionId: "b", chatId: GROUP_CHAT, text: "hi" }))
+      .sent?.messageIds[0] as number;
+    const reply = (text: string, to: number, chatId = OWNER_CHAT): IncomingMessage => ({
+      ...incoming(text, chatId),
+      replyTo: to,
+    });
+
+    // The owner's reply in their DM, and anyone's in a group, go to b.
+    await server.deliverMessage(reply("to b", inDm));
+    await server.deliverMessage({
+      ...reply("to b in the group", inGroup, GROUP_CHAT),
+      from: { id: 4242, name: "Someone" },
+    });
+    // A reply to something nobody remembers sending goes to the front desk.
+    await server.deliverMessage(reply("to nobody", 9999));
+    // Someone else's DM goes to the front desk, whatever it replies to.
+    await server.deliverMessage({
+      text: "a stranger's reply",
+      chat: { id: OWNER_CHAT + 1, type: "private" },
+      from: { id: OWNER_CHAT + 1 },
+      replyTo: inDm,
+    });
+
+    await vi.waitFor(() => expect(b.events).toHaveLength(3));
+    expect(b.events.slice(1)).toMatchObject([{ text: "to b" }, { text: "to b in the group" }]);
+    await vi.waitFor(() => expect(a.events).toHaveLength(3));
+    expect(a.events.slice(1)).toMatchObject([
+      { text: "to nobody" },
+      { text: "a stranger's reply" },
+    ]);
+
+    // Once b is gone, replies to it go to the front desk.
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(1));
+    await server.deliverMessage(reply("b is gone", inDm));
+    await vi.waitFor(() => expect(a.events.at(-1)).toMatchObject({ text: "b is gone" }));
+  });
+
   it("tells every attached session that polling stopped", async () => {
     const a = await session("a");
     const b = await session("b");
@@ -638,6 +684,37 @@ describe("sidecar IPC with several sessions", () => {
       ]);
     });
 
+    it("keeps its topic's messages even when they reply to another session's", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      await ctl({ type: "attach", sessionId: "b" });
+      const wrapped = await wrapper("b");
+      const fromA = (await ctl({ type: "send", sessionId: "a", text: "from a" })).sent
+        ?.messageIds[0] as number;
+
+      // The topic binding wins over the reply.
+      await server.deliverMessage({
+        ...incoming("in b's topic, replying to a"),
+        chat: { id: OWNER_CHAT, type: "private", threadId: 77 },
+        replyTo: fromA,
+      });
+
+      await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
+      expect(wrapped.events[0]).toMatchObject({ text: "in b's topic, replying to a" });
+      expect(a.events).toEqual([{ type: "attached" }]);
+    });
+
     it("hands the owner's messages back to the bridge once the wrapper is gone", async () => {
       const a = await session("a");
       await ctl({ type: "attach", sessionId: "a" });
@@ -979,6 +1056,54 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     await session("a");
     const resumed = await ctl({ type: "attach", sessionId: "a", resume: true });
     expect(resumed.settings).toEqual(SETTINGS);
+  });
+
+  it("routes replies and presses to who made the message, across a sidecar restart", async () => {
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a" });
+    const bAttach = await ctl({ type: "attach", sessionId: "b" });
+    const sent = await ctl({
+      type: "send",
+      sessionId: "b",
+      text: "pick one",
+      buttons: [[{ text: "Yes", label: "yes" }]],
+    });
+    const messageId = sent.sent?.messageIds[0] as number;
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+
+    // After the restart b comes back as a new harness session under its identity.
+    await startServer();
+    const events = async (id: string) => {
+      const bridge = await SidecarConnection.connect(socketPath);
+      open.push(bridge);
+      const seen: SessionEvent[] = [];
+      bridge.onEvent((event) => seen.push(event));
+      await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+      return seen;
+    };
+    const a = await events("a");
+    await ctl({ type: "attach", sessionId: "a", resume: true });
+    const b = await events("b2");
+    await ctl({ type: "attach", sessionId: "b2", identity: { id: bAttach.identity?.id ?? "" } });
+
+    await server.deliverMessage({ ...incoming("a reply to b"), replyTo: messageId });
+    const press = {
+      type: "button-press",
+      chatId: OWNER_CHAT,
+      messageId,
+      text: "Yes",
+      label: "yes",
+      user: { id: OWNER_CHAT, name: "Owner", access: "owner" },
+    } as const;
+    server.buttonPressed(press);
+
+    await vi.waitFor(() => expect(b).toHaveLength(3));
+    expect(b.slice(1)).toMatchObject([{ type: "message", text: "a reply to b" }, press]);
+    expect(a.filter((event) => event.type === "message")).toEqual([]);
   });
 
   it("keeps the settings across a sidecar restart", async () => {

@@ -116,7 +116,7 @@ describe("SessionStore", () => {
     attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     check.close();
   });
 
@@ -235,13 +235,51 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("old")).toBe(true);
     expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(
       check
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
         .get(),
     ).toBeUndefined();
     check.close();
+  });
+
+  it("upgrades a schema 42 store with a table of what sessions made", () => {
+    const id = attach("s1", "proj (s1)", 1000);
+    store.sessions.saveSettings(id, '{"delegation":{"mode":"triage"}}', 1000);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE made_by; PRAGMA user_version = 42;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.settings(id)).toBe('{"delegation":{"mode":"triage"}}');
+    expect(store.sessions.madeBy("1001:5")).toBeUndefined();
+    store.sessions.noteMade(id, ["1001:5"], 2000);
+    expect(store.sessions.madeBy("1001:5")).toBe(id);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    check.close();
+  });
+
+  it("remembers who made what until the retention or the identity goes", () => {
+    const a = attach("a", "a (a)", 1000);
+    const b = attach("b", "b (b)", 1000);
+    store.sessions.noteMade(a, ["1001:1", "poll:p1"], 1000);
+    store.sessions.noteMade(b, ["1001:2"], 5000);
+    expect(store.sessions.madeBy("poll:p1")).toBe(a);
+    expect(store.sessions.madeBy("1001:2")).toBe(b);
+
+    // The bot's message retention prunes it with the messages.
+    store.pruneBefore(2000);
+    expect(store.sessions.madeBy("1001:1")).toBeUndefined();
+    expect(store.sessions.madeBy("1001:2")).toBe(b);
+
+    // Forgetting an identity forgets what it made.
+    store.sessions.noteMade(a, ["1001:3"], 6000);
+    store.sessions.forgetIdentity(a);
+    expect(store.sessions.madeBy("1001:3")).toBeUndefined();
+    expect(store.sessions.madeBy("1001:2")).toBe(b);
   });
 
   it("upgrades a schema 25 store, renaming stored settings to the shared route names", () => {
@@ -292,7 +330,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 42 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.
