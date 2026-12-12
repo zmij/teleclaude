@@ -25937,20 +25937,31 @@ function parseRoutes(value, storage, errors) {
         break;
       }
       case "github-user": {
-        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        const known = Object.keys(handler).filter(
+          (key) => !["type", "repo", "notify"].includes(key)
+        );
         if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo, notify)`);
         }
         const repo = handler.repo;
         if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
           errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
           continue;
         }
+        const notify = handler.notify;
+        if (notify !== void 0 && notify !== "owner" && !(typeof notify === "number" && Number.isSafeInteger(notify) && notify !== 0)) {
+          errors.push(`${at}.handler.notify must be "owner" or a chat id`);
+          continue;
+        }
         routes[name] = {
           method,
           access,
           limits,
-          handler: { type: "github-user", repo: repo.toLowerCase() }
+          handler: {
+            type: "github-user",
+            repo: repo.toLowerCase(),
+            ...notify !== void 0 && { notify }
+          }
         };
         break;
       }
@@ -36241,6 +36252,9 @@ export async function connect(options = {}) {
         async signOut() {
           await request(base + "signout", { method: "POST" });
         },
+        approve(number, sha) {
+          return request(base + "pulls/" + encodeURIComponent(String(number)) + "/approve", jsonBody("POST", { sha }));
+        },
       };
     },
     ui: {
@@ -36403,6 +36417,14 @@ export interface GithubSignIn {
   /** Navigates the page to GitHub's sign-in; it comes back to returnTo (default: the app's start page). */
   signIn(options?: { returnTo?: string }): Promise<void>;
   signOut(): Promise<void>;
+  /**
+   * Approves pull request \`number\` as the person, at \`sha\` (its head commit as
+   * the page showed it), when the bot allows it. Ask the person first
+   * (Telegram.WebApp.showConfirm). Refusals reject with an AppError whose code
+   * says why: not_allowed, not_signed_in, expired, rate_limited, not_found,
+   * closed, stale_head (reload the pull request), own_pr, no_permission, github.
+   */
+  approve(number: number, sha: string): Promise<{ approved: true; login: string; url?: string }>;
 }
 
 export declare function connect(options?: {
@@ -37164,6 +37186,26 @@ var AppsService = class {
   /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
   get githubUsers() {
     return this.#deps.githubUsers;
+  }
+  /**
+   * Tells whoever a github-user route names (`notify`) of a write made through
+   * it. A failure is logged, never shown to the page: the write is done.
+   */
+  async notifyGithubAction(notify, text4) {
+    try {
+      if (notify === "owner") {
+        await this.#deps.notifyOwner(text4);
+      } else if (this.#deps.notifyChat !== void 0) {
+        await this.#deps.notifyChat(notify, text4);
+      } else {
+        throw new Error("no way to post to a chat");
+      }
+    } catch (cause) {
+      this.#deps.events.warn("apps.github_notify_failed", "couldn't tell of a GitHub action", {
+        target: notify === "owner" ? "owner" : String(notify),
+        error: cause.message.slice(0, 120)
+      });
+    }
   }
   get basePath() {
     return this.#deps.basePath;
@@ -39210,7 +39252,7 @@ var AppsHttp = class {
           await this.#githubRoute(req, res, route2.handler.repo, restPath, headers);
           return;
         case "github-user":
-          await this.#githubUserRoute(req, res, app, route2.handler.repo, restPath, person2, headers);
+          await this.#githubUserRoute(req, res, app, route2.handler, restPath, person2, headers);
           return;
         default:
           await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
@@ -39267,10 +39309,12 @@ var AppsHttp = class {
    * A `github-user` route (docs/design/github-user-sign-in.md):
    * `GET me` (the person's sign-in and write permission on the route's
    * repository), `POST start` (`{ "return"?: a path inside the mount }`:
-   * GitHub's authorize URL, to navigate to) and `POST signout`. The person's
-   * tokens stay in the sidecar. Write actions (approve) come in a later phase.
+   * GitHub's authorize URL, to navigate to), `POST signout` and
+   * `POST pulls/<n>/approve` (`{ "sha": the head the page showed }`). The
+   * person's tokens stay in the sidecar.
    */
-  async #githubUserRoute(req, res, app, repo, restPath, person2, headers) {
+  async #githubUserRoute(req, res, app, handler, restPath, person2, headers) {
+    const repo = handler.repo;
     const users = this.#apps.githubUsers;
     if (users === void 0) {
       json(res, 503, headers, error("unavailable", "the bot has no GitHub sign-in configured"));
@@ -39348,7 +39392,66 @@ var AppsHttp = class {
       json(res, 200, headers, { signedIn: false });
       return;
     }
-    json(res, 404, headers, error("not_found", "github-user routes answer me, start and signout"));
+    const approve = /^pulls\/([1-9][0-9]{0,9})\/approve$/.exec(action);
+    if (approve !== null) {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", "approve answers POST"));
+        return;
+      }
+      const body = await readJson(req, 1024);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      const sha = body.value?.sha;
+      if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+        json(
+          res,
+          400,
+          headers,
+          error("bad_request", "sha must be the pull request's head commit the page showed")
+        );
+        return;
+      }
+      const number = Number(approve[1]);
+      const result = await users.approve({
+        userId: person2.userId,
+        app: app.id,
+        repo,
+        number,
+        sha: sha.toLowerCase()
+      });
+      if (!result.ok) {
+        const [status, text4] = APPROVE_REFUSALS[result.reason];
+        json(
+          res,
+          status,
+          headers,
+          error(result.reason, text4),
+          result.retryAfter !== void 0 ? { "retry-after": String(result.retryAfter) } : {}
+        );
+        return;
+      }
+      if (handler.notify !== void 0) {
+        await this.#apps.notifyGithubAction(
+          handler.notify,
+          `\u2705 ${result.login} approved ${repo}#${number}${result.title === "" ? "" : ` "${result.title}"`} in ${app.spec.title}${result.url === void 0 ? "" : `
+${result.url}`}`
+        );
+      }
+      json(res, 200, headers, {
+        approved: true,
+        login: result.login,
+        ...result.url !== void 0 && { url: result.url }
+      });
+      return;
+    }
+    json(
+      res,
+      404,
+      headers,
+      error("not_found", "github-user routes answer me, start, signout and pulls/<n>/approve")
+    );
   }
   /**
    * `<mount>_tc/github/callback?code=&state=`: where GitHub sends the person
@@ -39936,6 +40039,18 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
+var APPROVE_REFUSALS = {
+  not_allowed: [403, "the bot doesn't allow apps to approve (github.user-auth.actions)"],
+  not_signed_in: [401, "sign in to GitHub first"],
+  expired: [401, "the GitHub sign-in ran out: sign in again"],
+  rate_limited: [429, "too many approvals: wait a minute"],
+  not_found: [404, "no such pull request"],
+  closed: [409, "the pull request isn't open"],
+  stale_head: [409, "the pull request changed since it was shown: reload it"],
+  own_pr: [409, "GitHub doesn't let you approve your own pull request"],
+  no_permission: [403, "you can't push to this repository"],
+  github: [502, "GitHub refused the approval or didn't answer"]
+};
 function error(code, message) {
   return { error: { code, message } };
 }
@@ -43748,6 +43863,7 @@ var MAX_PENDING_PER_USER = 5;
 var TIMEOUT_MS2 = 15e3;
 var SECRET_REREAD_MS = 6e4;
 var KEY_BYTES = 32;
+var WRITE_LIMIT = { count: 10, windowMs: 6e4 };
 var GithubUsers = class {
   static {
     __name(this, "GithubUsers");
@@ -43759,6 +43875,8 @@ var GithubUsers = class {
   /** Refreshes in flight, per person: two requests never spend the same refresh token. */
   #refreshing = /* @__PURE__ */ new Map();
   #canWrite = /* @__PURE__ */ new Map();
+  /** Recent writes per person (times), for WRITE_LIMIT. */
+  #writes = /* @__PURE__ */ new Map();
   #key;
   #secret;
   constructor(deps) {
@@ -43974,6 +44092,136 @@ var GithubUsers = class {
       revoked: revoked ? "yes" : "no"
     });
     return true;
+  }
+  /**
+   * Approves pull request `number` of `repo` as the person, at `sha` (the head
+   * the page showed), with their own token (section 7 of the design): the bot
+   * must allow `approve`; at most WRITE_LIMIT writes a minute per person; the
+   * pull request must be open, its head still `sha`, its author not the
+   * person, and the person must be able to push. Each attempt by a signed-in
+   * person leaves an audit row and a log line, never a token.
+   */
+  async approve(input) {
+    if (!this.#deps.config.actions.includes("approve")) {
+      return { ok: false, reason: "not_allowed" };
+    }
+    const now = this.#now();
+    const recent = (this.#writes.get(input.userId) ?? []).filter(
+      (at) => now - at < WRITE_LIMIT.windowMs
+    );
+    if (recent.length >= WRITE_LIMIT.count) {
+      this.#writes.set(input.userId, recent);
+      const oldest = recent[0] ?? now;
+      return {
+        ok: false,
+        reason: "rate_limited",
+        retryAfter: Math.max(1, Math.ceil((oldest + WRITE_LIMIT.windowMs - now) / 1e3))
+      };
+    }
+    const token = await this.token(input.userId);
+    const row = this.#deps.store.get(input.userId);
+    if (token === void 0 || row === void 0) {
+      return { ok: false, reason: row?.state === "expired" ? "expired" : "not_signed_in" };
+    }
+    recent.push(now);
+    this.#writes.set(input.userId, recent);
+    const target = `pull/${input.number}@${input.sha}`;
+    const done = /* @__PURE__ */ __name((outcome, extra = {}) => {
+      this.#deps.store.recordAction({
+        at: this.#now(),
+        userId: input.userId,
+        login: row.login,
+        app: input.app,
+        repo: input.repo,
+        action: "approve",
+        target,
+        outcome
+      });
+      this.#log(
+        "info",
+        "github.action",
+        outcome === "approved" ? "a person approved a pull request" : "an approval was refused",
+        {
+          user: input.userId,
+          login: row.login,
+          app: input.app,
+          repo: input.repo,
+          pull: input.number,
+          outcome
+        }
+      );
+      return outcome === "approved" ? {
+        ok: true,
+        login: row.login,
+        title: extra.title ?? "",
+        ...extra.url !== void 0 && { url: extra.url }
+      } : { ok: false, reason: outcome };
+    }, "done");
+    const [owner = "", name = ""] = input.repo.toLowerCase().split("/");
+    const pullPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${input.number}`;
+    let pull;
+    try {
+      const response = await this.#fetch(new URL(pullPath, GITHUB_API2), {
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
+      });
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => void 0);
+        return done("not_found");
+      }
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => void 0);
+        return done("github");
+      }
+      pull = await response.json();
+    } catch {
+      return done("github");
+    }
+    const title2 = typeof pull.title === "string" ? pull.title.slice(0, 200) : "";
+    const url = typeof pull.html_url === "string" && pull.html_url.startsWith("https://github.com/") ? pull.html_url : void 0;
+    if (pull.state !== "open") {
+      return done("closed");
+    }
+    if (typeof pull.head?.sha !== "string" || pull.head.sha.toLowerCase() !== input.sha) {
+      return done("stale_head");
+    }
+    if (pull.user?.id === row.githubId) {
+      return done("own_pr");
+    }
+    if (!await this.#canWriteTo(input.userId, input.repo, token)) {
+      return done("no_permission");
+    }
+    try {
+      const response = await this.#fetch(new URL(`${pullPath}/reviews`, GITHUB_API2), {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        headers: {
+          ...apiHeaders(),
+          authorization: `Bearer ${token.reveal()}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ event: "APPROVE", commit_id: input.sha })
+      });
+      await response.body?.cancel().catch(() => void 0);
+      if (response.status !== 200) {
+        this.#log("warn", "github.action.refused", "GitHub refused the approval", {
+          user: input.userId,
+          pull: input.number,
+          status: response.status
+        });
+        return done("github");
+      }
+    } catch (cause) {
+      this.#log("warn", "github.action.refused", "GitHub didn't answer the approval", {
+        user: input.userId,
+        pull: input.number,
+        error: cause.name
+      });
+      return done("github");
+    }
+    return done("approved", { title: title2, ...url !== void 0 && { url } });
   }
   /** Signs out everyone who no longer has access to the bot. */
   async forgetWithoutAccess(hasAccess) {
@@ -51171,6 +51419,28 @@ var GithubUserStore = class {
   }
   delete(userId) {
     this.#db.prepare("DELETE FROM github_users WHERE user_id = ?").run(userId);
+  }
+  /** An audit row for a write an app asked for in a person's name: no token, no text. */
+  recordAction(row) {
+    this.#db.prepare(
+      `INSERT INTO github_actions (at, user_id, login, app, repo, action, target, outcome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(row.at, row.userId, row.login, row.app, row.repo, row.action, row.target, row.outcome);
+  }
+  /** The latest audit rows, newest first. */
+  recentActions(limit = 50) {
+    return this.#db.prepare(
+      "SELECT at, user_id, login, app, repo, action, target, outcome FROM github_actions ORDER BY id DESC LIMIT ?"
+    ).all(limit).map((raw) => ({
+      at: raw.at,
+      userId: raw.user_id,
+      login: raw.login,
+      app: raw.app,
+      repo: raw.repo,
+      action: raw.action,
+      target: raw.target,
+      outcome: raw.outcome
+    }));
   }
   /** Drops every link (their tokens can't be read any more: a lost or changed key). */
   clear() {
@@ -58406,6 +58676,12 @@ async function startSidecar(deps) {
       notifyOwner: /* @__PURE__ */ __name(async (text4) => {
         await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),
+      notifyChat: /* @__PURE__ */ __name(async (chatId, text4) => {
+        if (!store.canReplyTo(chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        await sendText(chatId, text4, void 0, "sidecar", { silent: true });
+      }, "notifyChat"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
       notifySession: /* @__PURE__ */ __name((event) => {

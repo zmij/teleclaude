@@ -61,9 +61,12 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
   `api.github.com` from the page. Only the owner adds the token, in `config.yaml`
   (`docs/apps.md#github-routes`); never ask for one in chat;
 - `github-user`: people sign in to GitHub as themselves (`{"type": "github-user", "repo":
-  "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn()`, `signOut()`).
-  It answers 503 until the owner has set up `github.user-auth` (`docs/apps.md#github-sign-in`);
-  their tokens never reach you or the page;
+  "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn()`, `signOut()`,
+  and `approve(number, headSha)` when the owner allows it with `actions: [approve]`). Ask the
+  person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
+  `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat
+  id) on the handler tells someone of each approval. It answers 503 until the owner has set up
+  `github.user-auth` (`docs/apps.md#github-sign-in`); their tokens never reach you or the page;
 - `storage`: one operation with its own rate limit or `access`, such as a vote counter;
 - `triage`: a small model answers from the route's `instructions`;
 - `delegate`: a helper agent answers;
