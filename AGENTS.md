@@ -35,7 +35,7 @@ pnpm lint          # biome check (lint + format check)
 pnpm format        # biome check --write
 pnpm test          # vitest run
 pnpm check         # typecheck + lint + test
-pnpm build         # bundle src/{sidecar,bridge,ctl,command-sdk}/main.ts into dist/*.mjs
+pnpm build         # bundle src/{sidecar,bridge,ctl,command-sdk,wrapper}/main.ts into dist/*.mjs
 ```
 
 Before declaring a task done, run `pnpm check` (and `pnpm build` if entry points changed),
@@ -49,6 +49,9 @@ and report the real results.
   transcription).
 - `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
 - `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
+- `src/wrapper/` — the headless wrapper, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
+  (`bin/teleclaude`, which Claude Code puts on `PATH` in sessions; `/teleclaude install-cli` writes
+  a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,

@@ -1,6 +1,8 @@
 # The headless wrapper: design
 
-Status: proposed. Issues [#202](https://github.com/zmij/teleclaude/issues/202) (wrapper POC),
+Status: phase 1 built (`teleclaude run`, see
+[Running as a service](../running-as-a-service.md#the-teleclaude-wrapper)). Issues
+[#202](https://github.com/zmij/teleclaude/issues/202) (wrapper),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
 
 Today a session runs as a service the way [Running as a service](../running-as-a-service.md)
@@ -56,7 +58,8 @@ interrupt, not `canUseTool` and `interrupt()`.
 
 ## The POC
 
-A new entry point, `dist/wrapper.mjs`, run by the service instead of `claude`:
+A new executable, `teleclaude` (`dist/teleclaude.mjs`, run as `teleclaude run`), started by the
+service instead of `claude`:
 
 1. Starts `claude -p --input-format stream-json --output-format stream-json --verbose
    --permission-mode <mode> [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set.
@@ -147,7 +150,7 @@ Security:
 
 | Phase          | Contents                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `wrapper.mjs`, connect on first start, resume, supervision; the live answers above.                                                 |
+| 1. Wrapper POC | [#202](https://github.com/zmij/teleclaude/issues/202): `teleclaude run`, connect on first start, resume, supervision; the live answers above.                                              |
 | 2. Conversion  | [#203](https://github.com/zmij/teleclaude/issues/203): DMs in, transcript out, questions as buttons, permissions as Allow/Deny, progress (none, line or each), `/stop`, the session topic. |
 
 These are independent of the [guided setup](service-setup.md)
