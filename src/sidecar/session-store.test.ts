@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isUuid } from "../shared/identity.js";
-import { isResumable, readResumable, renameRouteSettings } from "./session-store.js";
+import { isResumable, MAX_HELD, readResumable, renameRouteSettings } from "./session-store.js";
 import { MessageStore } from "./store.js";
 
 describe("SessionStore", () => {
@@ -116,7 +116,7 @@ describe("SessionStore", () => {
     attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     check.close();
   });
 
@@ -235,7 +235,7 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("old")).toBe(true);
     expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     expect(
       check
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
@@ -258,8 +258,45 @@ describe("SessionStore", () => {
     store.sessions.noteMade(id, ["1001:5"], 2000);
     expect(store.sessions.madeBy("1001:5")).toBe(id);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     check.close();
+  });
+
+  it("upgrades a schema 43 store with a table of held messages", () => {
+    const id = attach("s1", "proj (s1)", 1000);
+    store.sessions.noteMade(id, ["1001:5"], 1000);
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE held_messages; PRAGMA user_version = 43;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.madeBy("1001:5")).toBe(id);
+    expect(store.sessions.takeHeld(id)).toEqual([]);
+    store.sessions.hold(id, '{"text":"hi"}', 2000);
+    expect(store.sessions.takeHeld(id)).toEqual(['{"text":"hi"}']);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    check.close();
+  });
+
+  it("holds messages for an identity until taken, the latest MAX_HELD, and drops them with it", () => {
+    const a = attach("a", "a (a)", 1000);
+    const b = attach("b", "b (b)", 1000);
+    for (let i = 0; i < MAX_HELD + 2; i++) {
+      store.sessions.hold(a, `${i}`, 1000 + i);
+    }
+    store.sessions.hold(b, "pruned", 1000);
+    const held = store.sessions.takeHeld(a);
+    expect(held).toHaveLength(MAX_HELD);
+    expect(held[0]).toBe("2");
+    expect(store.sessions.takeHeld(a)).toEqual([]);
+    store.sessions.hold(a, "again", 5000);
+    store.sessions.forgetIdentity(a);
+    expect(store.sessions.takeHeld(a)).toEqual([]);
+    // The bot's message retention prunes them too.
+    store.pruneBefore(2000);
+    expect(store.sessions.takeHeld(b)).toEqual([]);
   });
 
   it("remembers who made what until the retention or the identity goes", () => {
@@ -330,7 +367,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 43 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.

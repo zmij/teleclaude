@@ -1,7 +1,9 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–2 built (session identity, several attached sessions), and reply
-routing from step 4 ([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
+Status: proposal; steps 1–3 built (session identity, several attached sessions, threaded DMs per
+session), and reply routing (rule 2) from step 4: a reply to a message a session sent goes to that
+session, below a session's own topic
+([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
 Before step 2 a bot had one attached session at a time, and attaching another took over. With headless
@@ -104,7 +106,8 @@ health notices go to every attached session. Every request is checked against th
 sent it. `status` and the read-only `sessions` tool and `ctl sessions` verb list the attached
 sessions (identity, name, project, host, user, attached since, the front-desk mark). Not yet:
 watches, tags, delegation, bot commands, widget handlers and app events stay with the front desk
-only; no per-session DM threads, no limit-driven picking, no inter-session messages (steps 3–4).
+only; no limit-driven picking, no inter-session messages (step 4). Per-session DM threads came in
+step 3: see [Threaded DMs are required](#threaded-dms-are-required).
 
 #### Detecting limits
 
@@ -304,6 +307,21 @@ owner's DM, General belongs to the front desk (which also has its dedicated topi
 the sidecar. Without topics, every DM would compete for the one chat. The sidecar turns on
 threaded mode when a second session attaches. A single-session bot keeps threaded DMs opt-in, as
 today.
+
+**As built (step 3):** when a second session attaches, the sidecar turns on the bot's private-chat
+topics (`setMySettings` with `has_topics_enabled`, unless `dm-topics: false`) and gives each
+attached session its own topic in the owner's DM, named after its identity. The topic is stored
+per identity (`dm_topics`, role `session:<identity>`), so a reattach, a new harness session id or
+a sidecar restart reuses it. A wrapped session's topic is its identity's topic: a wrapper topic
+from before identities is taken over, not duplicated. The owner's messages in a session's topic go
+to that session, above reply routing; General and Status go to the front desk (or the session a
+reply answers). The sidecar's own Status topic is created once; attach, detach and front-desk
+notices go there, never to General. A session's messages to the owner that name no thread go to
+its own topic. A detached session's topic gets 🔴, and 🟢 again on reattach; the owner's messages
+there are held (`held_messages`, schema 44, at most 100 per identity, pruned with the message
+retention and with the identity), the first of them gets one short reply saying so, and they are
+delivered when the session attaches again under that identity. Only `hold` is built; the
+`front-desk` option is step 4. A single session makes no topics of its own.
 
 ## Watches
 
