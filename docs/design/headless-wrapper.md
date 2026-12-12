@@ -164,6 +164,16 @@ answers; `line` keeps one progress line per turn, edited in place and turned int
 the turn ends; `each` posts a line per tool call (throttled). Lines show tool names and short
 arguments, never output.
 
+With `line`, the first line shows the latest call and how many others came ("⚙️ ▶️ Run tests + 3
+tools"). From the second call on, every call is listed under it in an expandable quote (Telegram's
+`<blockquote expandable>`), the last 40 with "… N earlier" above them. A subagent is one line of
+that list, "🤖 its description · N tools"; while it is the only subagent running, its own latest
+call shows on the first line ("🤖 Find the formatter › 📖 format.ts"). "Latest" means the latest
+started: the wrapper reads subagents' results only, to know which are done. At the end the first
+line becomes the summary ("✓ 3 tools · 13 s", or the stop or error status) and the list stays as
+the turn's record. Descriptions are HTML-escaped. Whether Telegram clients keep an opened quote
+open across the 3-second edits is to be seen on real clients.
+
 **One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
 one bot (a topic each) is out of scope for now.
 
