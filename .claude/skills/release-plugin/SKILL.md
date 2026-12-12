@@ -1,4 +1,5 @@
 ---
+
 name: release-plugin
 description: Install a new teleclaude release on the maintainer's machine after a merge to master - update the plugin, back up the bots' databases, restart the claude-tcl service, check the bots and post the release note. Use after a PR merged to master (not for docs-only changes), or when asked to release.
 argument-hint: "[--check]"

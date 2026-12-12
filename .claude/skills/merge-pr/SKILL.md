@@ -1,4 +1,5 @@
 ---
+
 name: merge-pr
 description: Squash-merge a zmij/teleclaude (or teleclaude-examples) pull request as zmij-slave[bot] once zmij approved its current head and the required CI is green. Maintainer's machine only. Use when zmij approves a PR (merge on approval), or asks to merge one.
 argument-hint: "[--repo=teleclaude-examples] <number> <commit title>"
