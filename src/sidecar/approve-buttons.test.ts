@@ -99,10 +99,11 @@ describe("ApproveButtons.press", () => {
   it("asks for a second tap, then approves as the presser and tells the route's notify", async () => {
     const { buttons, approvals, notices } = fakes({ link: signedIn });
     const first = await buttons.press({ userId: 7, buttonId: 1, target: TARGET });
-    expect(first.toast).toMatch(/Tap again to approve #5 as @ann/);
+    expect(first).toMatchObject({ alert: true, outcome: "armed" });
+    expect(first.toast).toMatch(/Tap Approve again within 30 seconds to approve #5 as @ann/);
     expect(approvals).toHaveLength(0);
     const second = await buttons.press({ userId: 7, buttonId: 1, target: TARGET });
-    expect(second.toast).toBe("Approved #5 as @ann.");
+    expect(second).toEqual({ toast: "Approved #5 as @ann.", alert: false, outcome: "approved" });
     expect(approvals).toEqual([{ userId: 7, app: "board", repo: "o/r", number: 5, sha: SHA }]);
     expect(notices[0]).toMatch(/ann approved o\/r#5 "Fix it"/);
   });
@@ -112,11 +113,12 @@ describe("ApproveButtons.press", () => {
     await buttons.press({ userId: 7, buttonId: 1, target: TARGET });
     // Someone else's tap doesn't confirm Ann's.
     expect((await buttons.press({ userId: 8, buttonId: 1, target: TARGET })).toast).toMatch(
-      /Tap again/,
+      /Tap Approve again/,
     );
+    expect(CONFIRM_MS).toBe(30_000);
     tick(CONFIRM_MS + 1);
     expect((await buttons.press({ userId: 7, buttonId: 1, target: TARGET })).toast).toMatch(
-      /Tap again/,
+      /Tap Approve again/,
     );
     expect(approvals).toHaveLength(0);
   });
@@ -124,6 +126,7 @@ describe("ApproveButtons.press", () => {
   it("sends someone not signed in to the app at that pull request", async () => {
     const out = await fakes().buttons.press({ userId: 7, buttonId: 1, target: TARGET });
     expect(out.toast).toMatch(/Sign in to GitHub in Board/);
+    expect(out).toMatchObject({ alert: true, outcome: "sign-in" });
     expect(out.signInLink).toBe("https://t.me/bot?startapp=board__pr-5");
     const expired = await fakes({ link: { login: "ann", state: "expired" } }).buttons.press({
       userId: 7,
@@ -145,9 +148,9 @@ describe("ApproveButtons.press", () => {
     ).toMatch(/Only people who may open Board/);
     const stale = fakes({ link: signedIn, approve: { ok: false, reason: "stale_head" } });
     await stale.buttons.press({ userId: 7, buttonId: 1, target: TARGET });
-    expect((await stale.buttons.press({ userId: 7, buttonId: 1, target: TARGET })).toast).toMatch(
-      /changed since this message/,
-    );
+    const refused = await stale.buttons.press({ userId: 7, buttonId: 1, target: TARGET });
+    expect(refused.toast).toMatch(/changed since this message/);
+    expect(refused).toMatchObject({ alert: true, outcome: "refused:stale_head" });
     expect(stale.notices).toHaveLength(0);
   });
 });

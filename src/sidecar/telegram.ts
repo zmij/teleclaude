@@ -464,8 +464,11 @@ export interface TelegramPort {
    * message ids, or with `ephemeral` their ephemeral message ids.
    */
   send(chatId: number, text: string, options?: SendOptions): Promise<number[]>;
-  /** Answers a button press (stops its spinner), with a short notice when `text` is given. */
-  answerCallback(callbackId: string, text?: string): Promise<void>;
+  /**
+   * Answers a button press (stops its spinner), with a short notice when
+   * `text` is given; `alert` shows it as a dialog to dismiss instead of a toast.
+   */
+  answerCallback(callbackId: string, text?: string, alert?: boolean): Promise<void>;
   /** Removes the buttons under a public message the bot sent. */
   removeButtons(chatId: number, messageId: number): Promise<void>;
   /**
@@ -933,8 +936,11 @@ export class Telegram implements TelegramPort {
     return ids;
   }
 
-  async answerCallback(callbackId: string, text?: string): Promise<void> {
-    await this.#api.answerCallbackQuery(callbackId, text === undefined ? {} : { text });
+  async answerCallback(callbackId: string, text?: string, alert?: boolean): Promise<void> {
+    await this.#api.answerCallbackQuery(
+      callbackId,
+      text === undefined ? {} : { text, ...(alert === true && { show_alert: true }) },
+    );
   }
 
   async removeButtons(chatId: number, messageId: number): Promise<void> {
