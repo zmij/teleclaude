@@ -12,7 +12,18 @@ import {
   NO_SESSION_REPLY,
   type PollingControl,
   SidecarServer,
+  statusTopicName,
 } from "../src/sidecar/server.js";
+
+describe("statusTopicName", () => {
+  it("puts the status mark before the name, within Telegram's 128 characters", () => {
+    expect(statusTopicName("waiting", "project")).toBe("⏳ project");
+    const long = statusTopicName("offline", "x".repeat(200));
+    expect(Array.from(long)).toHaveLength(128);
+    expect(long.startsWith("🔴 x")).toBe(true);
+  });
+});
+
 import { MessageStore } from "../src/sidecar/store.js";
 
 const OWNER_CHAT = 1001;
@@ -585,6 +596,81 @@ describe("sidecar IPC with several sessions", () => {
       // Once only.
       expect(server.draftStopped(OWNER_CHAT, 3)).toBe(false);
       expect(a.events).toEqual([{ type: "attached" }]);
+    });
+
+    it("routes presses under its questions to it, and only the owner's", async () => {
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+      const reply = await wrapped.connection.request({
+        type: "send",
+        sessionId: "a",
+        text: "Allow?",
+        buttons: [[{ text: "Allow", label: "ask:1:allow" }]],
+        who: "owner",
+      });
+      const messageId = reply.sent?.messageIds[0] as number;
+      const press = (
+        id: number,
+        user: number,
+      ): Extract<SessionEvent, { type: "button-press" }> => ({
+        type: "button-press",
+        chatId: OWNER_CHAT,
+        messageId: id,
+        text: "Allow",
+        label: "ask:1:allow",
+        user: { id: user },
+      });
+      server.buttonPressed(press(messageId, OWNER_CHAT + 1));
+      server.buttonPressed(press(messageId, OWNER_CHAT));
+      // Under the session's own messages, presses go to the session as before.
+      server.buttonPressed(press(messageId + 100, OWNER_CHAT + 1));
+      await vi.waitFor(() => expect(wrapped.events).toEqual([press(messageId, OWNER_CHAT)]));
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, press(messageId + 100, OWNER_CHAT + 1)]),
+      );
+      // Once the wrapper is gone, its buttons reach nobody (never the bridge).
+      wrapped.connection.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      server.buttonPressed(press(messageId, OWNER_CHAT));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(a.events).toHaveLength(2);
+    });
+
+    it("shows the session's coarse status in its topic's name, on changes only", async () => {
+      await server.close();
+      const renames: [number, string][] = [];
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        renameWrapperTopic: async (threadId, name) => {
+          renames.push([threadId, name]);
+        },
+        topicStatusDelayMs: 30,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await ctl({ type: "attach", sessionId: "a" });
+      const wrapped = await wrapper("a");
+      await vi.waitFor(() => expect(renames).toEqual([[77, "🟢 project"]]));
+      await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "waiting" });
+      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "⏳ project"]));
+      // Waiting and answered within the delay: no rename at all.
+      await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "online" });
+      await wrapped.connection.request({ type: "wrap-status", sessionId: "a", status: "waiting" });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(renames).toHaveLength(2);
+      // Only the wrapper sets it.
+      await expect(
+        a.bridge.request({ type: "wrap-status", sessionId: "a", status: "online" }),
+      ).rejects.toMatchObject({ code: "not-attached" });
+      wrapped.connection.close();
+      await vi.waitFor(() => expect(renames.at(-1)).toEqual([77, "🔴 project"]));
+      expect(renames).toHaveLength(3);
     });
 
     it("keeps the Stop button for the wrapper", async () => {

@@ -437,6 +437,10 @@ export type SessionEvent =
  */
 export type Request = RequestKind & { meter?: Meter };
 
+/** What a wrapper says of its session (`wrap-status`); offline is its connection closing. */
+export const WRAP_STATUSES = ["online", "waiting"] as const;
+export type WrapStatus = (typeof WRAP_STATUSES)[number];
+
 type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
   /**
@@ -447,6 +451,13 @@ type RequestKind =
    * names the session's topic. Ends when the connection closes.
    */
   | { id: number; type: "wrap"; sessionId: string; name: string }
+  /**
+   * The wrapper's coarse status, shown in the session topic's name (where the
+   * owner's chat has topics): online, or waiting for the owner (a question or
+   * a permission request). Offline is when the wrapper's connection closes.
+   * Only the session's wrapper.
+   */
+  | { id: number; type: "wrap-status"; sessionId: string; status: WrapStatus }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /** The bot's token roll-up (the owner's and control session's view). */
@@ -1887,6 +1898,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId };
     case "wrap":
       return { id, type, sessionId, name: field(record, "name", LIMITS.label) };
+    case "wrap-status": {
+      const status = record.status;
+      if (typeof status !== "string" || !(WRAP_STATUSES as readonly string[]).includes(status)) {
+        throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
+      }
+      return { id, type, sessionId, status: status as WrapStatus };
+    }
     case "usage": {
       const range = record.range ?? "today";
       if (typeof range !== "string" || !(USAGE_RANGES as readonly string[]).includes(range)) {

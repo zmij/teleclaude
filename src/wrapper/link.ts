@@ -7,7 +7,15 @@
  */
 import type { Reply } from "../shared/client.js";
 import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
+import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { OwnerMessage, TelegramOut } from "./conversion.js";
+
+function formatOf(options: {
+  markdown?: boolean;
+  html?: boolean;
+}): "markdown" | "html" | undefined {
+  return options.html === true ? "html" : options.markdown === true ? "markdown" : undefined;
+}
 
 /** The part of a sidecar connection the link uses. */
 export interface LinkConnection {
@@ -44,6 +52,8 @@ export class SidecarLink implements TelegramOut {
   readonly #name: string;
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
+  readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
+  #waiting = false;
   #sessionId: string | undefined;
   #wrapped: Wrapped | undefined;
   #waiters: (() => void)[] = [];
@@ -57,12 +67,15 @@ export class SidecarLink implements TelegramOut {
       onMessage: (message: OwnerMessage) => void;
       /** The owner pressed Stop under one of the wrapper's drafts. */
       onDraftStopped?: (draftId: number) => void;
+      /** The owner pressed a button under one of the wrapper's messages. */
+      onPress?: (event: ButtonPressEvent) => void;
     },
   ) {
     this.#deps = deps;
     this.#name = options.name;
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
+    this.#onPress = options.onPress;
   }
 
   /** The session claude runs (from its init event): wrap it, again if it changed. */
@@ -103,6 +116,8 @@ export class SidecarLink implements TelegramOut {
             this.#onMessage(event);
           } else if (event.type === "draft-stopped") {
             this.#onDraftStopped?.(event.draftId);
+          } else if (event.type === "button-press") {
+            this.#onPress?.(event);
           }
         });
         const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
@@ -111,6 +126,9 @@ export class SidecarLink implements TelegramOut {
         this.#deps.log(
           `linked to the owner's chat${place.threadId === undefined ? "" : ` (topic ${place.threadId})`}`,
         );
+        if (this.#waiting) {
+          void this.#sendStatus(this.#wrapped);
+        }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
           wake();
@@ -145,13 +163,14 @@ export class SidecarLink implements TelegramOut {
 
   async send(
     text: string,
-    options: { markdown?: boolean; silent?: boolean },
+    options: { markdown?: boolean; html?: boolean; silent?: boolean; buttons?: AskButton[][] },
   ): Promise<number[] | undefined> {
     const wrapped = await this.#ready();
     if (wrapped === undefined) {
       this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
       return undefined;
     }
+    const format = formatOf(options);
     try {
       const reply = await wrapped.connection.request({
         type: "send",
@@ -159,8 +178,10 @@ export class SidecarLink implements TelegramOut {
         text,
         chatId: wrapped.place.chatId,
         ...(wrapped.place.threadId !== undefined && { threadId: wrapped.place.threadId }),
-        ...(options.markdown === true && { format: "markdown" as const }),
+        ...(format !== undefined && { format }),
         ...(options.silent === true && { silent: true }),
+        // Only the owner's presses count; the sidecar passes them on to this link only.
+        ...(options.buttons !== undefined && { buttons: options.buttons, who: "owner" as const }),
       });
       return reply.sent?.messageIds;
     } catch (error) {
@@ -169,11 +190,16 @@ export class SidecarLink implements TelegramOut {
     }
   }
 
-  async edit(messageId: number, text: string): Promise<void> {
+  async edit(
+    messageId: number,
+    text: string,
+    options: { html?: boolean; buttons?: AskButton[][]; removeButtons?: boolean } = {},
+  ): Promise<void> {
     const wrapped = await this.#ready();
     if (wrapped === undefined) {
       return;
     }
+    const format = formatOf(options);
     try {
       await wrapped.connection.request({
         type: "edit",
@@ -181,9 +207,39 @@ export class SidecarLink implements TelegramOut {
         chatId: wrapped.place.chatId,
         messageId,
         text,
+        ...(format !== undefined && { format }),
+        ...(options.buttons !== undefined && { buttons: options.buttons, who: "owner" as const }),
+        ...(options.removeButtons === true && { removeButtons: true }),
       });
     } catch (error) {
-      this.#deps.debug(`editing the progress line failed: ${(error as Error).message}`);
+      this.#deps.debug(`editing a message failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Whether something waits for the owner (a question, a permission): shown
+   * in the session topic's name. Sent again after a reconnect.
+   */
+  setWaiting(waiting: boolean): void {
+    if (waiting === this.#waiting) {
+      return;
+    }
+    this.#waiting = waiting;
+    const wrapped = this.#wrapped;
+    if (wrapped !== undefined) {
+      void this.#sendStatus(wrapped);
+    }
+  }
+
+  async #sendStatus(wrapped: Wrapped): Promise<void> {
+    try {
+      await wrapped.connection.request({
+        type: "wrap-status",
+        sessionId: wrapped.sessionId,
+        status: this.#waiting ? "waiting" : "online",
+      });
+    } catch (error) {
+      this.#deps.debug(`setting the topic's status failed: ${(error as Error).message}`);
     }
   }
 
