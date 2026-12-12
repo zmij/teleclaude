@@ -1,0 +1,157 @@
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadConfig, parseConfig } from "../shared/config.js";
+import { parseArgs } from "./args.js";
+import { join, type ShareDeps, share } from "./share.js";
+
+const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const uid = process.getuid?.() ?? 0;
+const gid = process.getgid?.() ?? 0;
+
+let dir: string;
+let lines: string[];
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "teleclaude-share-cli-"));
+  lines = [];
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function deps(config: string | undefined, overrides: Partial<ShareDeps> = {}): ShareDeps {
+  return {
+    configFile: path.join(dir, "config.yaml"),
+    loadConfig: async () => (config === undefined ? undefined : parseConfig(config)),
+    uid,
+    userName: "owner",
+    groupId: async () => gid,
+    ownGroups: async () => [gid],
+    status: async () => undefined,
+    out: (line) => lines.push(line),
+    ...overrides,
+  };
+}
+
+describe("teleclaude share", () => {
+  it("makes the folder the group's and sticky, then prints the config and the other side's steps", async () => {
+    const socket = path.join(dir, "shared", "tcl.sock");
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    const code = await share({ bot: "tcl", socket, group: "tlc", users: ["alice"] }, deps(config));
+    expect(code).toBe(1);
+    const info = await stat(path.dirname(socket));
+    expect(info.mode & 0o7777).toBe(0o3770);
+    const text = lines.join("\n");
+    expect(text).toMatch(/Add share: to tcl/);
+    expect(text).toMatch(/group: tlc/);
+    expect(text).toMatch(/sudo usermod -aG tlc alice/);
+    expect(text).toMatch(`teleclaude join tcl --socket ${socket}`);
+  });
+
+  it("is done when the config shares the bot and the sidecar listens", async () => {
+    const shared = path.join(dir, "shared");
+    await mkdir(shared);
+    const socket = path.join(shared, "tcl.sock");
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: { socket: ${socket}, group: tlc }\n`;
+    const code = await share(
+      { bot: "tcl" },
+      deps(config, {
+        status: async () => ({ registered: false, attached: false, sharedSocket: socket }),
+      }),
+    );
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toMatch(/✓ the sidecar listens/);
+  });
+
+  it("prints the root steps for a missing group, or a user outside it", async () => {
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    expect(await share({ bot: "tcl" }, deps(config, { groupId: async () => undefined }))).toBe(1);
+    expect(lines.join("\n")).toMatch(/sudo groupadd teleclaude/);
+    lines = [];
+    expect(await share({ bot: "tcl" }, deps(config, { ownGroups: async () => [] }))).toBe(1);
+    expect(lines.join("\n")).toMatch(/sudo usermod -aG teleclaude owner/);
+  });
+});
+
+describe("teleclaude join", () => {
+  it("writes a private config with the remote bot when there is none, then checks the connection", async () => {
+    const socket = "/srv/teleclaude/tcl.sock";
+    const file = path.join(dir, "conf", "config.yaml");
+    const code = await join(
+      { bot: "tcl", socket },
+      {
+        ...deps(undefined, { configFile: file }),
+        whoAmI: async () => "alice",
+      },
+    );
+    expect(code).toBe(0);
+    expect(((await stat(file)).mode & 0o777).toString(8)).toBe("600");
+    const config = await loadConfig(file);
+    expect(config.bots.get("tcl")?.remote?.socket).toBe(socket);
+    expect(lines.join("\n")).toMatch(/connected as alice/);
+    expect(await readFile(file, "utf8")).not.toMatch(/api-key/);
+  });
+
+  it("prints the lines to add to a config that exists, and never rewrites it", async () => {
+    const config = `telegram:\n  mine:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    const code = await join(
+      { bot: "test:tcl", socket: "/srv/t.sock" },
+      { ...deps(config), whoAmI: async () => "alice" },
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/telegram-test:\n\s+tcl:\n\s+remote:/);
+  });
+
+  it("refuses a socket path too long for a Unix socket", async () => {
+    const code = await join(
+      { bot: "tcl", socket: `/srv/${"x".repeat(120)}.sock` },
+      { ...deps(undefined), whoAmI: async () => "alice" },
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/longer than 100 bytes/);
+  });
+
+  it("says when nothing answers, or the sidecar refuses", async () => {
+    const config = "telegram:\n  tcl:\n    remote: { socket: /srv/t.sock }\n";
+    expect(
+      await join(
+        { bot: "tcl", socket: "/srv/t.sock" },
+        { ...deps(config), whoAmI: async () => undefined },
+      ),
+    ).toBe(1);
+    expect(lines.join("\n")).toMatch(/nothing answers/);
+    expect(
+      await join(
+        { bot: "tcl", socket: "/srv/t.sock" },
+        {
+          ...deps(config),
+          whoAmI: async () => {
+            throw new Error("alice is not one of the bot's share.users");
+          },
+        },
+      ),
+    ).toBe(1);
+    expect(lines.join("\n")).toMatch(/refused/);
+  });
+});
+
+describe("parseArgs for share and join", () => {
+  it("reads the bot and options", () => {
+    expect(parseArgs(["share", "tcl", "--group=tlc", "--users", "alice, bob"])).toEqual({
+      kind: "share",
+      share: { bot: "tcl", group: "tlc", users: ["alice", "bob"] },
+    });
+    expect(parseArgs(["join", "tcl", "--socket", "/srv/t.sock"])).toEqual({
+      kind: "join",
+      join: { bot: "tcl", socket: "/srv/t.sock" },
+    });
+    expect(parseArgs(["join", "tcl"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["share"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["join", "tcl", "--group", "x", "--socket", "/s"])).toMatchObject({
+      kind: "error",
+    });
+  });
+});

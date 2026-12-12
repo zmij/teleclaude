@@ -67,6 +67,7 @@ import {
   type RouteSpec,
   type RouteSpecOptions,
 } from "./routes.js";
+import type { RemoteConfig, ShareConfig } from "./share.js";
 import {
   MOVED_NOTES,
   type MovedNote,
@@ -399,6 +400,17 @@ export interface BotConfig {
   github?: GithubAccessConfig;
   /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
   inline?: InlineConfig;
+  /**
+   * A second, shared socket for sessions of other OS users on this host
+   * (`share:`, #225 step 12; see src/shared/share.ts). Off by default.
+   */
+  share?: ShareConfig;
+  /**
+   * The bot's sidecar is another OS user's (`remote:`): sessions connect to
+   * its shared socket and never start, restart or stop it. Such a bot has no
+   * token here (`token` is empty) and its settings come from the sidecar.
+   */
+  remote?: RemoteConfig;
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -891,6 +903,25 @@ export async function loadConfig(file = defaultConfigPath()): Promise<Config> {
 }
 
 /**
+ * The config as the plugin side (bridge, ctl, wrapper) sees it: the file,
+ * plus the remote bot `TELECLAUDE_SOCKET` names. With that variable set, a
+ * user with no config file of their own needs none.
+ */
+export async function loadClientConfig(
+  file = defaultConfigPath(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Config> {
+  if (env.TELECLAUDE_SOCKET) {
+    try {
+      await stat(file);
+    } catch {
+      return withRemoteFromEnv(undefined, env);
+    }
+  }
+  return withRemoteFromEnv(await loadConfig(file), env);
+}
+
+/**
  * Adds the bots of a managed-bots file to the config's sections, unless the
  * config names a bot of the same name; records which manager made each.
  * Error messages never include secret values (not even YAML excerpts).
@@ -1039,6 +1070,22 @@ function parseConfigBody(
           `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`,
         );
       }
+      if (bot.remote !== undefined) {
+        // Another OS user's sidecar: only where it is, and this user's wrapper settings.
+        if (bot["api-key"] !== undefined) {
+          throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+        }
+        rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+        const canonical = canonicalBotName(environment, name);
+        bots.set(
+          canonical,
+          remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
+            ...(bot.wrapper !== undefined &&
+              bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }),
+          }),
+        );
+        continue;
+      }
       rejectUnknownKeys(
         bot,
         [
@@ -1077,9 +1124,14 @@ function parseConfigBody(
           "github",
           "inline",
           "wrapper",
+          "share",
         ],
         where,
       );
+      const share =
+        bot.share === undefined || bot.share === null
+          ? undefined
+          : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const welcome =
         bot.welcome === undefined || bot.welcome === null
@@ -1339,6 +1391,7 @@ function parseConfigBody(
         ...(apps !== undefined && { apps }),
         ...(github !== undefined && { github }),
         ...(inline !== undefined && { inline }),
+        ...(share !== undefined && { share }),
         ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
       });
     }
@@ -1792,6 +1845,124 @@ function expectMap(value: unknown, where: string): Record<string, unknown> {
 }
 
 /** The `sidecar:` section: how the sidecar process is started. */
+/** OS user and group names, as `share.group` and `share.users` take them. */
+const OS_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+
+/** Unix socket paths are limited to about 104 bytes on macOS. */
+const MAX_SHARED_SOCKET = 100;
+
+function parseSocketPath(value: unknown, where: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new ConfigError(`${where}: socket must be the socket's path`);
+  }
+  const socket = normaliseDir(value.trim(), `${where}.socket`);
+  if (Buffer.byteLength(socket) > MAX_SHARED_SOCKET) {
+    throw new ConfigError(`${where}: the socket path is longer than ${MAX_SHARED_SOCKET} bytes`);
+  }
+  return socket;
+}
+
+/** `share: { socket, group, users }`: a shared socket for other OS users' sessions. */
+function parseShare(value: unknown, where: string): ShareConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  const socket = parseSocketPath(map.socket, where);
+  if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
+    throw new ConfigError(`${where}: group must name an OS group`);
+  }
+  let users: string[] | undefined;
+  if (map.users !== undefined) {
+    if (
+      !Array.isArray(map.users) ||
+      map.users.length === 0 ||
+      !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))
+    ) {
+      throw new ConfigError(`${where}: users must list OS user names`);
+    }
+    users = map.users as string[];
+  }
+  return { socket, group: map.group, ...(users !== undefined && { users }) };
+}
+
+/** `remote: { socket }`: another OS user's sidecar, reached on its shared socket. */
+function parseRemote(value: unknown, where: string): RemoteConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["socket"], where);
+  return { socket: parseSocketPath(map.socket, where) };
+}
+
+/**
+ * A bot whose sidecar another OS user runs: everything the sidecar decides is
+ * left at its default here, since only the sidecar's own config counts.
+ */
+export function remoteBot(
+  environment: BotEnvironment,
+  name: string,
+  remote: RemoteConfig,
+  extra: { wrapper?: WrapperConfig } = {},
+): BotConfig {
+  return {
+    name: canonicalBotName(environment, name),
+    environment,
+    configName: name,
+    fileKey: botFileKey(environment, name),
+    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    token: new Secret(""),
+    ownerId: 0,
+    setupMode: false,
+    retentionMs: DEFAULT_RETENTION_MS,
+    staleAfterMs: DEFAULT_STALE_AFTER_MS,
+    commands: new Map(),
+    confirm: "destructive",
+    telemetry: DEFAULT_TELEMETRY,
+    pinsFrom: parsePinsFrom(undefined, name),
+    quietNotices: true,
+    permissionRelay: false,
+    permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
+    sidecarScope: false,
+    alerts: DEFAULT_ALERTS,
+    tags: [],
+    remote,
+    ...(extra.wrapper !== undefined && { wrapper: extra.wrapper }),
+  };
+}
+
+/**
+ * The bot `TELECLAUDE_SOCKET` and `TELECLAUDE_BOT` name, as a remote bot
+ * (it replaces a configured one of that name), added to the config; the
+ * config as it is without them.
+ */
+export function withRemoteFromEnv(
+  config: Config | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Config {
+  const socket = env.TELECLAUDE_SOCKET;
+  if (socket === undefined || socket === "") {
+    if (config === undefined) {
+      throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
+    }
+    return config;
+  }
+  const named = env.TELECLAUDE_BOT;
+  if (named === undefined || named === "") {
+    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+  }
+  const environment: BotEnvironment = named.startsWith("test:") ? "test" : "production";
+  const name = environment === "test" ? named.slice(5) : named;
+  if (!BOT_NAME.test(name)) {
+    throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
+  }
+  const bot = remoteBot(environment, name, {
+    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
+  });
+  const bots = new Map(config?.bots ?? []);
+  bots.set(bot.name, bot);
+  return {
+    ...(config ?? { projects: new Map() }),
+    bots,
+  };
+}
+
 function parseSidecar(value: unknown, base: boolean, where: string): boolean {
   const map = expectMap(value, where);
   rejectUnknownKeys(map, ["scope"], where);

@@ -1,0 +1,226 @@
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ConfigError, parseConfig, resolveBot, withRemoteFromEnv } from "./config.js";
+import { type DoctorDeps, runDoctor } from "./doctor.js";
+import { parseRequest } from "./protocol.js";
+import { shareDirProblems } from "./share.js";
+
+const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+describe("share: and remote: in the config", () => {
+  it("reads a bot's shared socket, group and users", () => {
+    const config = parseConfig(
+      [
+        "telegram:",
+        "  tcl:",
+        `    api-key: "${TOKEN}"`,
+        "    owner-id: 1",
+        "    share: { socket: /srv/teleclaude/tcl.sock, group: teleclaude, users: [alice] }",
+      ].join("\n"),
+    );
+    expect(config.bots.get("tcl")?.share).toEqual({
+      socket: "/srv/teleclaude/tcl.sock",
+      group: "teleclaude",
+      users: ["alice"],
+    });
+  });
+
+  it("refuses a relative socket, a bad group and an empty users list", () => {
+    const bot = (share: string) =>
+      `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: ${share}\n`;
+    expect(() => parseConfig(bot("{ socket: tcl.sock, group: g }"))).toThrow(ConfigError);
+    expect(() => parseConfig(bot("{ socket: /s/tcl.sock, group: 'a b' }"))).toThrow(/group/);
+    expect(() => parseConfig(bot("{ socket: /s/tcl.sock, group: g, users: [] }"))).toThrow(/users/);
+  });
+
+  it("reads a remote bot: no token, its sidecar's socket, its wrapper settings", () => {
+    const config = parseConfig(
+      [
+        "telegram:",
+        "  tcl:",
+        "    remote: { socket: /srv/teleclaude/tcl.sock }",
+        "    wrapper: { progress: none }",
+      ].join("\n"),
+    );
+    const bot = config.bots.get("tcl");
+    expect(bot?.remote).toEqual({ socket: "/srv/teleclaude/tcl.sock" });
+    expect(bot?.token.reveal()).toBe("");
+    expect(bot?.wrapper?.progress).toBe("none");
+    expect(resolveBot(config, { env: {} }).name).toBe("tcl");
+  });
+
+  it("refuses a remote bot with a token, and ignores the owner's settings on it", () => {
+    expect(() =>
+      parseConfig(
+        `telegram:\n  tcl:\n    remote: { socket: /s/t.sock }\n    api-key: "${TOKEN}"\n`,
+      ),
+    ).toThrow(/no api-key/);
+    const config = parseConfig(
+      "telegram:\n  tcl:\n    remote: { socket: /s/t.sock }\n    owner-id: 5\n",
+    );
+    expect(config.warnings).toEqual([expect.stringMatching(/owner-id/)]);
+  });
+
+  it("takes a remote bot from TELECLAUDE_SOCKET and TELECLAUDE_BOT, with or without a config", () => {
+    const env = { TELECLAUDE_SOCKET: "/srv/teleclaude/x.sock", TELECLAUDE_BOT: "test:x" };
+    const alone = withRemoteFromEnv(undefined, env);
+    expect(alone.bots.get("test:x")?.remote?.socket).toBe("/srv/teleclaude/x.sock");
+    expect(alone.bots.get("test:x")?.fileKey).toBe("test.x");
+    expect(() => withRemoteFromEnv(undefined, { TELECLAUDE_SOCKET: "/s.sock" })).toThrow(
+      /TELECLAUDE_BOT/,
+    );
+    expect(() => withRemoteFromEnv(undefined, {})).toThrow(ConfigError);
+  });
+});
+
+describe("shareDirProblems", () => {
+  const facts = { isDirectory: true, isSymbolicLink: false, uid: 10, gid: 20, mode: 0o3770 };
+
+  it("passes the owner's sticky group folder", () => {
+    expect(shareDirProblems(facts, 10, 20)).toEqual([]);
+  });
+
+  it("names every problem", () => {
+    expect(shareDirProblems({ ...facts, uid: 11, gid: 21, mode: 0o755 }, 10, 20)).toEqual([
+      expect.stringMatching(/another user/),
+      expect.stringMatching(/another group/),
+      expect.stringMatching(/g\+rwx/),
+      expect.stringMatching(/o-rwx/),
+      expect.stringMatching(/sticky/),
+    ]);
+    expect(shareDirProblems({ ...facts, isSymbolicLink: true }, 10, 20)).toEqual([
+      "is not a folder",
+    ]);
+  });
+});
+
+describe("the contents requests", () => {
+  it("reads uploads, fetches and downloads as contents", () => {
+    expect(
+      parseRequest({ id: 1, type: "upload", sessionId: "s", name: "a.png", data: "aGk=" }),
+    ).toMatchObject({ type: "upload", name: "a.png" });
+    expect(() => parseRequest({ id: 1, type: "upload", sessionId: "s", data: "aGk=" })).toThrow(
+      /names the file/,
+    );
+    expect(() =>
+      parseRequest({ id: 1, type: "upload", sessionId: "s", name: "../x", data: "aGk=" }),
+    ).toThrow();
+    expect(() =>
+      parseRequest({ id: 1, type: "upload", sessionId: "s", upload: "zz", data: "aGk=" }),
+    ).toThrow(/upload id/);
+    expect(() =>
+      parseRequest({ id: 1, type: "upload", sessionId: "s", name: "a", data: "not base64!" }),
+    ).toThrow(/base64/);
+    expect(
+      parseRequest({ id: 1, type: "fetch", sessionId: "s", transfer: "ab".repeat(16), offset: 0 }),
+    ).toMatchObject({ type: "fetch" });
+    expect(
+      parseRequest({ id: 1, type: "download", sessionId: "s", messageId: 3, contents: true }),
+    ).toEqual({ id: 1, type: "download", sessionId: "s", messageId: 3, contents: true });
+    expect(() => parseRequest({ id: 1, type: "download", sessionId: "s", messageId: 3 })).toThrow(
+      /dir/,
+    );
+  });
+
+  it("takes a sent file by path or by upload, not both", () => {
+    const upload = "cd".repeat(16);
+    expect(
+      parseRequest({ id: 1, type: "send-media", sessionId: "s", files: [{ upload }] }),
+    ).toMatchObject({ files: [{ upload }] });
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ upload, path: "/x" }],
+      }),
+    ).toThrow(/either/);
+  });
+});
+
+describe("doctor on a shared sidecar", () => {
+  let dir: string;
+  const uid = process.getuid?.() ?? 0;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-share-doctor-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function deps(config: string, overrides: Partial<DoctorDeps>): Promise<DoctorDeps> {
+    const file = path.join(dir, "config.yaml");
+    await writeFile(file, config);
+    await chmod(file, 0o600);
+    return {
+      configFile: file,
+      nodeVersion: "24.1.0",
+      pluginRoot: dir,
+      build: { version: "0.1.60" },
+      runtimeDir: path.join(dir, "run"),
+      dataDir: path.join(dir, "data"),
+      telemetryDir: () => path.join(dir, "otel"),
+      startupLog: path.join(dir, "start.log"),
+      ask: async () => undefined,
+      transcription: async () => ({ kind: "not-configured" }),
+      now: () => 0,
+      uid,
+      env: {},
+      canUseScope: () => false,
+      ...overrides,
+    };
+  }
+
+  it("checks the owner's group, folder and listening sidecar", async () => {
+    const shared = path.join(dir, "shared");
+    await mkdir(shared);
+    await chmod(shared, 0o1770);
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: { socket: ${shared}/tcl.sock, group: tlc }\n`;
+    const share = { groupId: async () => process.getgid?.() ?? 0, ownGroups: async () => [] };
+    const notMember = await runDoctor(await deps(config, { share }));
+    expect(notMember.checks.find((check) => check.name === "share")?.detail).toMatch(/not in tlc/);
+
+    const member = { ...share, ownGroups: async () => [process.getgid?.() ?? 0] };
+    const stopped = await runDoctor(await deps(config, { share: member }));
+    expect(stopped.checks.find((check) => check.name === "share")).toMatchObject({
+      status: "warn",
+    });
+    const listening = await runDoctor(
+      await deps(config, {
+        share: member,
+        ask: async () => ({
+          status: { registered: false, attached: false, sharedSocket: `${shared}/tcl.sock` },
+        }),
+      }),
+    );
+    expect(listening.checks.find((check) => check.name === "share")).toMatchObject({
+      status: "pass",
+    });
+  });
+
+  it("checks a session user's remote bot: reachable, and answering", async () => {
+    const config = "telegram:\n  tcl:\n    remote: { socket: /srv/teleclaude/tcl.sock }\n";
+    const closed = await runDoctor(
+      await deps(config, { share: { canConnect: async () => false } }),
+    );
+    expect(closed.checks.find((check) => check.name === "remote sidecar")).toMatchObject({
+      status: "fail",
+    });
+    expect(closed.checks.some((check) => check.name === "sidecar")).toBe(false);
+    const fine = await runDoctor(
+      await deps(config, {
+        share: { canConnect: async () => true },
+        ask: async () => ({
+          status: { registered: false, attached: false, sharedAs: "alice", version: "0.1.60" },
+        }),
+      }),
+    );
+    expect(fine.checks.find((check) => check.name === "remote sidecar")?.detail).toMatch(
+      /as alice, teleclaude 0\.1\.60/,
+    );
+  });
+});

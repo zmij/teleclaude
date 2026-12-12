@@ -4,19 +4,32 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_WRAPPER_STALL, type WrapperStall } from "../shared/config.js";
-import { connectOrStartSidecar, resolveTarget } from "../shared/sidecar.js";
+import { SidecarConnection } from "../shared/client.js";
+import {
+  DEFAULT_WRAPPER_STALL,
+  defaultConfigPath,
+  loadConfig,
+  type WrapperStall,
+} from "../shared/config.js";
+import { groupId, ownGroups } from "../shared/share.js";
+import {
+  connectOrStartSidecar,
+  connectToBot,
+  proveUser,
+  resolveTarget,
+} from "../shared/sidecar.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { SidecarLink } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
+import { join, type ShareDeps, share } from "./share.js";
 import {
   type ClaudeProcess,
   type SpawnRequest,
@@ -462,7 +475,62 @@ async function main(): Promise<number> {
       return 2;
     case "run":
       return runWrapper(parsed.run);
+    case "share":
+      return share(parsed.share, await shareDeps());
+    case "join": {
+      const deps = await shareDeps();
+      return join(parsed.join, {
+        ...deps,
+        whoAmI: async (bot) => {
+          let connection: SidecarConnection;
+          try {
+            connection = await SidecarConnection.connect(bot.remote?.socket ?? "");
+          } catch {
+            return undefined;
+          }
+          try {
+            return await proveUser(connection, bot.remote?.socket ?? "");
+          } finally {
+            connection.close();
+          }
+        },
+      });
+    }
   }
+}
+
+/** The system as share and join see it. */
+async function shareDeps(): Promise<ShareDeps> {
+  const configFile = defaultConfigPath();
+  return {
+    configFile,
+    loadConfig: async () => {
+      try {
+        await stat(configFile);
+      } catch {
+        return undefined;
+      }
+      return loadConfig(configFile);
+    },
+    uid: process.getuid?.() ?? 0,
+    userName: userInfo().username,
+    groupId,
+    ownGroups,
+    status: async (bot) => {
+      let connection: SidecarConnection;
+      try {
+        connection = await connectToBot(bot);
+      } catch {
+        return undefined;
+      }
+      try {
+        return (await connection.request({ type: "status", sessionId: "ctl" })).status;
+      } finally {
+        connection.close();
+      }
+    },
+    out: (line) => process.stdout.write(`${line}\n`),
+  };
 }
 
 main().then(

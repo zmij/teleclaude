@@ -164,6 +164,8 @@ Your own Telegram commands come from `commands` in the config and from the proje
   permission prompts from Telegram while they stay open in the app; the first answer counts.
 - [Running Claude Code as a service](docs/running-as-a-service.md): with remote control, or
   headless, driven only by Telegram.
+- [Sharing a sidecar with other OS users](docs/multi-user-and-hosts.md): sessions of other users
+  on the same host use your bot (`teleclaude share`, `teleclaude join`); other hosts are coming.
 - [Telegram's test server](docs/test-server.md): test accounts and bots, `telegram-test`, setup mode.
 - [Metering](docs/metering.md): tokens per message, model and session, measured by the plugin;
   `/usage`, the `usage` tool, and the OpenTelemetry GenAI metrics.
@@ -203,6 +205,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
+    share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
     alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
       cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
       polling: true # optional: polling stopped (conflict, refused token, error); default true
@@ -388,6 +391,10 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
   traces: false # write spans to <bot>.traces.jsonl
 ```
 
+- **A bot whose sidecar another OS user runs** has only `remote:` (and optionally `wrapper:`) in
+  your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
+  `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
+  `TELECLAUDE_BOT` name one. See [Sharing a sidecar](docs/multi-user-and-hosts.md).
 - **Which bot a session uses:** the `TELECLAUDE_BOT` environment variable, then the most specific
   entry under `projects`, then `default-bot`, then the only bot when just one is configured.
 - **Bot names:** a production bot is named as in its section (`my_bot`); a test-server bot is

@@ -496,11 +496,41 @@ a protocol for other harnesses.
 
 ## Sessions of other OS users
 
-Today the sidecar's socket lives in a per-user runtime directory that only that user can enter
+Built in step 12; the setup guide is [docs/multi-user-and-hosts.md](../multi-user-and-hosts.md).
+
+The sidecar's own socket lives in a per-user runtime directory that only that user can enter
 (`$XDG_RUNTIME_DIR/teleclaude`, or `$TMPDIR/teleclaude-<uid>`). To let sessions of other OS users
-attach to the same sidecar, it also listens on a shared socket, in a directory owned by a group
-(for example `teleclaude`). The group's members may connect. The sidecar learns the peer's uid
-from the socket (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and records it on the session.
+attach to the same sidecar, it also listens on a shared socket (`share: { socket, group, users }`,
+off by default), in a folder owned by the sidecar's user and a group (`teleclaude` by default),
+mode `3770`: group-only, setgid, sticky. The socket is the group's, `0660`. The group's members may
+connect; `users:` narrows that to named users.
+
+- **The peer's user:** Node.js has no `SO_PEERCRED` or `getpeereid`, and the ways around it are
+  worse (`ss -xp` shows other users' processes only to root; a native module is a dependency). So
+  a shared-socket connection proves its user through the filesystem: `auth-challenge` gives it a
+  random nonce, it creates `.proof-<nonce>` in the shared folder, and `auth-prove` reads the
+  file's owner (a plain file with one link) and removes it. The sticky folder keeps members from
+  removing or replacing each other's files. Until it is proven, a connection may ask nothing
+  else. The proven user is recorded on the session's identity (`user`), replacing what it declared.
+- **Remote bots:** the session user's config names the bot with `remote: { socket }` and no token
+  (or `TELECLAUDE_SOCKET` with `TELECLAUDE_BOT`). The bridge, `ctl` and the wrapper connect there,
+  prove the user, and never start, restart, upgrade or stop the sidecar. The bot's delegation and
+  widget defaults come from the sidecar (`bot-settings`), since the owner's config is not readable.
+- **What other users' sessions may not do:** owner-level requests (`shutdown`, `resume-polling`,
+  `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`); requests that name
+  files (paths in `send-media`, `download` into a folder, `stickers` and `apps` with paths); and
+  anything for a session another user registered. A registered harness session belongs to the
+  user that registered it; an attach presenting an identity recorded for another user gets a new
+  identity instead; `forget` of another user's identity is refused.
+- **Files as contents:** `upload` sends a file in base64 chunks (512 KiB, under the IPC line limit)
+  to a private folder of the sidecar's, and a `send-media` file names the upload; `download` with
+  `contents` keeps the file there and `fetch` returns it in chunks. Transfers belong to the
+  connection that made them and go when it closes, after the first full fetch, or after 10 minutes.
+- **Staying up:** a sidecar with `share:` doesn't exit when idle; other users' sessions can't start
+  it again.
+- **Setup:** `teleclaude share <bot>` (the owner: group, folder, config lines, the running sidecar,
+  the other users' steps) and `teleclaude join <bot> --socket <path>` (a session user: the remote
+  bot in a new config, or the lines to add, and a connection check); `doctor` checks both sides.
 
 ## Sessions on other hosts
 
@@ -517,8 +547,16 @@ protocol. A TCP listener with a shared secret stays a "later, if ever".
 - **Finding it:** the remote session's bridge and `ctl` look for the socket at the usual per-user
   path, so a tunnel bound there needs no configuration. Elsewhere, a `socket:` key on the bot in
   the config, or `TELECLAUDE_SOCKET` in the environment, names the path.
-- **Identity:** `SO_PEERCRED` on a forwarded connection shows the user `sshd` runs as, not the
-  remote session. So the session presents its id and declares its metadata when it
+- **Proving the user through a tunnel (step 13):** the file proof needs a file in the shared
+  folder, which a session on another host can't create, so a plain `ssh -L` tunnel is not enough.
+  The plan: the tunnel user's key runs a forced command on the sidecar's host
+  (`command="teleclaude relay <bot>"` in its `authorized_keys`), which connects to the shared
+  socket, proves itself as the tunnel user, and relays the connection over the SSH channel's
+  stdio. The remote side's `join --ssh tunnel@host` writes a systemd user unit (or uses
+  `autossh`) serving a local socket that opens such a channel per connection. The sidecar sees the
+  tunnel user, as `SO_PEERCRED` would.
+- **Identity:** the proof (like `SO_PEERCRED`) on a forwarded connection shows the tunnel's user,
+  not the remote session. So the session presents its id and declares its metadata when it
   attaches: host, OS user and name. The sidecar records them as declared and shows them in
   `status` with "via ssh". The
   declaration is a label for routing and display, not an authentication. What authenticates the
@@ -535,8 +573,9 @@ in chunks.
 
 No new security layer. The assumptions, stated explicitly:
 
-- Everyone who can connect to the socket is trusted as much as the owner's own sessions. Locally,
-  group membership is the whole gate. Remotely, it is whoever holds an SSH key that can open the
+- Everyone who can connect to the socket is trusted as much as the owner's own sessions, short
+  of owner-level requests and the owner's files (see above). Locally, group membership (narrowed
+  by `users:`) is the whole gate. Remotely, it is whoever holds an SSH key that can open the
   tunnel: anyone with that key can attach a session and act as the owner's own.
 - The machines and OS users are the owner's own accounts, hosts and service users, not strangers.
 - A remote session's id and declared metadata are trusted as far as its SSH key is. A key shared

@@ -1,0 +1,340 @@
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { fetchDownload, uploadFile } from "../src/shared/contents.js";
+import type { DownloadRequest, SendMediaRequest } from "../src/shared/protocol.js";
+import { readProof, writeProof } from "../src/shared/share.js";
+import { proveUser } from "../src/shared/sidecar.js";
+import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
+import { MessageStore } from "../src/sidecar/store.js";
+
+/**
+ * The shared socket (#225, step 12): another OS user's sessions prove who
+ * they are, may not act as the owner or name files, and send and fetch files
+ * as contents. "Another user" is faked: the proof's owner is taken as alice.
+ */
+
+const OWNER_CHAT = 1001;
+const uid = process.getuid?.() ?? 0;
+const gid = process.getgid?.() ?? 0;
+
+class Quiet implements Messenger {
+  async send(): Promise<number[]> {
+    return [1];
+  }
+}
+
+describe("a shared socket", () => {
+  let dir: string;
+  let shareDir: string;
+  let privateSocket: string;
+  let sharedSocket: string;
+  let server: SidecarServer;
+  let store: MessageStore;
+  /** Who the next proof shows: a fake uid, and its name. */
+  let proofUid: number;
+  let users: Record<number, string>;
+  let sent: SendMediaRequest[];
+  let downloads: DownloadRequest[];
+  const open: SidecarConnection[] = [];
+
+  async function start(allowed?: string[]): Promise<void> {
+    server = new SidecarServer({
+      messenger: new Quiet(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      onShutdown: () => {},
+      sessions: store.sessions,
+      transfersDir: dir,
+      botSettings: () => ({ delegate: { mode: "triage", triage: { model: "haiku" } } }),
+      media: {
+        async download(request) {
+          downloads.push(request);
+          const file = path.join(request.dir ?? "", "1001-7.txt");
+          await writeFile(file, "x".repeat(700 * 1024));
+          return { path: file, size: 700 * 1024, kind: "document" };
+        },
+        async send(request) {
+          sent.push(request);
+          // The sidecar's own copy is readable while it sends.
+          for (const file of request.files) {
+            await stat(file.path ?? "");
+          }
+          return { messageIds: [42] };
+        },
+      },
+    });
+    await server.listen(privateSocket);
+    await server.listenShared(
+      {
+        socket: sharedSocket,
+        group: "teleclaude",
+        ...(allowed !== undefined && { users: allowed }),
+      },
+      {
+        groupId: async () => gid,
+        uid,
+        readProof: async (socket, nonce) => {
+          await readProof(socket, nonce);
+          return proofUid;
+        },
+        userName: async (id) => users[id],
+      },
+    );
+  }
+
+  async function connectShared(): Promise<SidecarConnection> {
+    const connection = await SidecarConnection.connect(sharedSocket);
+    open.push(connection);
+    return connection;
+  }
+
+  async function asAlice(): Promise<SidecarConnection> {
+    const connection = await connectShared();
+    await proveUser(connection, sharedSocket);
+    return connection;
+  }
+
+  async function refusal(promise: Promise<Reply>): Promise<string> {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof SidecarError) {
+        return error.code;
+      }
+      throw error;
+    }
+    return "accepted";
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-share-"));
+    shareDir = path.join(dir, "shared");
+    await mkdir(shareDir);
+    await chmod(shareDir, 0o1770);
+    privateSocket = path.join(dir, "bot.sock");
+    sharedSocket = path.join(shareDir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    proofUid = 4242;
+    users = { 4242: "alice", 4343: "bob", [uid]: "owner" };
+    sent = [];
+    downloads = [];
+    await start();
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("opens a group socket, 0660, beside the private one", async () => {
+    const info = await stat(sharedSocket);
+    expect(info.mode & 0o777).toBe(0o660);
+    expect(server.sharedSocket).toBe(sharedSocket);
+  });
+
+  it("refuses a folder others can enter or that is not sticky", async () => {
+    await server.close();
+    await chmod(shareDir, 0o775);
+    const other = new SidecarServer({
+      messenger: new Quiet(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: () => true,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+    });
+    await expect(
+      other.listenShared({ socket: sharedSocket, group: "g" }, { groupId: async () => gid, uid }),
+    ).rejects.toThrow(/outside the group.*sticky|sticky/);
+    await other.close();
+    await chmod(shareDir, 0o1770);
+    await start();
+  });
+
+  it("answers nothing before the user is proven", async () => {
+    const connection = await connectShared();
+    expect(await refusal(connection.request({ type: "status", sessionId: "s" }))).toBe(
+      "unauthorized",
+    );
+  });
+
+  it("refuses a proof without the file, and a nonce used twice", async () => {
+    const connection = await connectShared();
+    await connection.request({ type: "auth-challenge", sessionId: "auth" });
+    expect(await refusal(connection.request({ type: "auth-prove", sessionId: "auth" }))).toBe(
+      "unauthorized",
+    );
+    expect(await refusal(connection.request({ type: "auth-prove", sessionId: "auth" }))).toBe(
+      "unauthorized",
+    );
+  });
+
+  it("takes the proof file's owner as the connection's user", async () => {
+    const connection = await connectShared();
+    expect(await proveUser(connection, sharedSocket)).toBe("alice");
+    const { status } = await connection.request({ type: "status", sessionId: "s" });
+    expect(status?.sharedAs).toBe("alice");
+    expect(status?.sharedSocket).toBe(sharedSocket);
+  });
+
+  it("keeps out users not in share.users", async () => {
+    await server.close();
+    await start(["bob"]);
+    const connection = await connectShared();
+    await expect(proveUser(connection, sharedSocket)).rejects.toThrow(/share\.users/);
+  });
+
+  it("refuses owner-level requests and file paths", async () => {
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1" });
+    expect(await refusal(alice.request({ type: "shutdown", sessionId: "a1" }))).toBe("not-shared");
+    expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).toBe(
+      "not-shared",
+    );
+    expect(
+      await refusal(
+        alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),
+      ),
+    ).toBe("not-shared");
+    expect(
+      await refusal(
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+      ),
+    ).toBe("not-shared");
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps each user's sessions their own", async () => {
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const alice = await asAlice();
+    expect(await refusal(alice.request({ type: "detach", sessionId: "own" }))).toBe("unauthorized");
+    expect(
+      await refusal(alice.request({ type: "register", sessionId: "own", label: "mine now" })),
+    ).toBe("unauthorized");
+  });
+
+  it("records the proven user, and never hands alice another user's identity", async () => {
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const mine = await owner.request({
+      type: "attach",
+      sessionId: "own",
+      identity: { name: "main", user: "owner" },
+    });
+    const ownerIdentity = mine.identity?.id ?? "";
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const attached = await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      takeover: true,
+      identity: { id: ownerIdentity, name: "main", user: "root" },
+    });
+    expect(attached.identity?.id).not.toBe(ownerIdentity);
+    const { sessions } = await owner.request({ type: "sessions", sessionId: "own" });
+    const hers = sessions?.find((entry) => entry.identity === attached.identity?.id);
+    expect(hers?.user).toBe("alice");
+    expect(sessions?.some((entry) => entry.identity === ownerIdentity)).toBe(true);
+  });
+
+  it("gives the bot's defaults to other users' sessions", async () => {
+    const alice = await asAlice();
+    const { botSettings } = await alice.request({ type: "bot-settings", sessionId: "a1" });
+    expect(botSettings?.delegate?.mode).toBe("triage");
+  });
+
+  it("sends uploaded files and hands downloads back as contents", async () => {
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1" });
+    const local = path.join(dir, "photo.png");
+    const bytes = Buffer.alloc(1300 * 1024, 7);
+    await writeFile(local, bytes);
+    const upload = await uploadFile(alice, "a1", local);
+    await alice.request({ type: "send-media", sessionId: "a1", files: [{ upload }] });
+    expect(sent).toHaveLength(1);
+    const copy = sent[0]?.files[0]?.path ?? "";
+    expect(copy.endsWith(".png")).toBe(true);
+    expect(copy.startsWith(dir)).toBe(true);
+
+    const { download } = await alice.request({
+      type: "download",
+      sessionId: "a1",
+      messageId: 7,
+      contents: true,
+    });
+    expect(download?.path).toBe("1001-7.txt");
+    const into = path.join(dir, "mine");
+    await mkdir(into);
+    const written = await fetchDownload(
+      alice,
+      "a1",
+      download?.transfer ?? "",
+      into,
+      download?.path ?? "",
+    );
+    expect((await readFile(written)).length).toBe(700 * 1024);
+    // Fetched once: the sidecar's copy is gone.
+    expect(
+      await refusal(
+        alice.request({
+          type: "fetch",
+          sessionId: "a1",
+          transfer: download?.transfer ?? "",
+          offset: 0,
+        }),
+      ),
+    ).toBe("transfer-failed");
+  });
+
+  it("lets nobody else use a connection's upload", async () => {
+    const alice = await asAlice();
+    const local = path.join(dir, "note.txt");
+    await writeFile(local, "hello");
+    const upload = await uploadFile(alice, "a1", local);
+    const other = await asAlice();
+    expect(
+      await refusal(other.request({ type: "upload", sessionId: "a1", upload, data: "aGk=" })),
+    ).toBe("transfer-failed");
+  });
+});
+
+describe("proof files", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-proof-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("names its creator, and is gone once read", async () => {
+    const socket = path.join(dir, "bot.sock");
+    const nonce = "0123456789abcdef0123456789abcdef";
+    const file = await writeProof(socket, nonce);
+    expect(await readProof(socket, nonce)).toBe(uid);
+    await expect(stat(file)).rejects.toThrow();
+  });
+
+  it("refuses a file that is there already, and a bad nonce", async () => {
+    const socket = path.join(dir, "bot.sock");
+    const nonce = "0123456789abcdef0123456789abcdef";
+    await writeFile(path.join(dir, `.proof-${nonce}`), "");
+    await expect(writeProof(socket, nonce)).rejects.toThrow();
+    await expect(writeProof(socket, "../../etc")).rejects.toThrow(/invalid/);
+  });
+});

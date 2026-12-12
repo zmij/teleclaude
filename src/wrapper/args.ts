@@ -1,10 +1,17 @@
 /** The `teleclaude` command line, parsed without side effects. */
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
+import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
+  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>]
+      Share the bot's sidecar with sessions of other OS users on this host:
+      check and fix the shared folder, and print what is left to do.
+  teleclaude join <bot> --socket <path>
+      Use another OS user's shared sidecar for the bot: add it to this user's
+      config as a remote bot and check the connection.
   teleclaude --version
   teleclaude --help
 
@@ -43,7 +50,9 @@ export type Parsed =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "error"; message: string }
-  | { kind: "run"; run: RunArgs };
+  | { kind: "run"; run: RunArgs }
+  | { kind: "share"; share: ShareArgs }
+  | { kind: "join"; join: JoinArgs };
 
 export interface RunArgs {
   bot?: string;
@@ -89,6 +98,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "--version" || command === "-v" || command === "version") {
     return { kind: "version" };
+  }
+  if (command === "share" || command === "join") {
+    return parseShareArgs(command, rest);
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
@@ -193,6 +205,61 @@ export function parseArgs(argv: readonly string[]): Parsed {
     return { kind: "error", message: "--shell and --keep-shell exclude each other" };
   }
   return { kind: "run", run };
+}
+
+/** `share <bot> [--socket] [--group] [--users]` and `join <bot> --socket`. */
+function parseShareArgs(command: "share" | "join", rest: readonly string[]): Parsed {
+  let bot: string | undefined;
+  const options = new Map<string, string>();
+  const allowed = command === "share" ? ["--socket", "--group", "--users"] : ["--socket"];
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (!arg.startsWith("--")) {
+      if (bot !== undefined) {
+        return { kind: "error", message: `${command} takes one bot` };
+      }
+      bot = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!allowed.includes(name)) {
+      return { kind: "error", message: `unknown option "${arg}" of ${command}` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${name} needs a value` };
+    }
+    options.set(name, value);
+  }
+  if (bot === undefined) {
+    return { kind: "error", message: `${command} needs the bot's name` };
+  }
+  const socket = options.get("--socket");
+  if (command === "join") {
+    if (socket === undefined) {
+      return { kind: "error", message: "join needs --socket, the path teleclaude share printed" };
+    }
+    return { kind: "join", join: { bot, socket } };
+  }
+  const group = options.get("--group");
+  const users = options
+    .get("--users")
+    ?.split(",")
+    .map((user) => user.trim())
+    .filter(Boolean);
+  return {
+    kind: "share",
+    share: {
+      bot,
+      ...(socket !== undefined && { socket }),
+      ...(group !== undefined && { group }),
+      ...(users !== undefined && users.length > 0 && { users }),
+    },
+  };
 }
 
 /** The first executable named `name` in a PATH-style list, checked with `isExecutable`. */

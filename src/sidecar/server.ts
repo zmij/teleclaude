@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chmod } from "node:fs/promises";
+import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import path from "node:path";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
 import type { ButtonPress } from "../shared/buttons.js";
@@ -15,6 +16,7 @@ import {
   type AccessAsk,
   type AccessOutcome,
   type AttachedSessionInfo,
+  type BotDefaults,
   type BotsAsk,
   type BotsOutcome,
   type ButtonsOption,
@@ -62,6 +64,17 @@ import {
   type WrapStatus,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import {
+  groupId,
+  newNonce,
+  PROOF_TTL_MS,
+  readProof,
+  type ShareConfig,
+  type ShareDirFacts,
+  shareDirFacts,
+  shareDirProblems,
+  userName,
+} from "../shared/share.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
   applyTagOverrides,
@@ -98,6 +111,7 @@ import {
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
+import { Transfers } from "./transfers.js";
 
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
@@ -260,6 +274,10 @@ export interface SidecarServerOptions {
    * sidecar only tells people their id. The text says what to configure.
    */
   setupMode?: string;
+  /** The bot's delegation and widget defaults (`bot-settings`), for sessions of other OS users. */
+  botSettings?: () => BotDefaults;
+  /** Where uploads and downloads that travel as contents are kept (tests give a temp dir). */
+  transfersDir?: string;
   /** More for status replies: build, uptime, Telegram activity, queues (merged in). */
   statusExtras?: () => Promise<Partial<StatusResult>>;
   /** Answers health requests. */
@@ -612,9 +630,70 @@ interface TopicStatusState {
  * resulting events. Telegram stays outside: forwarded messages come in through
  * {@link deliverMessage} and go out through the {@link Messenger}.
  */
+/**
+ * Who is on a connection (#225, step 12): the private socket's are the
+ * sidecar's own user's; the shared socket's first prove their OS user.
+ */
+type Principal =
+  | { kind: "local" }
+  | { kind: "pending"; nonce?: string; issuedAt?: number }
+  | { kind: "shared"; uid: number; user: string };
+
+/** How a shared socket checks its folder and its peers (tests replace them). */
+export interface ShareDeps {
+  groupId?: (name: string) => Promise<number | undefined>;
+  dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
+  readProof?: (socket: string, nonce: string) => Promise<number>;
+  userName?: (uid: number) => Promise<string | undefined>;
+  /** The sidecar's own uid (default process.getuid()). */
+  uid?: number;
+  now?: () => number;
+}
+
+/**
+ * Requests sessions of other OS users may not make: they act for the owner on
+ * the bot or the sidecar itself, or read what only the owner should.
+ */
+const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
+  "shutdown",
+  "resume-polling",
+  "admin",
+  "access",
+  "bots",
+  "logs",
+  "guard-decide",
+  "welcome-post",
+  "inline",
+]);
+
+/** Whether a value names a file anywhere (keys `path`, `dir`, `file`): not for other users. */
+function carriesPaths(value: unknown): boolean {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some(carriesPaths);
+  }
+  return Object.entries(value).some(
+    ([key, inner]) =>
+      ((key === "path" || key === "dir" || key === "file") && typeof inner === "string") ||
+      carriesPaths(inner),
+  );
+}
+
 export class SidecarServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
+  /** Who is on each connection (#225, step 12); absent means the sidecar's own user. */
+  readonly #principals = new Map<ConnectionId, Principal>();
+  /**
+   * Whose each registered session is: `local`, or `user:<name>` for another
+   * OS user's; a session of one user can't be named by another's requests.
+   */
+  readonly #sessionOwners = new Map<string, string>();
+  /** The shared socket, when the bot shares its sidecar. */
+  #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
+  readonly #transfers: Transfers;
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
   readonly #requestContext = new AsyncLocalStorage<{ outcome: string }>();
   /** The harness session whose request is being handled. */
@@ -693,6 +772,55 @@ export class SidecarServer {
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
     });
     this.#server = createServer((socket) => this.#accept(socket));
+    this.#transfers = new Transfers(options.transfersDir);
+  }
+
+  /**
+   * Also listens on a shared socket (#225, step 12), for sessions of other OS
+   * users in the configured group: the folder must be this user's and the
+   * group's, closed to others and sticky (see src/shared/share.ts), and the
+   * socket is made the group's, `0660`. Throws, without listening, otherwise.
+   */
+  async listenShared(config: ShareConfig, deps: ShareDeps = {}): Promise<void> {
+    const dir = path.dirname(config.socket);
+    const gid = await (deps.groupId ?? groupId)(config.group);
+    if (gid === undefined) {
+      throw new Error(`share: there is no group ${config.group}`);
+    }
+    const uid = deps.uid ?? process.getuid?.() ?? 0;
+    const facts = await (deps.dirFacts ?? shareDirFacts)(dir);
+    if (facts === undefined) {
+      throw new Error(`share: ${dir} does not exist; run teleclaude share to make it`);
+    }
+    const problems = shareDirProblems(facts, uid, gid);
+    if (problems.length > 0) {
+      throw new Error(`share: ${dir} ${problems.join("; ")}`);
+    }
+    // Whatever socket file is there is stale: this sidecar holds the bot's lock.
+    await rm(config.socket, { force: true });
+    const server = createServer((socket) => this.#accept(socket, true));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(config.socket, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    try {
+      await chown(config.socket, uid, gid);
+      await chmod(config.socket, 0o660);
+    } catch (error) {
+      server.close();
+      throw new Error(
+        `share: could not give the socket to ${config.group}: ${(error as Error).message}`,
+      );
+    }
+    this.#shared = { server, config, deps };
+  }
+
+  /** The shared socket, while the sidecar listens on one. */
+  get sharedSocket(): string | undefined {
+    return this.#shared?.config.socket;
   }
 
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -728,7 +856,14 @@ export class SidecarServer {
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    const shared = this.#shared;
+    this.#shared = undefined;
+    if (shared !== undefined) {
+      await new Promise<void>((resolve) => shared.server.close(() => resolve()));
+      await rm(shared.config.socket, { force: true }).catch(() => undefined);
+    }
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
+    await this.#transfers.close();
   }
 
   /**
@@ -1785,9 +1920,12 @@ export class SidecarServer {
     return this.#attachments.size;
   }
 
-  #accept(socket: Socket): void {
+  #accept(socket: Socket, shared = false): void {
     const connection = this.#nextConnection++;
     this.#connections.set(connection, socket);
+    if (shared) {
+      this.#principals.set(connection, { kind: "pending" });
+    }
     socket.setEncoding("utf8");
     const decoder = new NdjsonDecoder();
     // Requests on one connection are handled strictly in order.
@@ -1809,6 +1947,8 @@ export class SidecarServer {
     socket.on("error", (error) => this.#log(`connection ${connection}: ${error.message}`));
     socket.on("close", () => {
       this.#connections.delete(connection);
+      this.#principals.delete(connection);
+      this.#transfers.closed(connection);
       const sessionId = this.#attachments.registration(connection)?.sessionId;
       if (
         sessionId !== undefined &&
@@ -1827,6 +1967,7 @@ export class SidecarServer {
         }
       }
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
+        this.#sessionOwners.delete(sessionId);
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
         this.#topicWatches.delete(sessionId);
@@ -1880,8 +2021,177 @@ export class SidecarServer {
       this.#respond(connection, typeof id === "number" ? id : 0, "bad-request", error as Error);
       return;
     }
+    const allowed = await this.#gate(connection, request);
+    if (allowed === undefined) {
+      return;
+    }
     // Whatever runs for the request knows whose it is (see requesterLabel).
-    await this.#requester.run(request.sessionId, () => this.#serve(connection, request));
+    await this.#requester.run(allowed.sessionId, () => this.#serve(connection, allowed));
+  }
+
+  /**
+   * What a connection may ask (#225, step 12). The sidecar's own user's may
+   * ask anything, as before. A shared-socket connection first proves its OS
+   * user; then it may not make owner-level requests, name files (they travel
+   * as contents), act for another user's sessions, or claim another user's
+   * identity. Returns the request to serve (an attach's claim made to fit),
+   * or undefined once refused.
+   */
+  async #gate(connection: ConnectionId, request: Request): Promise<Request | undefined> {
+    const { id, sessionId } = request;
+    const principal = this.#principals.get(connection) ?? { kind: "local" };
+    if (request.type === "auth-challenge" || request.type === "auth-prove") {
+      await this.#authenticate(connection, request, principal);
+      return undefined;
+    }
+    if (principal.kind === "pending") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "on the shared socket, prove your OS user first (auth-challenge, auth-prove)",
+      );
+      return undefined;
+    }
+    const owner = principal.kind === "local" ? "local" : `user:${principal.user}`;
+    const holder = this.#sessionOwners.get(sessionId);
+    if (principal.kind === "local") {
+      if (request.type === "register" && holder === undefined) {
+        this.#sessionOwners.set(sessionId, owner);
+      }
+      return request;
+    }
+    const refuse = (message: string, code: ErrorCode = "not-shared"): undefined => {
+      this.#respond(connection, id, code, message);
+      return undefined;
+    };
+    if (holder !== undefined && holder !== owner) {
+      return refuse("that session belongs to another user", "unauthorized");
+    }
+    if (OWNER_ONLY_REQUESTS.has(request.type)) {
+      return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
+    }
+    if (request.type === "download" && request.contents !== true) {
+      return refuse(
+        "files travel as contents for sessions of other OS users: download with contents",
+      );
+    }
+    if (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) {
+      return refuse("files travel as contents for sessions of other OS users: upload them first");
+    }
+    if ((request.type === "stickers" || request.type === "apps") && carriesPaths(request)) {
+      return refuse(
+        `${request.type} with files is not available to sessions of other OS users yet`,
+      );
+    }
+    if (request.type === "forget" && request.identity !== undefined) {
+      if (!this.#identityIsUsers(request.identity, principal.user)) {
+        return refuse("that identity belongs to another user", "unauthorized");
+      }
+    }
+    if (request.type === "register" && holder === undefined) {
+      this.#sessionOwners.set(sessionId, owner);
+    }
+    if (request.type === "attach") {
+      // The user is the proven one; another user's identity is not presented.
+      const claim = request.identity;
+      const presented =
+        claim?.id !== undefined && this.#identityIsUsers(claim.id, principal.user)
+          ? claim.id
+          : undefined;
+      if (claim?.id !== undefined && presented === undefined) {
+        this.#log(`session ${sessionId} of ${principal.user}: another user's identity, not taken`);
+      }
+      const { id: _dropped, ...rest } = claim ?? {};
+      return {
+        ...request,
+        identity: {
+          ...rest,
+          ...(presented !== undefined && { id: presented }),
+          user: principal.user,
+        },
+      };
+    }
+    return request;
+  }
+
+  #principalOf(connection: ConnectionId): Principal {
+    return this.#principals.get(connection) ?? { kind: "local" };
+  }
+
+  /** Whether an identity is unknown (a new one) or recorded for this OS user. */
+  #identityIsUsers(identity: string, user: string): boolean {
+    try {
+      const details = this.#options.sessions?.identity?.(identity);
+      return details === undefined || details.user === user;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The challenge and proof of a shared-socket connection's OS user. */
+  async #authenticate(
+    connection: ConnectionId,
+    request: Request & { type: "auth-challenge" | "auth-prove" },
+    principal: Principal,
+  ): Promise<void> {
+    const { id } = request;
+    const shared = this.#shared;
+    if (principal.kind !== "pending" || shared === undefined) {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "only a new connection on the shared socket proves its user",
+      );
+      return;
+    }
+    const now = shared.deps.now ?? Date.now;
+    if (request.type === "auth-challenge") {
+      const nonce = newNonce();
+      this.#principals.set(connection, { kind: "pending", nonce, issuedAt: now() });
+      this.#write(connection, { type: "response", id, ok: true, challenge: { nonce } });
+      return;
+    }
+    const { nonce, issuedAt } = principal;
+    // A nonce is good once.
+    this.#principals.set(connection, { kind: "pending" });
+    if (nonce === undefined || issuedAt === undefined || now() - issuedAt > PROOF_TTL_MS) {
+      this.#respond(connection, id, "unauthorized", "ask for a challenge first (auth-challenge)");
+      return;
+    }
+    let uid: number;
+    try {
+      uid = await (shared.deps.readProof ?? readProof)(shared.config.socket, nonce);
+    } catch (error) {
+      this.#respond(connection, id, "unauthorized", error as Error);
+      return;
+    }
+    const own = shared.deps.uid ?? process.getuid?.();
+    if (uid === own) {
+      this.#principals.set(connection, { kind: "local" });
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        principal: { uid, user: (await (shared.deps.userName ?? userName)(uid)) ?? `uid ${uid}` },
+      });
+      return;
+    }
+    const user = await (shared.deps.userName ?? userName)(uid);
+    if (user === undefined) {
+      this.#respond(connection, id, "unauthorized", `uid ${uid} has no user name`);
+      return;
+    }
+    const allowed = shared.config.users;
+    if (allowed !== undefined && !allowed.includes(user)) {
+      this.#log(`shared socket: ${user} is not in share.users; refused`);
+      this.#respond(connection, id, "unauthorized", `${user} is not one of the bot's share.users`);
+      return;
+    }
+    this.#principals.set(connection, { kind: "shared", uid, user });
+    this.#log(`shared socket: connection ${connection} is ${user} (uid ${uid})`);
+    this.#write(connection, { type: "response", id, ok: true, principal: { uid, user } });
   }
 
   async #serve(connection: ConnectionId, request: Request): Promise<void> {
@@ -1903,6 +2213,37 @@ export class SidecarServer {
       case "meter":
         this.#write(connection, { type: "response", id, ok: true });
         return;
+      case "auth-challenge":
+      case "auth-prove":
+        // Answered by #gate.
+        return;
+      case "bot-settings": {
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          botSettings: this.#options.botSettings?.() ?? {},
+        });
+        return;
+      }
+      case "upload": {
+        try {
+          const transfer = await this.#transfers.upload(connection, request);
+          this.#write(connection, { type: "response", id, ok: true, transfer });
+        } catch (error) {
+          this.#respond(connection, id, "transfer-failed", error as Error);
+        }
+        return;
+      }
+      case "fetch": {
+        try {
+          const chunk = await this.#transfers.fetch(connection, request.transfer, request.offset);
+          this.#write(connection, { type: "response", id, ok: true, chunk });
+        } catch (error) {
+          this.#respond(connection, id, "transfer-failed", error as Error);
+        }
+        return;
+      }
       case "usage": {
         const report = this.#options.usage?.(request.range, request.by);
         if (report === undefined) {
@@ -2157,6 +2498,10 @@ export class SidecarServer {
               attachedSessions: this.attachedSessions(sessionId),
             }),
             pid: process.pid,
+            ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
+            ...(this.#principalOf(connection).kind === "shared" && {
+              sharedAs: (this.#principalOf(connection) as { user: string }).user,
+            }),
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(this.tagWatches.length > 0 && {
@@ -2691,6 +3036,18 @@ export class SidecarServer {
         }
         if (request.type === "download") {
           try {
+            if (request.contents === true) {
+              // Kept with the sidecar; the session fetches the bytes (#225, step 12).
+              const kept = await media.download({
+                ...request,
+                chatId,
+                dir: await this.#transfers.dir(),
+              });
+              const transfer = await this.#transfers.downloaded(connection, kept.path);
+              const download = { ...kept, path: path.basename(kept.path), transfer };
+              this.#write(connection, { type: "response", id, ok: true, download });
+              return;
+            }
             const download = await media.download({ ...request, chatId });
             this.#write(connection, { type: "response", id, ok: true, download });
           } catch (error) {
@@ -2701,8 +3058,18 @@ export class SidecarServer {
         try {
           this.#answeredIn(sessionId, chatId);
           const threadId = this.#ownThread(sessionId, chatId, request);
+          // Uploads (sessions of other OS users) are sent from the sidecar's own copies.
+          const files = request.files.map((file) =>
+            file.upload === undefined
+              ? file
+              : {
+                  path: this.#transfers.uploaded(connection, file.upload),
+                  ...(file.kind !== undefined && { kind: file.kind }),
+                },
+          );
           const sent = await media.send({
             ...request,
+            files,
             chatId,
             ...(threadId !== undefined && { threadId }),
           });

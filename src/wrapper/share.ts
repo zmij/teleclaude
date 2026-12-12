@@ -1,0 +1,301 @@
+import { chmod, chown, mkdir, open, stat } from "node:fs/promises";
+import path from "node:path";
+import { stringify } from "yaml";
+import {
+  BOT_NAME,
+  type BotConfig,
+  type Config,
+  ConfigError,
+  remoteBot,
+  withRemoteFromEnv,
+} from "../shared/config.js";
+import type { StatusResult } from "../shared/protocol.js";
+import {
+  SHARE_DIR_MODE,
+  type ShareDirFacts,
+  shareDirFacts,
+  shareDirProblems,
+} from "../shared/share.js";
+
+/**
+ * `teleclaude share <bot>` and `teleclaude join <bot> --socket <path>` (#225,
+ * step 12; docs/multi-user-and-hosts.md): the two sides of sharing a bot's
+ * sidecar with sessions of other OS users on the same host. Both check what
+ * they can, fix what the user may fix, and print what needs root or the
+ * other user. Neither rewrites a config.yaml that exists: they print the
+ * lines to add instead.
+ */
+
+/** The group a shared sidecar uses unless told otherwise. */
+export const DEFAULT_SHARE_GROUP = "teleclaude";
+/** The shared folder unless told otherwise: made once with sudo, then the owner's. */
+export const DEFAULT_SHARE_DIR = "/srv/teleclaude";
+
+export interface ShareArgs {
+  bot: string;
+  socket?: string;
+  group?: string;
+  users?: string[];
+}
+
+export interface JoinArgs {
+  bot: string;
+  socket: string;
+}
+
+/** What share and join need from the system (tests replace every part). */
+export interface ShareDeps {
+  /** This user's config (the owner's for share), or undefined when there is no file. */
+  loadConfig: () => Promise<Config | undefined>;
+  configFile: string;
+  uid: number;
+  userName: string;
+  groupId: (name: string) => Promise<number | undefined>;
+  ownGroups: () => Promise<number[]>;
+  dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
+  /** The running sidecar's status (never starts one); undefined when none answers. */
+  status: (bot: BotConfig) => Promise<StatusResult | undefined>;
+  out: (line: string) => void;
+}
+
+/** The share socket's file name for a bot. */
+function socketName(bot: BotConfig): string {
+  return `${bot.fileKey}.sock`;
+}
+
+/** The YAML lines for a bot's section, under its environment's section. */
+function snippet(bot: BotConfig, entry: Record<string, unknown>): string {
+  const section = bot.environment === "test" ? "telegram-test" : "telegram";
+  return stringify({ [section]: { [bot.configName]: entry } });
+}
+
+/** The owner's side; returns the exit code (0 ready, 1 something to do). */
+export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
+  const { out } = deps;
+  const config = await deps.loadConfig();
+  const bot = config?.bots.get(args.bot);
+  if (bot === undefined) {
+    out(`no bot "${args.bot}" in ${deps.configFile}`);
+    return 1;
+  }
+  if (bot.remote !== undefined) {
+    out(`${bot.name} is a remote bot: only its sidecar's owner shares it`);
+    return 1;
+  }
+  const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
+  const socket = args.socket ?? bot.share?.socket ?? path.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path.isAbsolute(socket)) {
+    out("--socket must be an absolute path");
+    return 1;
+  }
+  if (Buffer.byteLength(socket) > 100) {
+    out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
+    return 1;
+  }
+  const dir = path.dirname(socket);
+  const users = args.users ?? bot.share?.users;
+  let todo = 0;
+  out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
+
+  // 1. The group, with this user in it.
+  const gid = await deps.groupId(group);
+  if (gid === undefined) {
+    out(`\n✗ There is no group ${group}. As root:`);
+    out(`    sudo groupadd ${group}`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+    return 1;
+  }
+  if (!(await deps.ownGroups()).includes(gid)) {
+    out(`\n✗ ${deps.userName} is not in ${group} (in this login). As root:`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+    return 1;
+  }
+  out(`✓ the group ${group} exists and ${deps.userName} is in it`);
+
+  // 2. The folder: this user's and the group's, closed to others, sticky.
+  const factsOf = deps.dirFacts ?? shareDirFacts;
+  let facts = await factsOf(dir);
+  if (facts === undefined) {
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      facts = await factsOf(dir);
+    } catch {
+      out(`\n✗ ${dir} does not exist, and ${deps.userName} may not make it. As root:`);
+      out(
+        `    sudo install -d -o ${deps.userName} -g ${group} -m ${SHARE_DIR_MODE.toString(8)} ${dir}`,
+      );
+      out("  then run this again.");
+      return 1;
+    }
+  }
+  if (facts !== undefined && facts.uid === deps.uid && !facts.isSymbolicLink && facts.isDirectory) {
+    // This user's own folder: give it to the group and set its mode.
+    if (facts.gid !== gid) {
+      await chown(dir, deps.uid, gid);
+    }
+    if (facts.mode !== SHARE_DIR_MODE) {
+      await chmod(dir, SHARE_DIR_MODE);
+    }
+    facts = await factsOf(dir);
+  }
+  const problems =
+    facts === undefined ? ["does not exist"] : shareDirProblems(facts, deps.uid, gid);
+  if (problems.length > 0) {
+    out(`\n✗ ${dir} ${problems.join("; ")}. As root:`);
+    out(`    sudo chown ${deps.userName}:${group} ${dir}`);
+    out(`    sudo chmod ${SHARE_DIR_MODE.toString(8)} ${dir}`);
+    return 1;
+  }
+  out(`✓ ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
+  const parent = path.dirname(dir);
+  const parentInfo = await stat(parent).catch(() => undefined);
+  if (parentInfo !== undefined && (parentInfo.mode & 0o001) === 0 && parentInfo.uid !== deps.uid) {
+    out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
+  }
+
+  // 3. The config: share: on the bot.
+  const wanted = { socket, group, ...(users !== undefined && { users }) };
+  const configured =
+    bot.share !== undefined &&
+    bot.share.socket === socket &&
+    bot.share.group === group &&
+    (bot.share.users ?? []).join(",") === (users ?? []).join(",");
+  if (!configured) {
+    todo++;
+    out(`\n→ Add share: to ${bot.configName} in ${deps.configFile}:\n`);
+    out(indent(snippet(bot, { share: wanted })));
+    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
+  } else {
+    out("✓ the config shares the bot (share:)");
+  }
+
+  // 4. The running sidecar listens on it.
+  const status = await deps.status(bot).catch(() => undefined);
+  if (status === undefined) {
+    todo++;
+    out(
+      "\n→ The sidecar is not running. Start a session on the bot (or run it as a service): " +
+        "other users can't start it, and a shared sidecar stays up once started.",
+    );
+  } else if (status.sharedSocket !== socket) {
+    todo++;
+    out(
+      `\n→ The running sidecar does not listen on ${socket}: /teleclaude restart ${bot.name}` +
+        ` after the config change (then /teleclaude doctor ${bot.name}).`,
+    );
+  } else {
+    out(`✓ the sidecar listens on ${socket}`);
+  }
+
+  // 5. The other users' steps.
+  const who = users?.join(" ") ?? "<user>";
+  out("\nFor each OS user whose sessions should use the bot:");
+  out(`  1. As root: sudo usermod -aG ${group} ${who}  (they log in again afterwards)`);
+  out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
+  out(`       teleclaude join ${bot.name} --socket ${socket}`);
+  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+  return todo === 0 ? 0 : 1;
+}
+
+/** The session user's side; returns the exit code. */
+export async function join(
+  args: JoinArgs,
+  deps: Pick<ShareDeps, "loadConfig" | "configFile" | "out" | "status"> & {
+    /** Connects as this user and says who the sidecar takes it for. */
+    whoAmI: (bot: BotConfig) => Promise<string | undefined>;
+  },
+): Promise<number> {
+  const { out } = deps;
+  const environment = args.bot.startsWith("test:") ? "test" : "production";
+  const name = environment === "test" ? args.bot.slice(5) : args.bot;
+  if (!BOT_NAME.test(name)) {
+    out("bot names may contain only letters, digits, _ and -");
+    return 1;
+  }
+  if (!path.isAbsolute(args.socket)) {
+    out("--socket must be an absolute path");
+    return 1;
+  }
+  try {
+    // The checks the config makes of a remote bot (such as the socket path's length).
+    withRemoteFromEnv(undefined, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
+  } catch (error) {
+    out(`✗ ${(error as Error).message}`);
+    return 1;
+  }
+  const bot = remoteBot(environment, name, { socket: args.socket });
+  let config: Config | undefined;
+  try {
+    config = await deps.loadConfig();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) {
+      throw error;
+    }
+    out(`✗ ${(error as Error).message}`);
+    return 1;
+  }
+  const entry = { remote: { socket: args.socket } };
+  if (config === undefined) {
+    await writeNewConfig(deps.configFile, snippet(bot, entry));
+    out(`✓ wrote ${deps.configFile} with ${bot.name} as a remote bot`);
+  } else {
+    const existing = config.bots.get(bot.name);
+    if (existing?.remote?.socket === args.socket) {
+      out(`✓ ${deps.configFile} has ${bot.name} as a remote bot`);
+    } else {
+      out(
+        `→ Add ${bot.name} to ${deps.configFile}` +
+          (existing === undefined ? "" : ` (replacing its section there)`) +
+          ":\n",
+      );
+      out(indent(snippet(bot, entry)));
+      out("  (teleclaude does not rewrite your config); then run this again.");
+      return 1;
+    }
+  }
+  let user: string | undefined;
+  try {
+    user = await deps.whoAmI(bot);
+  } catch (error) {
+    out(`✗ the sidecar on ${args.socket} refused: ${(error as Error).message}`);
+    out("  The sidecar's owner checks share.users in the bot's config.");
+    return 1;
+  }
+  if (user === undefined) {
+    out(`✗ nothing answers on ${args.socket}.`);
+    out("  Check you are in the share group in this login (id -Gn), and ask the owner");
+    out("  whether the sidecar runs (teleclaude share on their side says).");
+    return 1;
+  }
+  const status = await deps.status(bot).catch(() => undefined);
+  out(
+    `✓ connected as ${user}` +
+      (status?.version === undefined ? "" : `; the sidecar runs teleclaude ${status.version}`),
+  );
+  out(`\nNow, in a Claude Code session: /teleclaude connect ${bot.name}`);
+  out(`or headless: teleclaude run --bot ${bot.name}`);
+  return 0;
+}
+
+/** A new config file: private, in a private folder. */
+async function writeNewConfig(file: string, text: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const handle = await open(file, "wx", 0o600);
+  try {
+    await handle.writeFile(
+      `# Written by teleclaude join: a bot whose sidecar another OS user runs.\n${text}`,
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
+function indent(text: string): string {
+  return text
+    .trimEnd()
+    .split("\n")
+    .map((line) => `    ${line}`)
+    .join("\n");
+}

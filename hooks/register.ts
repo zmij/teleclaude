@@ -760,6 +760,10 @@ interface CtlResult {
     permissionRelay?: boolean;
     /** The systemd scope the sidecar runs in, if any. */
     scope?: string;
+    /** The shared socket for sessions of other OS users (#225, step 12), if the bot shares it. */
+    sharedSocket?: string;
+    /** The OS user this session proved to be on another user's shared socket. */
+    sharedAs?: string;
     connections?: number;
     sessions?: number;
   };
@@ -8369,6 +8373,15 @@ function describeStatus(
   if (status?.scope !== undefined) {
     lines.push(
       `The sidecar runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
+    );
+  }
+  if (status?.sharedAs !== undefined) {
+    lines.push(
+      `This is another OS user's sidecar, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
+    );
+  } else if (status?.sharedSocket !== undefined) {
+    lines.push(
+      `Shared with sessions of other OS users on ${status.sharedSocket} (see docs/multi-user-and-hosts.md).`,
     );
   }
   if (status?.setupMode === true) {

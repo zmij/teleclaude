@@ -116,17 +116,18 @@ import {
 } from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
 import { installLauncher, removeLauncher } from "../shared/cli-launcher.js";
-import { SidecarConnection, SidecarError } from "../shared/client.js";
+import { type SidecarConnection, SidecarError } from "../shared/client.js";
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
   type BotConfig,
   DELEGATE_MODES,
   type DelegateMode,
   defaultConfigPath,
-  loadConfig,
+  loadClientConfig,
   parseDuration,
   resolveBot,
 } from "../shared/config.js";
+import { checkDownloadDir, fetchDownload, uploadFile } from "../shared/contents.js";
 import { doctorExitCode, runDoctor, type SidecarAnswers } from "../shared/doctor.js";
 import {
   type LinkPreview,
@@ -143,7 +144,7 @@ import {
   sessionName,
   writeIdentity,
 } from "../shared/identity.js";
-import { botPaths, runtimeDir } from "../shared/paths.js";
+import { runtimeDir } from "../shared/paths.js";
 import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
@@ -163,7 +164,13 @@ import {
 } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
-import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../shared/sidecar.js";
+import {
+  connectToBot,
+  delegateSettings,
+  listBots,
+  resolveTarget,
+  widgetSettings,
+} from "../shared/sidecar.js";
 import { parseStickersAction } from "../shared/stickers.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
@@ -1063,12 +1070,17 @@ const TRANSCRIPTION_ACTIONS = [
  * Needs no running sidecar and no Telegram.
  */
 async function transcription(action: string): Promise<number> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const bot = values.bot
     ? config.bots.get(values.bot)
     : resolveBot(config, { projectDir: values.project });
   if (bot === undefined) {
     throw new Error(`no bot "${values.bot}" is configured`);
+  }
+  if (bot.remote !== undefined) {
+    throw new Error(
+      `${bot.name}'s sidecar is another user's: its transcription is theirs to set up`,
+    );
   }
   const settings = bot.transcribe;
   if (action === "status") {
@@ -1155,10 +1167,11 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
  * still the latest (no deliberate detach, no takeover since).
  */
 async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
-  const config = await loadConfig();
+  const config = await loadClientConfig();
   const found: ResumableBot[] = [];
   for (const bot of config.bots.values()) {
-    if (bot.setupMode) {
+    // A remote bot's store is its sidecar's user's, not readable here.
+    if (bot.setupMode || bot.remote !== undefined) {
       continue;
     }
     // A session that restarted under a new harness id is still the same one by its identity.
@@ -1182,7 +1195,7 @@ async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
 async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
   let connection: SidecarConnection;
   try {
-    connection = await SidecarConnection.connect(botPaths(bot.fileKey).socket);
+    connection = await connectToBot(bot);
   } catch {
     return undefined;
   }
@@ -1268,6 +1281,15 @@ async function main(): Promise<number> {
   }
   if (verb === "restart") {
     const target = await resolveTarget(values.project, values.bot);
+    if (target.bot.remote !== undefined) {
+      print({
+        ok: false,
+        bot: target.bot.name,
+        error: "restart-failed",
+        message: `${target.bot.name}'s sidecar is another user's: only they restart it`,
+      });
+      return 1;
+    }
     try {
       const outcome = await restartSidecar(target.paths, { sessionId: values.session || "ctl" });
       print({ ok: true, bot: target.bot.name, ...outcome });
@@ -1319,8 +1341,13 @@ async function main(): Promise<number> {
 
   let connection: SidecarConnection;
   try {
-    connection = await SidecarConnection.connect(target.paths.socket);
-  } catch {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      // The shared socket answered but refused this user.
+      print({ ok: false, error: error.code, message: error.message });
+      return 1;
+    }
     if (verb === "forget") {
       // No sidecar to tell: the stored identity goes anyway, and the next attach makes a new one.
       await deleteIdentity(identityAt);
@@ -1355,7 +1382,23 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
+    // Another user's sidecar can't reach this user's files: they travel as contents.
+    const downloadDir = body.type === "download" ? body.dir : undefined;
+    if (target.bot.remote !== undefined) {
+      body = await asContents(connection, body);
+    }
     const reply = await connection.request(body);
+    if (
+      target.bot.remote !== undefined &&
+      reply.download?.transfer !== undefined &&
+      downloadDir !== undefined
+    ) {
+      const { transfer, ...download } = reply.download;
+      reply.download = {
+        ...download,
+        path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path),
+      };
+    }
     if (body.type === "attach" && reply.identity !== undefined) {
       const claimed = body.identity?.id;
       if (reply.identity.id !== claimed) {
@@ -1402,6 +1445,34 @@ async function main(): Promise<number> {
   } finally {
     connection.close();
   }
+}
+
+/**
+ * A request for another user's sidecar, with files as contents: a download
+ * asks for them (its folder is checked here), a send uploads its files first.
+ */
+async function asContents(connection: SidecarConnection, body: RequestBody): Promise<RequestBody> {
+  if (body.type === "download") {
+    if (body.dir === undefined) {
+      throw new Error("--dir is required: the directory to write the file to");
+    }
+    await checkDownloadDir(body.dir);
+    const { dir: _dir, ...rest } = body;
+    return { ...rest, contents: true };
+  }
+  if (body.type === "send-media" && Array.isArray(body.files)) {
+    const files = [];
+    for (const file of body.files) {
+      if (file.path === undefined) {
+        files.push(file);
+        continue;
+      }
+      const upload = await uploadFile(connection, body.sessionId, file.path);
+      files.push({ upload, ...(file.kind !== undefined && { kind: file.kind }) });
+    }
+    return { ...body, files };
+  }
+  return body;
 }
 
 /** The config's ignored unknown keys, for a status result (nothing when there are none). */

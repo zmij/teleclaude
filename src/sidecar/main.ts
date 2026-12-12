@@ -97,6 +97,10 @@ async function main(): Promise<number> {
     log(`no bot "${botName}" in the configuration`);
     return 2;
   }
+  if (bot.remote !== undefined) {
+    log(`${botName} is a remote bot: its sidecar is another user's (${bot.remote.socket})`);
+    return 2;
+  }
 
   // From here on: OpenTelemetry log records to a rotating file, and warnings
   // and errors also to stderr (the runtime log, for crashes).
@@ -212,6 +216,10 @@ async function main(): Promise<number> {
       socketPath: paths.socket,
       idleTimeoutMs: idleTimeoutS * 1000,
       onIdle: () => {
+        if (bot.share !== undefined) {
+          // Sessions of other OS users can't start it again: a shared sidecar stays up.
+          return;
+        }
         logger.info("sidecar.idle", "no sessions; exiting");
         shutdown();
       },

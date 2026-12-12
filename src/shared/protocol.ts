@@ -521,6 +521,32 @@ function parseResetsAt(value: unknown): number {
 type RequestKind =
   | { id: number; type: "register"; sessionId: string; label: string }
   /**
+   * Shared sockets (#225, step 12): a connection on a bot's shared socket
+   * proves which OS user it runs as before anything else. The sidecar answers
+   * a challenge with a nonce; the client creates a file named after it in the
+   * shared folder; the sidecar reads the file's owner (see src/shared/share.ts).
+   */
+  | { id: number; type: "auth-challenge"; sessionId: string }
+  | { id: number; type: "auth-prove"; sessionId: string }
+  /**
+   * A file's contents, in base64 chunks, for sessions that share no
+   * filesystem with the sidecar: the first chunk (no `upload`) starts one
+   * and names the file (for its extension); later chunks name the upload.
+   * A `send-media` file then gives the upload instead of a path.
+   */
+  | {
+      id: number;
+      type: "upload";
+      sessionId: string;
+      upload?: string;
+      name?: string;
+      data: string;
+    }
+  /** A chunk of a download's contents (`download` with `contents`), from an offset. */
+  | { id: number; type: "fetch"; sessionId: string; transfer: string; offset: number }
+  /** The bot's delegation and widget defaults, for sessions without the owner's config. */
+  | { id: number; type: "bot-settings"; sessionId: string }
+  /**
    * The headless wrapper (`teleclaude run`) of a session takes over the
    * owner's private chat for it: while that session is attached, the owner's
    * messages there (in the session's topic, when the chat has topics) come
@@ -1002,7 +1028,13 @@ export type DownloadRequest = {
   sessionId: string;
   chatId?: number;
   messageId: number;
-  dir: string;
+  /** Required unless `contents`. */
+  dir?: string;
+  /**
+   * Keep the file with the sidecar and return a transfer the session fetches
+   * (`fetch`), for sessions that share no filesystem with it.
+   */
+  contents?: boolean;
 };
 
 /**
@@ -1273,7 +1305,10 @@ export interface MediaSummary {
 
 /** A file a session asks to send; the sidecar reads `path` at send time. */
 export interface OutgoingFile {
-  path: string;
+  /** An absolute path the sidecar reads; exactly one of path and upload. */
+  path?: string;
+  /** An upload's id (`upload`), for sessions that share no filesystem with the sidecar. */
+  upload?: string;
   kind?: "photo" | "document" | "video" | "audio" | "voice" | "animation" | "sticker";
 }
 
@@ -1281,8 +1316,13 @@ export interface OutgoingFile {
 export const SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 } as const;
 
 export interface DownloadResult {
-  /** Where the file was written: a generated name in the requested directory. */
+  /**
+   * Where the file was written: a generated name in the requested directory;
+   * with `contents`, the generated name only.
+   */
   path: string;
+  /** With `contents`: the transfer to fetch the bytes from. */
+  transfer?: string;
   size: number;
   mime?: string;
   kind: MediaSummary["kind"];
@@ -1469,7 +1509,13 @@ export type ErrorCode =
   /** The session's runtime settings could not be recorded. */
   | "settings-failed"
   /** The bot has no owner configured yet (setup mode): it only tells people their id. */
-  | "setup-mode";
+  | "setup-mode"
+  /** A shared-socket connection has not proven its user, or its user may not connect. */
+  | "unauthorized"
+  /** Not for sessions of other OS users (owner-level, or it needs the sidecar's files). */
+  | "not-shared"
+  /** An upload or fetch failed: unknown transfer, too large, or the file could not be read. */
+  | "transfer-failed";
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
@@ -1500,6 +1546,10 @@ export interface AttachedSessionInfo {
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
+  /** The shared socket sessions of other OS users connect to, when the bot shares its sidecar. */
+  sharedSocket?: string;
+  /** The OS user the asking connection proved to be, on the shared socket. */
+  sharedAs?: string;
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */
@@ -1734,8 +1784,41 @@ export type Response =
       stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
       wrap?: WrapResult;
+      /** An auth-challenge's nonce. */
+      challenge?: { nonce: string };
+      /** Who an auth-prove showed the connection to be. */
+      principal?: SharedPrincipal;
+      /** An upload so far. */
+      transfer?: { id: string; size: number };
+      /** A fetched chunk (base64), and whether it is the last. */
+      chunk?: { data: string; eof: boolean };
+      botSettings?: BotDefaults;
     }
   | { type: "response"; id: number; ok: false; error: ErrorCode; message: string };
+
+/** The OS user a shared-socket connection proved to run as. */
+export interface SharedPrincipal {
+  uid: number;
+  user: string;
+}
+
+/** A bot's defaults that sessions of other OS users get from the sidecar (`bot-settings`). */
+export interface BotDefaults {
+  delegate?: {
+    mode: string;
+    triage?: { instructions?: string; model?: string };
+    delegate?: { instructions?: string; model?: string };
+  };
+  widgets?: unknown;
+}
+
+/** The largest raw chunk of an upload or fetch: its base64 fits an IPC line. */
+export const TRANSFER_CHUNK_BYTES = 512 * 1024;
+/** The base64 of a {@link TRANSFER_CHUNK_BYTES} chunk, with room to spare. */
+const MAX_CHUNK_BASE64 = 700_000;
+/** Upload and transfer ids: random hex. */
+const TRANSFER_ID = /^[0-9a-f]{16,64}$/;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** What a wrap request set up. */
 export interface WrapResult {
@@ -2055,6 +2138,47 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
   switch (type) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
+    case "auth-challenge":
+    case "auth-prove":
+    case "bot-settings":
+      return { id, type, sessionId };
+    case "upload": {
+      const data = record.data;
+      if (typeof data !== "string" || data.length > MAX_CHUNK_BASE64 || !BASE64.test(data)) {
+        throw new ProtocolError("data must be base64 of at most 512 KiB");
+      }
+      const upload = record.upload;
+      if (upload !== undefined && (typeof upload !== "string" || !TRANSFER_ID.test(upload))) {
+        throw new ProtocolError("upload must be an upload id");
+      }
+      const name = record.name;
+      if (upload === undefined) {
+        if (typeof name !== "string" || name === "" || name.length > 255 || name.includes("/")) {
+          throw new ProtocolError("the first chunk names the file (a name without folders)");
+        }
+      } else if (name !== undefined) {
+        throw new ProtocolError("only the first chunk names the file");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        data,
+        ...(typeof upload === "string" && { upload }),
+        ...(typeof name === "string" && { name }),
+      };
+    }
+    case "fetch": {
+      const transfer = record.transfer;
+      if (typeof transfer !== "string" || !TRANSFER_ID.test(transfer)) {
+        throw new ProtocolError("transfer must be a transfer id");
+      }
+      const offset = record.offset;
+      if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+        throw new ProtocolError("offset must be a whole number from 0");
+      }
+      return { id, type, sessionId, transfer, offset };
+    }
     case "meter":
       return { id, type, sessionId };
     case "wrap":
@@ -2265,7 +2389,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         sessionId,
         ...(chatId !== undefined && { chatId }),
         messageId,
-        dir: field(record, "dir", SEND_MEDIA_LIMITS.path),
+        ...(record.contents === true
+          ? { contents: true }
+          : { dir: field(record, "dir", SEND_MEDIA_LIMITS.path) }),
       };
     }
     case "transcribe": {
@@ -2300,8 +2426,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         if (kind !== undefined && !OUTGOING_KINDS.includes(kind as string)) {
           throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
         }
+        if ((entry.path === undefined) === (entry.upload === undefined)) {
+          throw new ProtocolError("each file gives either a path or an upload");
+        }
+        if (
+          entry.upload !== undefined &&
+          (typeof entry.upload !== "string" || !TRANSFER_ID.test(entry.upload))
+        ) {
+          throw new ProtocolError("upload must be an upload id");
+        }
         return {
-          path: field(entry, "path", SEND_MEDIA_LIMITS.path),
+          ...(entry.path !== undefined
+            ? { path: field(entry, "path", SEND_MEDIA_LIMITS.path) }
+            : { upload: entry.upload as string }),
           ...(kind !== undefined && { kind: kind as OutgoingFile["kind"] & string }),
         };
       });
