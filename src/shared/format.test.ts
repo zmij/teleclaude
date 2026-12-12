@@ -24,6 +24,21 @@ describe("parseMarkdown", () => {
     });
   });
 
+  it("turns list items into bullets, but not inside code", () => {
+    const result = parseMarkdown(
+      "- **This** first\n* second *it*\n  + nested\n-not a list\n```\n- code\n```\n> - quoted",
+    );
+    expect(result.text).toBe(
+      "• This first\n• second it\n  • nested\n-not a list\n- code\n• quoted",
+    );
+    expect(result.entities).toEqual([
+      { type: "bold", offset: 2, length: 4 },
+      { type: "italic", offset: 22, length: 2 },
+      { type: "pre", offset: 48, length: 6 },
+      { type: "blockquote", offset: 55, length: 8 },
+    ]);
+  });
+
   it("handles code, fenced code with a language, links and quotes", () => {
     const result = parseMarkdown(
       "Run `pnpm check`:\n```ts\nconst a = 1 * 2;\n```\nSee [the repo](https://github.com/zmij/teleclaude)\n> quoted **line**\n> second",
