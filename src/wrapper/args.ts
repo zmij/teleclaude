@@ -1,0 +1,141 @@
+/** The `teleclaude` command line, parsed without side effects. */
+
+export const USAGE = `Usage:
+  teleclaude run [options] [-- <claude arguments>]
+      Run Claude Code headless in the current folder, attached to a Telegram bot,
+      and start it again (resuming the session) whenever it exits.
+  teleclaude --version
+  teleclaude --help
+
+Options of run:
+  --bot <name>              the bot to attach to (default: the project's bot)
+  --permission-mode <mode>  claude's --permission-mode (default: claude's own)
+  --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
+  --shell <path>            SHELL for the session (default: bash when it is installed)
+  --keep-shell              keep this process's SHELL instead
+  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
+  --debug                   log each event type claude emits (never message text)
+
+Arguments after -- go to claude as they are.`;
+
+export type Parsed =
+  | { kind: "help" }
+  | { kind: "version" }
+  | { kind: "error"; message: string }
+  | { kind: "run"; run: RunArgs };
+
+export interface RunArgs {
+  bot?: string;
+  permissionMode?: string;
+  claude?: string;
+  /** A SHELL to set; with keepShell, none is set. */
+  shell?: string;
+  keepShell: boolean;
+  stopTimeoutMs?: number;
+  debug: boolean;
+  extraArgs: string[];
+}
+
+const VALUED = new Set(["--bot", "--permission-mode", "--claude", "--shell", "--stop-timeout"]);
+
+export function parseArgs(argv: readonly string[]): Parsed {
+  const [command, ...rest] = argv;
+  if (command === undefined || command === "--help" || command === "-h" || command === "help") {
+    return { kind: "help" };
+  }
+  if (command === "--version" || command === "-v" || command === "version") {
+    return { kind: "version" };
+  }
+  if (command !== "run") {
+    return { kind: "error", message: `unknown command "${command}"` };
+  }
+  const run: RunArgs = { keepShell: false, debug: false, extraArgs: [] };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--") {
+      run.extraArgs = rest.slice(index + 1);
+      break;
+    }
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--keep-shell") {
+      run.keepShell = true;
+      continue;
+    }
+    if (arg === "--debug") {
+      run.debug = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!VALUED.has(name)) {
+      return { kind: "error", message: `unknown option "${arg}" (claude's own go after --)` };
+    }
+    let value: string | undefined;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+    } else {
+      value = rest[index + 1];
+      index += 1;
+    }
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${name} needs a value` };
+    }
+    switch (name) {
+      case "--bot":
+        run.bot = value;
+        break;
+      case "--permission-mode":
+        run.permissionMode = value;
+        break;
+      case "--claude":
+        run.claude = value;
+        break;
+      case "--shell":
+        run.shell = value;
+        break;
+      case "--stop-timeout": {
+        const seconds = Number(value);
+        if (!Number.isFinite(seconds) || seconds < 0) {
+          return { kind: "error", message: "--stop-timeout takes a number of seconds" };
+        }
+        run.stopTimeoutMs = seconds * 1000;
+        break;
+      }
+    }
+  }
+  if (run.keepShell && run.shell !== undefined) {
+    return { kind: "error", message: "--shell and --keep-shell exclude each other" };
+  }
+  return { kind: "run", run };
+}
+
+/** The first executable named `name` in a PATH-style list, checked with `isExecutable`. */
+export function findOnPath(
+  name: string,
+  pathList: string | undefined,
+  isExecutable: (file: string) => boolean,
+): string | undefined {
+  for (const dir of (pathList ?? "").split(":")) {
+    if (dir === "") {
+      continue;
+    }
+    const file = `${dir.replace(/\/+$/, "")}/${name}`;
+    if (isExecutable(file)) {
+      return file;
+    }
+  }
+  return undefined;
+}
+
+/** A file-name-safe key for a project folder: its name and a short hash of the full path. */
+export function projectKey(dir: string, hash: (text: string) => string): string {
+  const name =
+    dir
+      .replace(/\/+$/, "")
+      .split("/")
+      .pop()
+      ?.replace(/[^A-Za-z0-9._-]+/g, "_") || "root";
+  return `${name}-${hash(dir).slice(0, 10)}`;
+}

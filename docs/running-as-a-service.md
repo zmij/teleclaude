@@ -60,11 +60,14 @@ The plugin delivers a Telegram message by submitting it to the session as a prom
 the way you would type one, and the session answers with the teleclaude tools. So the session has
 to stay alive and idle between messages, as an interactive `claude` does:
 
+- **`teleclaude run`** (the plugin's headless wrapper): works; see
+  [The teleclaude wrapper](#the-teleclaude-wrapper) below.
 - **Interactive `claude` in a detached `screen` or `tmux`:** works; this is the setup below.
 - **`claude -p "…"`:** does not work. The session ends once its answer is printed, so later
   messages have no session to go to.
-- **`claude -p --input-format stream-json`, or the Agent SDK:** untested. The session lives while
-  its input stays open; whether prompts the plugin submits start turns there is not known.
+- **`claude -p --input-format stream-json`:** works while its input stays open, and prompts the
+  plugin submits start turns there; `teleclaude run` does exactly this, and keeps it running.
+- **The Agent SDK:** untested, and it needs an API key instead of your Claude subscription.
 - **`claude --bg`** (Claude Code's own background sessions): untested.
 - **Anything with `--bare`:** does not work; `--bare` skips plugins, so teleclaude never loads.
 
@@ -162,6 +165,43 @@ systemd-run --user --unit=claude-try --collect -p WorkingDirectory="$PWD" \
   --permission-mode dontAsk --allowedTools "mcp__teleclaude__*"
 systemctl --user stop claude-try   # stops screen and the session; the bot is left unattached
 ```
+
+### The teleclaude wrapper
+
+The plugin ships `teleclaude`, an executable that runs Claude Code headless, with no terminal and
+no `screen`. In the project folder:
+
+```sh
+teleclaude run --bot my_bot --permission-mode acceptEdits
+```
+
+It runs `claude -p` with JSON on stdin and stdout and the teleclaude tools allowed, attaches a new
+session to the bot (`/teleclaude connect`), and remembers the session in
+`~/.local/state/teleclaude/`. When `claude` exits it starts it again with `--resume` after a
+back-off (5 s, doubling to 5 min), and the session reattaches by itself. SIGTERM or Ctrl-C lets the
+current turn finish (`--stop-timeout`, 60 s by default) and then stops. It sets `SHELL` to bash when
+bash is installed (`--shell` or `--keep-shell` change that), because zsh's word splitting often
+makes the agent run a command twice. Arguments after `--` go to `claude`; `teleclaude --help` lists
+the rest.
+
+Claude Code sessions have `teleclaude` on `PATH` already. For your shell and for services, run
+`/teleclaude install-cli` once in a session: it writes a small launcher to
+`~/.local/bin/teleclaude` that always runs the plugin version Claude Code has installed, so plugin
+updates need nothing more (`/teleclaude install-cli remove` deletes it). Nothing is written there
+unless you ask.
+
+As a systemd unit, the wrapper replaces the `screen` line and restarts `claude` itself:
+
+```ini
+ExecStart=%h/.local/bin/teleclaude run --bot my_bot --permission-mode acceptEdits
+Restart=on-failure
+```
+
+Its log goes to the journal (`journalctl --user -u claude-myproject -f`): starts, exits and the
+session id, never message text; `--debug` adds the type of every event `claude` emits. Telegram
+messages reach the session as in any other session, and it answers with the teleclaude tools; DMs
+streamed as a transcript, questions as buttons and approvals from Telegram are the next step
+([#203](https://github.com/zmij/teleclaude/issues/203)).
 
 ## 5. macOS: a launchd agent
 
