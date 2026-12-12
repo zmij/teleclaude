@@ -5502,6 +5502,16 @@ async function relayPermission(
   if (!NOT_TELECLAUDE.test(tool)) {
     return undefined;
   }
+  let wrapped: string | undefined;
+  try {
+    wrapped = await $.env.get("TELECLAUDE_WRAPPED");
+  } catch {
+    wrapped = undefined;
+  }
+  if (wrapped === "1") {
+    // Under teleclaude run the wrapper asks the owner itself (its prompt tool): one place asks.
+    return undefined;
+  }
   const candidates = relayBots();
   if (candidates.length === 0) {
     return undefined;

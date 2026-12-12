@@ -2664,7 +2664,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const topic = store.topicName(message.chat.id, threadId);
     const user = pressUser(press.from);
-    server.notifyAttached({
+    // Under a wrapper's question or permission request: to that wrapper, the owner's press only.
+    server.buttonPressed({
       type: "button-press",
       chatId: message.chat.id,
       ...(threadId !== undefined && { threadId }),
@@ -4263,6 +4264,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     ownerChatId: bot.ownerId,
     wrapperTopic: (name) => dmTopics.named(name),
+    renameWrapperTopic: async (threadId, name) => {
+      await telegram.callApi("editForumTopic", {
+        chat_id: bot.ownerId,
+        message_thread_id: threadId,
+        name,
+      });
+    },
     quietNotices: bot.quietNotices,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,

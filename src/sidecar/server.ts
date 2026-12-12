@@ -56,6 +56,7 @@ import {
   type UsageBy,
   type UsageRange,
   type UsageReport,
+  type WrapStatus,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
@@ -318,6 +319,10 @@ export interface SidecarServerOptions {
    * it: created on first use; undefined when the owner's chat has no topics.
    */
   wrapperTopic?: (name: string) => Promise<number | undefined>;
+  /** Renames a wrapped session's topic in the owner's chat (its coarse status). */
+  renameWrapperTopic?: (threadId: number, name: string) => Promise<void>;
+  /** How long a topic status change waits before the rename (default TOPIC_STATUS_DELAY_MS). */
+  topicStatusDelayMs?: number;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -425,6 +430,37 @@ export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 
 /** Wrapper drafts with a Stop button remembered for routing a press. */
 const MAX_WRAPPER_DRAFTS = 64;
+/** Wrapper messages with buttons remembered for routing a press. */
+const MAX_WRAPPER_BUTTONS = 256;
+
+/**
+ * A wrapped session's coarse status, shown before its topic's name. Every
+ * rename posts a service message in the chat, so there are only these, and a
+ * change waits a moment (a reconnect or a quick answer renames nothing).
+ */
+export type TopicStatus = WrapStatus | "offline";
+export const TOPIC_STATUS_MARKS: Readonly<Record<TopicStatus, string>> = {
+  online: "🟢",
+  waiting: "⏳",
+  offline: "🔴",
+};
+export const TOPIC_STATUS_DELAY_MS = 5_000;
+/** The longest topic name Telegram takes. */
+const TOPIC_NAME_LIMIT = 128;
+
+/** A topic's name with its status mark, within Telegram's limit. */
+export function statusTopicName(status: TopicStatus, name: string): string {
+  const full = Array.from(`${TOPIC_STATUS_MARKS[status]} ${name}`);
+  return full.length <= TOPIC_NAME_LIMIT ? full.join("") : full.slice(0, TOPIC_NAME_LIMIT).join("");
+}
+
+interface TopicStatusState {
+  name: string;
+  wanted: TopicStatus;
+  /** What the name shows now, as far as the sidecar renamed it. */
+  shown?: TopicStatus;
+  timer?: NodeJS.Timeout | undefined;
+}
 
 /**
  * The sidecar's IPC endpoint: accepts bridge and ctl connections on a Unix
@@ -446,9 +482,17 @@ export class SidecarServer {
   /** The Telegram commands each registered session's project adds. */
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
-  readonly #wrappers = new Map<string, { connection: ConnectionId; threadId?: number }>();
+  readonly #wrappers = new Map<
+    string,
+    { connection: ConnectionId; threadId?: number; name: string }
+  >();
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
+  /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
+  readonly #wrapperButtons = new Map<string, ConnectionId>();
+  /** The coarse status of wrapped sessions' topics, by thread. */
+  readonly #topicStatus = new Map<number, TopicStatusState>();
+  #closing = false;
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -480,6 +524,12 @@ export class SidecarServer {
   async close(): Promise<void> {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = undefined;
+    // No renames while shutting down: the wrappers' connections drop with the sidecar.
+    this.#closing = true;
+    for (const state of this.#topicStatus.values()) {
+      clearTimeout(state.timer);
+      state.timer = undefined;
+    }
     // The sidecar stops under the attached session: its attachment dropped, so
     // it may resume. Recorded now, while the store is still open.
     const attached = this.#attachments.attached;
@@ -561,6 +611,78 @@ export class SidecarServer {
     this.#wrapperDrafts.delete(draftId);
     this.#write(connection, { type: "event", event: { type: "draft-stopped", draftId } });
     return true;
+  }
+
+  /**
+   * Someone with access pressed a button. A press under one of a wrapper's
+   * messages (its questions and permission requests) goes to that wrapper
+   * only, and only when the owner pressed; anyone else's press there, or one
+   * after the wrapper went away, goes nowhere. Other presses go to the
+   * attached session, as before.
+   */
+  buttonPressed(event: Extract<SessionEvent, { type: "button-press" }>): void {
+    const connection =
+      event.ephemeral === true
+        ? undefined
+        : this.#wrapperButtons.get(`${event.chatId}:${event.messageId}`);
+    if (connection === undefined) {
+      this.notifyAttached(event);
+      return;
+    }
+    if (event.user.id !== this.#options.ownerChatId || !this.#connections.has(connection)) {
+      this.#log(`a press under wrapper message ${event.messageId} was not passed on`);
+      return;
+    }
+    this.#write(connection, { type: "event", event });
+  }
+
+  #noteWrapperButtons(chatId: number, messageIds: number[], connection: ConnectionId): void {
+    for (const messageId of messageIds) {
+      const key = `${chatId}:${messageId}`;
+      this.#wrapperButtons.delete(key);
+      this.#wrapperButtons.set(key, connection);
+    }
+    while (this.#wrapperButtons.size > MAX_WRAPPER_BUTTONS) {
+      const oldest = this.#wrapperButtons.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#wrapperButtons.delete(oldest);
+    }
+  }
+
+  /** Shows a wrapped session's status in its topic's name, after a moment, on a change only. */
+  #setTopicStatus(threadId: number, name: string, status: TopicStatus): void {
+    const rename = this.#options.renameWrapperTopic;
+    if (rename === undefined || this.#closing) {
+      return;
+    }
+    let state = this.#topicStatus.get(threadId);
+    if (state === undefined) {
+      state = { name, wanted: status };
+      this.#topicStatus.set(threadId, state);
+    }
+    state.name = name;
+    state.wanted = status;
+    if (state.timer !== undefined) {
+      return;
+    }
+    const current = state;
+    current.timer = setTimeout(() => {
+      current.timer = undefined;
+      const wanted = current.wanted;
+      if (wanted === current.shown || this.#closing) {
+        return;
+      }
+      rename(threadId, statusTopicName(wanted, current.name)).then(
+        () => {
+          current.shown = wanted;
+        },
+        (error: unknown) =>
+          this.#log(`renaming the wrapped session's topic failed: ${(error as Error).message}`),
+      );
+    }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
+    current.timer.unref?.();
   }
 
   #noteWrapperDraft(draftId: number, connection: ConnectionId): void {
@@ -752,6 +874,9 @@ export class SidecarServer {
         if (wrapper.connection === connection) {
           this.#wrappers.delete(wrapped);
           this.#log(`session ${wrapped}: its wrapper disconnected`);
+          if (wrapper.threadId !== undefined) {
+            this.#setTopicStatus(wrapper.threadId, wrapper.name, "offline");
+          }
         }
       }
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
@@ -915,8 +1040,12 @@ export class SidecarServer {
         }
         this.#wrappers.set(sessionId, {
           connection,
+          name: request.name,
           ...(threadId !== undefined && { threadId }),
         });
+        if (threadId !== undefined) {
+          this.#setTopicStatus(threadId, request.name, "online");
+        }
         this.#log(
           `session ${sessionId} is wrapped${threadId === undefined ? "" : ` (topic ${threadId})`}`,
         );
@@ -929,6 +1058,23 @@ export class SidecarServer {
             ...(threadId !== undefined && { threadId }),
           },
         });
+        return;
+      }
+      case "wrap-status": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(
+            connection,
+            id,
+            "not-attached",
+            "only the session's wrapper sets its status",
+          );
+          return;
+        }
+        if (wrapper.threadId !== undefined) {
+          this.#setTopicStatus(wrapper.threadId, wrapper.name, request.status);
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "detach": {
@@ -1822,6 +1968,14 @@ export class SidecarServer {
           for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
           }
+        }
+        if (
+          request.buttons !== undefined &&
+          request.toUserId === undefined &&
+          this.#wrappers.get(sessionId)?.connection === connection
+        ) {
+          // The wrapper's question or permission request: its presses come back here.
+          this.#noteWrapperButtons(chatId, sent.messageIds, connection);
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;

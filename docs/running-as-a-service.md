@@ -228,13 +228,20 @@ Under the wrapper, your private chat with the bot is the session's terminal:
 
 - **`/stop`**, or the Stop button under the draft, interrupts the current turn; what it wrote so
   far stays as a message.
+- **Questions** the session asks (AskUserQuestion) come as a message with a button per option and
+  "Other…": press one, or press "Other…" and send your answer as your next message.
+- **Permission requests** (a tool the session may not use on its own, such as reading outside the
+  project) come as a message showing the tool and what it would run or touch, with Allow and Deny.
+  Only your press of that message's button answers it, never a text message; nobody else's press
+  counts. A request waits until you answer; `/stop` cancels it.
 
 When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
 your chat, named after the project folder (`--name` sets another name), and only that topic is its
 terminal; your other topics stay as they are. Everything else (groups, other people, your messages
 while the wrapper is down) reaches the session as in any other session, and it answers those with
-the teleclaude tools. Questions as buttons and approvals from Telegram are the next step
-([#203](https://github.com/zmij/teleclaude/issues/203)).
+the teleclaude tools. The topic's name shows a coarse status: 🟢 while the wrapper runs, ⏳ while a
+question or permission request waits for you, 🔴 once the wrapper is gone (each rename posts a
+service message, so there are no other states).
 
 ## 5. macOS: a launchd agent
 

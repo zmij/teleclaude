@@ -3,8 +3,8 @@
 Status: phase 1 built (`teleclaude run`, see
 [Running as a service](../running-as-a-service.md#the-teleclaude-wrapper)); phase 2 in part (the
 owner's chat as the terminal: DMs in, answers streamed as drafts with a Stop button, progress,
-`/stop`, the session topic; questions as buttons, permissions as Allow/Deny and the topic status
-still to come). Issues
+`/stop`, the session topic, questions as buttons, permissions as Allow/Deny, the topic status).
+Issues
 [#202](https://github.com/zmij/teleclaude/issues/202) (wrapper),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
 
@@ -155,8 +155,12 @@ Relation to what exists:
   feature keep going through the plugin and its tools: the wrapper only takes over the owner's
   private chat.
 - **The permission relay moves into the wrapper** for wrapped sessions: the wrapper is the
-  `--permission-prompt-tool` (or a `PermissionRequest` hook), so there is one place that asks, and no race with an
-  app that isn't there. Interactive sessions keep the plugin's relay.
+  prompt tool (`--permission-prompt-tool stdio`: claude writes a `can_use_tool` control request
+  on stdout, for permissions and for AskUserQuestion alike, and reads the answer as a
+  `control_response` on stdin; an interrupt makes it send `control_cancel_request`), so there is
+  one place that asks; the plugin's relay stands aside when `TELECLAUDE_WRAPPED` is set.
+  Interactive sessions keep the plugin's relay. The sidecar routes presses under the wrapper's
+  messages to the wrapper only, and only the owner's.
 - **The sidecar stays the only thing that talks to Telegram.** The wrapper is a sidecar client like
   the bridge: it gets the owner's DMs as events and sends through the sidecar, so access checks,
   rate limits and the store are unchanged.
