@@ -72,7 +72,8 @@
 //       [--to-user <id> [--reply-to-ephemeral <id>]]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false,
 //          "buttons":[[{"text":"Looks good","label":"ok"}]],"once":true}
-//   node ctl.mjs transcription status|install|uninstall [--bot <name>]   (no sidecar needed)
+//   node ctl.mjs transcription status|install|uninstall|models [--bot <name>]   (no sidecar needed)
+//   node ctl.mjs transcription download|remove-model --model=<name> [--bot <name>]
 //   node ctl.mjs restart [--session <id>] [--bot <name>]   (stops the sidecar; the bridge starts a new one)
 //   node ctl.mjs commands --session <id> [--bot <name>] [--project-file <path>]  < project file text
 //   node ctl.mjs delegation --session <id> [--bot <name>] --mode <mode> [--model <model>]
@@ -145,7 +146,14 @@ import { delegateSettings, listBots, resolveTarget, widgetSettings } from "../sh
 import { parseStickersAction } from "../shared/stickers.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
-import { envStatus, installEnv, uninstallEnv } from "../shared/transcription-env.js";
+import {
+  downloadModel,
+  envStatus,
+  installEnv,
+  listModels,
+  removeModel,
+  uninstallEnv,
+} from "../shared/transcription-env.js";
 import { formatUsage } from "../shared/usage.js";
 import { pluginRoot, readBuild } from "../shared/version.js";
 import { parseWidgetAction } from "../shared/widgets.js";
@@ -982,9 +990,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
   }
 }
 
+const TRANSCRIPTION_ACTIONS = [
+  "status",
+  "install",
+  "uninstall",
+  "models",
+  "download",
+  "remove-model",
+];
+
 /**
  * The managed transcription environment of the resolved bot: status, install
- * (progress as `{"progress": ...}` lines before the result) or uninstall.
+ * (progress as `{"progress": ...}` lines before the result), uninstall, and
+ * its models (list, download one more, remove one that isn't configured).
  * Needs no running sidecar and no Telegram.
  */
 async function transcription(action: string): Promise<number> {
@@ -1000,8 +1018,10 @@ async function transcription(action: string): Promise<number> {
     print({ ok: true, bot: bot.name, transcription: await envStatus(settings) });
     return 0;
   }
-  if (action !== "install" && action !== "uninstall") {
-    throw new Error(`unknown transcription action "${action}"; use status, install or uninstall`);
+  if (!TRANSCRIPTION_ACTIONS.includes(action)) {
+    throw new Error(
+      `unknown transcription action "${action}"; use ${TRANSCRIPTION_ACTIONS.join(", ")}`,
+    );
   }
   if (settings === undefined) {
     throw new Error(
@@ -1012,6 +1032,25 @@ async function transcription(action: string): Promise<number> {
     throw new Error(
       `${bot.name} uses its own transcribe command; teleclaude only installs its managed environment`,
     );
+  }
+  if (action === "models") {
+    print({ ok: true, bot: bot.name, models: await listModels(settings) });
+    return 0;
+  }
+  if (action === "download" || action === "remove-model") {
+    const model = values.model;
+    if (model === undefined || model === "") {
+      throw new Error(`transcription ${action} needs --model=<name>`);
+    }
+    if (action === "download") {
+      await downloadModel(settings, model, { progress: (line) => print({ progress: line }) });
+      print({ progress: `${model} is downloaded` });
+    } else {
+      const removed = await removeModel(settings, model);
+      print({ progress: removed ? `removed ${model}` : `${model} was not downloaded` });
+    }
+    print({ ok: true, bot: bot.name, models: await listModels(settings) });
+    return 0;
   }
   if (action === "install") {
     await installEnv(settings, { progress: (line) => print({ progress: line }) });

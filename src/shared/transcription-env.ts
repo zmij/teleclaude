@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireLock } from "../sidecar/lock.js";
@@ -16,6 +16,42 @@ import type { ManagedTranscribe, TranscribeConfig } from "./config.js";
 
 /** The marker file in a managed environment's folder. */
 export const MARKER = ".teleclaude-whisper";
+
+/**
+ * The model names faster-whisper 1.2.1 downloads by name, and the Hugging Face
+ * repository each comes from (its `utils._MODELS`). Aliases share a repository.
+ */
+export const WHISPER_MODELS: Readonly<Record<string, string>> = {
+  "tiny.en": "Systran/faster-whisper-tiny.en",
+  tiny: "Systran/faster-whisper-tiny",
+  "base.en": "Systran/faster-whisper-base.en",
+  base: "Systran/faster-whisper-base",
+  "small.en": "Systran/faster-whisper-small.en",
+  small: "Systran/faster-whisper-small",
+  "medium.en": "Systran/faster-whisper-medium.en",
+  medium: "Systran/faster-whisper-medium",
+  "large-v1": "Systran/faster-whisper-large-v1",
+  "large-v2": "Systran/faster-whisper-large-v2",
+  "large-v3": "Systran/faster-whisper-large-v3",
+  large: "Systran/faster-whisper-large-v3",
+  "distil-large-v2": "Systran/faster-distil-whisper-large-v2",
+  "distil-medium.en": "Systran/faster-distil-whisper-medium.en",
+  "distil-small.en": "Systran/faster-distil-whisper-small.en",
+  "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+  "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
+  "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+  turbo: "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+};
+
+/** The Hugging Face repository a model name (or a repository id) downloads from. */
+export function modelRepo(model: string): string | undefined {
+  return WHISPER_MODELS[model] ?? (/^\w[\w.-]*\/\w[\w.-]*$/.test(model) ? model : undefined);
+}
+
+/** The folder of a repository in the models cache (Hugging Face's layout). */
+function repoFolder(modelsDir: string, repo: string): string {
+  return path.join(modelsDir, `models--${repo.replace("/", "--")}`);
+}
 
 /** The pinned Python packages (PyAV 16 breaks faster-whisper's audio decoding). */
 export const PACKAGES = ["faster-whisper==1.2.1", "av<16"];
@@ -220,6 +256,195 @@ export async function installEnv(
   } finally {
     await lock.release();
   }
+}
+
+/** A model in the managed environment's models folder. */
+export interface DownloadedModel {
+  /** Its names (aliases share one download), or its repository id when unknown. */
+  names: string[];
+  repo: string;
+  bytes: number;
+  /** Whether the config uses it. */
+  configured: boolean;
+}
+
+export interface ModelsList {
+  venv: string;
+  configured: string;
+  downloaded: DownloadedModel[];
+  /** Every model name teleclaude can download. */
+  known: string[];
+}
+
+/** The models downloaded into the managed environment, and the ones it can download. */
+export async function listModels(config: ManagedTranscribe): Promise<ModelsList> {
+  const modelsDir = path.join(config.venv, "models");
+  const configuredRepo = modelRepo(config.model);
+  const entries = await readdir(modelsDir, { withFileTypes: true }).catch(() => []);
+  const downloaded: DownloadedModel[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith("models--")) {
+      continue;
+    }
+    const repo = entry.name.slice("models--".length).replace("--", "/");
+    const names = Object.keys(WHISPER_MODELS).filter((name) => WHISPER_MODELS[name] === repo);
+    downloaded.push({
+      names: names.length > 0 ? names : [repo],
+      repo,
+      bytes: await modelSize(path.join(modelsDir, entry.name)),
+      configured: repo === configuredRepo,
+    });
+  }
+  downloaded.sort((a, b) => a.repo.localeCompare(b.repo, "en"));
+  return {
+    venv: config.venv,
+    configured: config.model,
+    downloaded,
+    known: Object.keys(WHISPER_MODELS),
+  };
+}
+
+/** Checks a model name for download or removal: only the names faster-whisper knows. */
+function knownModel(model: string): string {
+  const repo = WHISPER_MODELS[model];
+  if (repo === undefined) {
+    throw new TranscriptionEnvError(
+      `unknown model "${model}"; use one of ${Object.keys(WHISPER_MODELS).join(", ")}`,
+    );
+  }
+  return repo;
+}
+
+/** The environment must be installed and ready before models come and go. */
+async function readyEnv(dir: string): Promise<void> {
+  const state = await envState(dir);
+  if (state.state === "foreign") {
+    throw new TranscriptionEnvError(`${dir} was not created by teleclaude (no ${MARKER} marker)`);
+  }
+  if (state.state !== "managed" || state.marker.status !== "ready") {
+    throw new TranscriptionEnvError(
+      `transcription is not installed in ${dir}; run /teleclaude transcription install first`,
+    );
+  }
+}
+
+const BUSY = "an install, download or removal is running there; try again when it ends";
+
+/**
+ * Downloads one more model into the managed environment's models folder,
+ * without changing the config. Refuses while an install or another download runs.
+ */
+export async function downloadModel(
+  config: ManagedTranscribe,
+  model: string,
+  deps: Pick<InstallDeps, "run" | "script" | "progress"> = {},
+): Promise<void> {
+  knownModel(model);
+  const dir = config.venv;
+  await readyEnv(dir);
+  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  if (lock === undefined) {
+    throw new TranscriptionEnvError(`${dir}: ${BUSY}`);
+  }
+  try {
+    (deps.progress ?? (() => {}))(`downloading the ${model} model`);
+    const result = await (deps.run ?? runProgram)(path.join(dir, "bin", "python"), [
+      deps.script ?? transcriberScript(),
+      "--download-only",
+      "--model",
+      model,
+      "--model-dir",
+      path.join(dir, "models"),
+    ]);
+    if (result.code !== 0) {
+      throw new TranscriptionEnvError(
+        `downloading ${model} failed: ${lastLines(result.stderr || result.stdout)}`,
+      );
+    }
+  } finally {
+    await lock.release();
+  }
+}
+
+/**
+ * Removes a downloaded model (with its aliases, which share the download).
+ * Never the configured one. Returns whether there was anything to remove.
+ */
+export async function removeModel(config: ManagedTranscribe, model: string): Promise<boolean> {
+  const repo = knownModel(model);
+  if (repo === modelRepo(config.model)) {
+    throw new TranscriptionEnvError(
+      `${model} is the configured model (transcribe.model: ${config.model}); switch the config to another model first`,
+    );
+  }
+  const dir = config.venv;
+  await readyEnv(dir);
+  const folder = repoFolder(path.join(dir, "models"), repo);
+  if (!existsSync(folder)) {
+    return false;
+  }
+  const lock = await acquireLock(`${dir}.lock`, { isServing: async () => true });
+  if (lock === undefined) {
+    throw new TranscriptionEnvError(`${dir}: ${BUSY}`);
+  }
+  try {
+    const modelsDir = path.join(dir, "models");
+    const used = await linkTargets(folder, modelsDir);
+    await rm(folder, { recursive: true, force: true });
+    // Newer downloads keep the large files in a shared models/blobs folder and
+    // link to them: remove the ones no other model still links to.
+    const kept = new Set<string>();
+    for (const entry of await readdir(modelsDir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory() && entry.name.startsWith("models--")) {
+        for (const target of await linkTargets(path.join(modelsDir, entry.name), modelsDir)) {
+          kept.add(target);
+        }
+      }
+    }
+    for (const target of used) {
+      if (!kept.has(target)) {
+        await rm(target, { force: true });
+      }
+    }
+  } finally {
+    await lock.release();
+  }
+  return true;
+}
+
+/** The files inside `within` that symbolic links under `folder` point to. */
+async function linkTargets(folder: string, within: string): Promise<Set<string>> {
+  const targets = new Set<string>();
+  const base = await realpath(within).catch(() => within);
+  const entries = await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      const target = await realpath(path.join(entry.parentPath, entry.name)).catch(() => undefined);
+      if (target !== undefined && target.startsWith(`${base}${path.sep}`)) {
+        targets.add(target);
+      }
+    }
+  }
+  return targets;
+}
+
+/** Bytes of a downloaded model: its own files, and the shared ones it links to. */
+async function modelSize(folder: string): Promise<number> {
+  let total = 0;
+  const seen = new Set<string>();
+  const entries = await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isFile() || entry.isSymbolicLink()) {
+      const file = await realpath(path.join(entry.parentPath, entry.name)).catch(() => undefined);
+      if (file === undefined || seen.has(file)) {
+        continue;
+      }
+      seen.add(file);
+      const info = await stat(file).catch(() => undefined);
+      total += info?.isFile() ? info.size : 0;
+    }
+  }
+  return total;
 }
 
 /** Removes the managed environment; refuses a folder without teleclaude's marker. */
