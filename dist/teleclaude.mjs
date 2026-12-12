@@ -12127,6 +12127,7 @@ function parseQuestions(input) {
   return questions;
 }
 __name(parseQuestions, "parseQuestions");
+var TYPE_HINT = "Or type your own answer.";
 function plain(text2) {
   return text2.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
 }
@@ -12169,6 +12170,11 @@ function permissionText(request) {
   return lines.join("\n");
 }
 __name(permissionText, "permissionText");
+function answered(question, answers) {
+  return `${plain(question.question)}
+\u2705 Answered: ${plain(answers[question.question] ?? "")}`;
+}
+__name(answered, "answered");
 var Asks = class {
   static {
     __name(this, "Asks");
@@ -12206,8 +12212,7 @@ var Asks = class {
       text: "",
       index: 0,
       answers: {},
-      picked: /* @__PURE__ */ new Set(),
-      awaitingText: false
+      picked: /* @__PURE__ */ new Set()
     };
     if (body.tool_name === "AskUserQuestion") {
       const questions = parseQuestions(input);
@@ -12289,11 +12294,6 @@ var Asks = class {
     if (question === void 0 || Number(index) !== pending.index || choice === void 0) {
       return;
     }
-    if (choice === "other") {
-      pending.awaitingText = true;
-      this.#show(pending);
-      return;
-    }
     if (choice === "done") {
       if (pending.picked.size === 0) {
         return;
@@ -12319,11 +12319,14 @@ var Asks = class {
     this.#answer(pending, picked.label);
   }
   /**
-   * One of the owner's messages: the answer to a question waiting for one
-   * ("Other…"). Returns whether it was taken as that.
+   * One of the owner's messages: while a question waits, it is the answer to
+   * the question shown (the oldest one asked). Permission requests never take
+   * text. Returns whether it was taken as an answer.
    */
   takeText(text2) {
-    const pending = [...this.#pending.values()].find((p) => p.awaitingText);
+    const pending = [...this.#pending.values()].find(
+      (p) => p.questions !== void 0 && p.messageId !== void 0
+    );
     if (pending === void 0 || text2.trim() === "") {
       return false;
     }
@@ -12339,7 +12342,6 @@ var Asks = class {
     pending.answers[question.question] = answer;
     pending.index += 1;
     pending.picked.clear();
-    pending.awaitingText = false;
     if (pending.index < questions.length) {
       this.#show(pending);
       return;
@@ -12400,8 +12402,7 @@ var Asks = class {
     const question = questions[index];
     const lines = [];
     for (const [i, q] of questions.slice(0, index).entries()) {
-      lines.push(`${plain(q.question)}
-\u2192 ${plain(pending.answers[q.question] ?? "")}`);
+      lines.push(answered(q, pending.answers));
       if (i === index - 1) {
         lines.push("");
       }
@@ -12417,9 +12418,7 @@ var Asks = class {
     if (question.multiSelect) {
       lines.push("Pick any, then Done.");
     }
-    if (pending.awaitingText) {
-      lines.push("\u270D\uFE0F Send your answer as a message.");
-    }
+    lines.push(`<i>${TYPE_HINT}</i>`);
     const buttons = question.options.map((option, i) => [
       {
         text: buttonText(
@@ -12428,11 +12427,9 @@ var Asks = class {
         label: `ask:${key}:${index}:${i}`
       }
     ]);
-    const last = [{ text: "Other\u2026", label: `ask:${key}:${index}:other` }];
     if (question.multiSelect) {
-      last.push({ text: "Done", label: `ask:${key}:${index}:done` });
+      buttons.push([{ text: "Done", label: `ask:${key}:${index}:done` }]);
     }
-    buttons.push(last);
     return { text: lines.join("\n"), buttons };
   }
   /** The request is over: its message keeps what was asked and says how it ended. */
@@ -12443,8 +12440,7 @@ var Asks = class {
     this.#changed();
     let text2;
     if (pending.questions !== void 0) {
-      const lines = pending.questions.slice(0, pending.index).map((q) => `${plain(q.question)}
-\u2192 ${plain(pending.answers[q.question] ?? "")}`);
+      const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
       const open2 = pending.questions[pending.index];
       if (open2 !== void 0) {
         lines.push(`\u2753 ${plain(open2.question)}`);

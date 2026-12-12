@@ -107,7 +107,7 @@ owner's private chat becomes the session's terminal:
 | user message in                      | the owner's DM (text, voice transcript, files as paths)                                 |
 | assistant text out                   | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept   |
 | tool calls and results               | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place |
-| `AskUserQuestion`                    | a message with one button per option, plus "Other…" that takes the next DM as the text  |
+| `AskUserQuestion`                    | a message with one button per option; the owner's next DM, typed, answers it too        |
 | permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                         |
 | turn `result`                        | the draft finalised; errors and cost summary if configured                              |
 | owner's `/stop`                      | interrupt the turn                                                                      |
@@ -223,3 +223,7 @@ These are independent of the [guided setup](service-setup.md)
 6. **Streaming:** answers stream as Telegram drafts in the owner's private chat, with the draft's
    Stop button mapped to the same interrupt as `/stop`, and finish as real messages; elsewhere, on
    older Bot APIs or on errors, "typing…" as before.
+7. **Questions:** a button per option, and a typed message (or a voice note's transcript) answers
+   the question shown, so there is no "Other…" button; an italic footer says so. The answered
+   message shows "Answered: …" and loses its buttons. `/stop` cancels instead of answering.
+   Permission requests stay button-only: text never allows or denies anything.
