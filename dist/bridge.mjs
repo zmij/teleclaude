@@ -7616,9 +7616,19 @@ import path from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/github-access.ts
+var GITHUB_USER_ACTIONS = ["approve"];
 var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
 var DEFAULT_TOKEN_TTL_MINUTES = 50;
-var KEYS = ["token-env", "token-file", "token-command", "token-ttl-minutes", "repos"];
+var KEYS = [
+  "token-env",
+  "token-file",
+  "token-command",
+  "token-ttl-minutes",
+  "repos",
+  "user-auth"
+];
+var USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
+var CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
 function parseGithubAccess(value, where, resolvePath2) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${where} must be a map`);
@@ -7684,9 +7694,54 @@ function parseGithubAccess(value, where, resolvePath2) {
       list.push(lower);
     }
   }
-  return { token, repos: list };
+  const userAuth = map["user-auth"] === void 0 || map["user-auth"] === null ? void 0 : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath2);
+  return { token, repos: list, ...userAuth !== void 0 && { userAuth } };
 }
 __name(parseGithubAccess, "parseGithubAccess");
+function parseUserAuth(value, where, resolvePath2) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  const map = value;
+  for (const key of Object.keys(map)) {
+    if (!USER_AUTH_KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
+    }
+  }
+  const clientId = map["client-id"];
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
+    throw new Error(`${where}.client-id must be the GitHub App's client id`);
+  }
+  const file = /* @__PURE__ */ __name((key) => {
+    const raw = map[key];
+    if (typeof raw !== "string" || raw.trim() === "") {
+      throw new Error(`${where}.${key} must be the path of a file`);
+    }
+    return resolvePath2(raw.trim(), `${where}.${key}`);
+  }, "file");
+  const clientSecretFile = file("client-secret-file");
+  const keyFile = file("key-file");
+  if (clientSecretFile === keyFile) {
+    throw new Error(`${where}: client-secret-file and key-file must be different files`);
+  }
+  const rawActions = map.actions ?? [];
+  if (!Array.isArray(rawActions)) {
+    throw new Error(`${where}.actions must be a list of ${GITHUB_USER_ACTIONS.join(", ")}`);
+  }
+  const actions = [];
+  for (const action of rawActions) {
+    if (!GITHUB_USER_ACTIONS.includes(action)) {
+      throw new Error(
+        `${where}.actions: ${JSON.stringify(action)} is not one of ${GITHUB_USER_ACTIONS.join(", ")}`
+      );
+    }
+    if (!actions.includes(action)) {
+      actions.push(action);
+    }
+  }
+  return { clientId, clientSecretFile, keyFile, actions };
+}
+__name(parseUserAuth, "parseUserAuth");
 
 // src/shared/apps.ts
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;

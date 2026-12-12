@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path18) {
-      const ctrl = callVisitor(key, node, visitor, path18);
+    function visit_(key, node, visitor, path19) {
+      const ctrl = callVisitor(key, node, visitor, path19);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path18, ctrl);
-        return visit_(key, ctrl, visitor, path18);
+        replaceNode(key, path19, ctrl);
+        return visit_(key, ctrl, visitor, path19);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path18 = Object.freeze(path18.concat(node));
+          path19 = Object.freeze(path19.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path18);
+            const ci = visit_(i, node.items[i], visitor, path19);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path18 = Object.freeze(path18.concat(node));
-          const ck = visit_("key", node.key, visitor, path18);
+          path19 = Object.freeze(path19.concat(node));
+          const ck = visit_("key", node.key, visitor, path19);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path18);
+          const cv = visit_("value", node.value, visitor, path19);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path18) {
-      const ctrl = await callVisitor(key, node, visitor, path18);
+    async function visitAsync_(key, node, visitor, path19) {
+      const ctrl = await callVisitor(key, node, visitor, path19);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path18, ctrl);
-        return visitAsync_(key, ctrl, visitor, path18);
+        replaceNode(key, path19, ctrl);
+        return visitAsync_(key, ctrl, visitor, path19);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path18 = Object.freeze(path18.concat(node));
+          path19 = Object.freeze(path19.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path18);
+            const ci = await visitAsync_(i, node.items[i], visitor, path19);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path18 = Object.freeze(path18.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path18);
+          path19 = Object.freeze(path19.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path19);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path18);
+          const cv = await visitAsync_("value", node.value, visitor, path19);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path18) {
+    function callVisitor(key, node, visitor, path19) {
       if (typeof visitor === "function")
-        return visitor(key, node, path18);
+        return visitor(key, node, path19);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path18);
+        return visitor.Map?.(key, node, path19);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path18);
+        return visitor.Seq?.(key, node, path19);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path18);
+        return visitor.Pair?.(key, node, path19);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path18);
+        return visitor.Scalar?.(key, node, path19);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path18);
+        return visitor.Alias?.(key, node, path19);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path18, node) {
-      const parent = path18[path18.length - 1];
+    function replaceNode(key, path19, node) {
+      const parent = path19[path19.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path18, value) {
+    function collectionFromPath(schema, path19, value) {
       let v = value;
-      for (let i = path18.length - 1; i >= 0; --i) {
-        const k = path18[i];
+      for (let i = path19.length - 1; i >= 0; --i) {
+        const k = path19[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path18) => path18 == null || typeof path18 === "object" && !!path18[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path19) => path19 == null || typeof path19 === "object" && !!path19[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path18, value) {
-        if (isEmptyPath(path18))
+      addIn(path19, value) {
+        if (isEmptyPath(path19))
           this.add(value);
         else {
-          const [key, ...rest] = path18;
+          const [key, ...rest] = path19;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path18) {
-        const [key, ...rest] = path18;
+      deleteIn(path19) {
+        const [key, ...rest] = path19;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path18, keepScalar) {
-        const [key, ...rest] = path18;
+      getIn(path19, keepScalar) {
+        const [key, ...rest] = path19;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path18) {
-        const [key, ...rest] = path18;
+      hasIn(path19) {
+        const [key, ...rest] = path19;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path18, value) {
-        const [key, ...rest] = path18;
+      setIn(path19, value) {
+        const [key, ...rest] = path19;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path18, value) {
+      addIn(path19, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path18, value);
+          this.contents.addIn(path19, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path18) {
-        if (Collection.isEmptyPath(path18)) {
+      deleteIn(path19) {
+        if (Collection.isEmptyPath(path19)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path18) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path19) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path18, keepScalar) {
-        if (Collection.isEmptyPath(path18))
+      getIn(path19, keepScalar) {
+        if (Collection.isEmptyPath(path19))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path18, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path19, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path18) {
-        if (Collection.isEmptyPath(path18))
+      hasIn(path19) {
+        if (Collection.isEmptyPath(path19))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path18) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path19) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path18, value) {
-        if (Collection.isEmptyPath(path18)) {
+      setIn(path19, value) {
+        if (Collection.isEmptyPath(path19)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path18), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path19), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path18, value);
+          this.contents.setIn(path19, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path18) => {
+    visit.itemAtPath = (cst, path19) => {
       let item = cst;
-      for (const [field2, index] of path18) {
+      for (const [field2, index] of path19) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path18) => {
-      const parent = visit.itemAtPath(cst, path18.slice(0, -1));
-      const field2 = path18[path18.length - 1][0];
+    visit.parentCollection = (cst, path19) => {
+      const parent = visit.itemAtPath(cst, path19.slice(0, -1));
+      const field2 = path19[path19.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path18, item, visitor) {
-      let ctrl = visitor(item, path18);
+    function _visit(path19, item, visitor) {
+      let ctrl = visitor(item, path19);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path18.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path19.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path18);
+            ctrl = ctrl(item, path19);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path18) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path19) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path18 = url.path;
-      if (path18.length === 0) {
+      const path19 = url.path;
+      if (path19.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path18.length === 1 && isNormalizedWindowsDriveLetter(path18[0])) {
+      if (url.scheme === "file" && path19.length === 1 && isNormalizedWindowsDriveLetter(path19[0])) {
         return;
       }
-      path18.pop();
+      path19.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -24426,9 +24426,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path18) {
+        load: /* @__PURE__ */ __name(function load(path19) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path18, true);
+          xhr.open("GET", path19, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -25015,9 +25015,19 @@ import path from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/github-access.ts
+var GITHUB_USER_ACTIONS = ["approve"];
 var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
 var DEFAULT_TOKEN_TTL_MINUTES = 50;
-var KEYS = ["token-env", "token-file", "token-command", "token-ttl-minutes", "repos"];
+var KEYS = [
+  "token-env",
+  "token-file",
+  "token-command",
+  "token-ttl-minutes",
+  "repos",
+  "user-auth"
+];
+var USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
+var CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
 function parseGithubAccess(value, where, resolvePath2) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${where} must be a map`);
@@ -25083,9 +25093,54 @@ function parseGithubAccess(value, where, resolvePath2) {
       list.push(lower);
     }
   }
-  return { token, repos: list };
+  const userAuth = map["user-auth"] === void 0 || map["user-auth"] === null ? void 0 : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath2);
+  return { token, repos: list, ...userAuth !== void 0 && { userAuth } };
 }
 __name(parseGithubAccess, "parseGithubAccess");
+function parseUserAuth(value, where, resolvePath2) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map`);
+  }
+  const map = value;
+  for (const key of Object.keys(map)) {
+    if (!USER_AUTH_KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
+    }
+  }
+  const clientId = map["client-id"];
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
+    throw new Error(`${where}.client-id must be the GitHub App's client id`);
+  }
+  const file = /* @__PURE__ */ __name((key) => {
+    const raw = map[key];
+    if (typeof raw !== "string" || raw.trim() === "") {
+      throw new Error(`${where}.${key} must be the path of a file`);
+    }
+    return resolvePath2(raw.trim(), `${where}.${key}`);
+  }, "file");
+  const clientSecretFile = file("client-secret-file");
+  const keyFile = file("key-file");
+  if (clientSecretFile === keyFile) {
+    throw new Error(`${where}: client-secret-file and key-file must be different files`);
+  }
+  const rawActions = map.actions ?? [];
+  if (!Array.isArray(rawActions)) {
+    throw new Error(`${where}.actions must be a list of ${GITHUB_USER_ACTIONS.join(", ")}`);
+  }
+  const actions = [];
+  for (const action of rawActions) {
+    if (!GITHUB_USER_ACTIONS.includes(action)) {
+      throw new Error(
+        `${where}.actions: ${JSON.stringify(action)} is not one of ${GITHUB_USER_ACTIONS.join(", ")}`
+      );
+    }
+    if (!actions.includes(action)) {
+      actions.push(action);
+    }
+  }
+  return { clientId, clientSecretFile, keyFile, actions };
+}
+__name(parseUserAuth, "parseUserAuth");
 
 // src/shared/apps.ts
 var CSP_DIRECTIVES = [
@@ -25802,7 +25857,12 @@ function parseRoutes(value, storage, errors) {
       }
     }
     const rawHandler = route2.handler;
-    const method = route2.method ?? (rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github" ? "GET" : "POST");
+    const githubUser = rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github-user";
+    if (githubUser && route2.method !== void 0) {
+      errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
+      continue;
+    }
+    const method = route2.method ?? (rawHandler !== null && typeof rawHandler === "object" && (rawHandler.type === "github" || githubUser) ? "GET" : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -25876,6 +25936,24 @@ function parseRoutes(value, storage, errors) {
         };
         break;
       }
+      case "github-user": {
+        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
+        }
+        const repo = handler.repo;
+        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
+          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
+          continue;
+        }
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "github-user", repo: repo.toLowerCase() }
+        };
+        break;
+      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -25890,7 +25968,7 @@ function parseRoutes(value, storage, errors) {
         break;
       default:
         errors.push(
-          `${at}.handler.type must be static-json, storage, github, triage, delegate or agent`
+          `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`
         );
     }
   }
@@ -26616,17 +26694,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open4 = stack.pop();
-      if (open4 === void 0 || open4.name !== name2) {
+      const open5 = stack.pop();
+      if (open5 === void 0 || open5.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open4.type === "") {
+      if (open5.type === "") {
         continue;
       }
-      if (!(open4.name === "code" && stack.at(-1)?.name === "pre" && open4.extra.language)) {
-        out.add(open4.type, open4.start, open4.extra);
+      if (!(open5.name === "code" && stack.at(-1)?.name === "pre" && open5.extra.language)) {
+        out.add(open5.type, open5.start, open5.extra);
       } else {
-        stack.at(-1).extra.language = open4.extra.language;
+        stack.at(-1).extra.language = open5.extra.language;
       }
       continue;
     }
@@ -26649,7 +26727,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open4) => open4.type !== "");
+  const unclosed = stack.filter((open5) => open5.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -27792,8 +27870,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path18 = record.layoutPath;
-      if (typeof path18 !== "string" || !path18.startsWith("/") || path18.length > 4096) {
+      const path19 = record.layoutPath;
+      if (typeof path19 !== "string" || !path19.startsWith("/") || path19.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -27824,7 +27902,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path18,
+        layoutPath: path19,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -30825,7 +30903,7 @@ __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
 import { stat as stat12 } from "node:fs/promises";
-import path17 from "node:path";
+import path18 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 
 // src/shared/admin.ts
@@ -31344,11 +31422,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path18 = text4("path", 1, 4096);
-      if (!path18.startsWith("/")) {
+      const path19 = text4("path", 1, 4096);
+      if (!path19.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path18 };
+      return { kind: "set-photo", path: path19 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -31947,11 +32025,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path18 = text3(map, "path", MAX_PATH, true);
-    if (!path18.startsWith("/")) {
+    const path19 = text3(map, "path", MAX_PATH, true);
+    if (!path19.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path18 };
+    return { path: path19 };
   }
   const messageId = optionalInteger(map, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -34211,8 +34289,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path18) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path18)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path19) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path19)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -36147,6 +36225,24 @@ export async function connect(options = {}) {
         return listen(channels, onEvent, onState);
       },
     },
+    // GitHub sign-in as the person, through a github-user route (docs/apps.md).
+    github(route) {
+      const base = mount + "_tc/api/" + encodeURIComponent(route) + "/";
+      const failed = /[#&]github=failed:([a-z]+)/.exec(location.hash);
+      return {
+        lastError: failed ? failed[1] : undefined,
+        me() {
+          return request(base + "me");
+        },
+        async signIn(signInOptions = {}) {
+          const { url } = await request(base + "start", jsonBody("POST", signInOptions.returnTo ? { return: signInOptions.returnTo } : {}));
+          location.assign(url);
+        },
+        async signOut() {
+          await request(base + "signout", { method: "POST" });
+        },
+      };
+    },
     ui: {
       ready() {
         const tg = globalThis.Telegram && globalThis.Telegram.WebApp;
@@ -36277,11 +36373,36 @@ export interface TeleclaudeApp extends AppContext {
       onState?: (state: "open" | "reconnecting" | "reset" | "closed") => void,
     ): () => void;
   };
+  /**
+   * GitHub sign-in as the person through a github-user route of the app
+   * (its name in app.json). The person's tokens stay in the sidecar.
+   * "github.signed-in" and "github.signed-out" arrive on the "user" channel.
+   */
+  github(route: string): GithubSignIn;
   ui: {
     ready(): void;
     theme(): Record<string, string>;
     onTheme(callback: () => void): () => void;
   };
+}
+
+export interface GithubMe {
+  signedIn: boolean;
+  login?: string;
+  avatar?: string;
+  /** The person may push to the route's repository (signed in only). */
+  canWrite?: boolean;
+  /** The sign-in ran out: sign in again. */
+  expired?: boolean;
+}
+
+export interface GithubSignIn {
+  /** Why the last sign-in failed, from the address after the return: denied, expired, mismatch, github, unavailable. */
+  readonly lastError?: string;
+  me(): Promise<GithubMe>;
+  /** Navigates the page to GitHub's sign-in; it comes back to returnTo (default: the app's start page). */
+  signIn(options?: { returnTo?: string }): Promise<void>;
+  signOut(): Promise<void>;
 }
 
 export declare function connect(options?: {
@@ -37040,6 +37161,10 @@ var AppsService = class {
   get github() {
     return this.#deps.github;
   }
+  /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
+  get githubUsers() {
+    return this.#deps.githubUsers;
+  }
   get basePath() {
     return this.#deps.basePath;
   }
@@ -37778,6 +37903,9 @@ var AppsService = class {
   async sweep() {
     const now = this.#now();
     this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
+    await this.#deps.githubUsers?.forgetWithoutAccess(
+      (userId) => this.#deps.accessOf(userId) !== "none"
+    );
     const unusedAfter = this.#unusedAfter();
     for (const app of [...this.#apps.values()]) {
       if (app.discardedAt !== void 0) {
@@ -38811,6 +38939,10 @@ var AppsHttp = class {
       await this.#auth(req, res, app, headers);
       return;
     }
+    if (rest === `${TC_SEGMENT}/github/callback`) {
+      this.#githubCallback(req, res, app);
+      return;
+    }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
       await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
       return;
@@ -39024,6 +39156,10 @@ var AppsHttp = class {
       await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
       return;
     }
+    if (sub === "github/finish") {
+      await this.#githubFinish(req, res, app, person2, headers);
+      return;
+    }
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route2 = app.spec.routes[name];
@@ -39032,7 +39168,7 @@ var AppsHttp = class {
         return;
       }
       const asked = method === "HEAD" ? "GET" : method;
-      if (asked !== route2.method) {
+      if (asked !== route2.method && route2.handler.type !== "github-user") {
         json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
         return;
       }
@@ -39072,6 +39208,9 @@ var AppsHttp = class {
           return;
         case "github":
           await this.#githubRoute(req, res, route2.handler.repo, restPath, headers);
+          return;
+        case "github-user":
+          await this.#githubUserRoute(req, res, app, route2.handler.repo, restPath, person2, headers);
           return;
         default:
           await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
@@ -39123,6 +39262,180 @@ var AppsHttp = class {
       return;
     }
     json(res, answer2.status, headers, error(answer2.code, answer2.message), answer2.headers);
+  }
+  /**
+   * A `github-user` route (docs/design/github-user-sign-in.md):
+   * `GET me` (the person's sign-in and write permission on the route's
+   * repository), `POST start` (`{ "return"?: a path inside the mount }`:
+   * GitHub's authorize URL, to navigate to) and `POST signout`. The person's
+   * tokens stay in the sidecar. Write actions (approve) come in a later phase.
+   */
+  async #githubUserRoute(req, res, app, repo, restPath, person2, headers) {
+    const users = this.#apps.githubUsers;
+    if (users === void 0) {
+      json(res, 503, headers, error("unavailable", "the bot has no GitHub sign-in configured"));
+      return;
+    }
+    if (app.spec.isolation === "sandbox") {
+      json(
+        res,
+        404,
+        headers,
+        error("not_found", "GitHub sign-in isn't available to sandboxed apps yet")
+      );
+      return;
+    }
+    if (person2.userId === void 0 || person2.hash === void 0) {
+      json(res, 403, headers, error("forbidden", "sign in to the app first"));
+      return;
+    }
+    if (!(this.#apps.github?.allows(repo) ?? false)) {
+      json(res, 403, headers, error("forbidden", "the bot doesn't allow apps that repository"));
+      return;
+    }
+    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
+    const action = restPath.join("/");
+    if (action === "me") {
+      if (method !== "GET") {
+        json(res, 405, headers, error("bad_request", "me answers GET"));
+        return;
+      }
+      json(res, 200, headers, await users.me(person2.userId, repo));
+      return;
+    }
+    if (action === "start" || action === "signout") {
+      if (method !== "POST") {
+        json(res, 405, headers, error("bad_request", `${action} answers POST`));
+        return;
+      }
+    }
+    if (action === "start") {
+      const body = await readJson(req, 4096);
+      if (!body.ok) {
+        json(res, body.status, headers, error(body.code, body.message));
+        return;
+      }
+      const mountPath = `${this.#apps.basePath}${app.mount}`;
+      const asked = body.value?.return;
+      const returnTo = asked === void 0 ? mountPath : returnPathOf(asked, mountPath);
+      if (returnTo === void 0) {
+        json(
+          res,
+          400,
+          headers,
+          error("bad_request", `return must be a path inside ${mountPath}, without a fragment`)
+        );
+        return;
+      }
+      const started = users.start({
+        userId: person2.userId,
+        app: app.id,
+        sessionHash: person2.hash,
+        redirectUri: `${this.#publicUrl}${app.mount}${TC_SEGMENT}/github/callback`,
+        returnTo
+      });
+      json(res, 200, headers, { url: started.url });
+      return;
+    }
+    if (action === "signout") {
+      await users.signOut(person2.userId);
+      this.#apps.channels.push(app.id, {
+        channel: "user",
+        type: "github.signed-out",
+        data: {},
+        audience: { userId: person2.userId }
+      });
+      json(res, 200, headers, { signedIn: false });
+      return;
+    }
+    json(res, 404, headers, error("not_found", "github-user routes answer me, start and signout"));
+  }
+  /**
+   * `<mount>_tc/github/callback?code=&state=`: where GitHub sends the person
+   * back. Answered without a session check by a small page that posts the
+   * code and state to `_tc/github/finish` from the app's own origin, so the
+   * app's session cookie (even a SameSite=Strict one, which a cross-site
+   * redirect wouldn't carry) goes along, and the sign-in is checked against
+   * the session that started it. The code is taken out of the address first.
+   */
+  #githubCallback(req, res, app) {
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    const mountPath = `${this.#apps.basePath}${app.mount}`;
+    const finish = `${mountPath}${TC_SEGMENT}/github/finish`;
+    const nonce = randomBytes7(16).toString("base64");
+    const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
+    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${finish}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    });
+    res.end(body);
+  }
+  /** `_tc/github/finish`: the callback page's POST, with the app session. */
+  async #githubFinish(req, res, app, person2, headers) {
+    const users = this.#apps.githubUsers;
+    if (req.method !== "POST") {
+      json(res, 405, headers, error("bad_request", "POST only"));
+      return;
+    }
+    if (users === void 0 || person2.userId === void 0 || person2.hash === void 0) {
+      json(res, 404, headers, error("not_found", "no GitHub sign-in here"));
+      return;
+    }
+    const wait = this.#limit(`${app.id}:github-finish`, req, person2, AUTH_RATE);
+    if (wait !== void 0) {
+      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
+        "retry-after": String(wait)
+      });
+      return;
+    }
+    const body = await readJson(req, 4096);
+    if (!body.ok) {
+      json(res, body.status, headers, error(body.code, body.message));
+      return;
+    }
+    const value = body.value ?? {};
+    const text4 = /* @__PURE__ */ __name((field2) => typeof field2 === "string" && /^[A-Za-z0-9._~-]{1,512}$/.test(field2) ? field2 : void 0, "text");
+    const state = text4(value.state);
+    if (state === void 0) {
+      json(res, 400, headers, { reason: "expired" });
+      return;
+    }
+    const code = text4(value.code);
+    const refused = value.error === void 0 ? void 0 : text4(value.error) ?? "error";
+    const outcome = await users.finish({
+      state,
+      ...code !== void 0 && { code },
+      ...refused !== void 0 && { error: refused },
+      userId: person2.userId,
+      app: app.id,
+      sessionHash: person2.hash
+    });
+    if (!outcome.ok) {
+      json(
+        res,
+        outcome.reason === "unavailable" || outcome.reason === "github" ? 502 : 400,
+        headers,
+        {
+          reason: outcome.reason,
+          ...outcome.returnTo !== void 0 && { return: outcome.returnTo }
+        }
+      );
+      return;
+    }
+    this.#apps.channels.push(app.id, {
+      channel: "user",
+      type: "github.signed-in",
+      data: { login: outcome.login },
+      audience: { userId: person2.userId }
+    });
+    json(res, 200, headers, { return: outcome.returnTo, login: outcome.login });
   }
   /**
    * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
@@ -39357,7 +39670,7 @@ var AppsHttp = class {
     const header2 = req.headers["last-event-id"];
     const lastEventId = typeof header2 === "string" ? header2 : query.get("last") ?? void 0;
     const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
-    let open4 = true;
+    let open5 = true;
     let started = false;
     const opened = this.#apps.channels.subscribe(
       {
@@ -39369,7 +39682,7 @@ var AppsHttp = class {
         key,
         ...channels !== void 0 && { channels },
         write: /* @__PURE__ */ __name((text4) => {
-          if (!open4 || res.writableEnded || res.destroyed) {
+          if (!open5 || res.writableEnded || res.destroyed) {
             return false;
           }
           if (!started) {
@@ -39385,7 +39698,7 @@ var AppsHttp = class {
           return true;
         }, "write"),
         end: /* @__PURE__ */ __name(() => {
-          open4 = false;
+          open5 = false;
           if (!res.writableEnded) {
             res.end();
           }
@@ -39410,7 +39723,7 @@ var AppsHttp = class {
       return;
     }
     res.on("close", () => {
-      open4 = false;
+      open5 = false;
       opened.close();
     });
   }
@@ -39552,6 +39865,17 @@ function rightAllows(right, person2) {
   return right === "access" || person2.access === "owner";
 }
 __name(rightAllows, "rightAllows");
+function returnPathOf(value, mountPath) {
+  if (typeof value !== "string" || value.length > 1024 || !value.startsWith(mountPath)) {
+    return void 0;
+  }
+  const [pathPart = "", query, ...more] = value.split("?");
+  if (more.length > 0 || !REQUEST_PATH.test(pathPart) || pathPart.split("/").some((part) => part === "." || part === "..") || query !== void 0 && !/^[A-Za-z0-9._~=&%+-]*$/.test(query)) {
+    return void 0;
+  }
+  return value;
+}
+__name(returnPathOf, "returnPathOf");
 function queryOf(req) {
   const url = req.url ?? "";
   const at = url.indexOf("?");
@@ -42462,8 +42786,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId, path18) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path18));
+  async setChatPhoto(chatId, path19) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path19));
   }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -43327,8 +43651,8 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text4, repo, path18, status) {
-    this.#deps.log?.(event, text4, { repo, path: path18, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path19, status) {
+    this.#deps.log?.(event, text4, { repo, path: path19, ...status !== void 0 && { status } });
   }
 };
 function fail(status, code, message, headers = {}) {
@@ -43403,6 +43727,588 @@ function runTokenCommand(argv) {
   });
 }
 __name(runTokenCommand, "runTokenCommand");
+
+// src/sidecar/github-users.ts
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash as createHash4,
+  randomBytes as randomBytes9,
+  timingSafeEqual as timingSafeEqual3
+} from "node:crypto";
+import { mkdir as mkdir3, readFile as readFile6, writeFile } from "node:fs/promises";
+import path11 from "node:path";
+var GITHUB_WEB = "https://github.com";
+var GITHUB_API2 = "https://api.github.com";
+var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
+var REFRESH_AHEAD_MS = 5 * 60 * 1e3;
+var CAN_WRITE_TTL_MS = 5 * 60 * 1e3;
+var MAX_PENDING2 = 500;
+var MAX_PENDING_PER_USER = 5;
+var TIMEOUT_MS2 = 15e3;
+var SECRET_REREAD_MS = 6e4;
+var KEY_BYTES = 32;
+var GithubUsers = class {
+  static {
+    __name(this, "GithubUsers");
+  }
+  #deps;
+  #fetch;
+  #now;
+  #pending = /* @__PURE__ */ new Map();
+  /** Refreshes in flight, per person: two requests never spend the same refresh token. */
+  #refreshing = /* @__PURE__ */ new Map();
+  #canWrite = /* @__PURE__ */ new Map();
+  #key;
+  #secret;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#fetch = deps.fetch ?? fetch;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** The write actions apps may offer (`user-auth.actions`). */
+  get actions() {
+    return this.#deps.config.actions;
+  }
+  /**
+   * Starts a sign-in for a person in an app session: the authorize URL to
+   * navigate to. The state is random, single-use, bound to the person, the
+   * app and the session, and lives 10 minutes in memory only.
+   */
+  start(input) {
+    this.#prune();
+    const mine = [...this.#pending.entries()].filter(([, entry]) => entry.userId === input.userId);
+    for (const [state2] of mine.slice(0, Math.max(0, mine.length - MAX_PENDING_PER_USER + 1))) {
+      this.#pending.delete(state2);
+    }
+    while (this.#pending.size >= MAX_PENDING2) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#pending.delete(oldest);
+    }
+    const state = randomBytes9(32).toString("base64url");
+    const verifier = randomBytes9(32).toString("base64url");
+    this.#pending.set(state, {
+      ...input,
+      verifier,
+      expiresAt: this.#now() + SIGN_IN_TTL_MS
+    });
+    const url = new URL("/login/oauth/authorize", GITHUB_WEB);
+    url.search = new URLSearchParams({
+      client_id: this.#deps.config.clientId,
+      redirect_uri: input.redirectUri,
+      state,
+      code_challenge: createHash4("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256"
+    }).toString();
+    this.#log("info", "github.signin.started", "a GitHub sign-in started", {
+      user: input.userId,
+      app: input.app
+    });
+    return { url: url.toString() };
+  }
+  /**
+   * Finishes a sign-in from the callback: the state is taken (once) and must
+   * belong to this person, app and session; the code is redeemed with the
+   * client secret and the PKCE verifier, and the person's GitHub account read.
+   */
+  async finish(input) {
+    const pending3 = this.#take(input.state);
+    if (pending3 === void 0) {
+      return this.#failed("expired", input);
+    }
+    if (pending3.userId !== input.userId || pending3.app !== input.app || !sameText(pending3.sessionHash, input.sessionHash)) {
+      return this.#failed("mismatch", input, pending3.returnTo);
+    }
+    if (input.error !== void 0 || input.code === void 0) {
+      return this.#failed("denied", input, pending3.returnTo);
+    }
+    const secret = await this.#clientSecret();
+    const key = await this.#keyBuffer();
+    if (secret === void 0 || key === void 0) {
+      return this.#failed("unavailable", input, pending3.returnTo);
+    }
+    const tokens = await this.#exchange(
+      {
+        client_id: this.#deps.config.clientId,
+        client_secret: secret.reveal(),
+        code: input.code,
+        redirect_uri: pending3.redirectUri,
+        code_verifier: pending3.verifier
+      },
+      "code"
+    );
+    if (!tokens.ok) {
+      return this.#failed("github", input, pending3.returnTo);
+    }
+    const user = await this.#user(tokens.value.accessToken);
+    if (user === void 0) {
+      return this.#failed("github", input, pending3.returnTo);
+    }
+    const now = this.#now();
+    this.#deps.store.put({
+      userId: input.userId,
+      githubId: user.id,
+      login: user.login,
+      ...user.avatar !== void 0 && { avatar: user.avatar },
+      ...this.#sealed(key, input.userId, tokens.value),
+      state: "active",
+      createdAt: now,
+      lastUsedAt: now
+    });
+    this.#forgetCanWrite(input.userId);
+    this.#log("info", "github.signin.done", "a person signed in to GitHub", {
+      user: input.userId,
+      app: input.app,
+      login: user.login
+    });
+    return { ok: true, returnTo: pending3.returnTo, login: user.login };
+  }
+  /** The person's sign-in as an app may show it, and their write permission on `repo`. */
+  async me(userId, repo) {
+    const row = this.#deps.store.get(userId);
+    if (row === void 0 || row.state === "pending") {
+      return { signedIn: false };
+    }
+    const shown = { login: row.login, ...row.avatar !== void 0 && { avatar: row.avatar } };
+    if (row.state === "expired") {
+      return { signedIn: false, expired: true, ...shown };
+    }
+    const token = await this.token(userId);
+    if (token === void 0) {
+      const now = this.#deps.store.get(userId);
+      return now?.state === "expired" ? { signedIn: false, expired: true, ...shown } : { signedIn: false };
+    }
+    return { signedIn: true, ...shown, canWrite: await this.#canWriteTo(userId, repo, token) };
+  }
+  /**
+   * The person's access token, refreshed first when it is due (under a
+   * per-person lock); undefined when not signed in, expired or unreadable.
+   * Phase 2's write actions use it.
+   */
+  async token(userId) {
+    const running = this.#refreshing.get(userId);
+    if (running !== void 0) {
+      return running;
+    }
+    const row = this.#deps.store.get(userId);
+    if (row === void 0 || row.state !== "active") {
+      return void 0;
+    }
+    const key = await this.#keyBuffer();
+    if (key === void 0) {
+      return void 0;
+    }
+    const started = this.#refreshing.get(userId);
+    if (started !== void 0) {
+      return started;
+    }
+    const current = this.#deps.store.get(userId);
+    if (current === void 0 || current.state !== "active") {
+      return void 0;
+    }
+    const access = this.#open(key, userId, current.accessToken);
+    if (access === void 0) {
+      return void 0;
+    }
+    const now = this.#now();
+    if (current.accessExpiresAt === void 0 || current.accessExpiresAt - now > REFRESH_AHEAD_MS) {
+      this.#deps.store.touch(userId, now);
+      return access;
+    }
+    const refresh = this.#refresh(key, current).finally(() => {
+      this.#refreshing.delete(userId);
+    });
+    this.#refreshing.set(userId, refresh);
+    return refresh;
+  }
+  /**
+   * Signs a person out: the link is deleted, and the grant revoked on GitHub
+   * (which ends every token of the app for them). The link goes even when
+   * GitHub can't be reached; that is logged.
+   */
+  async signOut(userId, why = "signed-out") {
+    const row = this.#deps.store.get(userId);
+    if (row === void 0) {
+      return false;
+    }
+    const key = await this.#keyBuffer();
+    const access = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
+    this.#deps.store.delete(userId);
+    this.#forgetCanWrite(userId);
+    const secret = await this.#clientSecret();
+    let revoked = false;
+    if (access !== void 0 && secret !== void 0) {
+      try {
+        const response = await this.#fetch(
+          new URL(
+            `/applications/${encodeURIComponent(this.#deps.config.clientId)}/grant`,
+            GITHUB_API2
+          ),
+          {
+            method: "DELETE",
+            redirect: "error",
+            signal: AbortSignal.timeout(TIMEOUT_MS2),
+            headers: {
+              ...apiHeaders(),
+              authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
+              "content-type": "application/json"
+            },
+            body: JSON.stringify({ access_token: access.reveal() })
+          }
+        );
+        await response.body?.cancel().catch(() => void 0);
+        revoked = response.status === 204 || response.status === 404;
+      } catch (cause) {
+        this.#log("warn", "github.signout.unrevoked", "GitHub didn't answer the revocation", {
+          user: userId,
+          error: cause.name
+        });
+      }
+    }
+    this.#log("info", "github.signout", "a person's GitHub sign-in was removed", {
+      user: userId,
+      why,
+      revoked: revoked ? "yes" : "no"
+    });
+    return true;
+  }
+  /** Signs out everyone who no longer has access to the bot. */
+  async forgetWithoutAccess(hasAccess) {
+    for (const userId of this.#deps.store.userIds()) {
+      if (!hasAccess(userId)) {
+        await this.signOut(userId, "lost-access");
+      }
+    }
+  }
+  async #refresh(key, row) {
+    const now = this.#now();
+    const refresh = row.refreshToken === void 0 ? void 0 : this.#open(key, row.userId, row.refreshToken);
+    if (refresh === void 0 || row.refreshExpiresAt !== void 0 && row.refreshExpiresAt <= now) {
+      this.#expire(row.userId, "the refresh token ran out");
+      return void 0;
+    }
+    const secret = await this.#clientSecret();
+    if (secret === void 0) {
+      return void 0;
+    }
+    const tokens = await this.#exchange(
+      {
+        client_id: this.#deps.config.clientId,
+        client_secret: secret.reveal(),
+        grant_type: "refresh_token",
+        refresh_token: refresh.reveal()
+      },
+      "refresh"
+    );
+    if (!tokens.ok) {
+      if (tokens.refused) {
+        this.#expire(row.userId, "GitHub refused the refresh token");
+      }
+      return void 0;
+    }
+    this.#deps.store.put({
+      ...row,
+      ...this.#sealed(key, row.userId, {
+        ...tokens.value,
+        // GitHub always returns a new refresh token; keep the old one only if it didn't.
+        ...tokens.value.refreshToken === void 0 && { refreshToken: refresh }
+      }),
+      lastUsedAt: now
+    });
+    this.#log("info", "github.token.refreshed", "a person's GitHub token was refreshed", {
+      user: row.userId
+    });
+    return tokens.value.accessToken;
+  }
+  #expire(userId, text4) {
+    this.#deps.store.setState(userId, "expired");
+    this.#forgetCanWrite(userId);
+    this.#log("info", "github.signin.expired", text4, { user: userId });
+  }
+  async #canWriteTo(userId, repo, token) {
+    const cacheKey = `${userId}:${repo.toLowerCase()}`;
+    const now = this.#now();
+    const cached = this.#canWrite.get(cacheKey);
+    if (cached !== void 0 && now - cached.at < CAN_WRITE_TTL_MS) {
+      return cached.value;
+    }
+    const [owner = "", name = ""] = repo.toLowerCase().split("/");
+    try {
+      const response = await this.#fetch(
+        new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API2),
+        {
+          redirect: "error",
+          signal: AbortSignal.timeout(TIMEOUT_MS2),
+          headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
+        }
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => void 0);
+        const value2 = false;
+        this.#canWrite.set(cacheKey, { value: value2, at: now });
+        return value2;
+      }
+      const body = await response.json();
+      const value = body.permissions?.push === true;
+      this.#canWrite.set(cacheKey, { value, at: now });
+      return value;
+    } catch {
+      return false;
+    }
+  }
+  #forgetCanWrite(userId) {
+    for (const key of [...this.#canWrite.keys()]) {
+      if (key.startsWith(`${userId}:`)) {
+        this.#canWrite.delete(key);
+      }
+    }
+  }
+  /** GitHub's token endpoint: a code or a refresh token for a pair of tokens. */
+  async #exchange(form, kind) {
+    let response;
+    try {
+      response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+          "user-agent": "teleclaude"
+        },
+        body: new URLSearchParams(form).toString()
+      });
+    } catch (cause) {
+      this.#log("warn", "github.token.failed", `GitHub didn't answer the ${kind} exchange`, {
+        error: cause.name
+      });
+      return { ok: false, refused: false };
+    }
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      body = void 0;
+    }
+    const now = this.#now();
+    const access = body?.access_token;
+    if (response.status !== 200 || typeof access !== "string" || access === "" || /\s/.test(access)) {
+      const code = typeof body?.error === "string" ? body.error : `status ${response.status}`;
+      this.#log("warn", "github.token.refused", `GitHub refused the ${kind} exchange`, {
+        error: code.slice(0, 64)
+      });
+      return {
+        ok: false,
+        refused: response.status === 200 && typeof body?.error === "string"
+      };
+    }
+    const seconds = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value * 1e3 : void 0, "seconds");
+    const accessIn = seconds(body?.expires_in);
+    const refreshIn = seconds(body?.refresh_token_expires_in);
+    const refresh = body?.refresh_token;
+    return {
+      ok: true,
+      value: {
+        accessToken: new Secret(access),
+        ...accessIn !== void 0 && { accessExpiresAt: now + accessIn },
+        ...typeof refresh === "string" && refresh !== "" && { refreshToken: new Secret(refresh) },
+        ...refreshIn !== void 0 && { refreshExpiresAt: now + refreshIn }
+      }
+    };
+  }
+  async #user(token) {
+    try {
+      const response = await this.#fetch(new URL("/user", GITHUB_API2), {
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
+      });
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => void 0);
+        this.#log("warn", "github.user.failed", "GitHub didn't tell who signed in", {
+          status: response.status
+        });
+        return void 0;
+      }
+      const body = await response.json();
+      if (typeof body.id !== "number" || typeof body.login !== "string" || !/^[A-Za-z0-9-]{1,39}$/.test(body.login)) {
+        return void 0;
+      }
+      const avatar = typeof body.avatar_url === "string" && body.avatar_url.startsWith("https://") ? body.avatar_url : void 0;
+      return { id: body.id, login: body.login, ...avatar !== void 0 && { avatar } };
+    } catch (cause) {
+      this.#log("warn", "github.user.failed", "GitHub didn't answer", {
+        error: cause.name
+      });
+      return void 0;
+    }
+  }
+  #take(state) {
+    this.#prune();
+    const pending3 = this.#pending.get(state);
+    this.#pending.delete(state);
+    return pending3;
+  }
+  #prune() {
+    const now = this.#now();
+    for (const [state, entry] of this.#pending) {
+      if (entry.expiresAt <= now) {
+        this.#pending.delete(state);
+      }
+    }
+  }
+  #failed(reason, input, returnTo) {
+    this.#log("info", "github.signin.failed", `a GitHub sign-in didn't complete: ${reason}`, {
+      user: input.userId,
+      app: input.app,
+      reason
+    });
+    return { ok: false, reason, ...returnTo !== void 0 && { returnTo } };
+  }
+  /** Encrypts a token pair for the store. */
+  #sealed(key, userId, tokens) {
+    return {
+      accessToken: seal(key, userId, tokens.accessToken),
+      ...tokens.accessExpiresAt !== void 0 && { accessExpiresAt: tokens.accessExpiresAt },
+      ...tokens.refreshToken !== void 0 && {
+        refreshToken: seal(key, userId, tokens.refreshToken)
+      },
+      ...tokens.refreshExpiresAt !== void 0 && { refreshExpiresAt: tokens.refreshExpiresAt }
+    };
+  }
+  /** Decrypts a stored token; a link that doesn't open (another key) is dropped. */
+  #open(key, userId, sealed) {
+    const opened = open2(key, userId, sealed);
+    if (opened === void 0) {
+      this.#deps.store.delete(userId);
+      this.#forgetCanWrite(userId);
+      this.#log(
+        "warn",
+        "github.signin.unreadable",
+        "a stored GitHub sign-in couldn't be decrypted; dropped",
+        {
+          user: userId
+        }
+      );
+    }
+    return opened;
+  }
+  async #clientSecret() {
+    const now = this.#now();
+    if (this.#secret !== void 0 && now - this.#secret.at < SECRET_REREAD_MS) {
+      return this.#secret.value;
+    }
+    try {
+      const raw = (await (this.#deps.readFile ?? readFile6)(this.#deps.config.clientSecretFile)).toString("utf8").trim();
+      if (raw === "" || /\s/.test(raw)) {
+        throw Object.assign(new Error("empty"), { name: "Empty" });
+      }
+      this.#secret = { value: new Secret(raw), at: now };
+      return this.#secret.value;
+    } catch (cause) {
+      this.#log("warn", "github.secret.failed", "the GitHub App's client secret couldn't be read", {
+        error: cause.name
+      });
+      return void 0;
+    }
+  }
+  /** The encryption key, read once; created (mode 600) when the file doesn't exist. */
+  #keyBuffer() {
+    this.#key ??= this.#loadKey().then((key) => {
+      if (key === void 0) {
+        this.#key = void 0;
+      }
+      return key;
+    });
+    return this.#key;
+  }
+  async #loadKey() {
+    const file = this.#deps.config.keyFile;
+    const read = this.#deps.readFile ?? readFile6;
+    try {
+      const key2 = await read(file);
+      if (key2.length !== KEY_BYTES) {
+        this.#log("warn", "github.key.failed", `the key file must hold ${KEY_BYTES} bytes`, {});
+        return void 0;
+      }
+      return key2;
+    } catch (cause) {
+      if (cause.code !== "ENOENT") {
+        this.#log("warn", "github.key.failed", "the key file couldn't be read", {
+          error: cause.name
+        });
+        return void 0;
+      }
+    }
+    const key = randomBytes9(KEY_BYTES);
+    try {
+      await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
+    } catch (cause) {
+      this.#log("warn", "github.key.failed", "the key file couldn't be created", {
+        error: cause.name
+      });
+      return void 0;
+    }
+    if (this.#deps.store.userIds().length > 0) {
+      this.#deps.store.clear();
+      this.#log("warn", "github.key.created", "a new key: stored GitHub sign-ins were dropped", {});
+    } else {
+      this.#log("info", "github.key.created", "created the key for GitHub sign-ins", {});
+    }
+    return key;
+  }
+  #log(level, event, text4, attributes) {
+    this.#deps.log?.(level, event, text4, attributes);
+  }
+};
+function apiHeaders() {
+  return {
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "teleclaude"
+  };
+}
+__name(apiHeaders, "apiHeaders");
+function sameText(a, b) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual3(left, right);
+}
+__name(sameText, "sameText");
+function seal(key, userId, value) {
+  const nonce = randomBytes9(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(Buffer.from(`github-user:${userId}`));
+  const data = Buffer.concat([cipher.update(value.reveal(), "utf8"), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64url");
+}
+__name(seal, "seal");
+function open2(key, userId, sealed) {
+  try {
+    const raw = Buffer.from(sealed, "base64url");
+    if (raw.length < 29) {
+      return void 0;
+    }
+    const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+    decipher.setAAD(Buffer.from(`github-user:${userId}`));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    const text4 = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString(
+      "utf8"
+    );
+    return new Secret(text4);
+  } catch {
+    return void 0;
+  }
+}
+__name(open2, "open");
+async function createKeyFile(file, key) {
+  await mkdir3(path11.dirname(file), { recursive: true, mode: 448 });
+  await writeFile(file, key, { mode: 384, flag: "wx" });
+}
+__name(createKeyFile, "createKeyFile");
 
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
@@ -44149,11 +45055,11 @@ var InlineService = class {
           input_message_content: { message_text: `\u{1F4F1} ${app.title}` },
           reply_markup: { inline_keyboard: [[{ text: "Open", url: app.link }]] }
         })) : [];
-        const open4 = handler.offer !== "share" && apps.launches;
+        const open5 = handler.offer !== "share" && apps.launches;
         return {
           results,
           cacheTime,
-          ...open4 && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }
+          ...open5 && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }
         };
       }
       case "stickers": {
@@ -44277,9 +45183,9 @@ __name(handlerOf, "handlerOf");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes9 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir3, open as open2, readFile as readFile6, rename as rename3, rm as rm4 } from "node:fs/promises";
-import path11 from "node:path";
+import { randomBytes as randomBytes10 } from "node:crypto";
+import { chmod as chmod2, mkdir as mkdir4, open as open3, readFile as readFile7, rename as rename3, rm as rm4 } from "node:fs/promises";
+import path12 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -44292,7 +45198,7 @@ __name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text4;
   try {
-    text4 = await readFile6(file, "utf8");
+    text4 = await readFile7(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -44315,10 +45221,10 @@ async function readMaps(file) {
 }
 __name(readMaps, "readMaps");
 async function writePrivate(file, text4) {
-  const dir = path11.dirname(file);
-  await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path11.join(dir, `.${path11.basename(file)}.${randomBytes9(6).toString("hex")}.tmp`);
-  const handle2 = await open2(temp, "wx", 384);
+  const dir = path12.dirname(file);
+  await mkdir4(dir, { recursive: true, mode: 448 });
+  const temp = path12.join(dir, `.${path12.basename(file)}.${randomBytes10(6).toString("hex")}.tmp`);
+  const handle2 = await open3(temp, "wx", 384);
   try {
     await handle2.writeFile(text4, "utf8");
     await handle2.sync();
@@ -44656,7 +45562,7 @@ __name(applyManagedAction, "applyManagedAction");
 
 // src/sidecar/media-service.ts
 import { lstat as lstat3, stat as stat4 } from "node:fs/promises";
-import path12 from "node:path";
+import path13 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -44673,14 +45579,14 @@ async function downloadMedia(store, telegram, request) {
       `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
     );
   }
-  if (!path12.isAbsolute(request.dir)) {
+  if (!path13.isAbsolute(request.dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info2 = await stat4(request.dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${request.dir} is not a directory`);
   }
-  const destination = path12.join(
+  const destination = path13.join(
     request.dir,
     downloadName(request.chatId, request.messageId, media)
   );
@@ -44699,7 +45605,7 @@ __name(downloadMedia, "downloadMedia");
 async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
   const files = [];
   for (const file of request.files) {
-    if (!path12.isAbsolute(file.path)) {
+    if (!path13.isAbsolute(file.path)) {
       throw new Error(`${file.path}: paths must be absolute`);
     }
     const info2 = await stat4(file.path).catch(() => void 0);
@@ -44941,7 +45847,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes10 } from "node:crypto";
+import { randomBytes as randomBytes11 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -45048,7 +45954,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes10(6).toString("base64url");
+    const nonce = randomBytes11(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -47685,10 +48591,10 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash4 } from "node:crypto";
-import { lstat as lstat4, mkdtemp, readFile as readFile7, rm as rm5, stat as stat6, writeFile } from "node:fs/promises";
+import { createHash as createHash5 } from "node:crypto";
+import { lstat as lstat4, mkdtemp, readFile as readFile8, rm as rm5, stat as stat6, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path13 from "node:path";
+import path14 from "node:path";
 
 // src/sidecar/image.ts
 var import_jpeg_js = __toESM(require_jpeg_js(), 1);
@@ -48593,7 +49499,7 @@ var StickerService = class {
    * video sticker from a GIF or short video (needs ffmpeg). Throws with the reason.
    */
   async makeFile(source, dir, cleanup) {
-    if (!path13.isAbsolute(dir)) {
+    if (!path14.isAbsolute(dir)) {
       throw new Error("dir must be an absolute path");
     }
     const info2 = await stat6(dir).catch(() => void 0);
@@ -48609,7 +49515,7 @@ var StickerService = class {
       let extension;
       if (video !== void 0) {
         const webm = await this.#video(bytes2, video, temp);
-        data = await readFile7(webm);
+        data = await readFile8(webm);
         extension = "webm";
       } else {
         const png = makeStickerPng(bytes2, cleanup);
@@ -48618,12 +49524,12 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash4("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
-      const destination = path13.join(dir, name);
+      const name = `sticker-${createHash5("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const destination = path14.join(dir, name);
       if ((await lstat4(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
-      await writeFile(destination, data, { mode: 420 });
+      await writeFile2(destination, data, { mode: 420 });
       return {
         path: destination,
         format: extension === "webm" ? "video" : "static",
@@ -48634,9 +49540,9 @@ var StickerService = class {
   }
   /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
   async #video(bytes2, format, temp) {
-    const input = path13.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
-    const output = path13.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
-    await writeFile(input, bytes2);
+    const input = path14.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
+    const output = path14.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
+    await writeFile2(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
   }
@@ -48671,10 +49577,10 @@ var StickerService = class {
       }
     }
     const bytes2 = await this.#read(source, temp);
-    const file = path13.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    const file = path14.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
-      await writeFile(`${file}.webm`, bytes2);
+      await writeFile2(`${file}.webm`, bytes2);
       return { localFile: `${file}.webm`, format: "video" };
     }
     if (video !== void 0) {
@@ -48688,20 +49594,20 @@ var StickerService = class {
     const fits = header2 !== void 0 && (header2.format === "png" || header2.format === "webp") && (use === "sticker" ? Math.max(header2.width, header2.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : header2.width === THUMBNAIL_SIDE && header2.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
     if (fits) {
       const name = `${file}.${header2.format}`;
-      await writeFile(name, bytes2);
+      await writeFile2(name, bytes2);
       return { localFile: name, format: "static" };
     }
     const converted = use === "sticker" ? makeStickerPng(bytes2) : makeThumbnailPng(bytes2);
     notes.push(
       `converted a ${header2?.width ?? "?"}\xD7${header2?.height ?? "?"} ${header2?.format ?? "picture"} to a ${converted.width}\xD7${converted.height} PNG`
     );
-    await writeFile(`${file}.png`, converted.data);
+    await writeFile2(`${file}.png`, converted.data);
     return { localFile: `${file}.png`, format: "static" };
   }
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
   async #read(source, temp) {
     if ("path" in source) {
-      if (!path13.isAbsolute(source.path)) {
+      if (!path14.isAbsolute(source.path)) {
         throw new Error(`${source.path}: paths must be absolute`);
       }
       const info2 = await stat6(source.path).catch(() => void 0);
@@ -48711,7 +49617,7 @@ var StickerService = class {
       if (info2.size > MAX_INPUT_BYTES) {
         throw new Error(`${source.path} is larger than 20 MB`);
       }
-      return readFile7(source.path);
+      return readFile8(source.path);
     }
     const media = this.#media(source);
     if (media.kind !== "photo" && media.kind !== "document" && media.kind !== "sticker") {
@@ -48720,9 +49626,9 @@ var StickerService = class {
     if (media.size !== void 0 && media.size > MAX_INPUT_BYTES) {
       throw new Error("the picture is larger than 20 MB");
     }
-    const file = path13.join(temp, `download-${source.messageId}`);
+    const file = path14.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
-    return readFile7(file);
+    return readFile8(file);
   }
   #media(source) {
     const chatId = source.chatId ?? this.#o.defaultChat();
@@ -48777,7 +49683,7 @@ var StickerService = class {
     }
   }
   async #withTemp(work) {
-    const dir = await mkdtemp(path13.join(tmpdir2(), "teleclaude-sticker-"));
+    const dir = await mkdtemp(path14.join(tmpdir2(), "teleclaude-sticker-"));
     try {
       return await work(dir);
     } finally {
@@ -48845,7 +49751,7 @@ __name(encodeUnder, "encodeUnder");
 // src/sidecar/store.ts
 import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import path14 from "node:path";
+import path15 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
@@ -50190,6 +51096,104 @@ var WatchStore = class {
   }
 };
 
+// src/sidecar/github-user-store.ts
+var GITHUB_USERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS github_users (
+    user_id            INTEGER PRIMARY KEY,  -- Telegram user id
+    github_id          INTEGER NOT NULL,
+    login              TEXT    NOT NULL,
+    avatar             TEXT,
+    access_token       TEXT    NOT NULL,     -- encrypted (AES-256-GCM, base64url)
+    access_expires_at  INTEGER,              -- ms; NULL: the token doesn't expire
+    refresh_token      TEXT,                 -- encrypted; NULL without expiring tokens
+    refresh_expires_at INTEGER,
+    state              TEXT    NOT NULL,     -- active | pending | expired
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS github_actions (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    login      TEXT    NOT NULL,
+    app        TEXT    NOT NULL,
+    repo       TEXT    NOT NULL,
+    action     TEXT    NOT NULL,             -- approve
+    target     TEXT    NOT NULL,             -- e.g. pull/12@<sha>
+    outcome    TEXT    NOT NULL
+  );
+`;
+var GithubUserStore = class {
+  static {
+    __name(this, "GithubUserStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  get(userId) {
+    const raw = this.#db.prepare("SELECT * FROM github_users WHERE user_id = ?").get(userId);
+    return raw === void 0 ? void 0 : rowOf(raw);
+  }
+  /** Every linked Telegram user id. */
+  userIds() {
+    return this.#db.prepare("SELECT user_id FROM github_users ORDER BY user_id").all().map((row) => row.user_id);
+  }
+  put(row) {
+    this.#db.prepare(
+      `INSERT INTO github_users (user_id, github_id, login, avatar, access_token, access_expires_at,
+           refresh_token, refresh_expires_at, state, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET github_id = excluded.github_id, login = excluded.login,
+           avatar = excluded.avatar, access_token = excluded.access_token,
+           access_expires_at = excluded.access_expires_at, refresh_token = excluded.refresh_token,
+           refresh_expires_at = excluded.refresh_expires_at, state = excluded.state,
+           last_used_at = excluded.last_used_at`
+    ).run(
+      row.userId,
+      row.githubId,
+      row.login,
+      row.avatar ?? null,
+      row.accessToken,
+      row.accessExpiresAt ?? null,
+      row.refreshToken ?? null,
+      row.refreshExpiresAt ?? null,
+      row.state,
+      row.createdAt,
+      row.lastUsedAt
+    );
+  }
+  setState(userId, state) {
+    this.#db.prepare("UPDATE github_users SET state = ? WHERE user_id = ?").run(state, userId);
+  }
+  touch(userId, at) {
+    this.#db.prepare("UPDATE github_users SET last_used_at = ? WHERE user_id = ?").run(at, userId);
+  }
+  delete(userId) {
+    this.#db.prepare("DELETE FROM github_users WHERE user_id = ?").run(userId);
+  }
+  /** Drops every link (their tokens can't be read any more: a lost or changed key). */
+  clear() {
+    this.#db.exec("DELETE FROM github_users");
+  }
+};
+function rowOf(raw) {
+  return {
+    userId: raw.user_id,
+    githubId: raw.github_id,
+    login: raw.login,
+    ...raw.avatar !== null && { avatar: raw.avatar },
+    accessToken: raw.access_token,
+    ...raw.access_expires_at !== null && { accessExpiresAt: raw.access_expires_at },
+    ...raw.refresh_token !== null && { refreshToken: raw.refresh_token },
+    ...raw.refresh_expires_at !== null && { refreshExpiresAt: raw.refresh_expires_at },
+    state: raw.state === "pending" || raw.state === "expired" ? raw.state : "active",
+    createdAt: raw.created_at,
+    lastUsedAt: raw.last_used_at
+  };
+}
+__name(rowOf, "rowOf");
+
 // src/sidecar/usage-store.ts
 var USAGE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS usage_daily (
@@ -50553,15 +51557,15 @@ function replyId(message) {
 }
 __name(replyId, "replyId");
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path14.join(homedir4(), ".local", "share");
-  return path14.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path15.join(homedir4(), ".local", "share");
+  return path15.join(base, "teleclaude");
 }
 __name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
-  return path14.join(dir, `${bot}.sqlite`);
+  return path15.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 38;
+var SCHEMA_VERSION = 39;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -50870,6 +51874,8 @@ var MessageStore = class _MessageStore {
   apps;
   /** The sticker sets the bot created. */
   stickers;
+  /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
+  githubUsers;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -50888,6 +51894,7 @@ var MessageStore = class _MessageStore {
     this.dmTopics = new DmTopicStore(db);
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
+    this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -50909,7 +51916,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path14.dirname(file);
+    const dir = path15.dirname(file);
     mkdirSync3(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
@@ -51042,6 +52049,7 @@ var MessageStore = class _MessageStore {
       db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
     }
     db.exec(APP_DIRECT_LINKS_SCHEMA);
+    db.exec(GITHUB_USERS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -52991,17 +53999,17 @@ var TopicQueue = class {
 import { execFile as execFile4 } from "node:child_process";
 import { mkdtemp as mkdtemp2, rm as rm7 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
-import path16 from "node:path";
+import path17 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile as execFile3 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir4, readdir as readdir3, readFile as readFile9, rm as rm6, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
-import path15 from "node:path";
+import { mkdir as mkdir5, readdir as readdir3, readFile as readFile10, rm as rm6, stat as stat8, writeFile as writeFile3 } from "node:fs/promises";
+import path16 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
-import { open as open3, readFile as readFile8, stat as stat7, unlink } from "node:fs/promises";
+import { open as open4, readFile as readFile9, stat as stat7, unlink } from "node:fs/promises";
 import { connect as connect2 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -53012,8 +54020,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path18, pid) {
-    this.#path = path18;
+  constructor(path19, pid) {
+    this.#path = path19;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -53082,7 +54090,7 @@ __name(socketIsServing, "socketIsServing");
 async function tryCreate(lockPath, pid) {
   let handle2;
   try {
-    handle2 = await open3(lockPath, "wx", 384);
+    handle2 = await open4(lockPath, "wx", 384);
   } catch (error2) {
     if (error2.code === "EEXIST") {
       return false;
@@ -53121,7 +54129,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text4 = await readFile8(file, "utf8").catch(() => "");
+  const text4 = await readFile9(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -53177,7 +54185,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile9(path15.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile10(path16.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -53206,7 +54214,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir4(path15.dirname(dir), { recursive: true });
+  await mkdir5(path16.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -53239,28 +54247,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path15.join(dir, "bin");
-    await step("installing faster-whisper", path15.join(bin, "pip"), [
+    const bin = path16.join(dir, "bin");
+    await step("installing faster-whisper", path16.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path15.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path16.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path15.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path16.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path15.join(dir, "models")
+      path16.join(dir, "models")
     ]);
-    const version = await run(path15.join(bin, "python"), [
+    const version = await run(path16.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -53287,12 +54295,12 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path15.join(config.venv, "bin", "python"),
+    path16.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path15.join(config.venv, "models"),
+    path16.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
@@ -53300,10 +54308,10 @@ function transcribeCommand(config, script = transcriberScript()) {
 }
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
-  const here = path15.dirname(fileURLToPath2(from));
+  const here = path16.dirname(fileURLToPath2(from));
   const candidates = [
-    path15.resolve(here, "..", "scripts", "transcribe.py"),
-    path15.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path16.resolve(here, "..", "scripts", "transcribe.py"),
+    path16.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates.find((file) => existsSync3(file)) ?? candidates[0];
 }
@@ -53314,7 +54322,7 @@ async function hasNvidiaGpu(run = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile2(path15.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile3(path16.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -53423,9 +54431,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp2(path16.join(tmpdir3(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp2(path17.join(tmpdir3(), "teleclaude-transcribe-"));
     try {
-      const input = path16.join(dir, `note.${extensionFor(media)}`);
+      const input = path17.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -53615,7 +54623,7 @@ function keyOf(chatId, threadId) {
 __name(keyOf, "keyOf");
 
 // src/sidecar/watch-github.ts
-var GITHUB_API2 = "https://api.github.com";
+var GITHUB_API3 = "https://api.github.com";
 var HTTP_TIMEOUT_MS = 3e4;
 function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
   return async (url, headers) => {
@@ -53679,7 +54687,7 @@ var HEADERS = {
   // GitHub refuses requests without a User-Agent; a generic one, nothing about the user.
   "user-agent": "teleclaude"
 };
-async function pollGithubRepo(repo, state, http, now, api = GITHUB_API2) {
+async function pollGithubRepo(repo, state, http, now, api = GITHUB_API3) {
   const cursor = state.cursor();
   const base = `${api}/repos/${repo}/issues?state=all&sort=updated&per_page=100`;
   const url = cursor?.since === void 0 ? `${base}&direction=desc` : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
@@ -53985,7 +54993,7 @@ var WatchService = class {
       },
       this.#deps.http,
       this.#now(),
-      this.#deps.api ?? GITHUB_API2
+      this.#deps.api ?? GITHUB_API3
     );
     const now = this.#now();
     const log2 = this.#deps.events;
@@ -54229,8 +55237,8 @@ var WatchService = class {
 };
 
 // src/sidecar/webhook-server.ts
-import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { readFile as readFile10, stat as stat10 } from "node:fs/promises";
+import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { readFile as readFile11, stat as stat10 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
 var REMEMBERED_DELIVERIES = 1e3;
 var WebhookServer = class {
@@ -54313,7 +55321,7 @@ var WebhookServer = class {
       if ((info2.mode & 63) !== 0) {
         throw new Error("group or others can read it; chmod 600 it");
       }
-      const value = (await readFile10(file, "utf8")).trim();
+      const value = (await readFile11(file, "utf8")).trim();
       if (value.length < 16) {
         throw new Error("it holds no secret of at least 16 characters");
       }
@@ -54368,15 +55376,15 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path18 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path18 === `${base}${HEALTH_PATH}`) {
+    const path19 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path19 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
-    if (path18 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
+    if (path19 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
       const apps = this.#deps.apps;
-      const sub = path18.slice(base.length);
-      if (apps !== void 0 && path18.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
+      const sub = path19.slice(base.length);
+      if (apps !== void 0 && path19.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
         return;
       }
       answer(res, 404, "not found");
@@ -54497,12 +55505,12 @@ function signatureMatches(secret, body, signature) {
   }
   const given = Buffer.from(signature.slice("sha256=".length), "hex");
   const expected = createHmac3("sha256", secret).update(body).digest();
-  return given.length === expected.length && timingSafeEqual3(given, expected);
+  return given.length === expected.length && timingSafeEqual4(given, expected);
 }
 __name(signatureMatches, "signatureMatches");
 
 // src/sidecar/widgets.ts
-import { readFile as readFile11, stat as stat11 } from "node:fs/promises";
+import { readFile as readFile12, stat as stat11 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -55079,22 +56087,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path18) {
+async function readLayout(path19) {
   let info2;
   try {
-    info2 = await stat11(path18);
+    info2 = await stat11(path19);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path18}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path19}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path18} is not a file`);
+    throw new WidgetError(`${path19} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile11(path18);
+  const bytes2 = await readFile12(path19);
   const text4 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text4;
 }
@@ -55846,7 +56854,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path17.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path18.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -57338,7 +58346,7 @@ async function startSidecar(deps) {
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
-      dir: deps.appsDir ?? path17.join(dataDir(), "apps", bot.fileKey),
+      dir: deps.appsDir ?? path18.join(dataDir(), "apps", bot.fileKey),
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf"),
@@ -57385,6 +58393,16 @@ async function startSidecar(deps) {
           }, "log")
         })
       },
+      ...bot.github?.userAuth !== void 0 && {
+        githubUsers: new GithubUsers({
+          config: bot.github.userAuth,
+          store: store.githubUsers,
+          ...deps.githubFetch !== void 0 && { fetch: deps.githubFetch },
+          log: /* @__PURE__ */ __name((level, event, text4, attributes) => {
+            events.child("apps")[level](event, text4, attributes);
+          }, "log")
+        })
+      },
       notifyOwner: /* @__PURE__ */ __name(async (text4) => {
         await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),
@@ -57424,19 +58442,19 @@ async function startSidecar(deps) {
       launcherUrl: /* @__PURE__ */ __name(() => apps.launcherUrl(), "launcherUrl"),
       openable: /* @__PURE__ */ __name(async (userId) => {
         const service = apps;
-        const open4 = [];
+        const open5 = [];
         for (const app of service.live()) {
           if (await service.openerAccess(app.spec.access, userId) === void 0) {
             continue;
           }
           const link = service.directLink(app);
-          open4.push({
+          open5.push({
             id: app.id,
             title: app.title,
             ...link !== void 0 && { link }
           });
         }
-        return open4;
+        return open5;
       }, "openable")
     }, "apps"),
     stickerSet: /* @__PURE__ */ __name(async (pack) => {
@@ -57479,7 +58497,7 @@ async function startSidecar(deps) {
   const codeCommands = new CodeCommands({
     storage: store.apps,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path17.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path18.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
     now,
