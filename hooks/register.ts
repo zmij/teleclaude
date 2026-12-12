@@ -48,6 +48,7 @@ import {
   widgetsReportEvent,
 } from "./envelope";
 import { type Meter, MeterPool, meterArgs } from "./meter";
+import { restoreSession, type SessionRestoreResult } from "./session-restore";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
 /**
@@ -7075,40 +7076,59 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
     );
     return;
   }
-  const tagsFailed = await restoreTagOverrides($, bot);
-  if (tagsFailed !== undefined) {
+  const restored = await restoreSessionState($, bot);
+  if (restored.tagsFailed !== undefined) {
     $.ui.toast(
-      `teleclaude: could not restore this session's watched tag changes for ${bot} (${tagsFailed})`,
+      `teleclaude: could not restore this session's watched tag changes for ${bot} (${restored.tagsFailed})`,
     );
   }
-  const topicsFailed = await restoreTopicWatches($, bot);
-  if (topicsFailed !== undefined) {
+  if (restored.topicsFailed !== undefined) {
     $.ui.toast(
-      `teleclaude: could not restore this session's watched topics for ${bot} (${topicsFailed})`,
+      `teleclaude: could not restore this session's watched topics for ${bot} (${restored.topicsFailed})`,
     );
   }
-  const delegation = delegations.get(bot);
-  if (delegation !== undefined) {
-    const recorded = await ctl(
-      $,
-      ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
-      bot,
+  if (restored.delegation !== undefined && !restored.delegation.ok) {
+    $.ui.toast(
+      `teleclaude: reconnected to ${bot}, but recording its delegation failed (${restored.delegation.message}); run /teleclaude delegate ${bot}`,
     );
-    if (!recorded.ok) {
-      $.ui.toast(
-        `teleclaude: reconnected to ${bot}, but recording its delegation failed (${recorded.message ?? recorded.error}); run /teleclaude delegate ${bot}`,
-      );
-      return;
-    }
+    return;
   }
   $.ui.toast(`teleclaude: reconnected to ${bot} after a sidecar restart`);
+}
+
+/**
+ * Re-sends what this session had set on a bot whose sidecar restarted (its
+ * watched-tag changes, watched topics and delegation): the fresh sidecar
+ * keeps none of it. Both the automatic re-attach and /teleclaude restart run
+ * this.
+ */
+async function restoreSessionState($: EngineInterface, bot: string): Promise<SessionRestoreResult> {
+  return restoreSession({
+    tags: () => restoreTagOverrides($, bot),
+    topics: () => restoreTopicWatches($, bot),
+    delegation: async () => {
+      const delegation = delegations.get(bot);
+      if (delegation === undefined) {
+        return undefined;
+      }
+      const recorded = await ctl(
+        $,
+        ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
+        bot,
+      );
+      return recorded.ok
+        ? { ok: true }
+        : { ok: false, message: recorded.message ?? recorded.error ?? "request failed" };
+    },
+  });
 }
 
 /**
  * /teleclaude restart: stops the bot's sidecar (on request, or by signal when
  * it does not answer), lets the bridge start a fresh one (starting the bridge
  * first when a reload took it away) and attaches this session again, with its
- * project commands and delegation. Attaching is refused while another session
+ * project commands, watched-tag changes, watched topics and delegation.
+ * Attaching is refused while another session
  * got there first.
  */
 /** A connection tool's call: the main session only, a bot by name or the project's. */
@@ -7233,17 +7253,22 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
         : `Restarted ${bot}, but attaching failed: ${attached.message ?? attached.error ?? "unknown error"}`;
     }
     const lines = [`Restarted ${bot}${restartDetail(stopped)}, and attached this session.`];
+    // The fresh sidecar knows nothing of this session's own watches and
+    // delegation; the automatic re-attach is off while restarting, so send
+    // them here.
+    const restored = await restoreSessionState($, bot);
+    if (restored.tagsFailed !== undefined) {
+      lines.push(`Restoring this session's watched tag changes failed (${restored.tagsFailed}).`);
+    }
+    if (restored.topicsFailed !== undefined) {
+      lines.push(`Restoring this session's watched topics failed (${restored.topicsFailed}).`);
+    }
     const delegation = delegations.get(bot);
-    if (delegation !== undefined) {
-      const recorded = await ctl(
-        $,
-        ["delegation", `--mode=${delegation.mode}`, `--model=${reportedModel(delegation)}`],
-        bot,
-      );
+    if (delegation !== undefined && restored.delegation !== undefined) {
       lines.push(
-        recorded.ok
+        restored.delegation.ok
           ? `Delegation: ${delegation.mode} on ${delegationModels(delegation)}.`
-          : `Recording the delegation failed (${recorded.message ?? recorded.error}); run /teleclaude delegate ${bot}.`,
+          : `Recording the delegation failed (${restored.delegation.message}); run /teleclaude delegate ${bot}.`,
       );
     }
     const status = await ctl($, ["status"], bot);
