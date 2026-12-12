@@ -23543,7 +23543,7 @@ function parseMarkdown(source) {
     if (/^> ?/.test(line)) {
       const quoted = [];
       while (i < lines.length && /^> ?/.test(lines[i])) {
-        quoted.push(lines[i].replace(/^> ?/, ""));
+        quoted.push(bullet(lines[i].replace(/^> ?/, "")));
         i++;
       }
       flushText();
@@ -23556,13 +23556,17 @@ function parseMarkdown(source) {
     if (pending.length === 0 && out.text !== "") {
       out.text += "\n";
     }
-    pending.push(line);
+    pending.push(bullet(line));
     i++;
   }
   flushText();
   return out.result();
 }
 __name(parseMarkdown, "parseMarkdown");
+function bullet(line) {
+  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
+}
+__name(bullet, "bullet");
 function inline(source, out) {
   let i = 0;
   while (i < source.length) {
@@ -27041,12 +27045,16 @@ __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress"], where);
+  rejectUnknownKeys(map, ["progress", "drafts"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
   }
-  return { progress };
+  const drafts = map.drafts ?? true;
+  if (typeof drafts !== "boolean") {
+    throw new ConfigError(`${where}.drafts must be true or false`);
+  }
+  return { progress, drafts };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];

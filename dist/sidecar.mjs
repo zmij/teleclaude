@@ -26548,7 +26548,7 @@ function parseMarkdown(source) {
     if (/^> ?/.test(line)) {
       const quoted = [];
       while (i < lines.length && /^> ?/.test(lines[i])) {
-        quoted.push(lines[i].replace(/^> ?/, ""));
+        quoted.push(bullet(lines[i].replace(/^> ?/, "")));
         i++;
       }
       flushText();
@@ -26561,13 +26561,17 @@ function parseMarkdown(source) {
     if (pending3.length === 0 && out.text !== "") {
       out.text += "\n";
     }
-    pending3.push(line);
+    pending3.push(bullet(line));
     i++;
   }
   flushText();
   return out.result();
 }
 __name(parseMarkdown, "parseMarkdown");
+function bullet(line) {
+  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
+}
+__name(bullet, "bullet");
 function inline(source, out) {
   let i = 0;
   while (i < source.length) {
@@ -30436,12 +30440,16 @@ __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress"], where);
+  rejectUnknownKeys(map, ["progress", "drafts"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
   }
-  return { progress };
+  const drafts = map.drafts ?? true;
+  if (typeof drafts !== "boolean") {
+    throw new ConfigError(`${where}.drafts must be true or false`);
+  }
+  return { progress, drafts };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -33057,11 +33065,16 @@ function parseRequestKind(record) {
       if (typeof draftId !== "number" || !Number.isSafeInteger(draftId) || draftId <= 0 || draftId > MAX_DRAFT_ID) {
         throw new ProtocolError("draftId must be a positive 32-bit integer");
       }
-      if (typeof record.text !== "string" || record.text.trim() === "") {
-        throw new ProtocolError("text must be a non-empty string");
+      if (typeof record.text !== "string" || record.text !== "" && record.text.trim() === "") {
+        throw new ProtocolError("text must be a string, empty or with something in it");
       }
       if (record.text.length > MAX_DRAFT_TEXT) {
         throw new ProtocolError(`text must be at most ${MAX_DRAFT_TEXT} characters`);
+      }
+      for (const flag2 of ["markdown", "canStop"]) {
+        if (record[flag2] !== void 0 && typeof record[flag2] !== "boolean") {
+          throw new ProtocolError(`${flag2} must be true or false`);
+        }
       }
       return {
         id,
@@ -33070,7 +33083,9 @@ function parseRequestKind(record) {
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
         draftId,
-        text: record.text
+        text: record.text,
+        ...record.markdown === true && { markdown: true },
+        ...record.canStop === true && { canStop: true }
       };
     }
     case "edit": {
@@ -43272,6 +43287,25 @@ function parseInlineUpdate(kind, raw) {
   };
 }
 __name(parseInlineUpdate, "parseInlineUpdate");
+function parseGenerationStopped(raw) {
+  if (raw === null || typeof raw !== "object") {
+    return void 0;
+  }
+  const r = raw;
+  const chatId = r.chat?.id;
+  if (typeof chatId !== "number" || !Number.isSafeInteger(chatId)) {
+    return void 0;
+  }
+  if (typeof r.draft_id !== "number" || !Number.isSafeInteger(r.draft_id)) {
+    return void 0;
+  }
+  return {
+    chatId,
+    ...typeof r.message_thread_id === "number" && { threadId: r.message_thread_id },
+    draftId: r.draft_id
+  };
+}
+__name(parseGenerationStopped, "parseGenerationStopped");
 var Telegram = class {
   static {
     __name(this, "Telegram");
@@ -43664,7 +43698,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -43699,6 +43733,20 @@ var Telegram = class {
       bot.use((ctx, next) => {
         const update = ctx.update.managed_bot;
         return update === void 0 ? next() : onManagedBot(update);
+      });
+    }
+    if (onGenerationStopped !== void 0) {
+      bot.use((ctx, next) => {
+        const raw = ctx.update.stopped_message_generation;
+        if (raw === void 0) {
+          return next();
+        }
+        const update = parseGenerationStopped(raw);
+        if (update === void 0) {
+          this.#log("a stopped_message_generation update could not be read; ignored");
+          return;
+        }
+        return onGenerationStopped(update);
       });
     }
     if (onBoost !== void 0) {
@@ -43831,6 +43879,8 @@ var Telegram = class {
         // Group boosts (administrators only, by name).
         "chat_boost",
         "removed_chat_boost",
+        // Stop presses under the bot's drafts (Bot API 10.3).
+        "stopped_message_generation",
         // Inline mode, only when configured (inline:), so a bot without it gets none.
         ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"]
       ]
@@ -47729,6 +47779,7 @@ var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
   "commands"
 ]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
+var MAX_WRAPPER_DRAFTS = 64;
 var SidecarServer = class {
   static {
     __name(this, "SidecarServer");
@@ -47747,6 +47798,8 @@ var SidecarServer = class {
   #commands = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
+  /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
+  #wrapperDrafts = /* @__PURE__ */ new Map();
   /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
   /** The attached session {@link SidecarServerOptions.onAttachedChange} last reported. */
@@ -47822,6 +47875,34 @@ var SidecarServer = class {
   #forWrapper(message, threadId) {
     const owner = this.#options.ownerChatId;
     return message.chat.type === "private" && message.chat.id === owner && message.from.id === owner && message.ephemeral === void 0 && (threadId === void 0 || message.chat.threadId === threadId);
+  }
+  /**
+   * The owner pressed Stop under a draft (Bot API stopped_message_generation):
+   * the wrapper that sent it hears of it. Anyone else's chat, or a draft no
+   * wrapper sent, is ignored. Returns whether a wrapper was told.
+   */
+  draftStopped(chatId, draftId) {
+    if (chatId !== this.#options.ownerChatId) {
+      return false;
+    }
+    const connection = this.#wrapperDrafts.get(draftId);
+    if (connection === void 0 || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#wrapperDrafts.delete(draftId);
+    this.#write(connection, { type: "event", event: { type: "draft-stopped", draftId } });
+    return true;
+  }
+  #noteWrapperDraft(draftId, connection) {
+    this.#wrapperDrafts.delete(draftId);
+    this.#wrapperDrafts.set(draftId, connection);
+    while (this.#wrapperDrafts.size > MAX_WRAPPER_DRAFTS) {
+      const oldest = this.#wrapperDrafts.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#wrapperDrafts.delete(oldest);
+    }
   }
   /** Tells the attached session (only) about a polling change. */
   notifyAttached(event) {
@@ -49090,8 +49171,10 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can stream");
           return;
         }
+        const wrapper = this.#wrappers.get(sessionId);
+        const byWrapper = wrapper !== void 0 && wrapper.connection === connection;
         const draft = this.#options.draft;
-        if (draft === void 0) {
+        if (draft === void 0 || !byWrapper && this.#options.streamDrafts !== true) {
           this.#respond(
             connection,
             id,
@@ -49099,6 +49182,27 @@ var SidecarServer = class {
             "draft streaming is off for this bot (stream-drafts in its config)"
           );
           return;
+        }
+        if (request.canStop === true && !byWrapper) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only the session's wrapper shows a Stop button under a draft"
+          );
+          return;
+        }
+        if (byWrapper && (request.chatId !== void 0 && request.chatId !== this.#options.ownerChatId || request.threadId !== void 0 && request.threadId !== wrapper.threadId)) {
+          this.#respond(
+            connection,
+            id,
+            "chat-not-allowed",
+            "a wrapper's drafts go to the owner's chat (its topic) only"
+          );
+          return;
+        }
+        if (byWrapper && request.canStop === true) {
+          this.#noteWrapperDraft(request.draftId, connection);
         }
         const chatId = request.chatId ?? this.#options.ownerChatId;
         if (chatId <= 0) {
@@ -49117,9 +49221,11 @@ var SidecarServer = class {
         try {
           await draft({
             chatId,
-            threadId: request.threadId,
+            threadId: request.threadId ?? (byWrapper ? wrapper.threadId : void 0),
             draftId: request.draftId,
-            text: request.text
+            text: request.text,
+            ...request.markdown === true && { markdown: true },
+            ...request.canStop === true && { canStop: true }
           });
         } catch (error2) {
           this.#respond(connection, id, "send-failed", error2);
@@ -57954,11 +58060,14 @@ async function startSidecar(deps) {
     return { own, name };
   }, "ownOrFail");
   const showDraft = /* @__PURE__ */ __name(async (request) => {
+    const formatted = request.markdown === true ? formatText(request.text, "markdown") : { text: request.text, entities: [] };
     await telegram.callApi("sendMessageDraft", {
       chat_id: request.chatId,
       draft_id: request.draftId,
-      text: request.text,
-      ...request.threadId !== void 0 && { message_thread_id: request.threadId }
+      text: formatted.text,
+      ...formatted.entities.length > 0 && { entities: formatted.entities },
+      ...request.threadId !== void 0 && { message_thread_id: request.threadId },
+      ...request.canStop === true && { can_stop: true }
     });
     events.debug("draft.sent", "a draft of the session's working text", {
       chat_id: request.chatId,
@@ -59469,6 +59578,14 @@ async function startSidecar(deps) {
       } catch (error2) {
         log2(`handling an inline query failed: ${error2.message}`);
       }
+    },
+    async (stopped) => {
+      if (!server.draftStopped(stopped.chatId, stopped.draftId)) {
+        events.debug("draft.stop.ignored", "a Stop press under a draft no wrapper streams", {
+          chat_id: stopped.chatId,
+          draft_id: stopped.draftId
+        });
+      }
     }
   ), "startPolling");
   const widgets = new WidgetService({
@@ -60597,7 +60714,8 @@ async function startSidecar(deps) {
       delete: /* @__PURE__ */ __name((chatId, request) => deleteOwn(chatId, request), "delete")
     },
     forward: /* @__PURE__ */ __name((request) => forwardMessages(request), "forward"),
-    ...bot.streamDrafts === true && { draft: /* @__PURE__ */ __name((request) => showDraft(request), "draft") },
+    draft: /* @__PURE__ */ __name((request) => showDraft(request), "draft"),
+    ...bot.streamDrafts === true && { streamDrafts: true },
     buttonPresses: /* @__PURE__ */ __name((chatId, messageId) => store.buttonPresses(chatId, messageId), "buttonPresses"),
     meter: /* @__PURE__ */ __name((sessionId, attachedLabel, meter, message) => {
       const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);

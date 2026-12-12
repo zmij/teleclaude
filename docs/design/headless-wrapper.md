@@ -2,8 +2,9 @@
 
 Status: phase 1 built (`teleclaude run`, see
 [Running as a service](../running-as-a-service.md#the-teleclaude-wrapper)); phase 2 in part (the
-owner's chat as the terminal: DMs in, answers and progress out, `/stop`, the session topic;
-questions as buttons and permissions as Allow/Deny still to come). Issues
+owner's chat as the terminal: DMs in, answers streamed as drafts with a Stop button, progress,
+`/stop`, the session topic; questions as buttons, permissions as Allow/Deny and the topic status
+still to come). Issues
 [#202](https://github.com/zmij/teleclaude/issues/202) (wrapper),
 [#203](https://github.com/zmij/teleclaude/issues/203) (conversion layer).
 
@@ -117,8 +118,19 @@ turn at a time (a queue of at most 20), and sends claude's text, progress and tu
 the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
 all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
 `send`. `/stop` writes the stream-json control request `{"type":"control_request","request":
-{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`. Text goes out as
-whole messages as claude finishes them (no partial-message streaming yet).
+{"subtype":"interrupt"}}`; claude ends the turn with `error_during_execution`.
+
+**Answers stream as drafts.** The wrapper runs claude with `--include-partial-messages` and shows
+the text as it comes as a Telegram draft (`sendMessageDraft`, Bot API 9.3) in the owner's chat,
+"Thinking…" until the first words, at most one update a second, refreshed every 20 s (a draft
+lasts about 30 s). Each finished text block still goes out as a real message, which replaces the
+draft. The draft carries Telegram's Stop button (`can_stop`, Bot API 10.3): a press comes back as
+a `stopped_message_generation` update, which the sidecar routes only to the wrapper that drew that
+draft (the owner's chat, a draft id it sent), and the wrapper interrupts the turn as `/stop` does;
+the text so far is kept as a message. The wrapper may always draft in the owner's chat; the bot's
+`stream-drafts` setting is for plugin sessions. Where drafts don't work (an older API, an error),
+the wrapper falls back to "typing…" for the rest of the turn; `--no-drafts` or `wrapper: drafts:
+false` turns them off. Markdown list items ("- ", "* ") become "• ", since Telegram has no lists.
 
 **Where the transcript goes.** In a bot without private-chat topics, the owner's main DM: busy
 sessions make that chat noisy, which is the user's choice. In a bot with private-chat topics
@@ -178,3 +190,11 @@ These are independent of the [guided setup](service-setup.md)
    after the session.
 3. **Tool activity:** configurable `none | line | each`, default `line`.
 4. **Several projects:** one bot per wrapped session; several sessions on one bot is out of scope.
+5. **Status in Telegram:** no menu-button label. Where private-chat topics exist, the session
+   topic's name carries a coarse status as a prefix: online (🟢, the wrapper and the session are
+   up), offline (🔴) and waiting for input (⏳, while a question or a permission request waits for
+   the owner). No working or idle states: each rename posts a service message in the chat, so the
+   name changes only on these transitions, debounced.
+6. **Streaming:** answers stream as Telegram drafts in the owner's private chat, with the draft's
+   Stop button mapped to the same interrupt as `/stop`, and finish as real messages; elsewhere, on
+   older Bot APIs or on errors, "typing…" as before.

@@ -8011,7 +8011,7 @@ function parseMarkdown(source) {
     if (/^> ?/.test(line)) {
       const quoted = [];
       while (i < lines.length && /^> ?/.test(lines[i])) {
-        quoted.push(lines[i].replace(/^> ?/, ""));
+        quoted.push(bullet(lines[i].replace(/^> ?/, "")));
         i++;
       }
       flushText();
@@ -8024,13 +8024,17 @@ function parseMarkdown(source) {
     if (pending.length === 0 && out.text !== "") {
       out.text += "\n";
     }
-    pending.push(line);
+    pending.push(bullet(line));
     i++;
   }
   flushText();
   return out.result();
 }
 __name(parseMarkdown, "parseMarkdown");
+function bullet(line) {
+  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
+}
+__name(bullet, "bullet");
 function inline(source, out) {
   let i = 0;
   while (i < source.length) {
@@ -11307,12 +11311,16 @@ __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
 function parseWrapper(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress"], where);
+  rejectUnknownKeys(map, ["progress", "drafts"], where);
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
   }
-  return { progress };
+  const drafts = map.drafts ?? true;
+  if (typeof drafts !== "boolean") {
+    throw new ConfigError(`${where}.drafts must be true or false`);
+  }
+  return { progress, drafts };
 }
 __name(parseWrapper, "parseWrapper");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
@@ -11938,13 +11946,15 @@ Options of run:
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
   --progress <none|line|each>  how much tool activity the owner sees
                             (default: the bot's wrapper: progress:, else line)
+  --no-drafts               no live draft (with a Stop button) while an answer is written:
+                            "typing\u2026" only (default: the bot's wrapper: drafts:, else drafts)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
   --debug                   log each event type claude emits (never message text)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
-come back, and /stop interrupts the current turn.
+come back, and /stop (or Stop under the draft) interrupts the current turn.
 
 Arguments after -- go to claude as they are.`;
 var VALUED = /* @__PURE__ */ new Set([
@@ -11983,6 +11993,10 @@ function parseArgs(argv) {
     }
     if (arg === "--debug") {
       run.debug = true;
+      continue;
+    }
+    if (arg === "--no-drafts") {
+      run.drafts = false;
       continue;
     }
     const eq = arg.indexOf("=");
@@ -12061,6 +12075,9 @@ __name(projectKey, "projectKey");
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
 var MAX_ARG = 60;
+var DRAFT_INTERVAL_MS = 1e3;
+var DRAFT_REFRESH_MS = 2e4;
+var DRAFT_MAX = 4e3;
 function userLine(text2) {
   return JSON.stringify({ type: "user", message: { role: "user", content: text2 } });
 }
@@ -12177,12 +12194,19 @@ function ownerPrompt(message, transcript) {
   return parts.join("\n");
 }
 __name(ownerPrompt, "ownerPrompt");
+function draftTail(text2) {
+  const trimmed = text2.replace(/\s+$/, "");
+  return trimmed.length <= DRAFT_MAX ? trimmed : `\u2026${trimmed.slice(-(DRAFT_MAX - 1))}`;
+}
+__name(draftTail, "draftTail");
 var Conversation = class {
   static {
     __name(this, "Conversation");
   }
   #deps;
   #progress;
+  #drafts;
+  #nextDraft;
   #write;
   #turn;
   /** A user message went to stdin and its turn has not ended yet. */
@@ -12195,6 +12219,8 @@ var Conversation = class {
   constructor(deps, options) {
     this.#deps = deps;
     this.#progress = options.progress;
+    this.#drafts = options.drafts ?? true;
+    this.#nextDraft = Math.floor(deps.now() / 1e3) % 1e9 + 1;
   }
   /** Whether a turn is running (or a message is waiting for claude to start one). */
   get busy() {
@@ -12239,9 +12265,21 @@ var Conversation = class {
       this.#onResult(record);
       return;
     }
+    const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
+    if (type === "stream_event") {
+      const turn = this.#startTurn();
+      const piece = textDelta(record);
+      if (topLevel && piece !== void 0 && !turn.muted) {
+        turn.streamText += piece;
+        this.#scheduleDraft(turn);
+      }
+      return;
+    }
     if (type === "assistant") {
       const turn = this.#startTurn();
-      const topLevel = record.parent_tool_use_id === null || record.parent_tool_use_id === void 0;
+      if (topLevel) {
+        turn.streamText = "";
+      }
       for (const block of contentBlocks(record)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
@@ -12256,6 +12294,16 @@ var Conversation = class {
     if (type === "user" || type === "system" && record.subtype === "init") {
       this.#startTurn();
     }
+  }
+  /** The owner pressed Stop under a draft: the turn it belongs to stops, as with /stop. */
+  onDraftStopped(draftId) {
+    const turn = this.#turn;
+    if (turn === void 0 || turn.draftId !== draftId) {
+      this.#deps.debug("a Stop press under an old draft; ignored");
+      return;
+    }
+    this.#endDrafts(turn);
+    this.#stop();
   }
   /** One of the owner's messages in their private chat (or the session's topic). */
   async onOwnerMessage(message) {
@@ -12328,11 +12376,16 @@ var Conversation = class {
       tools: 0,
       pending: [],
       muted,
-      interrupted: false
+      interrupted: false,
+      draftId: this.#nextDraft++,
+      streamText: "",
+      draftsOff: !this.#drafts,
+      draftAt: 0,
+      draftQueued: false
     };
     this.#turn = turn;
     if (!muted) {
-      this.#enqueue(() => this.#deps.out.typing());
+      void this.#alive(turn);
     }
     return turn;
   }
@@ -12341,6 +12394,13 @@ var Conversation = class {
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    if (turn !== void 0 && !turn.muted && turn.streamText.trim() !== "") {
+      const left = turn.streamText;
+      turn.streamText = "";
+      this.#enqueue(async () => {
+        await this.#deps.out.send(left, { markdown: true });
+      });
+    }
     if (turn !== void 0 && !turn.muted) {
       const failed = record.is_error === true || record.subtype !== "success";
       const status = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
@@ -12359,10 +12419,79 @@ var Conversation = class {
   #sendText(text2) {
     this.#enqueue(async () => {
       await this.#deps.out.send(text2, { markdown: true });
-      if (this.#turn !== void 0 && !this.#turn.muted) {
-        await this.#deps.out.typing();
+      const turn = this.#turn;
+      if (turn !== void 0 && !turn.muted) {
+        await this.#alive(turn, true);
       }
     });
+  }
+  /**
+   * Shows that the turn goes on: its draft (with the Stop button), or
+   * "typing…" where drafts are off. `inChain`: called from a step of the
+   * Telegram chain (after a message went out, which ended both).
+   */
+  async #alive(turn, inChain = false) {
+    if (!turn.draftsOff) {
+      this.#scheduleDraft(turn);
+      return;
+    }
+    if (inChain) {
+      await this.#deps.out.typing();
+    } else {
+      this.#enqueue(() => this.#deps.out.typing());
+    }
+  }
+  /** A draft update at most every DRAFT_INTERVAL_MS, coalescing what came meanwhile. */
+  #scheduleDraft(turn) {
+    if (turn.draftsOff || turn.muted || this.#turn !== turn) {
+      return;
+    }
+    if (turn.draftQueued || turn.draftTimer !== void 0) {
+      return;
+    }
+    const wait = Math.max(0, turn.draftAt + DRAFT_INTERVAL_MS - this.#deps.now());
+    if (wait === 0) {
+      this.#queueDraft(turn);
+      return;
+    }
+    turn.draftTimer = this.#deps.setTimer(wait, () => {
+      turn.draftTimer = void 0;
+      this.#queueDraft(turn);
+    });
+  }
+  #queueDraft(turn) {
+    if (turn.draftsOff || this.#turn !== turn) {
+      return;
+    }
+    turn.draftQueued = true;
+    this.#enqueue(async () => {
+      turn.draftQueued = false;
+      if (turn.draftsOff || this.#turn !== turn) {
+        return;
+      }
+      turn.draftAt = this.#deps.now();
+      const ok = await this.#deps.out.draft(turn.draftId, draftTail(turn.streamText));
+      if (!ok) {
+        this.#endDrafts(turn);
+        this.#deps.debug("drafts refused: typing\u2026 for the rest of the turn");
+        if (this.#turn === turn) {
+          await this.#deps.out.typing();
+        }
+        return;
+      }
+      turn.refreshTimer?.cancel();
+      turn.refreshTimer = this.#deps.setTimer(DRAFT_REFRESH_MS, () => {
+        turn.refreshTimer = void 0;
+        this.#scheduleDraft(turn);
+      });
+    });
+  }
+  #endDrafts(turn) {
+    turn.draftsOff = true;
+    turn.draftTimer?.cancel();
+    turn.draftTimer = void 0;
+    turn.refreshTimer?.cancel();
+    turn.refreshTimer = void 0;
   }
   #onTool(turn, line) {
     turn.tools += 1;
@@ -12379,6 +12508,9 @@ var Conversation = class {
         const ids = await this.#deps.out.send(this.#progressText(turn), { silent: true });
         turn.progressSending = false;
         turn.progressId = ids?.[ids.length - 1];
+        if (this.#turn === turn) {
+          await this.#alive(turn, true);
+        }
       });
       return;
     }
@@ -12403,6 +12535,9 @@ var Conversation = class {
       if (lines.length > 0) {
         this.#enqueue(async () => {
           await this.#deps.out.send(lines.join("\n"), { silent: true });
+          if (this.#turn === turn) {
+            await this.#alive(turn, true);
+          }
         });
       }
       return;
@@ -12421,6 +12556,7 @@ var Conversation = class {
   #finish(turn, status) {
     turn.timer?.cancel();
     turn.timer = void 0;
+    this.#endDrafts(turn);
     if (turn.muted || this.#progress === "none" || turn.tools === 0) {
       return;
     }
@@ -12442,6 +12578,18 @@ var Conversation = class {
     });
   }
 };
+function textDelta(record) {
+  const event = record.event;
+  if (event === null || typeof event !== "object") {
+    return void 0;
+  }
+  const e = event;
+  if (e.type !== "content_block_delta" || e.delta?.type !== "text_delta") {
+    return void 0;
+  }
+  return typeof e.delta.text === "string" ? e.delta.text : void 0;
+}
+__name(textDelta, "textDelta");
 function contentBlocks(record) {
   const message = record.message;
   if (message === null || typeof message !== "object") {
@@ -12468,6 +12616,7 @@ var SidecarLink = class {
   #deps;
   #name;
   #onMessage;
+  #onDraftStopped;
   #sessionId;
   #wrapped;
   #waiters = [];
@@ -12477,6 +12626,7 @@ var SidecarLink = class {
     this.#deps = deps;
     this.#name = options.name;
     this.#onMessage = options.onMessage;
+    this.#onDraftStopped = options.onDraftStopped;
   }
   /** The session claude runs (from its init event): wrap it, again if it changed. */
   setSession(sessionId) {
@@ -12511,6 +12661,8 @@ var SidecarLink = class {
         connection.onEvent((event) => {
           if (event.type === "message") {
             this.#onMessage(event);
+          } else if (event.type === "draft-stopped") {
+            this.#onDraftStopped?.(event.draftId);
           }
         });
         const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
@@ -12589,6 +12741,26 @@ var SidecarLink = class {
       this.#deps.debug(`editing the progress line failed: ${error.message}`);
     }
   }
+  async draft(draftId, text2) {
+    const wrapped = this.#wrapped;
+    if (wrapped === void 0) {
+      return true;
+    }
+    try {
+      await wrapped.connection.request({
+        type: "draft",
+        sessionId: wrapped.sessionId,
+        draftId,
+        text: text2,
+        markdown: true,
+        canStop: true
+      });
+      return true;
+    } catch (error) {
+      this.#deps.log(`a draft was refused: ${error.message}`);
+      return false;
+    }
+  }
   async typing() {
     const wrapped = this.#wrapped;
     if (wrapped === void 0) {
@@ -12659,6 +12831,7 @@ function claudeArgs(options, resume) {
     "--allowedTools",
     TELECLAUDE_TOOLS,
     "--verbose",
+    ...options.partialMessages === true ? ["--include-partial-messages"] : [],
     ...options.permissionMode !== void 0 ? ["--permission-mode", options.permissionMode] : [],
     ...resume !== void 0 ? ["--resume", resume] : [],
     ...options.appendSystemPrompt !== void 0 ? ["--append-system-prompt", options.appendSystemPrompt] : [],
@@ -12773,7 +12946,9 @@ async function runOnce(options, deps, resume) {
       if (event === void 0) {
         continue;
       }
-      deps.debug(`event ${event.type}${event.subtype === void 0 ? "" : `/${event.subtype}`}`);
+      if (event.type !== "stream_event") {
+        deps.debug(`event ${event.type}${event.subtype === void 0 ? "" : `/${event.subtype}`}`);
+      }
       if (event.type === "system" && event.subtype === "init" && event.sessionId !== void 0) {
         if (event.sessionId !== sessionId) {
           sessionId = event.sessionId;
@@ -12938,6 +13113,7 @@ async function runWrapper(run) {
   const claude = resolveClaude(run.claude);
   const target = await resolveTarget(cwd, run.bot);
   const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
+  const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
   const name = run.name ?? (path5.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const debug = run.debug ? log : () => {
@@ -12945,7 +13121,11 @@ async function runWrapper(run) {
   let conversation;
   const link = new SidecarLink(
     { connect: /* @__PURE__ */ __name(() => connectOrStartSidecar(target), "connect"), sleep, log, debug },
-    { name, onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage") }
+    {
+      name,
+      onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
+      onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped")
+    }
   );
   conversation = new Conversation(
     {
@@ -12958,7 +13138,7 @@ async function runWrapper(run) {
       log,
       debug
     },
-    { progress }
+    { progress, drafts }
   );
   const linking = link.run(controller.signal);
   log(
@@ -12989,6 +13169,8 @@ async function runWrapper(run) {
       extraArgs: run.extraArgs,
       ...run.stopTimeoutMs !== void 0 && { stopTimeoutMs: run.stopTimeoutMs },
       appendSystemPrompt: WRAPPED_PROMPT,
+      // The answer's text as it is written, for the draft.
+      partialMessages: drafts,
       signal: controller.signal
     },
     deps
