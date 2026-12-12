@@ -129,6 +129,10 @@ It's wired up in the checkout's local git config:
   `~/.config/teleclaude-bot/token.sh` (via a git credential helper)
 - GitHub API calls: `GH_TOKEN="$(~/.config/teleclaude-bot/token.sh)" gh api ...`
 
+Two project skills script the maintainer's routine there: `merge-pr` (squash-merge an approved PR
+with green CI) and `release-plugin` (install a new release on that machine and restart its
+service), in `.claude/skills/`.
+
 Never read, print, copy or commit the app private key, the token, or anything else in
 `~/.config/teleclaude-bot/`. If the token helper fails, stop and tell the maintainer
 rather than falling back to the maintainer's own credentials.
