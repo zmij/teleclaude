@@ -212,6 +212,35 @@ describe("SidecarLink", () => {
     await running;
   });
 
+  it("reports the usage reading, again once linked (#225, step 6)", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7 });
+    const reading = {
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt: 1_800_000_000_000 }],
+      limited: true,
+      resetsAt: 1_800_000_000_000,
+    };
+    link.reportLimits(reading);
+    link.setSession("s1");
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.find((r) => r.type === "limits")).toEqual({
+        type: "limits",
+        sessionId: "s1",
+        ...reading,
+      }),
+    );
+    link.reportLimits({ windows: [], limited: false });
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.at(-1)).toEqual({
+        type: "limits",
+        sessionId: "s1",
+        windows: [],
+        limited: false,
+      }),
+    );
+    controller.abort();
+    await running;
+  });
+
   it("links again when the connection drops, and wraps a new session afresh", async () => {
     const { link, connections, controller, running } = setup();
     link.setSession("s1");
