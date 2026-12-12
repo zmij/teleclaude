@@ -422,7 +422,11 @@ const BUTTONS_SCHEMA = {
     "label; label defaults to the text; toast: a short notice shown to the presser), " +
     '{"text":"Open PR","url":"https://…"} (a link), {"text":"Copy","copy":"text to copy"}, or ' +
     '{"text":"Open board","app":"board"} (opens that Mini App: inside Telegram in a private ' +
-    "chat; in a group a press sends the presser their own entry link). " +
+    "chat; in a group a press sends the presser their own entry link), or " +
+    '{"text":"✅ Approve #12","approve":{"repo":"owner/name","pr":12,"app":"board"}} ' +
+    "(approves that pull request as whoever presses it, tapped twice, through the GitHub " +
+    "sign-in they made in that app; the head is read when the message goes out, and a press " +
+    "never reaches you). " +
     'Only presses by people with access reach you; who:"owner" (on the message or one button) ' +
     "lets only the owner's presses through. Use them for quick choices from the person " +
     "you are talking to; use a poll to collect several people's votes.",
@@ -439,6 +443,15 @@ const BUTTONS_SCHEMA = {
         url: { type: "string" },
         copy: { type: "string" },
         app: { type: "string" },
+        approve: {
+          type: "object",
+          properties: {
+            repo: { type: "string" },
+            pr: { type: "integer" },
+            app: { type: "string" },
+          },
+          required: ["repo", "pr", "app"],
+        },
       },
       required: ["text"],
     },

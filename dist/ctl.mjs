@@ -27319,17 +27319,25 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "approve"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
+  const kinds = ["url", "copy", "app", "approve"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
-      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+      `${where}: a button is one of a link (url), a copy button (copy), an app button (app) or an Approve button (approve)`
     );
+  }
+  if (button.approve !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not Approve buttons`
+      );
+    }
+    return { text: text4, approve: parseApproveTarget(button.approve, `${where} approve`) };
   }
   if (button.app !== void 0) {
     if (callbackOnly(button)) {
@@ -27373,6 +27381,28 @@ function parseButton(value, where) {
   };
 }
 __name(parseButton, "parseButton");
+var REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+function parseApproveTarget(value, where = "approve") {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be {repo, pr, app}`);
+  }
+  const target = value;
+  const unknown = Object.keys(target).filter((key) => !["repo", "pr", "app"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (typeof target.repo !== "string" || !REPO.test(target.repo) || target.repo.includes("..")) {
+    throw new Error(`${where}.repo must be owner/name`);
+  }
+  if (typeof target.pr !== "number" || !Number.isInteger(target.pr) || target.pr < 1 || target.pr > 9999999999) {
+    throw new Error(`${where}.pr must be a pull request number`);
+  }
+  if (typeof target.app !== "string" || !APP_ID2.test(target.app)) {
+    throw new Error(`${where}.app must be an app's id (3-40 of a-z, 0-9 and -)`);
+  }
+  return { repo: target.repo.toLowerCase(), pr: target.pr, app: target.app };
+}
+__name(parseApproveTarget, "parseApproveTarget");
 var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
 function callbackOnly(button) {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);

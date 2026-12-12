@@ -31546,17 +31546,25 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "approve"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
+  const kinds = ["url", "copy", "app", "approve"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
-      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+      `${where}: a button is one of a link (url), a copy button (copy), an app button (app) or an Approve button (approve)`
     );
+  }
+  if (button.approve !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not Approve buttons`
+      );
+    }
+    return { text: text4, approve: parseApproveTarget(button.approve, `${where} approve`) };
   }
   if (button.app !== void 0) {
     if (callbackOnly(button)) {
@@ -31600,6 +31608,43 @@ function parseButton(value, where) {
   };
 }
 __name(parseButton, "parseButton");
+var REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+function parseApproveTarget(value, where = "approve") {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be {repo, pr, app}`);
+  }
+  const target = value;
+  const unknown = Object.keys(target).filter((key) => !["repo", "pr", "app"].includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  if (typeof target.repo !== "string" || !REPO.test(target.repo) || target.repo.includes("..")) {
+    throw new Error(`${where}.repo must be owner/name`);
+  }
+  if (typeof target.pr !== "number" || !Number.isInteger(target.pr) || target.pr < 1 || target.pr > 9999999999) {
+    throw new Error(`${where}.pr must be a pull request number`);
+  }
+  if (typeof target.app !== "string" || !APP_ID2.test(target.app)) {
+    throw new Error(`${where}.app must be an app's id (3-40 of a-z, 0-9 and -)`);
+  }
+  return { repo: target.repo.toLowerCase(), pr: target.pr, app: target.app };
+}
+__name(parseApproveTarget, "parseApproveTarget");
+function approveLabel(target) {
+  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
+}
+__name(approveLabel, "approveLabel");
+function parseApproveLabel(label) {
+  const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+    label
+  );
+  if (match === null) {
+    return void 0;
+  }
+  const [, app = "", repo = "", pr = "", sha = ""] = match;
+  return { app, repo, pr: Number(pr), sha };
+}
+__name(parseApproveLabel, "parseApproveLabel");
 var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
 function callbackOnly(button) {
   return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
@@ -31613,7 +31658,7 @@ function textField(value, what, max) {
 }
 __name(textField, "textField");
 function isCallbackButton(button) {
-  return !("url" in button) && !("copy" in button) && !("app" in button);
+  return !("url" in button) && !("copy" in button) && !("app" in button) && !("approve" in button);
 }
 __name(isCallbackButton, "isCallbackButton");
 
@@ -35692,6 +35737,199 @@ function bearerOf(header2) {
   return match?.[1];
 }
 __name(bearerOf, "bearerOf");
+
+// src/sidecar/approve-buttons.ts
+var CONFIRM_MS = 1e4;
+var REFUSALS = {
+  not_allowed: "This bot doesn't allow approving (github.user-auth.actions).",
+  not_signed_in: "Sign in to GitHub in the app first.",
+  expired: "Your GitHub sign-in ran out: sign in again in the app.",
+  rate_limited: "Too many approvals just now: try again in a minute.",
+  not_found: "GitHub can't find that pull request (or you can't see it).",
+  closed: "That pull request isn't open any more.",
+  stale_head: "The pull request changed since this message: look at it again.",
+  own_pr: "That's your own pull request: GitHub doesn't let you approve it.",
+  no_permission: "You can't push to that repository, so your approval wouldn't count.",
+  github: "GitHub didn't take the approval: try again later."
+};
+var ApproveButtons = class {
+  static {
+    __name(this, "ApproveButtons");
+  }
+  #apps;
+  #now;
+  /** First taps waiting for the second: `<user>:<button>` → when they expire. */
+  #armed = /* @__PURE__ */ new Map();
+  constructor(apps, now = Date.now) {
+    this.#apps = apps;
+    this.#now = now;
+  }
+  /**
+   * Reads the head of each Approve button's pull request (with the bot's token)
+   * and checks the button can work: apps are set up, the bot allows
+   * approving, the app exists and has a `github-user` route for that
+   * repository. Throws an Error saying what is missing; rows without Approve
+   * buttons come back as they are.
+   */
+  async resolve(rows) {
+    if (!rows.some((row) => row.some((button) => "approve" in button))) {
+      return rows;
+    }
+    const heads = /* @__PURE__ */ new Map();
+    const out = [];
+    for (const row of rows) {
+      const resolved = [];
+      for (const button of row) {
+        if (!("approve" in button)) {
+          resolved.push(button);
+          continue;
+        }
+        const target = button.approve;
+        const key = `${target.repo}#${target.pr}`;
+        let sha = heads.get(key);
+        if (sha === void 0) {
+          sha = await this.#head(target);
+          heads.set(key, sha);
+        }
+        resolved.push({ text: button.text, approve: { ...target, sha } });
+      }
+      out.push(resolved);
+    }
+    return out;
+  }
+  async #head(target) {
+    const apps = this.#apps();
+    if (apps === void 0) {
+      throw new Error("Approve buttons need Mini Apps, which aren't set up for this bot");
+    }
+    const users = apps.githubUsers;
+    if (users === void 0 || !users.approves) {
+      throw new Error(
+        "Approve buttons need github.user-auth with actions: [approve] in the bot's config"
+      );
+    }
+    const app = apps.get(target.app);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      throw new Error(`there is no app ${target.app}`);
+    }
+    if (routeFor(app, target.repo) === void 0) {
+      throw new Error(
+        `app ${target.app} has no github-user route for ${target.repo}, so nobody could sign in for it`
+      );
+    }
+    const github = apps.github;
+    if (github === void 0 || !github.allows(target.repo)) {
+      throw new Error(`the bot's github.repos doesn't list ${target.repo}`);
+    }
+    const answer2 = await github.get(
+      target.repo,
+      ["pulls", String(target.pr)],
+      new URLSearchParams()
+    );
+    if (answer2.status !== 200) {
+      throw new Error(
+        answer2.status === 304 ? "GitHub's answer for the pull request was empty" : `couldn't read ${target.repo}#${target.pr} from GitHub: ${answer2.message}`
+      );
+    }
+    let pull;
+    try {
+      pull = JSON.parse(answer2.body.toString("utf8"));
+    } catch {
+      throw new Error(`GitHub's answer for ${target.repo}#${target.pr} isn't JSON`);
+    }
+    if (pull.state !== "open") {
+      throw new Error(`${target.repo}#${target.pr} isn't open`);
+    }
+    const sha = pull.head?.sha;
+    if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+      throw new Error(`GitHub gave no head commit for ${target.repo}#${target.pr}`);
+    }
+    return sha.toLowerCase();
+  }
+  /**
+   * A press of an Approve button (`buttonId`) by `userId`. The presser must be
+   * able to open the app; a first tap only arms the button for
+   * {@link CONFIRM_MS}; the second approves as the presser, with their own
+   * sign-in, at the head the message showed.
+   */
+  async press(input) {
+    const { userId, target } = input;
+    const apps = this.#apps();
+    const users = apps?.githubUsers;
+    if (apps === void 0 || users === void 0) {
+      return { toast: "GitHub sign-in isn't set up for this bot any more." };
+    }
+    const found = apps.get(target.app);
+    const app = found?.discardedAt === void 0 ? found : void 0;
+    const route2 = app === void 0 ? void 0 : routeFor(app, target.repo);
+    if (app === void 0 || route2 === void 0) {
+      return { toast: "The app behind this button is gone." };
+    }
+    if (await apps.openerAccess(app.spec.access, userId) === void 0) {
+      return { toast: `Only people who may open ${app.title} can approve from here.` };
+    }
+    const link = users.linkOf(userId);
+    if (link === void 0 || link.state !== "active") {
+      this.#armed.delete(`${userId}:${input.buttonId}`);
+      const signInLink = apps.directLink(app, `pr-${target.pr}`);
+      return {
+        toast: link?.state === "expired" ? `Your GitHub sign-in ran out: sign in again in ${app.title}.` : `Sign in to GitHub in ${app.title} first.`,
+        ...signInLink !== void 0 && { signInLink }
+      };
+    }
+    const key = `${userId}:${input.buttonId}`;
+    const now = this.#now();
+    this.#sweep(now);
+    const armed = this.#armed.get(key);
+    if (armed === void 0 || armed < now) {
+      this.#armed.set(key, now + CONFIRM_MS);
+      return { toast: `Tap again to approve #${target.pr} as @${link.login}.` };
+    }
+    this.#armed.delete(key);
+    const result = await users.approve({
+      userId,
+      app: app.id,
+      repo: target.repo,
+      number: target.pr,
+      sha: target.sha
+    });
+    if (!result.ok) {
+      const signInLink = result.reason === "expired" || result.reason === "not_signed_in" ? apps.directLink(app, `pr-${target.pr}`) : void 0;
+      return {
+        toast: REFUSALS[result.reason],
+        ...signInLink !== void 0 && { signInLink }
+      };
+    }
+    if (route2.notify !== void 0) {
+      await apps.notifyGithubAction(
+        route2.notify,
+        `\u2705 ${result.login} approved ${target.repo}#${target.pr}${result.title === "" ? "" : ` "${result.title}"`} from a message button${result.url === void 0 ? "" : `
+${result.url}`}`
+      );
+    }
+    return { toast: `Approved #${target.pr} as @${result.login}.` };
+  }
+  #sweep(now) {
+    for (const [key, until] of this.#armed) {
+      if (until < now) {
+        this.#armed.delete(key);
+      }
+    }
+  }
+};
+function routeFor(app, repo) {
+  if (app.spec.isolation === "sandbox") {
+    return void 0;
+  }
+  for (const route2 of Object.values(app.spec.routes)) {
+    const handler = route2.handler;
+    if (handler.type === "github-user" && handler.repo.toLowerCase() === repo) {
+      return handler;
+    }
+  }
+  return void 0;
+}
+__name(routeFor, "routeFor");
 
 // src/sidecar/apps-http.ts
 import { randomBytes as randomBytes7 } from "node:crypto";
@@ -40955,7 +41193,7 @@ function buttonsOf(command, args) {
   return {
     buttons: rows.map(
       (row) => row.map(
-        (button) => "url" in button || "copy" in button || "app" in button ? button : { ...button, label: codeButtonLabel(command, button.label ?? button.text) }
+        (button) => "url" in button || "copy" in button || "app" in button || "approve" in button ? button : { ...button, label: codeButtonLabel(command, button.label ?? button.text) }
       )
     )
   };
@@ -43985,6 +44223,15 @@ var GithubUsers = class {
     return { ok: true, returnTo: pending3.returnTo, login: user.login };
   }
   /** The person's sign-in as an app may show it, and their write permission on `repo`. */
+  /** Whether the bot lets people approve through it (`user-auth.actions`). */
+  get approves() {
+    return this.#deps.config.actions.includes("approve");
+  }
+  /** A person's link as stored (no token): its login and state; undefined when there is none. */
+  linkOf(userId) {
+    const row = this.#deps.store.get(userId);
+    return row === void 0 ? void 0 : { login: row.login, state: row.state };
+  }
   async me(userId, repo) {
     const row = this.#deps.store.get(userId);
     if (row === void 0 || row.state === "pending") {
@@ -51879,7 +52126,7 @@ var BUTTONS_SCHEMA = `
     message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
     ephemeral   INTEGER NOT NULL DEFAULT 0,
     position    INTEGER NOT NULL,   -- row * 100 + column
-    kind        TEXT    NOT NULL,   -- callback | url | copy | app
+    kind        TEXT    NOT NULL,   -- callback | url | copy | app | approve
     text        TEXT    NOT NULL,
     label       TEXT,               -- callback buttons: what the session gets back
     toast       TEXT,
@@ -52607,6 +52854,9 @@ var MessageStore = class _MessageStore {
   createButtons(chatId, rows, once, at = Date.now(), who2 = "access", appButton) {
     const targets = /* @__PURE__ */ new Map();
     for (const button of rows.flat()) {
+      if ("approve" in button && button.approve.sha === void 0) {
+        throw new Error("an Approve button's pull request head wasn't read");
+      }
       if ("app" in button && !targets.has(button.app)) {
         if (appButton === void 0) {
           throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
@@ -52622,8 +52872,8 @@ var MessageStore = class _MessageStore {
     const ids = [];
     const keyboard = rows.map(
       (row, r) => row.map((button, c) => {
-        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "app" in button ? "app" : "callback";
-        const label = isCallbackButton(button) ? button.label ?? button.text : "app" in button ? button.app : null;
+        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "app" in button ? "app" : "approve" in button ? "approve" : "callback";
+        const label = isCallbackButton(button) ? button.label ?? button.text : "app" in button ? button.app : "approve" in button ? approveLabel(button.approve) : null;
         const toast = isCallbackButton(button) ? button.toast ?? null : null;
         const reply = isCallbackButton(button) ? button.reply ?? null : null;
         const buttonWho = isCallbackButton(button) ? button.who ?? who2 : "access";
@@ -52687,7 +52937,7 @@ var MessageStore = class _MessageStore {
     const row = this.#db.prepare(
       `SELECT id, chat_id, message_id, ephemeral, kind, text, label, toast, private_reply, once,
                 who, removed_at
-         FROM buttons WHERE id = ? AND kind IN ('callback', 'app')`
+         FROM buttons WHERE id = ? AND kind IN ('callback', 'app', 'approve')`
     ).get(Number(match[1]));
     if (row === void 0 || row.chat_id !== chatId || row.message_id !== messageId || row.ephemeral === 1 !== ephemeral) {
       return void 0;
@@ -52704,7 +52954,10 @@ var MessageStore = class _MessageStore {
       once: row.once === 1,
       ownerOnly: row.who === "owner",
       removed: row.removed_at !== null,
-      ...row.kind === "app" && row.label !== null && { app: row.label }
+      ...row.kind === "app" && row.label !== null && { app: row.label },
+      ...row.kind === "approve" && row.label !== null && parseApproveLabel(row.label) !== void 0 && {
+        approve: parseApproveLabel(row.label)
+      }
     };
   }
   /**
@@ -56568,6 +56821,7 @@ async function startSidecar(deps) {
     defaultChat: /* @__PURE__ */ __name(() => bot.ownerId, "defaultChat")
   });
   let apps;
+  const approveButtons = new ApproveButtons(() => apps);
   const commands = /* @__PURE__ */ __name(() => mergeCommands(bot.commands, server.attachedCommands, apps?.commands()), "commands");
   let menus = Promise.resolve();
   const updateMenus = /* @__PURE__ */ __name(() => {
@@ -56671,9 +56925,10 @@ async function startSidecar(deps) {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
+    const rows = await approveButtons.resolve(options.buttons);
     const { keyboard, ids } = store.createButtons(
       chatId,
-      options.buttons,
+      rows,
       options.once === true,
       Date.now(),
       options.who,
@@ -56957,7 +57212,7 @@ async function startSidecar(deps) {
     if (request.buttons !== void 0) {
       created = store.createButtons(
         chatId,
-        request.buttons,
+        await approveButtons.resolve(request.buttons),
         false,
         Date.now(),
         request.who,
@@ -57989,6 +58244,47 @@ async function startSidecar(deps) {
       });
     }
   }, "onReaction");
+  const onApprovePress = /* @__PURE__ */ __name(async (press, message, button, answer2) => {
+    const target = button.approve;
+    if (target === void 0) {
+      await answer2();
+      return;
+    }
+    if (button.removed) {
+      await answer2(BUTTON_ALREADY_ANSWERED);
+      return;
+    }
+    let result;
+    try {
+      result = await approveButtons.press({
+        userId: press.from.id,
+        buttonId: button.id,
+        target
+      });
+    } catch (error2) {
+      log2(`an Approve button press failed: ${error2.message}`);
+      await answer2("Something went wrong: try again later.");
+      return;
+    }
+    if (result.signInLink !== void 0) {
+      const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
+      try {
+        await telegram.callApi("sendMessage", {
+          chat_id: message.chat.id,
+          text: `${result.toast} Then come back and tap Approve again.`,
+          ...threadOfPress !== void 0 && { message_thread_id: threadOfPress },
+          reply_markup: {
+            inline_keyboard: [[{ text: `Open #${target.pr} to sign in`, url: result.signInLink }]]
+          },
+          ephemeral_message_parameters: { callback_query_id: press.id }
+        });
+      } catch (error2) {
+        log2(`sending a sign-in link for an Approve button failed: ${error2.message}`);
+      }
+    }
+    await answer2(result.toast);
+    store.recordPress(button, pressUser(press.from), true);
+  }, "onApprovePress");
   const onCallback = /* @__PURE__ */ __name(async (press) => {
     const message = press.message;
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
@@ -58003,6 +58299,10 @@ async function startSidecar(deps) {
     }, "answer");
     if (button === void 0 || message === void 0 || messageId === void 0) {
       await answer2();
+      return;
+    }
+    if (button.approve !== void 0) {
+      await onApprovePress(press, message, button, answer2);
       return;
     }
     const allowed = isAllowed(press.from.id);
