@@ -20,6 +20,7 @@ import {
   SSH_DESTINATION,
   shareDirFacts,
   shareDirProblems,
+  thisHostName,
 } from "../shared/share.js";
 
 /**
@@ -220,11 +221,24 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   }
 
   // 5. The other users' steps.
-  const who = users?.join(" ") ?? "<user>";
+  // The logins on this host among users: (no patterns, no other hosts).
+  const here = thisHostName(deps.hostName ?? "");
+  const logins = [
+    ...new Set(
+      (users ?? [])
+        .filter((entry) => !entry.includes("*"))
+        .filter(
+          (entry) =>
+            !entry.includes("@") || entry.split("@")[1]?.toLowerCase() === here.toLowerCase(),
+        )
+        .map((entry) => entry.split("@")[0] ?? entry),
+    ),
+  ];
+  const who = logins.length > 0 ? logins.join(" ") : "<user>";
   out("\nFor each OS user whose sessions should use the bot:");
   // usermod takes one login at a time.
   const add =
-    users !== undefined && users.length > 1
+    logins.length > 1
       ? `for u in ${who}; do sudo usermod -aG ${group} "$u"; done`
       : `sudo usermod -aG ${group} ${who}`;
   out(`  1. As root: ${add}  (they log in again afterwards)`);

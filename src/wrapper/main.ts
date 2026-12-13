@@ -481,7 +481,12 @@ async function main(): Promise<number> {
     case "relay":
       return relay(parsed.bot, {
         resolve: (bot) => resolveTarget(undefined, bot),
-        connect: connectOrStartSidecar,
+        // Another user's sidecar: proven as a relay, so share.users applies to
+        // the user the session names, not to this account.
+        connect: (target) =>
+          target.bot.remote !== undefined
+            ? connectToBot(target.bot, { relay: true })
+            : connectOrStartSidecar(target),
         stdin: process.stdin,
         stdout: process.stdout,
         err: (line) => process.stderr.write(`${line}\n`),

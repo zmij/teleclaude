@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { hostname, userInfo } from "node:os";
 import { Duplex } from "node:stream";
 import { SidecarConnection, SidecarError } from "./client.js";
-import { type SshRemote, sshArgs } from "./share.js";
+import { type SshRemote, sshArgs, thisHostName } from "./share.js";
 
 /**
  * Sessions on other hosts (#225, step 13). The sidecar listens on Unix
@@ -29,11 +29,7 @@ const defaultSpawner: SshSpawner = (args) =>
 
 /** What a session on another host says it is: this process's OS user and host. */
 export function localIdentity(): { user: string; host: string } {
-  const host = hostname()
-    .replace(/[^A-Za-z0-9.-]/g, "-")
-    .replace(/^[.-]+/, "")
-    .slice(0, 253);
-  return { user: userInfo().username, host: host || "localhost" };
+  return { user: userInfo().username, host: thisHostName(hostname()) };
 }
 
 /** At most this much of ssh's stderr is kept, for an error message. */

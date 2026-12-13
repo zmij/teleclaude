@@ -21,7 +21,9 @@ end.
   nonce, the client creates a file named after it in the shared folder, and the sidecar reads who
   owns that file. (Node.js has no `SO_PEERCRED`; this works the same on Linux and macOS, needs no
   native module, and can't be faked by a member: a file belongs to whoever created it.) With
-  `users:` set, only those users get in.
+  `users:` set, only those users get in. Entries are `alice` (from any host), `alice@laptop`
+  (from that host only), or patterns with `*` in either part (`alice@*`, `*@laptop`, `*`); a local
+  session is matched as `user@<this host>`. `trusted:` takes the same forms.
 - The other user's config names the bot as a **remote bot**: where its socket is, nothing else. No
   token: it stays in your config and in the sidecar. Their sessions never start, restart or stop
   your sidecar, and they get the bot's delegation and widget defaults from it, not from your config.
@@ -189,11 +191,13 @@ to keep up, no unit to install.
 - **The account ssh logs into** is any account here you set up for it: yours, or one of the
   users above. It reaches the sidecar the way it would locally: yours through the sidecar's own
   socket (the relay starts the sidecar if it isn't running), another user's through the shared
-  socket, so that user must be in the group and, with `users:` set, listed.
+  socket, so that user must be in the group. It is not checked against `users:` itself: the
+  relay proves it only to carry the remote session, which is checked by the name it gives.
 - **The session is its own user.** After connecting, the remote side names its OS user and host.
   That user is the session's user everywhere: `/teleclaude sessions` and status show
-  `carol@laptop via ssh`, and `users:` and `trusted:` are matched against `carol`, exactly as for a
-  local user named `carol`. A session that names you (your login name) is yours, with your rights.
+  `carol@laptop via ssh`, and `users:` and `trusted:` are matched against `carol@laptop`: an
+  entry `carol` takes her from any host, `carol@laptop` only from there, `*@laptop` anyone on
+  laptop. A session that names you (your login name) is yours, with your rights.
 - **Files travel as contents**, as for other users here: the sidecar's machine can't read the
   remote session's files.
 
@@ -247,7 +251,7 @@ ssh (as alice)`.
   that account, or give `--command`.
 - **`can't reach my_bot's sidecar`**: the account can't reach the sidecar locally; on your
   machine, as that account, `teleclaude join my_bot --socket ...` says why.
-- **`is not one of the bot's share.users`**: the remote session's user (or the account it logs
-  into) isn't in `users:`.
+- **`carol@laptop is not one of the bot's share.users`**: no entry of `users:` takes the remote
+  session's user on its host; add `carol`, `carol@laptop` or a pattern.
 
 The design is in [the multi-session design](design/multi-session.md#sessions-on-other-hosts).

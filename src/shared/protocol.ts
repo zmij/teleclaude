@@ -560,7 +560,13 @@ type RequestKind =
    * shared folder; the sidecar reads the file's owner (see src/shared/share.ts).
    */
   | { id: number; type: "auth-challenge"; sessionId: string }
-  | { id: number; type: "auth-prove"; sessionId: string }
+  /**
+   * `relay`: the connection is `teleclaude relay`'s, for a session on another
+   * host (step 13). `share.users` is then not checked for the account proven
+   * here but for the user the session names next (`auth-remote`), which is
+   * all such a connection may ask until then.
+   */
+  | { id: number; type: "auth-prove"; sessionId: string; relay?: true }
   /**
    * Sessions on other hosts (#225, step 13): a connection that came through
    * `teleclaude relay` over SSH names the OS user and host of the session on
@@ -2233,9 +2239,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "auth-challenge":
-    case "auth-prove":
     case "bot-settings":
       return { id, type, sessionId };
+    case "auth-prove":
+      if (record.relay !== undefined && record.relay !== true) {
+        throw new ProtocolError("relay must be true when given");
+      }
+      return { id, type, sessionId, ...(record.relay === true && { relay: true as const }) };
     case "auth-remote": {
       const user = record.user;
       if (typeof user !== "string" || !REMOTE_USER.test(user)) {

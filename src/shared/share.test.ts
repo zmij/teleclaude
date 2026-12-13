@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig, resolveBot, withRemoteFromEnv } from "./config.js";
 import { type DoctorDeps, runDoctor } from "./doctor.js";
 import { parseRequest } from "./protocol.js";
-import { describeTrusted, folderGivesGroup, isTrustedUser, shareDirProblems } from "./share.js";
+import {
+  describeTrusted,
+  folderGivesGroup,
+  isTrustedUser,
+  matchesShareEntry,
+  shareDirProblems,
+} from "./share.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -50,6 +56,44 @@ describe("share: and remote: in the config", () => {
     );
   });
 
+  it("takes user, user@host and * in either part in users and trusted", () => {
+    const bot = (share: string) =>
+      `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: ${share}\n`;
+    const read = (share: string) => parseConfig(bot(share)).bots.get("tcl")?.share;
+    expect(
+      read(
+        '{ socket: /s/t.sock, group: g, users: [carol, "dave@laptop", "erin@*", "*@lab"], trusted: ["dave@laptop", "*@lab"] }',
+      ),
+    ).toMatchObject({
+      users: ["carol", "dave@laptop", "erin@*", "*@lab"],
+      trusted: ["dave@laptop", "*@lab"],
+    });
+    expect(
+      read('{ socket: /s/t.sock, group: g, users: ["dave@*"], trusted: [dave@laptop] }')?.trusted,
+    ).toEqual(["dave@laptop"]);
+    // A plain trusted user is from any host, which dave@laptop doesn't cover.
+    expect(() =>
+      read('{ socket: /s/t.sock, group: g, users: ["dave@laptop"], trusted: [dave] }'),
+    ).toThrow(/trusted users must be among users/);
+    for (const bad of ['"a b"', '"alice@@x"', '"@laptop"', '"alice@"', '"al/ice"']) {
+      expect(() => read(`{ socket: /s/t.sock, group: g, users: [${bad}] }`)).toThrow(/users/);
+      expect(() => read(`{ socket: /s/t.sock, group: g, trusted: [${bad}] }`)).toThrow(/trusted/);
+    }
+  });
+
+  it("matches entries: a plain user from any host, hosts ignoring case, * for anything", () => {
+    expect(matchesShareEntry("alice", "alice", "anywhere")).toBe(true);
+    expect(matchesShareEntry("alice", "alicia", "anywhere")).toBe(false);
+    expect(matchesShareEntry("alice@laptop", "alice", "Laptop")).toBe(true);
+    expect(matchesShareEntry("alice@laptop", "alice", "desk")).toBe(false);
+    expect(matchesShareEntry("alice@*", "alice", "desk")).toBe(true);
+    expect(matchesShareEntry("*@laptop", "bob", "laptop")).toBe(true);
+    expect(matchesShareEntry("*@*.lab", "bob", "a.lab")).toBe(true);
+    expect(matchesShareEntry("*@*.lab", "bob", "alab")).toBe(false);
+    expect(matchesShareEntry("*", "anyone", "anywhere")).toBe(true);
+    expect(isTrustedUser(["*@lab"], "bob", "lab")).toBe(true);
+  });
+
   it('reads trusted: "*" (or ["*"]) as everyone the share lets in, and refuses "*" among names', () => {
     const bot = (share: string) =>
       `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: ${share}\n`;
@@ -64,8 +108,8 @@ describe("share: and remote: in the config", () => {
       parseConfig(bot('{ socket: /s/tcl.sock, group: g, trusted: ["*", alice] }')),
     ).toThrow(/"\*" or a list/);
     expect(describeTrusted("*")).toBe("everyone the share lets in");
-    expect(isTrustedUser("*", "anyone")).toBe(true);
-    expect(isTrustedUser(["alice"], "bob")).toBe(false);
+    expect(isTrustedUser("*", "anyone", "box")).toBe(true);
+    expect(isTrustedUser(["alice"], "bob", "box")).toBe(false);
   });
 
   it("reads a remote bot: no token, its sidecar's socket, its wrapper settings", () => {

@@ -36,14 +36,75 @@ export interface ShareConfig {
   socket: string;
   /** The group whose members may connect (and own the folder). */
   group: string;
-  /** When set, only these OS users (by name) may connect, besides the sidecar's own. */
+  /**
+   * When set, only these users may connect, besides the sidecar's own. Each is
+   * a {@link SHARE_ENTRY}: `user`, `user@host`, `*` in either part.
+   */
   users?: readonly string[];
   /**
-   * OS users whose sessions get the owner's rights: owner-level requests, and
+   * Users whose sessions get the owner's rights: owner-level requests, and
    * the front desk by themselves. Files still travel as contents for them.
    * `"*"`: everyone the share lets in (the group, narrowed by `users`).
    */
   trusted?: readonly string[] | "*";
+}
+
+/**
+ * An entry of `share.users` or `share.trusted`: `user` (from any host),
+ * `user@host`, with `*` standing for anything in either part (`alice@*`,
+ * `*@laptop`, `*`). A local session is `user@<this host>`; a session on
+ * another host is the user and host it named.
+ */
+export const SHARE_ENTRY =
+  /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
+
+function globMatches(pattern: string, value: string, flags = ""): boolean {
+  const source = pattern
+    .split("*")
+    .map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${source}$`, flags).test(value);
+}
+
+/** Whether a {@link SHARE_ENTRY} takes `user` on `host` (host names ignore case). */
+export function matchesShareEntry(entry: string, user: string, host: string): boolean {
+  const at = entry.indexOf("@");
+  const userPattern = at < 0 ? entry : entry.slice(0, at);
+  const hostPattern = at < 0 ? "*" : entry.slice(at + 1);
+  return globMatches(userPattern, user) && globMatches(hostPattern, host, "i");
+}
+
+/** Whether any entry of a list takes `user` on `host`. */
+export function matchesShareList(list: readonly string[], user: string, host: string): boolean {
+  return list.some((entry) => matchesShareEntry(entry, user, host));
+}
+
+/**
+ * Whether every session a `share.trusted` entry without `*` names is let in by
+ * `share.users` (a config check; entries with `*` are not checked).
+ */
+export function coveredByUsers(entry: string, users: readonly string[]): boolean {
+  const at = entry.indexOf("@");
+  const user = at < 0 ? entry : entry.slice(0, at);
+  const host = at < 0 ? undefined : entry.slice(at + 1);
+  return users.some((candidate) => {
+    const cut = candidate.indexOf("@");
+    const userPattern = cut < 0 ? candidate : candidate.slice(0, cut);
+    const hostPattern = cut < 0 ? "*" : candidate.slice(cut + 1);
+    if (!globMatches(userPattern, user)) {
+      return false;
+    }
+    return hostPattern === "*" || (host !== undefined && globMatches(hostPattern, host, "i"));
+  });
+}
+
+/** This host's name, as sessions name their host (`[A-Za-z0-9.-]`). */
+export function thisHostName(name: string): string {
+  const host = name
+    .replace(/[^A-Za-z0-9.-]/g, "-")
+    .replace(/^[.-]+/, "")
+    .slice(0, 253);
+  return host || "localhost";
 }
 
 /** What `share.trusted` says, for people: the names, or everyone the share lets in. */
@@ -51,9 +112,13 @@ export function describeTrusted(trusted: readonly string[] | "*"): string {
   return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
 }
 
-/** Whether `share.trusted` trusts an OS user. */
-export function isTrustedUser(trusted: readonly string[] | "*" | undefined, user: string): boolean {
-  return trusted === "*" || trusted?.includes(user) === true;
+/** Whether `share.trusted` trusts `user` on `host`. */
+export function isTrustedUser(
+  trusted: readonly string[] | "*" | undefined,
+  user: string,
+  host: string,
+): boolean {
+  return trusted === "*" || (trusted !== undefined && matchesShareList(trusted, user, host));
 }
 
 /**

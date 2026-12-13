@@ -9,7 +9,7 @@ import { type Reply, SidecarConnection, SidecarError } from "../src/shared/clien
 import { remoteBot } from "../src/shared/config.js";
 import { botPaths } from "../src/shared/paths.js";
 import { readProof } from "../src/shared/share.js";
-import { connectToBot, type SidecarTarget } from "../src/shared/sidecar.js";
+import { connectToBot, proveUser, type SidecarTarget } from "../src/shared/sidecar.js";
 import { connectOverSsh } from "../src/shared/ssh-relay.js";
 import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
@@ -55,6 +55,7 @@ describe("a session on another host, through teleclaude relay", () => {
       sessions: store.sessions,
       transfersDir: dir,
       ownUser: "owner",
+      ownHost: "box",
     });
     await server.listen(privateSocket);
     await server.listenShared(
@@ -105,7 +106,9 @@ describe("a session on another host, through teleclaude relay", () => {
       const running = relay("tcl", {
         resolve: async () => target,
         connect: async () =>
-          asOwner ? SidecarConnection.connect(privateSocket) : connectToBot(target.bot),
+          asOwner
+            ? SidecarConnection.connect(privateSocket)
+            : connectToBot(target.bot, { relay: true }),
         stdin: child.stdin,
         stdout: child.stdout,
         err: (line) => child.stderr.write(`${line}\n`),
@@ -190,22 +193,70 @@ describe("a session on another host, through teleclaude relay", () => {
     });
   });
 
-  it("applies share.users and share.trusted to the name it gives", async () => {
+  /** Whether a session on another host gets in, and with the owner's rights. */
+  async function admits(user: string, host: string): Promise<"refused" | "limited" | "trusted"> {
+    let connection: SidecarConnection;
+    try {
+      connection = await connectOverSsh({ destination: "box", command: "tc" }, "tcl", {
+        spawn: sshTo(false),
+        identity: { user, host },
+      });
+    } catch {
+      return "refused";
+    }
+    open.push(connection);
+    const { status } = await connection.request({ type: "status", sessionId: `${user}-s` });
+    return status?.sharedTrusted === true ? "trusted" : "limited";
+  }
+
+  it("checks the user it names against share.users, not the account ssh logged into", async () => {
     await server.close();
-    // The account ssh logs into reaches the socket as any local user does.
-    await start(["alice", "carol"], ["carol"]);
-    const dave = connectOverSsh({ destination: "box", command: "tc" }, "tcl", {
-      spawn: sshTo(false),
-      identity: { user: "dave", host: "laptop" },
-    });
-    expect(await refusal(dave)).toBe("unauthorized");
-    const carol = await dialIn("carol", "laptop");
-    await carol.request({ type: "register", sessionId: "c1", label: "carol-proj" });
-    await carol.request({ type: "attach", sessionId: "c1" });
-    // Trusted: past the owner-only gate, whatever it answers then.
-    expect(await refusal(carol.request({ type: "resume-polling", sessionId: "c1" }))).not.toBe(
-      "not-shared",
-    );
+    // alice (the relay's account) is not listed: only the declared name counts.
+    await start(["carol"], ["carol"]);
+    expect(await admits("carol", "laptop")).toBe("trusted");
+    expect(await admits("dave", "laptop")).toBe("refused");
+    expect(await admits("alice", "laptop")).toBe("refused");
+    // A local connection as alice is alice@box, and not listed.
+    const local = connectToBot(remoteBot("production", "tcl", { socket: sharedSocket }));
+    expect(await refusal(local)).toBe("unauthorized");
+  });
+
+  it("matches user, user@host and * in either part", async () => {
+    await server.close();
+    await start(["carol", "dave@laptop", "erin@*", "*@lab"], ["dave@laptop", "*@lab"]);
+    // A plain user: from any host.
+    expect(await admits("carol", "anywhere")).toBe("limited");
+    // user@host: from that host only (host names ignore case).
+    expect(await admits("dave", "LAPTOP")).toBe("trusted");
+    expect(await admits("dave", "desk")).toBe("refused");
+    // user@*: any host.
+    expect(await admits("erin", "desk")).toBe("limited");
+    // *@host: anyone from that host.
+    expect(await admits("frank", "lab")).toBe("trusted");
+    expect(await admits("frank", "desk")).toBe("refused");
+  });
+
+  it("matches local users as user@<this host>", async () => {
+    await server.close();
+    await start(["alice@box"]);
+    const local = await connectToBot(remoteBot("production", "tcl", { socket: sharedSocket }));
+    open.push(local);
+    const { status } = await local.request({ type: "status", sessionId: "a1" });
+    expect(status?.sharedAs).toBe("alice");
+    await server.close();
+    await start(["alice@elsewhere"]);
+    const refused = connectToBot(remoteBot("production", "tcl", { socket: sharedSocket }));
+    expect(await refusal(refused)).toBe("unauthorized");
+  });
+
+  it("lets a relay's connection do nothing before it names its user", async () => {
+    const relayed = await SidecarConnection.connect(sharedSocket);
+    open.push(relayed);
+    await proveUser(relayed, sharedSocket, true);
+    expect(await refusal(relayed.request({ type: "status", sessionId: "r" }))).toBe("unauthorized");
+    await relayed.request({ type: "auth-remote", sessionId: "r", user: "carol", host: "laptop" });
+    const { status } = await relayed.request({ type: "status", sessionId: "r" });
+    expect(status?.sharedAs).toBe("carol");
   });
 
   it("gives the owner's own session on another host the owner's rights; files still as contents", async () => {

@@ -197,6 +197,18 @@ describe("teleclaude join", () => {
   });
 });
 
+describe("teleclaude share with users on other hosts", () => {
+  it("adds to the group only the logins of this host among users:", async () => {
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    const socket = path.join(dir, "shared", "tcl.sock");
+    await share(
+      { bot: "tcl", socket, users: ["alice", "bob@laptop", "carol@box", "*@lab", "dave@*"] },
+      deps(config, { hostName: "box" }),
+    );
+    expect(lines.join("\n")).toMatch(/for u in alice carol; do sudo usermod/);
+  });
+});
+
 describe("teleclaude share's steps for other hosts", () => {
   it("prints the join --ssh line for this account and host", async () => {
     // Its own socket under the temp folder: the default /srv/teleclaude may not exist here.

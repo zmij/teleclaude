@@ -59,7 +59,7 @@ export function targetPaths(bot: BotConfig): BotPaths {
  */
 export async function connectToBot(
   bot: BotConfig,
-  deps: { spawn?: SshSpawner } = {},
+  deps: { spawn?: SshSpawner; relay?: boolean } = {},
 ): Promise<SidecarConnection> {
   if (bot.remote?.ssh !== undefined) {
     return connectOverSsh(bot.remote.ssh, bot.name, deps);
@@ -68,7 +68,7 @@ export async function connectToBot(
   const connection = await SidecarConnection.connect(socket);
   if (bot.remote !== undefined) {
     try {
-      await proveUser(connection, socket);
+      await proveUser(connection, socket, deps.relay === true);
     } catch (error) {
       connection.close();
       throw error;
@@ -78,7 +78,12 @@ export async function connectToBot(
 }
 
 /** Proves this OS user on a shared socket: the challenge, the proof file, the check. */
-export async function proveUser(connection: SidecarConnection, socket: string): Promise<string> {
+export async function proveUser(
+  connection: SidecarConnection,
+  socket: string,
+  /** For `teleclaude relay`: the session it carries names its own user next. */
+  relay = false,
+): Promise<string> {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === undefined) {
@@ -86,7 +91,11 @@ export async function proveUser(connection: SidecarConnection, socket: string): 
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
-    const { principal } = await connection.request({ type: "auth-prove", sessionId });
+    const { principal } = await connection.request({
+      type: "auth-prove",
+      sessionId,
+      ...(relay && { relay: true as const }),
+    });
     if (principal === undefined) {
       throw new Error("the sidecar did not say who this is");
     }

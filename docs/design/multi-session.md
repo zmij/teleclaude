@@ -607,12 +607,16 @@ protocol, no tunnel to keep up. A TCP listener with a shared secret stays a "lat
 - **The relay** (`teleclaude relay <bot>`, `src/wrapper/relay.ts`) runs as the account ssh logged
   into, with that account's config: the owner's account connects to the sidecar's private socket
   (starting the sidecar if needed), another user's to the shared socket with the file proof, as a
-  local session of that user would. Once connected, it hands the connection over and pipes bytes
+  local session of that user would, but proving itself as a relay (`auth-prove` with `relay`):
+  then `share.users` is not checked for that account, and the connection may ask nothing but
+  `auth-remote` until it names its session's user. Once connected, it hands the connection over and pipes bytes
   both ways until either side closes. An ssh bot in that account's config is refused (no chains).
 - **Identity:** the remote side then sends `auth-remote` with its OS user and host (from
   `os.userInfo()` and `os.hostname()`). The session is that user, exactly like a local other user
   of that name: shown as `user@host via ssh` in sessions and status, and `share.users` and
-  `share.trusted` are matched against it. The owner's own login name is the owner (owner rights),
+  `share.trusted` are matched against `user@host`. Their entries are `user` (any host),
+  `user@host`, or patterns with `*` in either part; local sessions are matched as
+  `user@<this host>` (zmij's decision on [#245](https://github.com/zmij/teleclaude/pull/245)). The owner's own login name is the owner (owner rights),
   though files still travel as contents. `auth-remote` is accepted once per connection, only after
   the connection is proven (or on the private socket), and before it registers a session. No
   dedicated tunnel account and no per-host accounts: whoever holds a key to an account that can

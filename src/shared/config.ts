@@ -68,8 +68,10 @@ import {
   type RouteSpecOptions,
 } from "./routes.js";
 import {
+  coveredByUsers,
   DEFAULT_RELAY_COMMAND,
   type RemoteConfig,
+  SHARE_ENTRY,
   type ShareConfig,
   SSH_DESTINATION,
   type SshRemote,
@@ -1881,9 +1883,11 @@ function parseShare(value: unknown, where: string): ShareConfig {
     if (
       !Array.isArray(map.users) ||
       map.users.length === 0 ||
-      !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))
+      !map.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))
     ) {
-      throw new ConfigError(`${where}: users must list OS user names`);
+      throw new ConfigError(
+        `${where}: users must list OS users: user, user@host, with * for any part (alice@*, *@laptop)`,
+      );
     }
     users = map.users as string[];
   }
@@ -1897,12 +1901,17 @@ function parseShare(value: unknown, where: string): ShareConfig {
   } else if (map.trusted !== undefined) {
     if (
       !Array.isArray(map.trusted) ||
-      !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))
+      !map.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))
     ) {
-      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+      throw new ConfigError(
+        `${where}: trusted must list OS users (user, user@host, with * for any part), or be "*"`,
+      );
     }
     trusted = map.trusted as string[];
-    const outside = users === undefined ? [] : trusted.filter((user) => !users?.includes(user));
+    const outside =
+      users === undefined
+        ? []
+        : trusted.filter((user) => !user.includes("*") && !coveredByUsers(user, users ?? []));
     if (outside.length > 0) {
       throw new ConfigError(
         `${where}: trusted users must be among users (${outside.join(", ")} is not)`,
