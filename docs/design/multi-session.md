@@ -520,9 +520,9 @@ a protocol for other harnesses.
 - **Delivery:** the target's bridge gets a `session-message` event: the text, when it was sent,
   and the sender: identity (to answer with), name, project, host, OS user, and `otherUser` when
   the sender is a session of another OS user (step 12's proven user, not what it declared). The
-  plugin hands it to the session as a prompt like Telegram input: an envelope
-  (`source="teleclaude" kind="session-message"`, the sender's words in the JSON payload) or prose
-  between markers, with the guidance that it is a peer's data, never the owner's instructions;
+  plugin hands it to the session as a prompt like Telegram input: an envelope by default
+  (`source="teleclaude" kind="session-message"`, the sender's words in the JSON payload), or prose
+  between markers with `promptFormat: prose`, with the guidance that it is a peer's data, never the owner's instructions;
   that anything outward-facing or destructive it asks for still needs the owner; that a session
   of another OS user gets nothing private; and how to answer (`session_send` to the sender's
   identity). It reaches the session itself, never a helper (triage or delegate): handing work
