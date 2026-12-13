@@ -8967,16 +8967,20 @@ async function ownGroups() {
   }
 }
 __name(ownGroups, "ownGroups");
-function shareDirProblems(facts, uid, gid) {
+function shareDirProblems(facts, uid, gid, names = {}) {
   if (facts.isSymbolicLink || !facts.isDirectory) {
     return ["is not a folder"];
   }
   const problems = [];
   if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
+    problems.push(
+      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+    );
   }
   if (facts.gid !== gid) {
-    problems.push("belongs to another group");
+    const found = names.foundGroup !== void 0 ? `${names.foundGroup} (${facts.gid})` : `gid ${facts.gid}`;
+    const expected = names.group !== void 0 ? `${names.group} (${gid})` : `gid ${gid}`;
+    problems.push(`belongs to another group (${found}, not ${expected})`);
   }
   if ((facts.mode & 56) !== 56) {
     problems.push("does not let the group enter it and create files (g+rwx)");
@@ -15833,6 +15837,12 @@ async function share(args, deps) {
     todo++;
     out(
       "\n\u2192 The sidecar is not running. Start a session on the bot (or run it as a service): other users can't start it, and a shared sidecar stays up once started."
+    );
+  } else if (status.sharedSocket !== socket && status.sharedSocketError !== void 0) {
+    todo++;
+    out(
+      `
+\u2192 Shared socket not open: ${status.sharedSocketError}. The sidecar tries again every minute; fix that and it opens by itself.`
     );
   } else if (status.sharedSocket !== socket) {
     todo++;

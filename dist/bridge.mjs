@@ -12728,6 +12728,7 @@ __name(statusLabel, "statusLabel");
 
 // src/bridge/bridge.ts
 var DEFAULT_RETRY_DELAYS_MS = [250, 1e3, 2e3, 5e3, 1e4];
+var REMOTE_RETRY_DELAYS_MS = [250, 1e3, 2e3, 5e3, 1e4, 3e4, 6e4];
 async function runBridge(options) {
   const { bot, sessionId, label, emit: emit2, signal } = options;
   const delays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
@@ -12806,6 +12807,8 @@ async function main() {
     return 2;
   }
   const target = await resolveTarget(values.project, values.bot);
+  const remote = target.bot.remote !== void 0;
+  emit({ type: "target", bot: target.bot.name, remote });
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort());
   process.once("SIGINT", () => controller.abort());
@@ -12856,6 +12859,7 @@ async function main() {
       return connectOrStartSidecar(target);
     }, "connect"),
     emit,
+    ...remote && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS },
     signal: controller.signal
   });
   upgrader.stop();

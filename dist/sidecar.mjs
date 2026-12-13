@@ -27759,16 +27759,43 @@ async function groupId(name) {
   }
 }
 __name(groupId, "groupId");
-function shareDirProblems(facts, uid, gid) {
+async function groupName(gid) {
+  if (!Number.isSafeInteger(gid) || gid < 0) {
+    return void 0;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", String(gid)], { timeout: 5e3 });
+    const name = stdout.split(":")[0]?.trim();
+    return name !== void 0 && name !== "" ? name : void 0;
+  } catch {
+  }
+  try {
+    const { stdout } = await run(
+      "dscl",
+      [".", "-search", "/Groups", "PrimaryGroupID", String(gid)],
+      { timeout: 5e3 }
+    );
+    const name = stdout.split(/\s+/)[0]?.trim();
+    return name !== void 0 && name !== "" ? name : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(groupName, "groupName");
+function shareDirProblems(facts, uid, gid, names = {}) {
   if (facts.isSymbolicLink || !facts.isDirectory) {
     return ["is not a folder"];
   }
   const problems = [];
   if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
+    problems.push(
+      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+    );
   }
   if (facts.gid !== gid) {
-    problems.push("belongs to another group");
+    const found = names.foundGroup !== void 0 ? `${names.foundGroup} (${facts.gid})` : `gid ${facts.gid}`;
+    const expected = names.group !== void 0 ? `${names.group} (${gid})` : `gid ${gid}`;
+    problems.push(`belongs to another group (${found}, not ${expected})`);
   }
   if ((facts.mode & 56) !== 56) {
     problems.push("does not let the group enter it and create files (g+rwx)");
@@ -49706,6 +49733,7 @@ function userOf(principal) {
   return principal.kind === "shared" ? principal.user : void 0;
 }
 __name(userOf, "userOf");
+var SHARE_RETRY_MS = 6e4;
 function ownUserName() {
   try {
     return userInfo().username;
@@ -49741,6 +49769,11 @@ var SidecarServer = class {
   #sessionOwners = /* @__PURE__ */ new Map();
   /** The shared socket, when the bot shares its sidecar. */
   #shared;
+  /**
+   * The configured shared socket while it is not open: why the last try
+   * failed, and the retry timer (see {@link startShared}).
+   */
+  #shareWanted;
   #transfers;
   /** An OS user's group ids, for the paths their sessions name (cached). */
   #groupsOf;
@@ -49758,6 +49791,12 @@ var SidecarServer = class {
   #commands = /* @__PURE__ */ new Map();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   #identities = /* @__PURE__ */ new Map();
+  /**
+   * The identities of sessions whose attachment just ended: kept until the
+   * notices about it are made (the front-desk move names the old front desk
+   * by identity and name, not by its harness id), then dropped.
+   */
+  #leftIdentities = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
@@ -49819,7 +49858,7 @@ var SidecarServer = class {
     this.#attachments = new Attachments({
       ...options.pickFrontDesk !== void 0 && { pick: options.pickFrontDesk },
       ...options.timeZone !== void 0 && { timeZone: options.timeZone },
-      nameOf: /* @__PURE__ */ __name((sessionId) => this.#identities.get(sessionId)?.name, "nameOf")
+      nameOf: /* @__PURE__ */ __name((sessionId) => this.#noticeIdentity(sessionId)?.name, "nameOf")
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -49842,7 +49881,11 @@ var SidecarServer = class {
     if (facts === void 0) {
       throw new Error(`share: ${dir} does not exist; run teleclaude share to make it`);
     }
-    const problems = shareDirProblems(facts, uid, gid);
+    const foundGroup = facts.gid !== gid ? await (deps.groupName ?? groupName)(facts.gid).catch(() => void 0) : void 0;
+    const problems = shareDirProblems(facts, uid, gid, {
+      group: config.group,
+      ...foundGroup !== void 0 && { foundGroup }
+    });
     if (problems.length > 0) {
       throw new Error(`share: ${dir} ${problems.join("; ")}`);
     }
@@ -49869,6 +49912,43 @@ var SidecarServer = class {
   /** The shared socket, while the sidecar listens on one. */
   get sharedSocket() {
     return this.#shared?.config.socket;
+  }
+  /** Why the configured shared socket is not open, while it isn't. */
+  get sharedSocketError() {
+    return this.#shared === void 0 ? this.#shareWanted?.error : void 0;
+  }
+  /**
+   * Opens the configured shared socket, and keeps trying every `retryMs`
+   * while it can't: a folder or group that is wrong at start (or fixed
+   * later) no longer leaves the bot unshared until a restart. `onFailure`
+   * hears each distinct reason once, `onListening` the success.
+   */
+  async startShared(config, deps, report, retryMs = SHARE_RETRY_MS) {
+    const wanted = { config };
+    this.#shareWanted = wanted;
+    const attempt = /* @__PURE__ */ __name(async () => {
+      wanted.timer = void 0;
+      if (this.#closing || this.#shareWanted !== wanted) {
+        return;
+      }
+      try {
+        await this.listenShared(config, deps);
+      } catch (error2) {
+        const message = error2.message;
+        if (message !== wanted.error) {
+          report.onFailure(message);
+        }
+        wanted.error = message;
+        if (!this.#closing && this.#shareWanted === wanted) {
+          wanted.timer = setTimeout(() => void attempt(), retryMs);
+          wanted.timer.unref?.();
+        }
+        return;
+      }
+      wanted.error = void 0;
+      report.onListening();
+    }, "attempt");
+    await attempt();
   }
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
   async listen(socketPath) {
@@ -49899,6 +49979,8 @@ var SidecarServer = class {
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    clearTimeout(this.#shareWanted?.timer);
+    this.#shareWanted = void 0;
     const shared = this.#shared;
     this.#shared = void 0;
     if (shared !== void 0) {
@@ -50070,11 +50152,15 @@ var SidecarServer = class {
    * the harness's session id only for a session that has none yet.
    */
   #identityOf(sessionId) {
-    return this.#identities.get(sessionId)?.id ?? sessionId;
+    return this.#noticeIdentity(sessionId)?.id ?? sessionId;
+  }
+  /** A session's identity, also while the notices about its leaving are made. */
+  #noticeIdentity(sessionId) {
+    return this.#identities.get(sessionId) ?? this.#leftIdentities.get(sessionId);
   }
   /** A session's name: its identity's, else the label it attached with. */
   #sessionName(sessionId, registration) {
-    return this.#identities.get(sessionId)?.name ?? registration?.label ?? this.#attachments.bySession(sessionId)?.label ?? sessionId;
+    return this.#noticeIdentity(sessionId)?.name ?? registration?.label ?? this.#attachments.bySession(sessionId)?.label ?? sessionId;
   }
   /**
    * The messages a session that went away got as the front desk and did not
@@ -51091,6 +51177,7 @@ var SidecarServer = class {
       this.#reportedCommands = key;
       this.#options.onCommandsChange?.(commands);
     }
+    this.#leftIdentities.clear();
   }
   /** Number of registered sessions. */
   get sessions() {
@@ -51857,6 +51944,9 @@ var SidecarServer = class {
             },
             pid: process.pid,
             ...this.#shared !== void 0 && { sharedSocket: this.#shared.config.socket },
+            ...this.sharedSocketError !== void 0 && this.#principalOf(connection).kind === "local" && {
+              sharedSocketError: this.sharedSocketError
+            },
             ...(() => {
               const principal = this.#principalOf(connection);
               if (principal.kind !== "shared") {
@@ -53435,6 +53525,10 @@ var SidecarServer = class {
   }
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId, end) {
+    const identity = this.#identities.get(sessionId);
+    if (identity !== void 0) {
+      this.#leftIdentities.set(sessionId, identity);
+    }
     this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
@@ -65706,17 +65800,16 @@ async function startSidecar(deps) {
   });
   await server.listen(deps.socketPath);
   if (bot.share !== void 0) {
-    try {
-      await server.listenShared(bot.share, deps.shareDeps);
-      events.info("share.listening", "sessions of other OS users may connect", {
-        socket: bot.share.socket,
-        group: bot.share.group
-      });
-    } catch (error2) {
-      events.warn("share.failed", "the shared socket is not open", {
-        error: error2.message
-      });
-    }
+    const share = bot.share;
+    await server.startShared(share, deps.shareDeps ?? {}, {
+      onListening: /* @__PURE__ */ __name(() => events.info("share.listening", "sessions of other OS users may connect", {
+        socket: share.socket,
+        group: share.group
+      }), "onListening"),
+      onFailure: /* @__PURE__ */ __name((error2) => events.warn("share.failed", "the shared socket is not open; trying again every minute", {
+        error: error2
+      }), "onFailure")
+    });
   }
   updateMenus();
   await menus;

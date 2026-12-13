@@ -24583,16 +24583,20 @@ async function ownGroups() {
   }
 }
 __name(ownGroups, "ownGroups");
-function shareDirProblems(facts, uid, gid) {
+function shareDirProblems(facts, uid, gid, names = {}) {
   if (facts.isSymbolicLink || !facts.isDirectory) {
     return ["is not a folder"];
   }
   const problems = [];
   if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
+    problems.push(
+      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+    );
   }
   if (facts.gid !== gid) {
-    problems.push("belongs to another group");
+    const found = names.foundGroup !== void 0 ? `${names.foundGroup} (${facts.gid})` : `gid ${facts.gid}`;
+    const expected = names.group !== void 0 ? `${names.group} (${gid})` : `gid ${gid}`;
+    problems.push(`belongs to another group (${found}, not ${expected})`);
   }
   if ((facts.mode & 56) !== 56) {
     problems.push("does not let the group enter it and create files (g+rwx)");
@@ -29945,7 +29949,7 @@ async function checkShare(bot, deps) {
       hint: `sudo usermod -aG ${share.group} $USER, then log in again`
     });
   }
-  const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid);
+  const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid, { group: share.group });
   if (problems.length > 0) {
     checks.push({
       name,
@@ -29971,12 +29975,13 @@ async function checkShare(bot, deps) {
       hint: "start a session on the bot, or run it as a service (docs/running-as-a-service.md)"
     });
   } else if (answers.status.sharedSocket !== share.socket) {
+    const why = answers.status.sharedSocketError;
     checks.push({
       name,
       status: "fail",
       bot: bot.name,
-      detail: "the running sidecar does not listen on the shared socket",
-      hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`
+      detail: why !== void 0 ? `shared socket not open: ${why} (the sidecar tries again every minute)` : "the running sidecar does not listen on the shared socket",
+      hint: why !== void 0 ? "fix what it names; the sidecar opens the socket by itself within a minute" : `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`
     });
   } else {
     checks.push({
@@ -32337,10 +32342,20 @@ async function resumableBots(sessionId) {
   const config = await loadClientConfig();
   const found = [];
   for (const bot of config.bots.values()) {
-    if (bot.setupMode || bot.remote !== void 0) {
+    if (bot.setupMode) {
       continue;
     }
     const identity = await readIdentity(identityFile(bot.name));
+    if (bot.remote !== void 0) {
+      if (identity !== void 0) {
+        found.push({
+          bot: bot.name,
+          label: sessionName(values.name, sessionProject()),
+          remote: true
+        });
+      }
+      continue;
+    }
     const record = readResumable(storePath(bot.fileKey), sessionId, identity);
     if (record !== void 0) {
       found.push({

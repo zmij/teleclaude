@@ -606,6 +606,7 @@ interface MediaSummary {
 }
 
 type BridgeOutput =
+  | { type: "target"; bot: string; remote: boolean }
   | { type: "ready"; bot: string; reconnect: boolean }
   | { type: "event"; event: SessionEvent }
   | { type: "sidecar-lost" }
@@ -733,7 +734,7 @@ interface CtlResult {
   /** `ctl forget`: whether the sidecar dropped the identity. */
   forgotten?: boolean;
   /** `ctl resumable`: bots whose latest attachment is this session's and dropped. */
-  resumable?: { bot: string; label: string; droppedAt?: number }[];
+  resumable?: { bot: string; label: string; droppedAt?: number; remote?: boolean }[];
   /** The permission relay: off for the bot, the owner asked, or where a request stands. */
   permission?:
     | { kind: "off"; reason: string }
@@ -814,6 +815,8 @@ interface CtlResult {
     scope?: string;
     /** The shared socket for sessions of other OS users (#225, step 12), if the bot shares it. */
     sharedSocket?: string;
+    /** Why the configured shared socket is not open (the sidecar keeps trying). */
+    sharedSocketError?: string;
     /** The OS user this session proved to be on another user's shared socket. */
     sharedAs?: string;
     /** That user is trusted: its sessions have the owner's rights. */
@@ -1036,6 +1039,17 @@ interface BotState {
   restarting?: boolean;
   /** When this session attached again by itself after it restarted (ms). */
   resumedAt?: number;
+  /**
+   * The bot is another OS user's (on this host or over ssh), as the bridge
+   * says first: this session never starts its sidecar, so it waits for it.
+   */
+  remote?: boolean;
+  /**
+   * An attach waiting for the bridge to register: another OS user's sidecar
+   * was not reachable in time (down for maintenance, or restarted on its
+   * owner's cadence). Runs on the next `ready`.
+   */
+  attachWhenReady?: (() => Promise<unknown>) | undefined;
 }
 
 const COMMAND = "teleclaude";
@@ -6172,6 +6186,10 @@ async function superviseBridge($: EngineInterface, bot: string): Promise<void> {
       updateStatus($);
       return;
     }
+    if (state.attached && state.restarting !== true) {
+      // Attached when the bridge stopped: attach again once the next one registers.
+      state.attachWhenReady ??= () => reattach($, bot);
+    }
     state.attached = false;
     state.ready = false;
     updateStatus($);
@@ -6207,13 +6225,21 @@ function handleLine($: EngineInterface, bot: string, line: string): void {
       for (const resolve of state.readyWaiters.splice(0)) {
         resolve();
       }
-      if (output.reconnect && state.attached && state.restarting !== true) {
+      if (state.attachWhenReady !== undefined && state.restarting !== true) {
+        // An attach that gave up waiting for the sidecar: it is back now.
+        const attach = state.attachWhenReady;
+        state.attachWhenReady = undefined;
+        void attach();
+      } else if (output.reconnect && state.attached && state.restarting !== true) {
         // Attached when the connection dropped, and not detached on purpose
         // (that clears state.attached): attach again unless someone took over.
         void reattach($, bot);
       }
       state.attached = false;
       updateStatus($);
+      return;
+    case "target":
+      state.remote = output.remote;
       return;
     case "sidecar-lost":
       state.ready = false;
@@ -7835,9 +7861,9 @@ async function restoreAttachments($: EngineInterface): Promise<void> {
   if (!listed.ok) {
     return;
   }
-  for (const { bot } of listed.resumable ?? []) {
+  for (const { bot, remote } of listed.resumable ?? []) {
     if (restored[bot] === undefined) {
-      void resumeBot($, bot);
+      void resumeBot($, bot, remote === true);
     }
   }
 }
@@ -7847,15 +7873,23 @@ async function restoreAttachments($: EngineInterface): Promise<void> {
  * unless the sidecar says the attachment is no longer this session's to take
  * (someone detached it on purpose, or another session took over meanwhile).
  */
-async function resumeBot($: EngineInterface, bot: string): Promise<void> {
+async function resumeBot($: EngineInterface, bot: string, remote = false): Promise<void> {
   const state = stateOf(bot);
   if (!state.bridgeStarted) {
     state.bridgeStarted = true;
     void superviseBridge($, bot);
   }
   if (!(await waitForBridge($, state))) {
+    if (!(state.remote ?? remote)) {
+      $.ui.toast(
+        `teleclaude: could not reconnect to ${bot} after this session restarted (its bridge did not come up); run /teleclaude connect ${bot}`,
+      );
+      return;
+    }
+    // Another OS user's sidecar: it may be away for a while; the bridge keeps trying.
+    state.attachWhenReady = () => resumeBot($, bot, remote);
     $.ui.toast(
-      `teleclaude: could not reconnect to ${bot} after this session restarted (its bridge did not come up); run /teleclaude connect ${bot}`,
+      `teleclaude: ${bot}'s sidecar (another OS user's) is not reachable yet; this session reconnects by itself when it is`,
     );
     return;
   }
@@ -7863,7 +7897,11 @@ async function resumeBot($: EngineInterface, bot: string): Promise<void> {
   const result = await ctl($, ["attach", "--resume", ...(await frontDeskArgs($, bot))], bot);
   if (!result.ok) {
     if (result.error === "taken" || result.error === "not-resumable") {
-      $.ui.toast(`teleclaude: ${bot} moved on while this session restarted; not reconnecting`);
+      // A remote bot is tried on its stored identity alone (its store isn't
+      // readable here): its sidecar saying no is the usual answer, not news.
+      if (!remote) {
+        $.ui.toast(`teleclaude: ${bot} moved on while this session restarted; not reconnecting`);
+      }
       return;
     }
     $.ui.toast(
@@ -7893,8 +7931,16 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     void superviseBridge($, bot);
   }
   if (!(await waitForBridge($, state))) {
+    if (state.remote !== true) {
+      $.ui.toast(
+        `teleclaude: could not reconnect to ${bot} after a plugin reload (its bridge did not come up); run /teleclaude connect ${bot}`,
+      );
+      return;
+    }
+    // Another OS user's sidecar: it may be away for a while; the bridge keeps trying.
+    state.attachWhenReady = () => restoreBot($, bot, entry);
     $.ui.toast(
-      `teleclaude: could not reconnect to ${bot} after a plugin reload (its bridge did not come up); run /teleclaude connect ${bot}`,
+      `teleclaude: ${bot}'s sidecar (another OS user's) is not reachable yet; this session reconnects by itself when it is`,
     );
     return;
   }
@@ -8065,8 +8111,20 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
     void superviseBridge($, bot);
   }
   if (!(await waitForBridge($, state))) {
-    return `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`;
+    if (state.remote !== true) {
+      // The owner's own bot: a sidecar that does not start is a fault.
+      return `teleclaude: the bridge for ${bot} did not come up; check the toast or the sidecar log`;
+    }
+    // Another OS user's sidecar (down for maintenance, or not shared yet; this
+    // session cannot start it): connect once it answers.
+    state.attachWhenReady = async () => {
+      const text = await connectBot($, bot, takeover);
+      $.ui.toast(text.startsWith("teleclaude:") ? text : `teleclaude: ${text}`);
+      updateStatus($);
+    };
+    return `teleclaude: ${bot}'s sidecar (another OS user's) is not reachable yet; this session keeps trying and connects by itself once it answers (run /teleclaude disconnect ${bot} to stop waiting)`;
   }
+  state.attachWhenReady = undefined;
   const commands = await sendProjectCommands($, bot);
   // Whether this session already held the bot before (then its settings are in force).
   const held = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot] !== undefined;
@@ -8109,6 +8167,15 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
 
 /** Detaches this session from a bot. */
 async function disconnectBot($: EngineInterface, bot: string): Promise<string> {
+  const state = stateOf(bot);
+  if (state.attachWhenReady !== undefined) {
+    // Waiting for an unreachable sidecar: stop waiting; there is nothing to detach.
+    state.attachWhenReady = undefined;
+    if (!state.attached && !state.ready) {
+      await rememberAttachments($, (saved) => withoutBot(saved, bot));
+      return `Stopped waiting for ${bot}'s sidecar; this session will not connect by itself.`;
+    }
+  }
   const result = await ctl($, ["detach"], bot);
   if (result.ok) {
     await rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -8268,6 +8335,8 @@ async function pluginVersion($: EngineInterface): Promise<string | undefined> {
 async function restartBot($: EngineInterface, bot: string): Promise<string> {
   const state = stateOf(bot);
   state.restarting = true;
+  // The restart attaches by itself: nothing waits for the bridge any more.
+  state.attachWhenReady = undefined;
   try {
     const stopped = await ctl($, ["restart"], bot);
     if (!stopped.ok) {
@@ -8984,6 +9053,10 @@ function describeStatus(
       status.sharedTrusted === true
         ? `This is another OS user's sidecar, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (it opens only files this user can read).`
         : `This is another OS user's sidecar, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
+    );
+  } else if (status?.sharedSocketError !== undefined) {
+    lines.push(
+      `Shared socket not open: ${status.sharedSocketError}. Sessions of other OS users can't connect; the sidecar tries again every minute (see docs/multi-user-and-hosts.md).`,
     );
   } else if (status?.sharedSocket !== undefined) {
     lines.push(
