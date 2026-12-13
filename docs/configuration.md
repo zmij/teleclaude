@@ -388,6 +388,10 @@ telegram:
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
+        # optional on a permanent app, to serve a folder (an example clone, say) without editing it
+        # (docs/apps.md#using-an-example-folder-as-it-is):
+        #   manifest: { routes: { github: { handler: { repo: owner/repo } } } } # a JSON merge patch over its app.json
+        #   files: { config.json: { repo: owner/repo } } # JSON files served over or next to the folder's
     github: # optional, config.yaml only (never a settings file): a token for apps' read-only github routes; see docs/apps.md#github-routes
       token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token)
       token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
