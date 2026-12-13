@@ -127,7 +127,10 @@ describe("a shared socket", () => {
   }
 
   beforeEach(async () => {
-    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-share-"));
+    // macOS's per-user TMPDIR (/var/folders/...) is closed to others, so a
+    // path under it is refused for another user; /tmp is open to all.
+    const base = process.platform === "darwin" ? "/tmp" : tmpdir();
+    dir = await mkdtemp(path.join(base, "teleclaude-share-"));
     shareDir = path.join(dir, "shared");
     await mkdir(shareDir);
     await chmod(shareDir, 0o1770);
