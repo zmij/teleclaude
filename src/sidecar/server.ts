@@ -1580,22 +1580,21 @@ export class SidecarServer {
     const sessionId = target.session.sessionId;
     const held = this.#heldBy(sessionId);
     const added = !held.includes(role);
-    if (added) {
-      await this.#setRoles(sessionId, [...held, role]);
-    }
+    // The choice first: giving the role makes the role's lead be picked again.
     this.#setRoleLead(role, this.#identityOf(sessionId));
     const state = this.#roleStates.get(role) ?? {};
     const before = state.active;
     this.#roleStates.set(role, { ...state, active: sessionId });
+    if (added) {
+      await this.#setRoles(sessionId, [...held, role]);
+    }
     const limited = this.#limitOf(sessionId);
     const previous =
       before === undefined || before === sessionId
         ? undefined
         : this.#attachments.attachedSession(before);
     if (before !== sessionId) {
-      this.#log(
-        `role ${role}: ${before === undefined ? "none" : this.#identityOf(before)} -> ${this.#identityOf(sessionId)}: the owner chose it`,
-      );
+      this.#roleLeadMoved(role, before, sessionId, "the owner's /role lead");
     }
     if (before === sessionId) {
       return {
@@ -1728,10 +1727,11 @@ export class SidecarServer {
     const result = dispatchRole(dispatch, holders, before, lead);
     this.#roleStates.set(role, result.state);
     if (dispatch === "one-active" && result.state.active !== before.active) {
-      this.#log(
-        `role ${role}: ${before.active === undefined ? "none" : this.#identityOf(before.active)} -> ${
-          result.state.active === undefined ? "none" : this.#identityOf(result.state.active)
-        }`,
+      this.#roleLeadMoved(
+        role,
+        before.active,
+        result.state.active,
+        this.#leadLeftWhy(before.active),
       );
     }
     const [first, ...rest] = result.to;
@@ -1743,6 +1743,82 @@ export class SidecarServer {
       role,
       ...(fanOut && rest.length > 0 && { also: rest.map((holder) => holder.session) }),
     };
+  }
+
+  /** Why a one-active role's lead moved on from `previous` by itself. */
+  #leadLeftWhy(previous: string | undefined): string {
+    if (previous === undefined) {
+      return "the first session holding the role";
+    }
+    if (this.#attachments.attachedSession(previous) === undefined) {
+      return "the lead left";
+    }
+    if (!this.#attachments.hasHeadroom(previous)) {
+      return "the lead is out of usage limits";
+    }
+    return "the lead no longer holds the role";
+  }
+
+  /**
+   * A one-active role's lead moved (roles, step 2), as the front desk's does:
+   * logged, and the old and the new lead are told, each only while attached
+   * and able to take it in (not out of usage limits). A lone session is not
+   * told it leads.
+   */
+  #roleLeadMoved(
+    role: string,
+    previous: string | undefined,
+    current: string | undefined,
+    reason: string,
+  ): void {
+    this.#log(
+      `role ${role}: ${previous === undefined ? "none" : this.#identityOf(previous)} -> ${
+        current === undefined ? "none" : this.#identityOf(current)
+      }: ${reason}`,
+    );
+    const holder = (sessionId: string | undefined) =>
+      sessionId === undefined
+        ? undefined
+        : { session: this.#identityOf(sessionId), name: this.#sessionName(sessionId) };
+    const from = holder(previous);
+    const to = holder(current);
+    const moved = {
+      role,
+      reason,
+      ...(from !== undefined && { from }),
+      ...(to !== undefined && { to }),
+    };
+    const before = previous === undefined ? undefined : this.#attachments.attachedSession(previous);
+    if (before !== undefined && this.#attachments.hasHeadroom(before.sessionId)) {
+      this.#write(before.connection, {
+        type: "event",
+        event: { type: "role-lead", lead: false, ...moved },
+      });
+    }
+    const now = current === undefined ? undefined : this.#attachments.attachedSession(current);
+    if (
+      now !== undefined &&
+      this.#attachments.hasHeadroom(now.sessionId) &&
+      (previous !== undefined || this.#roleMatters(now))
+    ) {
+      this.#write(now.connection, {
+        type: "event",
+        event: { type: "role-lead", lead: true, ...moved },
+      });
+    }
+  }
+
+  /**
+   * After sessions came, went or changed roles: each one-active role (but the
+   * front desk, which moves by itself) picks its lead again, so a lead that
+   * left is replaced and both are told at once, not at the role's next message.
+   */
+  #reviewRoleLeads(): void {
+    for (const [role, definition] of this.#rolesConfig.defined) {
+      if (role !== FRONT_DESK_ROLE && definition.dispatch === "one-active") {
+        this.#roleTarget(role, false);
+      }
+    }
   }
 
   /** What happens to a role's work with no holder attached: its `offline:`, else the bot's, else hold. */
@@ -3048,6 +3124,7 @@ export class SidecarServer {
     }
     this.#moveRoleQueues();
     this.#releaseLimitHeld();
+    this.#reviewRoleLeads();
     this.#armResetTimer();
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);

@@ -2613,6 +2613,19 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["third"]));
     expect(store.sessions.roleLead("lead")).toBe(beta);
     expect(await server.makeRoleLead(beta, "lead")).toMatchObject({ status: "already" });
+    // Both leads were told of the move, as the front desk's are.
+    const leads = (events: SessionEvent[]) =>
+      events.flatMap((event) => (event.type === "role-lead" ? [[event.lead, event.reason]] : []));
+    await vi.waitFor(() =>
+      expect(leads(b.events)).toEqual([[true, "the owner's /role lead"]]),
+    );
+    expect(leads(a.events)).toEqual([
+      [true, "the first session holding the role"],
+      [false, "the owner's /role lead"],
+    ]);
+    // The lead leaves: the other holder takes it, and is told at once.
+    await ctl({ type: "detach", sessionId: "b" });
+    await vi.waitFor(() => expect(leads(a.events)).toContainEqual([true, "the lead left"]));
   });
 
   it("holds a role's work with no holder attached, and gives it to the first that takes the role", async () => {

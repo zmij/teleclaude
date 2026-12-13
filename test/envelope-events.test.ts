@@ -17,6 +17,7 @@ import {
   pollVoteEvent,
   reactionEvent,
   renderEnvelope,
+  roleLeadEvent,
   sessionMessageEvent,
   telegramBacklogEvent,
   topicChangeEvent,
@@ -559,6 +560,24 @@ describe("every kind on the common path", () => {
     }
     expect(parts(renderEnvelope(vote)).attributes).toMatch(/access="none"/);
     expect((vote.payload.voter as Record<string, unknown>).no_access).toBe(true);
+  });
+});
+
+describe("role-lead-changed (roles, step 2)", () => {
+  const a = { session: "0195f3a0-0000-7000-8000-00000000000a", name: "one" };
+  const b = { session: "0195f3a0-0000-7000-8000-00000000000b", name: "two" };
+
+  it("tells the new lead and the old one, naming the role", () => {
+    const taken = parts(
+      renderEnvelope(roleLeadEvent("tcldbot", { role: "reviewer", lead: true, from: a, to: b })),
+    );
+    expect(taken.attributes).toContain(' role="reviewer" lead="taken"');
+    expect(taken.comment).toMatch(/leads the role now/);
+    const given = parts(
+      renderEnvelope(roleLeadEvent("tcldbot", { role: "reviewer", lead: false, from: a, to: b })),
+    );
+    expect(given.attributes).toContain(' lead="given-up"');
+    expect(JSON.parse(given.json)).toEqual({ lead: false, from: a, to: b });
   });
 });
 

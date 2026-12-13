@@ -47,6 +47,7 @@ import {
   pollVoteEvent,
   reactionEvent,
   renderEnvelope,
+  roleLeadEvent,
   sessionMessageEvent,
   telegramBacklogEvent,
   topicChangeEvent,
@@ -243,6 +244,15 @@ type SessionEvent =
       type: "front-desk";
       front: boolean;
       note: string;
+      reason?: string;
+      from?: { session: string; name: string };
+      to?: { session: string; name: string };
+    }
+  /** This session became the lead of a one-active role, or stopped being it (roles, step 2). */
+  | {
+      type: "role-lead";
+      role: string;
+      lead: boolean;
       reason?: string;
       from?: { session: string; name: string };
       to?: { session: string; name: string };
@@ -6354,6 +6364,17 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
+    case "role-lead": {
+      $.ui.toast(
+        event.lead
+          ? `teleclaude: this session leads ${event.role} on ${bot} now.`
+          : `teleclaude: this session no longer leads ${event.role} on ${bot}.`,
+      );
+      const text = present(roleLeadEvent(bot, event), "agent", formatRoleLead(bot, event));
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "watches":
       void applyMovedWatches($, bot, event.tagOverrides, event.topicWatches);
       return;
@@ -6987,6 +7008,25 @@ function formatFrontDesk(
   return (
     `teleclaude: this session is no longer ${botLabel(bot)}'s front desk${why}. ${next} ` +
     "Finish what you are doing in this session's own topic. Nothing to answer here."
+  );
+}
+
+/** A one-active role's lead moved (roles, step 2), in prose: to the old and the new lead. */
+function formatRoleLead(bot: string, event: Extract<SessionEvent, { type: "role-lead" }>): string {
+  const why = event.reason === undefined ? "" : ` (${event.reason})`;
+  if (event.lead) {
+    return (
+      `teleclaude: this session leads the ${event.role} role on ${botLabel(bot)} now${why}: ` +
+      "what is routed to the role comes to it. Nothing to answer here."
+    );
+  }
+  const next =
+    event.to === undefined
+      ? "No session holding the role is attached."
+      : `Session "${event.to.name}" leads it now; the role's work goes there.`;
+  return (
+    `teleclaude: this session no longer leads the ${event.role} role on ${botLabel(bot)}${why}. ` +
+    `${next} Nothing to answer here.`
   );
 }
 

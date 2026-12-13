@@ -382,6 +382,19 @@ export type SessionEvent =
       from?: FrontDeskHolder;
       to?: FrontDeskHolder;
     }
+  /**
+   * This session became the lead of a `one-active` role other than the front
+   * desk, or stopped being it (roles, step 2): `lead` says which; `from` and
+   * `to` the sessions that led it and lead it now (no `to`: none attached).
+   */
+  | {
+      type: "role-lead";
+      role: string;
+      lead: boolean;
+      reason?: string;
+      from?: FrontDeskHolder;
+      to?: FrontDeskHolder;
+    }
   /** The owner renamed this session in Telegram (#231): its name with the bot is now `name`. */
   | { type: "renamed"; name: string }
   /**
