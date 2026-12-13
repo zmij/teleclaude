@@ -194,12 +194,12 @@ tools, as described above. The owner's `/stop` interrupts your current turn.
 When `/teleclaude status` says the sidecar is another OS user's (a bot shared with this session's
 user, a "remote" bot), the bot and its sidecar are theirs: you can't restart it, read its logs, or
 use owner-level tools (`access`, `bots`, `manage_group`, `manage_members`, `manage_topics`,
-`welcome_post`, `inline`); they answer `not-shared`. Sending files and downloading work as usual
-(the files travel through the connection); `sticker_create`, `sticker_pack` with files and
-`app_publish` don't yet. Ask the bot's owner for anything owner-level. Such a session doesn't
+`welcome_post`, `inline`); they answer `not-shared`. Sending files, `sticker_pack` and `app_publish`
+work with files this user can read (by group or world read; private files are uploaded, or
+refused for app folders); downloads come back through the connection; `sticker_create` doesn't. Ask the bot's owner for anything owner-level. Such a session doesn't
 become the front desk by itself; the owner's `/frontdesk` can make it one. When status says this
 user is **trusted**, the owner-level tools work too, and the session can take the front desk like
-the owner's own; file paths still don't (files travel as contents).
+the owner's own; files follow the same rule.
 
 ## Forwarded messages and history
 

@@ -84,10 +84,11 @@ The design decisions are recorded on issue #2.
   `docs/design/multi-session.md#sessions-of-other-os-users`) pass `#gate` in `server.ts` first. A
   new request that acts for the owner goes in `OWNER_ONLY_REQUESTS` (trusted users,
   `share.trusted`, pass those; untrusted ones also never take the front desk by themselves); one
-  that names a file must take its contents instead (`upload`, `download` with `contents`) or be
-  refused there, for trusted users too. Sessions on other hosts come through `teleclaude relay`
+  that names a file is checked there by `src/sidecar/peer-paths.ts` (the user may read it by mode
+  bits, and so may the sidecar) or takes its contents (`upload`, `download` with `contents`); the
+  sidecar never writes into another user's folders, for trusted users too. Sessions on other hosts come through `teleclaude relay`
   over ssh and name their user with `auth-remote` (handled in `#gate`); they are that user, as
-  if local, and send files as contents (`target.bot.remote` in ctl). Their
+  if local, but name no paths: files go as contents (`target.bot.remote.ssh` in ctl). Their
   clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
   tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database

@@ -27,9 +27,15 @@ end.
 - The other user's config names the bot as a **remote bot**: where its socket is, nothing else. No
   token: it stays in your config and in the sidecar. Their sessions never start, restart or stop
   your sidecar, and they get the bot's delegation and widget defaults from it, not from your config.
-- **Files travel as contents.** Your sidecar can't read their files, and they can't write to yours:
-  `send_media` uploads the file over the connection, and `download` brings the bytes back, written
-  by their session into their folder. Up to Telegram's limits (50 MB to send, 20 MB to download).
+- **Files by path, if they could read them.** Their sessions may name a file (`send_media`,
+  `sticker_pack`) or an app folder (`app_publish`) the OS lets them read: after resolving symlinks,
+  a regular file (a folder: every file the app would serve) whose mode bits give them read, as its
+  owner (with group or world read too, since your sidecar must read it as well), through a group
+  they are in, or as anyone; with every folder on the way searchable for them. Your sidecar must
+  be able to read it too; if it can't, they are told so. Your own private files are refused. A file
+  that isn't readable that way is uploaded over the connection instead. `download` brings the bytes
+  back, written by their session into their folder: your sidecar writes nothing into theirs. Up to
+  Telegram's limits (50 MB to send, 20 MB to download).
 
 ### What other users' sessions may do
 
@@ -38,8 +44,8 @@ Untrusted users (the default) may do the same as your own sessions, except:
 - nothing owner-level: no `restart`, `resume`, `logs`, `access`, `bots`, group and topic
   administration (`manage_group`, `manage_members`, `manage_topics`), `welcome_post`, the guard's
   decisions, or inline mode;
-- no file paths: `sticker_create` and `sticker_pack` with files, and `app_publish` of a folder, are
-  not available to them yet (sending files and downloading are);
+- no `sticker_create`: it writes its output as you, into a folder they name (sending files,
+  `sticker_pack`, `app_publish` of a folder they can read, and downloading work);
 - nothing for another user's sessions: they can't detach, forget or take over a session of yours
   (or of another user), nor attach under its identity;
 - no front desk by themselves: their sessions never take the role as the first or oldest session,
@@ -50,8 +56,8 @@ Untrusted users (the default) may do the same as your own sessions, except:
 
 **Trusted users** (`trusted: [alice]` in `share:`) have your rights: their sessions may make the
 owner-level requests above, and take the front desk by themselves like your own. One thing stays
-refused for them too: file paths. The sidecar runs as you, so a path would read your files; their
-sessions send and fetch files as contents. They still can't act on a session another user
+the same for them too: files. The sidecar runs as you, so it opens only paths they could read
+themselves, and `sticker_create` and downloads into a folder stay yours. They still can't act on a session another user
 registered. `teleclaude share my_bot --trusted alice` prints the line; `/teleclaude status` lists
 the trusted users, `/teleclaude sessions` marks other users' sessions as "trusted user" or "other
 user", and their own status says whether they are trusted.
@@ -177,7 +183,10 @@ with `TELECLAUDE_BOT=my_bot` (for a service, say).
 - **`may not connect`**: they are not in the group in this login. `id -Gn` lists their groups; a
   new membership needs a new login.
 - **`is not one of the bot's share.users`**: add them to `users:`, or drop the list.
-- **`files travel as contents`**: an old plugin on their side sent a path; update it.
+- **`files travel as contents`**: an old plugin on their side sent a download folder or a path
+  from another host; update it.
+- **`... can't read ...`**: the file (or a file of the app folder) isn't readable for them by its
+  mode bits, or not for your sidecar's user; fix its mode or group.
 - **`... is for the owner's own sessions`**: an owner-level request; do it from one of your
   sessions.
 
@@ -198,8 +207,9 @@ to keep up, no unit to install.
   `carol@laptop via ssh`, and `users:` and `trusted:` are matched against `carol@laptop`: an
   entry `carol` takes her from any host, `carol@laptop` only from there, `*@laptop` anyone on
   laptop. A session that names you (your login name) is yours, with your rights.
-- **Files travel as contents**, as for other users here: the sidecar's machine can't read the
-  remote session's files.
+- **Files travel as contents**: the sidecar's machine can't read the remote session's files, so
+  `send_media` uploads them; `app_publish` of a folder and sticker files aren't available from
+  there.
 
 ### 1. You: the account and its key
 

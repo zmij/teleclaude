@@ -118,7 +118,7 @@ import {
 } from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
 import { installLauncher, removeLauncher } from "../shared/cli-launcher.js";
-import { type SidecarConnection, SidecarError } from "../shared/client.js";
+import { type Reply, type SidecarConnection, SidecarError } from "../shared/client.js";
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
   type BotConfig,
@@ -129,7 +129,7 @@ import {
   parseDuration,
   resolveBot,
 } from "../shared/config.js";
-import { checkDownloadDir, fetchDownload, uploadFile } from "../shared/contents.js";
+import { checkDownloadDir, fetchDownload, othersMayRead, uploadFile } from "../shared/contents.js";
 import { doctorExitCode, runDoctor, type SidecarAnswers } from "../shared/doctor.js";
 import {
   type LinkPreview,
@@ -1414,12 +1414,30 @@ async function main(): Promise<number> {
     return 1;
   }
   try {
-    // Another user's sidecar can't reach this user's files: they travel as contents.
+    // Another user's sidecar opens only files this user's mode bits let it
+    // read (and none from another host): the rest travel as contents.
     const downloadDir = body.type === "download" ? body.dir : undefined;
+    const original = body;
+    const sameHost = target.bot.remote !== undefined && target.bot.remote.ssh === undefined;
     if (target.bot.remote !== undefined) {
-      body = await asContents(connection, body);
+      body = await asContents(connection, body, sameHost);
     }
-    const reply = await connection.request(body);
+    let reply: Reply;
+    try {
+      reply = await connection.request(body);
+    } catch (error) {
+      // A path the sidecar wouldn't open (its own user can't read it, say): send the bytes.
+      if (
+        !sameHost ||
+        body.type !== "send-media" ||
+        !(error instanceof SidecarError) ||
+        error.code !== "not-shared"
+      ) {
+        throw error;
+      }
+      body = await asContents(connection, original, false);
+      reply = await connection.request(body);
+    }
     if (
       target.bot.remote !== undefined &&
       reply.download?.transfer !== undefined &&
@@ -1482,8 +1500,14 @@ async function main(): Promise<number> {
 /**
  * A request for another user's sidecar, with files as contents: a download
  * asks for them (its folder is checked here), a send uploads its files first.
+ * On the sidecar's own host (`sameHost`) a file others may read by its mode
+ * bits goes as its path, which the sidecar opens itself; the rest is uploaded.
  */
-async function asContents(connection: SidecarConnection, body: RequestBody): Promise<RequestBody> {
+async function asContents(
+  connection: SidecarConnection,
+  body: RequestBody,
+  sameHost = false,
+): Promise<RequestBody> {
   if (body.type === "download") {
     if (body.dir === undefined) {
       throw new Error("--dir is required: the directory to write the file to");
@@ -1495,7 +1519,7 @@ async function asContents(connection: SidecarConnection, body: RequestBody): Pro
   if (body.type === "send-media" && Array.isArray(body.files)) {
     const files = [];
     for (const file of body.files) {
-      if (file.path === undefined) {
+      if (file.path === undefined || (sameHost && (await othersMayRead(file.path)))) {
         files.push(file);
         continue;
       }

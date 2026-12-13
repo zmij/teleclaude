@@ -43,7 +43,7 @@ export interface ShareConfig {
   users?: readonly string[];
   /**
    * Users whose sessions get the owner's rights: owner-level requests, and
-   * the front desk by themselves. Files still travel as contents for them.
+   * the front desk by themselves. Files: the same rule as for other users.
    * `"*"`: everyone the share lets in (the group, narrowed by `users`).
    */
   trusted?: readonly string[] | "*";
