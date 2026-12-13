@@ -5398,6 +5398,50 @@ lines.on("line", async (line) => {
       await vi.waitFor(() => expect(store.sessions.identity(b.identity)?.name).toBe("whq"));
     });
 
+    it("handles /frontdesk in a wrapped session's own topic itself, never handing it to the wrapper", async () => {
+      await restartWith();
+      const attachAs = async (id: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return { bridge, events, identity: reply.identity?.id ?? "" };
+      };
+      const a = await attachAs("a");
+      const b = await attachAs("b");
+      // b runs headless: its wrapper takes the owner's messages in b's topic.
+      const wrapper = await SidecarConnection.connect(socketPath);
+      connections.push(wrapper);
+      const wrapped: SessionEvent[] = [];
+      wrapper.onEvent((event) => wrapped.push(event));
+      const wrap = await wrapper.request({ type: "wrap", sessionId: "b", name: "b" });
+      const topic = store.dmTopics.get(OWNER, `session:${b.identity}`);
+      expect(wrap.wrap?.threadId).toBe(topic);
+
+      await telegram.receive({
+        ...dm(OWNER, "/frontdesk"),
+        message_thread_id: topic,
+        is_topic_message: true,
+        entities: [{ type: "bot_command", offset: 0, length: 10 }],
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.some((s) => s.text.startsWith("b is the front desk now."))).toBe(true),
+      );
+      const status = (await request({ type: "status", sessionId: "a" })).status;
+      expect(status?.attachedSessions?.find((s) => s.frontDesk)?.label).toBe("b");
+      for (const events of [wrapped, a.events, b.events]) {
+        expect(events.some((e) => e.type === "message" && e.text.startsWith("/frontdesk"))).toBe(
+          false,
+        );
+      }
+    });
+
     it("moves the front desk on the owner's /frontdesk in a session's topic (#225, step 5)", async () => {
       await restartWith();
       const attachAs = async (id: string) => {

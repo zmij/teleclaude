@@ -201,9 +201,9 @@ that chat by itself, with a short line of tool progress. Answer them in your rep
 terminal; don't `send` the same answer again. Write for Telegram: Markdown bold, italics, code,
 code blocks, links and quotes show; headings and tables don't. Everything else (groups, other
 people, the owner's other topics) still arrives as teleclaude events and is answered with the
-tools, as described above. When the owner's chat has topics, only this session's own topic is the
-terminal: as the front desk you get General as teleclaude events too. The owner's `/stop`
-interrupts your current turn.
+tools, as described above. When the owner's chat has topics, only your own topic is the
+terminal: as the front desk, General and the owner's messages outside any topic arrive as
+teleclaude events too. The owner's `/stop` interrupts your current turn.
 
 ## On another OS user's sidecar
 
@@ -230,10 +230,13 @@ the owner's own; files follow the same rule.
   a target). The full rules are in [docs/routing.md](../../docs/routing.md). The sidecar picks it
   among the sessions that declared themselves front-desk capable (`/teleclaude frontdesk on`, or
   the wrapper's `--front-desk`), else the oldest, and picks again when it leaves; the owner moves it with `/frontdesk` in a session's topic. Whether this session
-  may be the front desk is the person's call, never yours. When the role moves, the old and the
-  new front desk are each told once (`kind="front-desk-changed"`, `role="taken"` or
-  `role="given-up"`, with who held it, who holds it now and why); it is teleclaude's notice, not
-  a message, so don't answer it. Taking the role: answer what comes to the front desk from now on
+  may be the front desk is the person's call, never yours. Front-desk switchovers are for several
+  sessions only: a session alone on a bot is never told about the role. When the role moves, the
+  old and the new front desk are each told once (`kind="front-desk-changed"`, `role="taken"` or
+  `role="given-up"`, with who held it, who holds it now and why); a session that lost it for
+  being out of usage limits is not told. The first session to attach (after a sidecar restart,
+  say) is told it took the role when another session is attached, or several have been. It is
+  teleclaude's notice, not a message, so don't answer it. Taking the role: answer what comes to the front desk from now on
   (General in the owner's chat, new DMs); you may also get the old front desk's unanswered
   messages, marked `meant_for` it. Giving it up: finish what you are doing in this session's own
   topic, and leave new conversations to the new front desk. When the owner carries watches over,
