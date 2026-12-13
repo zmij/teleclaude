@@ -519,6 +519,12 @@ export interface SidecarServerOptions {
   /** Called when the set of attached sessions changes: their session ids, oldest first. */
   onSessionsChange?: (sessionIds: string[]) => void;
   /**
+   * Called when the number of messages kept for a role changes (#261,
+   * answer 3): the front desk's or another role's, kept while none of its
+   * holders is available. The owner's action message shows the count.
+   */
+  onKept?: (role: string, count: number) => void;
+  /**
    * Records attachments and how each ended (the store's sessions), so a session
    * whose connection dropped can resume after it restarts; resumes are refused
    * without it.
@@ -580,6 +586,12 @@ export interface SessionRecorder {
   setRoleLead?(role: string, identity: string): void;
   /** Forgets the lead choice for a role if it is this identity. */
   clearRoleLead?(role: string, identity: string): void;
+  /** Whether some attached session ever held a role (#261, answer 3). */
+  roleEverHeld?(role: string): boolean;
+  /** Records that an attached session holds a role. */
+  markRoleHeld?(role: string): void;
+  /** How many messages are held for an identity (or a role's key). */
+  heldCount?(identity: string): number;
 }
 
 /**
@@ -945,7 +957,14 @@ export class SidecarServer {
    * capable session has headroom (#225, step 6); they go to the front desk
    * once one can take them.
    */
-  #limitHeld: IncomingMessage[] = [];
+  /** Roles seen held, so the store is asked once (#261, answer 3). */
+  readonly #everHeld = new Set<string>();
+  /** Roles whose kept count changed, told to `onKept` together. */
+  readonly #keptDirty = new Set<string>();
+  /** Whether the kept counts were told after a start. */
+  #keptAnnounced = false;
+  /** The stand-in taking each never-held role's work (session id), told to the owner once per switch. */
+  readonly #roleStandIns = new Map<string, string>();
   /** Wakes the sidecar when an attached session's usage limit lifts. */
   #resetTimer: { at: number; timer: NodeJS.Timeout } | undefined;
 
@@ -955,6 +974,12 @@ export class SidecarServer {
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
       nameOf: (sessionId) => this.#noticeIdentity(sessionId)?.name,
+      standIn: {
+        allowed: () => this.#standInAllowed(),
+        generic: (sessionId) => this.#heldBy(sessionId).length === 0,
+        // Named as stand-ins only where the bot config defines roles.
+        explain: options.roles !== undefined,
+      },
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -1173,12 +1198,15 @@ export class SidecarServer {
       return true;
     }
     const attached = this.#attachments.attached;
-    if (attached === undefined && this.#attachments.noFrontDesk) {
-      // Only other users' sessions are attached: they don't take the front
-      // desk's messages; held until a session of the owner's attaches.
-      this.#limitHeld.push(routed);
-      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
-      this.#log("a message for the front desk is held: only other OS users' sessions are attached");
+    if (
+      attached === undefined &&
+      (this.#attachments.noFrontDesk || this.#roleEverHeld(FRONT_DESK_ROLE))
+    ) {
+      // No front desk available: only other users' sessions are attached, or
+      // sessions held the role and none holding it is available now (#261,
+      // answer 3). Kept until one is, or the owner hands them over.
+      this.#hold(FRONT_DESK_KEPT, routed);
+      this.#log("a message for the front desk is kept: no front desk is available");
       return false;
     }
     if (attached === undefined) {
@@ -1208,10 +1236,9 @@ export class SidecarServer {
       return false;
     }
     if (this.#attachments.frontLimited()) {
-      // Out of usage limits, and no capable session has headroom: held until one has.
-      this.#limitHeld.push(routed);
-      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
-      this.#log("a message for the front desk is held: it is out of usage limits");
+      // Out of usage limits, and no capable session has headroom: kept until one has.
+      this.#hold(FRONT_DESK_KEPT, routed);
+      this.#log("a message for the front desk is kept: it is out of usage limits");
       return false;
     }
     this.#write(this.#connectionFor(attached, routed), {
@@ -1720,7 +1747,9 @@ export class SidecarServer {
       const front = this.#attachments.attached;
       return front === undefined ? undefined : this.#sessionTarget(front);
     }
-    const holders: RoleHolder<Registration>[] = all
+    const holders: RoleHolder<Registration>[] = this.#attachments
+      // In attach order: which session is the front desk does not change a role's dispatch.
+      .attachedInOrder()
       .filter((session) => this.#heldBy(session.sessionId).includes(role))
       .map((session) => {
         const identity = this.#identities.get(session.sessionId)?.id;
@@ -1731,6 +1760,23 @@ export class SidecarServer {
           headroom: this.#attachments.hasHeadroom(session.sessionId),
         };
       });
+    if (holders.length === 0) {
+      // Nobody holds it: a role nobody ever held has a stand-in take its work
+      // (#261, answer 3); one that had holders keeps it (its offline rule).
+      const standIn =
+        this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold"
+          ? undefined
+          : this.#roleStandIn(role);
+      return standIn === undefined
+        ? { name: role, role }
+        : { ...this.#sessionTarget(standIn), role };
+    }
+    this.#roleStandIns.delete(role);
+    if (holders.every((holder) => !holder.headroom) && this.#roleOfflineRule(role) === "hold") {
+      // Every holder is out of limits: the work is kept for the owner to
+      // hand over or discard, or until one has headroom (#261, answer 3).
+      return { name: role, role };
+    }
     const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
     const before = this.#roleStates.get(role) ?? {};
     const lead = dispatch === "one-active" ? this.#roleLead(role) : undefined;
@@ -1753,6 +1799,33 @@ export class SidecarServer {
       role,
       ...(fanOut && rest.length > 0 && { also: rest.map((holder) => holder.session) }),
     };
+  }
+
+  /**
+   * The session standing in for a role nobody ever held (#261, answer 3): a
+   * generic session with headroom, else any with headroom; the oldest among
+   * them. The owner is told once per switch.
+   */
+  #roleStandIn(role: string): Registration | undefined {
+    const available = this.#attachments
+      .attachedInOrder()
+      .filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+    const chosen =
+      available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
+    if (chosen === undefined) {
+      this.#roleStandIns.delete(role);
+      return undefined;
+    }
+    if (this.#roleStandIns.get(role) !== chosen.sessionId) {
+      this.#roleStandIns.set(role, chosen.sessionId);
+      const name = this.#sessionName(chosen.sessionId, chosen);
+      void this.#notice(
+        "roles",
+        this.#options.ownerChatId,
+        `${name} stands in for ${role}: no session ever held it.`,
+      );
+    }
+    return chosen;
   }
 
   /** Why a one-active role's lead moved on from `previous` by itself. */
@@ -1860,6 +1933,11 @@ export class SidecarServer {
    */
   #deliverRoleHeld(session: Registration): void {
     for (const role of this.#heldBy(session.sessionId)) {
+      if (role === FRONT_DESK_ROLE || !this.#attachments.hasHeadroom(session.sessionId)) {
+        // The front desk's kept messages go to the front desk; a session out
+        // of limits takes none (they stay kept).
+        continue;
+      }
       const held = this.#takeHeld(roleHeldKey(role));
       if (held.length === 0) {
         continue;
@@ -1993,7 +2071,7 @@ export class SidecarServer {
           },
         };
         if (this.#attachments.frontLimited()) {
-          this.#limitHeld.push(moved);
+          this.#hold(FRONT_DESK_KEPT, moved);
           continue;
         }
         this.#write(this.#connectionFor(front, moved), {
@@ -2006,24 +2084,213 @@ export class SidecarServer {
     }
   }
 
-  /** Delivers the messages held while the front desk was out of limits, once it can take them. */
+  /**
+   * Delivers the messages kept for the front desk (none was available, or it
+   * was out of limits), once one can take them.
+   */
   #releaseLimitHeld(): void {
     const front = this.#attachments.attached;
-    if (this.#limitHeld.length === 0 || front === undefined || this.#attachments.frontLimited()) {
+    if (
+      front === undefined ||
+      this.#attachments.frontLimited() ||
+      this.#keptCount(FRONT_DESK_ROLE) === 0
+    ) {
       return;
     }
-    const held = this.#limitHeld;
-    this.#limitHeld = [];
+    const held = this.#takeHeld(FRONT_DESK_KEPT);
     // Together, as any held messages (#225).
-    this.#deliverHeldItems(
-      held.map((message) => JSON.stringify(message)),
-      front,
-      "the front desk",
-    );
-    for (const message of held) {
-      this.#queueForRole(front.sessionId, message);
+    this.#deliverHeldItems(held, front, "the front desk");
+    for (const text of held) {
+      const message = parseHeldMessage(text);
+      if (message !== undefined) {
+        this.#queueForRole(front.sessionId, message);
+      }
     }
-    this.#log(`${held.length} message(s) held for want of usage limits delivered`);
+    this.#log(`${held.length} message(s) kept for the front desk delivered`);
+  }
+
+  /**
+   * The work kept for other roles (none of their holders was available)
+   * goes to a holder once one is (#261, answer 3): attached, within limits.
+   */
+  #releaseRoleKept(): void {
+    for (const role of this.#rolesConfig.defined.keys()) {
+      if (role === FRONT_DESK_ROLE || this.#keptCount(role) === 0) {
+        continue;
+      }
+      const target = this.#roleTarget(role, true);
+      if (target?.session === undefined) {
+        continue;
+      }
+      const held = this.#takeHeld(roleHeldKey(role));
+      this.#offlineTold.delete(roleHeldKey(role));
+      for (const session of [target.session, ...(target.also ?? [])]) {
+        this.#deliverHeldItems(held, session, `role ${role}`);
+      }
+      this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
+    }
+  }
+
+  /** Whether some attached session ever held a role: in memory, else the store's record. */
+  #roleEverHeld(role: string): boolean {
+    if (this.#everHeld.has(role)) {
+      return true;
+    }
+    let held = false;
+    try {
+      held = this.#options.sessions?.roleEverHeld?.(role) ?? false;
+    } catch (error) {
+      this.#log(`reading whether ${role} was held failed: ${(error as Error).message}`);
+    }
+    if (held) {
+      this.#everHeld.add(role);
+    }
+    return held;
+  }
+
+  /**
+   * Records the roles the attached sessions hold, the front desk's included:
+   * the evidence that a role had holders (#261, answer 3). Not on a bot with
+   * one session, which ignores roles.
+   */
+  #markRolesHeld(): void {
+    for (const session of this.#attachments.attachedAll()) {
+      if (!this.#roleMatters(session)) {
+        continue;
+      }
+      for (const role of this.#heldBy(session.sessionId)) {
+        if (
+          this.#everHeld.has(role) ||
+          // The front desk counts as held once a session holding it is the
+          // front desk (other users' sessions never take it by themselves).
+          (role === FRONT_DESK_ROLE && this.#attachments.attached?.sessionId !== session.sessionId)
+        ) {
+          continue;
+        }
+        this.#everHeld.add(role);
+        try {
+          this.#options.sessions?.markRoleHeld?.(role);
+        } catch (error) {
+          this.#log(`recording that ${role} is held failed: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Whether a session that does not hold the front desk role may stand in
+   * for it: no session ever held it, or the bot has one session (roles are
+   * ignored then).
+   */
+  #standInAllowed(): boolean {
+    if (!this.#roleEverHeld(FRONT_DESK_ROLE)) {
+      return true;
+    }
+    const all = this.#attachments.attachedAll();
+    const [lone] = all;
+    return all.length === 1 && lone !== undefined && !this.#roleMatters(lone);
+  }
+
+  /** How many messages are kept for a role (the front desk's included). */
+  #keptCount(role: string): number {
+    const key = roleHeldKey(role);
+    let count = 0;
+    try {
+      count = this.#options.sessions?.heldCount?.(key) ?? 0;
+    } catch (error) {
+      this.#log(`counting the messages kept for ${role} failed: ${(error as Error).message}`);
+    }
+    return count + (this.#heldInMemory.get(key)?.length ?? 0);
+  }
+
+  /** Notes that what is held under a key changed: a role's kept count is told to `onKept`. */
+  #noteKept(identity: string): void {
+    if (!identity.startsWith(ROLE_HELD_PREFIX) || this.#options.onKept === undefined) {
+      return;
+    }
+    if (this.#keptDirty.size === 0) {
+      queueMicrotask(() => this.#tellKept());
+    }
+    this.#keptDirty.add(identity.slice(ROLE_HELD_PREFIX.length));
+  }
+
+  /** Tells `onKept` the kept counts that changed. */
+  #tellKept(): void {
+    const roles = [...this.#keptDirty];
+    this.#keptDirty.clear();
+    for (const role of roles) {
+      try {
+        this.#options.onKept?.(role, this.#keptCount(role));
+      } catch (error) {
+        this.#log(`telling the kept count of ${role} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** After a start: the roles with kept messages (from the store) get their action messages. */
+  #announceKept(): void {
+    if (this.#keptAnnounced || this.#options.onKept === undefined) {
+      return;
+    }
+    this.#keptAnnounced = true;
+    for (const { role, count } of this.keptRoles()) {
+      if (count > 0) {
+        this.#noteKept(roleHeldKey(role));
+      }
+    }
+  }
+
+  /** The roles with kept messages and how many (#261, answer 3). */
+  keptRoles(): { role: string; count: number }[] {
+    const roles = new Set([FRONT_DESK_ROLE, ...this.#rolesConfig.defined.keys()]);
+    return [...roles]
+      .map((role) => ({ role, count: this.#keptCount(role) }))
+      .filter((kept) => kept.count > 0);
+  }
+
+  /**
+   * The owner hands what is kept for a role to an attached session (#261,
+   * answer 3): it gets them together, marked as meant for the role.
+   */
+  handOverKept(
+    role: string,
+    sessionId: string,
+  ): { ok: true; count: number; name: string } | { ok: false; reason: string } {
+    const session = this.#attachments.attachedSession(sessionId);
+    if (session === undefined) {
+      return { ok: false, reason: "that session is not attached any more" };
+    }
+    const name = this.#sessionName(sessionId, session);
+    const held = this.#takeHeld(roleHeldKey(role));
+    this.#offlineTold.delete(roleHeldKey(role));
+    if (held.length === 0) {
+      return { ok: true, count: 0, name };
+    }
+    this.#deliverHeldItems(held, session, `role ${role}`, {
+      session: role,
+      role,
+      reason: "handoff",
+    });
+    this.#log(`${held.length} message(s) kept for ${role} handed to ${name}`);
+    return { ok: true, count: held.length, name };
+  }
+
+  /** The owner discards what is kept for a role; returns how many. */
+  discardKept(role: string): number {
+    const held = this.#takeHeld(roleHeldKey(role));
+    this.#offlineTold.delete(roleHeldKey(role));
+    if (held.length > 0) {
+      this.#log(`${held.length} message(s) kept for ${role} discarded by the owner`);
+    }
+    return held.length;
+  }
+
+  /** The sessions the owner may hand kept messages to: every attached one, by name. */
+  handOverTargets(): { sessionId: string; name: string }[] {
+    return this.#attachments.attachedAll().map((session) => ({
+      sessionId: session.sessionId,
+      name: this.#sessionName(session.sessionId, session),
+    }));
   }
 
   /**
@@ -2285,6 +2552,7 @@ export class SidecarServer {
 
   /** Holds an item already in its stored form (JSON). */
   #holdText(identity: string, text: string): void {
+    this.#noteKept(identity);
     const hold = this.#options.sessions?.hold;
     if (hold !== undefined) {
       try {
@@ -2312,6 +2580,9 @@ export class SidecarServer {
     }
     held.push(...(this.#heldInMemory.get(identity) ?? []));
     this.#heldInMemory.delete(identity);
+    if (held.length > 0) {
+      this.#noteKept(identity);
+    }
     return held;
   }
 
@@ -3131,6 +3402,11 @@ export class SidecarServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    this.#markRolesHeld();
+    const standIn = this.#attachments.reviewStandIn();
+    if (standIn.length > 0) {
+      void this.#apply(standIn);
+    }
     const all = this.#attachments.attachedAll().map((attached) => attached.sessionId);
     const allKey = all.join(" ");
     if (allKey !== this.#reportedSessions) {
@@ -3152,6 +3428,8 @@ export class SidecarServer {
     }
     this.#moveRoleQueues();
     this.#releaseLimitHeld();
+    this.#releaseRoleKept();
+    this.#announceKept();
     this.#reviewRoleLeads();
     this.#armResetTimer();
     const commands = this.attachedCommands;
@@ -6169,7 +6447,21 @@ function named(names: RouteNames | undefined): names is RouteNames {
 
 /** What is held for a role with no holder attached is kept under this key (never an identity). */
 function roleHeldKey(role: string): string {
-  return `role:${role}`;
+  return `${ROLE_HELD_PREFIX}${role}`;
+}
+
+const ROLE_HELD_PREFIX = "role:";
+/** What is kept for the front desk while none is available (#261, answer 3). */
+const FRONT_DESK_KEPT = roleHeldKey(FRONT_DESK_ROLE);
+
+/** A held item's message, if it is one (not an event) and readable. */
+function parseHeldMessage(text: string): IncomingMessage | undefined {
+  try {
+    const parsed = JSON.parse(text) as IncomingMessage | { heldEvent: SessionEvent };
+    return "heldEvent" in parsed ? undefined : parsed;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The reply to the owner when a message for a role is held: no holder is attached. */

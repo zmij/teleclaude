@@ -94,6 +94,7 @@ import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
+import { KeptBoard } from "./kept-board.js";
 import {
   applyManagedAction,
   handleBotsRequest,
@@ -1741,6 +1742,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
   };
 
+  /** The owner's action messages for kept work, per role (#261, answer 3). */
+  const keptBoard = new KeptBoard({
+    telegram,
+    server: () => server,
+    ownerId: bot.ownerId,
+    statusThread: () => sessionTopics.status(),
+    recordSent: (sent) => recordSent({ ...sent, by: "sidecar" }),
+    log,
+  });
+
   /** A press on `/frontdesk`'s button; returns whether it was one. Owner only. */
   const onFrontDeskPress = async (press: CallbackPress): Promise<boolean> => {
     const match = /^fd:(\d+)$/.exec(press.data ?? "");
@@ -3296,6 +3307,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           if (
             !(await admin.onPress(press)) &&
             !(await onFrontDeskPress(press)) &&
+            !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
             !(await guard.onPress(press))
@@ -4901,6 +4913,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ...(formatFallback !== undefined && { formatFallback }),
         };
       },
+    },
+    onKept: (role, count) => {
+      void keptBoard.update(role, count);
     },
     onSessionsChange: (sessionIds) => {
       // A session that detached or ended no longer waits on its relayed prompts.

@@ -462,3 +462,90 @@ describe("Attachments: other OS users' sessions and the front desk", () => {
     expect(registry.attached?.sessionId).toBe("own-a");
   });
 });
+
+describe("Attachments: stand-ins and kept messages (#261, answer 3)", () => {
+  const C = 3;
+  let everHeld: boolean;
+  let roles: Record<string, boolean>;
+  let registry: Attachments;
+  const ownerTexts = (effects: readonly Effect[]): string[] =>
+    effects.flatMap((effect) => (effect.kind === "owner" ? [effect.text] : []));
+
+  beforeEach(() => {
+    everHeld = false;
+    // Sessions that hold some role (not generic).
+    roles = {};
+    registry = new Attachments({
+      now: () => 1_000,
+      standIn: { allowed: () => !everHeld, generic: (sessionId) => roles[sessionId] !== true },
+    });
+    registry.register(A, "session-a", "project-a");
+    registry.register(B, "session-b", "project-b");
+    registry.register(C, "session-c", "project-c");
+  });
+
+  it("puts a generic session with headroom before one holding another role", () => {
+    roles["session-a"] = true;
+    registry.attach("session-a", { at: 1 });
+    expect(registry.attached?.sessionId).toBe("session-a");
+    registry.attach("session-b", { at: 2 });
+    const moved = registry.reviewStandIn();
+    expect(registry.attached?.sessionId).toBe("session-b");
+    expect(ownerTexts(moved)).toEqual([
+      "Front desk is now project-b (standing in: no session ever held the front desk role).",
+    ]);
+    // Equals don't bounce.
+    registry.attach("session-c", { at: 3 });
+    expect(registry.reviewStandIn()).toEqual([]);
+  });
+
+  it("moves a stand-in out of limits to an available one", () => {
+    registry.attach("session-a", { at: 1 });
+    registry.attach("session-b", { at: 2 });
+    const effects = registry.setUsage("session-a", { limited: true, resetsAt: 5_000, windows: [] });
+    expect(registry.attached?.sessionId).toBe("session-b");
+    expect(ownerTexts(effects)[0]).toContain("project-a is out of limits");
+  });
+
+  it("has no front desk once the role had holders and none is available: messages are kept", () => {
+    registry.attach("session-a", { at: 1 });
+    registry.attach("session-b", { at: 2, capable: true });
+    expect(registry.attached?.sessionId).toBe("session-b");
+    everHeld = true;
+    const left = registry.detach("session-b");
+    expect(registry.attached).toBeUndefined();
+    expect(registry.noFrontDesk).toBe(true);
+    expect(ownerTexts(left)).toEqual([
+      "project-b detached. No front desk: no session holding it is available; messages for it are kept.",
+    ]);
+    expect(registry.reviewStandIn()).toEqual([]);
+    // A session holding the role takes it as it attaches.
+    const back = registry.attach("session-c", { at: 3, capable: true });
+    expect(registry.attached?.sessionId).toBe("session-c");
+    expect(back.effects).toContainEqual(
+      expect.objectContaining({ why: "no session holding the front desk was available" }),
+    );
+  });
+
+  it("gives the role to a session that takes it while there is no front desk", () => {
+    everHeld = true;
+    registry.attach("session-a", { at: 1 });
+    expect(registry.attached).toBeUndefined();
+    expect(ownerTexts(registry.setCapable("session-a", true))).toEqual([
+      "Front desk is now project-a (no session holding the front desk was available).",
+    ]);
+    expect(registry.attached?.sessionId).toBe("session-a");
+    expect(ownerTexts(registry.setCapable("session-a", false))).toEqual([
+      "No front desk: project-a no longer holds the role, and no session holding it is available; messages for it are kept.",
+    ]);
+    expect(registry.attached).toBeUndefined();
+  });
+
+  it("keeps the owner's /frontdesk choice as the front desk without the role", () => {
+    everHeld = true;
+    registry.attach("session-a", { at: 1 });
+    registry.attach("session-b", { at: 2 });
+    expect(registry.makeFront("session-b").ok).toBe(true);
+    expect(registry.attached?.sessionId).toBe("session-b");
+  });
+});

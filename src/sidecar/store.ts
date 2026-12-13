@@ -56,6 +56,7 @@ import {
   IDENTITY_SETTINGS_SCHEMA,
   MADE_BY_SCHEMA,
   ROLE_LEADS_SCHEMA,
+  ROLES_HELD_SCHEMA,
   SESSION_IDENTITIES_SCHEMA,
   SESSION_SETTINGS_SCHEMA,
   SESSIONS_SCHEMA,
@@ -104,7 +105,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 48;
+const SCHEMA_VERSION = 49;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -927,6 +928,7 @@ export class MessageStore {
     upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart
     upgradeRoles(db); // 46 → 47: roles kept with identities
     db.exec(ROLE_LEADS_SCHEMA); // 47 → 48: the owner's lead choice per one-active role
+    db.exec(ROLES_HELD_SCHEMA); // 48 → 49: the roles some session ever held
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

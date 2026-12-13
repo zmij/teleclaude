@@ -2626,13 +2626,92 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await vi.waitFor(() => expect(leads(a.events)).toContainEqual([true, "the lead left"]));
   });
 
-  it("holds a role's work with no holder attached, and gives it to the first that takes the role", async () => {
+  it("has a stand-in take the work of a role nobody ever held, and tells the owner once (#261)", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a, b } = await two();
+    expect(await server.deliverMessage(inThread("one"), { role: "held" })).toBe(true);
+    expect(await server.deliverMessage(inThread("two"), { role: "held" })).toBe(true);
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["one", "two"]));
+    expect(texts(b.events)).toEqual([]);
+    await vi.waitFor(() =>
+      expect(owner.sent.filter((text) => text.includes("stands in for held"))).toEqual([
+        "alpha stands in for held: no session ever held it.",
+      ]),
+    );
+  });
+
+  it("keeps a role's work once it had holders and none is attached, and gives it to the first that takes the role", async () => {
     await start(undefined, { roles: ROLES });
     const { b } = await two();
+    await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
+    await ctl({ type: "roles", sessionId: "b", roles: [] });
     expect(await server.deliverMessage(inThread("wait"), { role: "held" })).toBe(false);
     expect(owner.sent.some((text) => text.startsWith("No session holding held"))).toBe(true);
     await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["wait"]));
+  });
+
+  it("keeps the front desk's messages once it had a holder and none is available; the owner hands them over (#261)", async () => {
+    const kept: [string, number][] = [];
+    await start(undefined, { roles: ROLES, onKept: (role, count) => kept.push([role, count]) });
+    const { a, b } = await two();
+    await ctl({ type: "roles", sessionId: "b", roles: ["front-desk"] });
+    expect(server.attachedLabel).toBe("project-b");
+    await ctl({ type: "detach", sessionId: "b" });
+    // alpha does not stand in: a session held the role.
+    expect(server.attachedLabel).toBeUndefined();
+    expect(await server.deliverMessage(inThread("kept one"))).toBe(false);
+    expect(await server.deliverMessage(inThread("kept two"))).toBe(false);
+    await vi.waitFor(() => expect(kept.at(-1)).toEqual(["front-desk", 2]));
+    expect(server.keptRoles()).toEqual([{ role: "front-desk", count: 2 }]);
+    expect(server.handOverTargets().map((target) => target.name)).toEqual(["alpha"]);
+    expect(server.handOverKept("front-desk", "a")).toEqual({ ok: true, count: 2, name: "alpha" });
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual(
+        expect.objectContaining({
+          type: "held-messages",
+          messages: [
+            expect.objectContaining({
+              text: "kept one",
+              meantFor: { session: "front-desk", role: "front-desk", reason: "handoff" },
+            }),
+            expect.objectContaining({ text: "kept two" }),
+          ],
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(kept.at(-1)).toEqual(["front-desk", 0]));
+    expect(texts(b.events)).toEqual([]);
+    // Discarded instead.
+    expect(await server.deliverMessage(inThread("dropped"))).toBe(false);
+    expect(server.discardKept("front-desk")).toBe(1);
+    expect(server.keptRoles()).toEqual([]);
+  });
+
+  it("keeps a role's work while every holder is out of limits, and gives it to the first with headroom (#261)", async () => {
+    const kept: [string, number][] = [];
+    await start(undefined, { roles: ROLES, onKept: (role, count) => kept.push([role, count]) });
+    const { b } = await two();
+    await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
+    const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
+    await ctl({
+      type: "limits",
+      sessionId: "b",
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt }],
+      limited: true,
+      resetsAt,
+    });
+    expect(await server.deliverMessage(inThread("later"), { role: "held" })).toBe(false);
+    await vi.waitFor(() => expect(kept.at(-1)).toEqual(["held", 1]));
+    expect(texts(b.events)).toEqual([]);
+    await ctl({
+      type: "limits",
+      sessionId: "b",
+      windows: [{ kind: "five_hour", percentUsed: 10 }],
+      limited: false,
+    });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["later"]));
+    await vi.waitFor(() => expect(kept.at(-1)).toEqual(["held", 0]));
   });
 
   it("gives a role's work to the front desk, marked, when its offline: is front-desk", async () => {
@@ -2853,12 +2932,18 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     // b is given the front-desk role (as /teleclaude role add does): the role moves to it.
     await ctl({ type: "roles", sessionId: "b", roles: ["front-desk"] });
     expect(server.attachedLabel).toBe("project-b");
-    // b's connection drops, and it comes back under its identity, which holds the role.
+    // b's connection drops: a session held the role, so a does not stand in
+    // (#261, answer 3); the front desk's messages are kept meanwhile.
     b.bridge.close();
-    await vi.waitFor(() => expect(server.attachedLabel).toBe("project-a"));
-    await session("b2");
+    await vi.waitFor(() => expect(server.attachedLabel).toBeUndefined());
+    expect(await server.deliverMessage(incoming("kept for b"))).toBe(false);
+    // It comes back under its identity, which holds the role, and gets them.
+    const b2 = await session("b2");
     await ctl({ type: "attach", sessionId: "b2", identity: { id, name: "b" } });
     expect(server.attachedLabel).toBe("project-b2");
+    await vi.waitFor(() =>
+      expect(b2.events).toContainEqual(expect.objectContaining({ text: "kept for b" })),
+    );
   });
 
   it("does not switch back when a former front desk returns", async () => {
