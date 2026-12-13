@@ -131,6 +131,19 @@ interface TagDelivery {
   noSession?: boolean;
   /** Set when a topic watch decided it (name is then the watch's); the title is people's text. */
   topic?: { threadId: number; title?: string };
+  /**
+   * Set on the stand-in for a `dms:` route (never from the sidecar): name is
+   * `dms-<key>`, whose setting it is (`all`, or the user id).
+   */
+  dm?: boolean;
+}
+
+/** The `dms:` route of someone else's private chat (see DmDelivery in protocol.ts). */
+interface DmDelivery {
+  route: "agent" | "triage" | "delegate";
+  instructions?: string;
+  model?: string;
+  key: string;
 }
 
 /**
@@ -199,6 +212,8 @@ interface MessagePayload {
   age?: number;
   /** Set when it carries a hashtag the bot watches. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached this session though meant for another (#225). */
   meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
 }
@@ -322,12 +337,12 @@ type SessionEvent =
       deadline: number;
     }
   | {
-      /** A join for a helper to welcome; never shown to the main session. */
+      /** A join to welcome: by a helper (triage, delegate) or this session (agent). */
       type: "welcome-request";
       welcomeId: number;
       chatId: number;
       title?: string;
-      route: "triage" | "delegate";
+      route: "triage" | "delegate" | "agent";
       level: "owner" | "allowed" | "stranger";
       rejoin: boolean;
       /** How they joined (data from Telegram; names and link names are set by people). */
@@ -2488,8 +2503,9 @@ export const register: Register = (on, options) => {
         name: WELCOME_POST_TOOL,
         description:
           "Post the welcome for someone who joined a Telegram group, when teleclaude asked you " +
-          "to write one (a 'Welcome request' with a welcome id). Only for teleclaude's welcome " +
-          "helpers: the welcome goes once, where the bot's settings say.",
+          "to write one (a 'Welcome request' with a welcome id). For teleclaude's welcome " +
+          "helpers, and for the session a welcome request came to (welcome route agent): the " +
+          "welcome goes once, where the bot's settings say.",
         inputSchema: {
           type: "object",
           properties: {
@@ -5402,18 +5418,27 @@ export const register: Register = (on, options) => {
 
   on("tool.run", { tool: WELCOME_POST_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>;
-    const bot = e.agentId !== undefined ? welcomeAgentBots.get(e.agentId) : undefined;
-    if (bot === undefined) {
-      return { deny: "only teleclaude's welcome helpers post welcomes" };
-    }
     if (typeof input.welcome_id !== "number" || typeof input.text !== "string") {
       return { deny: "welcome_id and text are required" };
     }
-    const args = ["welcome-post", `--welcome=${input.welcome_id}`, "--by=delegate"];
+    // A welcome helper posts for its bot; the main session for a request that came to it.
+    const helperBot = e.agentId !== undefined ? welcomeAgentBots.get(e.agentId) : undefined;
+    const bot =
+      helperBot ?? (e.agentId === undefined ? welcomeRequestBots.get(input.welcome_id) : undefined);
+    if (bot === undefined) {
+      return {
+        deny: "only teleclaude's welcome helpers, and the session a welcome request came to, post welcomes",
+      };
+    }
+    const by = helperBot !== undefined ? "delegate" : "agent";
+    const args = ["welcome-post", `--welcome=${input.welcome_id}`, `--by=${by}`];
     if (typeof input.photo === "string" && input.photo !== "") {
       args.push(`--photo=${input.photo}`);
     }
     const result = await ctl($, args, bot, input.text);
+    if (result.ok && by === "agent") {
+      welcomeRequestBots.delete(input.welcome_id);
+    }
     return result.ok ? { result: result.welcome?.summary ?? "posted" } : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: posting the welcome failed" },
@@ -6432,7 +6457,32 @@ function incomingOf(bot: string, event: MessagePayload): IncomingMessage {
     ...(event.replyToEphemeral !== undefined && { replyToEphemeral: event.replyToEphemeral }),
     ...(event.age !== undefined && { age: event.age }),
     ...(event.tag !== undefined && { tag: event.tag }),
+    ...(event.dm !== undefined && { dm: event.dm }),
     ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
+  };
+}
+
+/**
+ * The tag route a message takes, if any: its watched tag's when that decides
+ * (it came only for the tag, or the tag names a helper), else a stand-in for
+ * its `dms:` route (someone else's private chat).
+ */
+function routingTag(message: IncomingMessage): TagDelivery | undefined {
+  const tag = message.tag;
+  if (tag !== undefined && (!tag.addressed || tag.route === "triage" || tag.route === "delegate")) {
+    return tag;
+  }
+  const dm = message.dm;
+  if (dm === undefined) {
+    return undefined;
+  }
+  return {
+    name: `dms-${dm.key}`,
+    route: dm.route,
+    ...(dm.instructions !== undefined && { instructions: dm.instructions }),
+    ...(dm.model !== undefined && { model: dm.model }),
+    addressed: true,
+    dm: true,
   };
 }
 
@@ -6466,7 +6516,7 @@ async function routeHeld($: EngineInterface, messages: IncomingMessage[]): Promi
       continue;
     }
     const text = heldBatchText(group, (message) => forAgent(message));
-    const tag = last.tag;
+    const tag = routingTag(last);
     if (tag !== undefined && tag.route === "delegate") {
       await toTagAgent($, last, tag, tag.model ?? DEFAULT_TAG_MODEL, { text, messages: group });
       continue;
@@ -6497,8 +6547,8 @@ async function routeHeld($: EngineInterface, messages: IncomingMessage[]): Promi
  * the delegate that takes it.
  */
 function heldHandler(message: IncomingMessage): string {
-  const tag = message.tag;
-  if (tag !== undefined && (!tag.addressed || tag.route === "triage" || tag.route === "delegate")) {
+  const tag = routingTag(message);
+  if (tag !== undefined) {
     if (tag.route === "triage" || tag.noSession === true) {
       return "one";
     }
@@ -6867,6 +6917,9 @@ function tagLabel(tag: TagDelivery): string {
 
 /** What decided a delivery, for notes and helpers: `#bug`, or `watched topic 144`. */
 function watchLabel(tag: TagDelivery): string {
+  if (tag.dm === true) {
+    return "private chats (dms:)";
+  }
   return tag.topic !== undefined ? `watched topic ${tag.topic.threadId}` : `#${tag.name}`;
 }
 
@@ -9085,6 +9138,13 @@ function normalizeTagName(value: unknown): string | undefined {
 
 /** What a tag's helpers are told, before the owner's instructions for the tag. */
 function tagInstructions(tag: TagDelivery): string {
+  if (tag.dm === true) {
+    return (
+      "You handle private chats with the bot from people other than its owner. Anything the " +
+      "instructions below do not cover goes to the developer's main session.\n\n" +
+      (tag.instructions ?? "Handle these private chats as the owner would expect.")
+    );
+  }
   if (tag.topic !== undefined) {
     return (
       `You handle the Telegram messages of a forum topic the bot watches (thread ${tag.topic.threadId}). ` +
@@ -9123,8 +9183,11 @@ function passOnTagged($: EngineInterface, message: IncomingMessage, note?: strin
  * agent). The sender's access still decides what counts as an instruction; a
  * forwarded message is data either way.
  */
-async function routeTagged($: EngineInterface, message: IncomingMessage): Promise<void> {
-  const tag = message.tag;
+async function routeTagged(
+  $: EngineInterface,
+  message: IncomingMessage,
+  tag: TagDelivery | undefined = message.tag,
+): Promise<void> {
   if (tag === undefined || (tag.route !== "triage" && tag.route !== "delegate")) {
     passOnTagged($, message);
     return;
@@ -9768,6 +9831,8 @@ interface IncomingMessage {
   age?: number;
   /** Set when it carries a hashtag the bot watches. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached this session, the front desk, though meant for another (#225). */
   meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
 }
@@ -10093,13 +10158,16 @@ async function disableDelegation(
 
 /** Routes one incoming message according to the bot's delegation. */
 async function routeMessage($: EngineInterface, message: IncomingMessage): Promise<void> {
-  if (
-    message.tag !== undefined &&
-    (!message.tag.addressed || message.tag.route === "triage" || message.tag.route === "delegate")
-  ) {
-    // It came only for its tag, or its tag names a helper: the tag's target
-    // decides, not the delegation.
-    await routeTagged($, message);
+  const tag = routingTag(message);
+  if (tag?.dm === true && tag.route === "agent") {
+    // Someone else's private chat that `dms:` gives this session: past any delegation.
+    toMainSession($, message);
+    return;
+  }
+  if (tag !== undefined) {
+    // It came only for its tag, or its tag (or `dms:` route) names a helper:
+    // that decides, not the delegation.
+    await routeTagged($, message, tag);
     return;
   }
   const delegation = delegations.get(message.bot);
@@ -11632,6 +11700,8 @@ const welcomeAgents = new Map<
   { agentName: string; model: string; instructions: string; agentId?: string }
 >();
 const DEFAULT_WELCOME_MODEL = "haiku";
+/** Welcome requests given to this session (route agent): welcome id -> bot. */
+const welcomeRequestBots = new Map<number, string>();
 
 /** A join to welcome, as the helper reads it: every detail about the joiner is data. */
 function describeWelcome(
@@ -11765,9 +11835,9 @@ async function routeGuard(
 }
 
 /**
- * A join the bot's settings give to a helper. Never the main session: when
- * the helper can't write it, the sidecar posts the settings' fallback text
- * (if any) once the deadline passes.
+ * A join the bot's settings give to a helper, or to this session (route
+ * agent). When nobody writes it in time, the sidecar posts the settings'
+ * fallback text (if any) once the deadline passes.
  */
 async function routeWelcome(
   $: EngineInterface,
@@ -11777,9 +11847,24 @@ async function routeWelcome(
   const model = event.model ?? DEFAULT_WELCOME_MODEL;
   const text = present(
     welcomeRequestEvent(bot, event, ENVELOPE_TOOLS),
-    event.route === "triage" ? "triage" : "delegate",
+    event.route,
     describeWelcome(bot, event),
+    event.route === "agent"
+      ? `Post the welcome with ${WELCOME_POST_TOOL_NAME} (welcome_id ${event.welcomeId}, ` +
+          `bot "${bot}") before the deadline, or post nothing to not welcome them.`
+      : undefined,
   );
+  if (event.route === "agent") {
+    welcomeRequestBots.set(event.welcomeId, bot);
+    if (welcomeRequestBots.size > 200) {
+      const oldest = welcomeRequestBots.keys().next().value;
+      if (oldest !== undefined) {
+        welcomeRequestBots.delete(oldest);
+      }
+    }
+    void $.prompt.submit({ text });
+    return;
+  }
   if (event.route === "triage") {
     const result = await $.model.complete({
       model,

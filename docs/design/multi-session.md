@@ -304,7 +304,10 @@ Nothing a sender writes or presses in a DM picks a session for them.
 **Changed by the owner ([#246](https://github.com/zmij/teleclaude/pull/246)):** the config may
 give other people's DMs a session (`dms:`, for everyone with DM access and per user; see
 [Target sessions](#target-sessions)). Such a DM goes to that session, by that rule alone; without
-`dms:` it goes to the front desk as above.
+`dms:` it goes to the front desk as above. A Telegram command's own `session:` beats `dms:` there
+too (lowest to highest: `dms:`, its `users:` entry, the command's `session:`): a command may be
+meant for one session. `dms:` also takes a route (agent, triage, delegate, or deterministic with a
+fixed response the sidecar sends), for everyone and per user.
 
 **Why:** a DM is a one-to-one line into the bot, and people with DM access are the least vetted
 input it gets. Sending all of them to one session means untrusted private input reaches one
@@ -498,6 +501,14 @@ decided these on [#246](https://github.com/zmij/teleclaude/pull/246):
   picked in). The plugin records its choices with its settings, where the sidecar reads them.
 - A name no session goes by is logged once, the update is routed as if it had none, and status
   and doctor warn about it.
+- Welcomes may use any route with `session:`, `agent` included (the session writes it and posts
+  it with `welcome_post`); `session:` alone keeps the welcome's route (deterministic by default).
+  The guard stays deterministic or triage: Telegram wants an answer within seconds.
+- `dms:` takes `route:` at both levels (everyone, per user), each level's `session:` and `route:`
+  replacing everyone's on their own. A command's `session:` beats both in other people's DMs; a
+  command keeps its own handling, so the `dms:` route applies to plain messages.
+- Handoff: `/handoff`, the `sessions` tool's `handoff` action and `ctl handoff`; a batch for a
+  delegate carries the last message's context.
 
 ### Held messages
 

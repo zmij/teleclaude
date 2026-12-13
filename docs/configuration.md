@@ -231,8 +231,11 @@ telegram:
       plan: { description: "Plan a feature", session: design }
     dms: # optional: private chats of people with access (not yours); default the front desk
       session: support # everyone's
-      users: # optional: per user, by Telegram id, over everyone's
-        123456789: { session: alice-helper }
+      route: triage # optional: agent, triage, delegate or deterministic; default as any message (delegation:)
+      instructions: "Answer questions about the project; pass the rest on."
+      users: # optional: per user, by Telegram id; session and route each over everyone's
+        123456789: { session: alice-helper, route: agent }
+        987654321: { route: deterministic, response: "I'm away until Monday." }
 ```
 
 - The session is named by its name (`/rename`, `session_name`, `sessions` lists them), any case.
@@ -241,6 +244,12 @@ telegram:
 - `session:` alone is enough: the entry then takes its kind's default route (agent for tags,
   topics, GitHub watches, app routes and widget types without a route of their own; for widget
   types, the `widgets: default:` route).
+- `dms:` takes a route too, for everyone and per user: `agent` (the session itself, past any
+  `delegation:`), `triage` or `delegate` with their instructions and model, or `deterministic`
+  with a `response` and/or `photo` (as a command's), which the sidecar sends without delivering
+  the message. Without `route:` they are handled as any message. A user's own `session:` and
+  `route:` each replace everyone's. Telegram commands keep their own handling; a command's own
+  `session:` beats the user's entry, which beats everyone's.
 - It applies to the agent, triage and delegate routes. A deterministic route runs on the sidecar,
   and so does a command it answers itself (`response`, `photo`, `app`, `handler`): there
   `session:` is ignored.
@@ -280,7 +289,7 @@ telegram:
               route: delegate,
               delegate: { instructions-file: ~/bot/welcome.md },
               text: "Welcome back!",
-            } # deterministic (default), triage or delegate, each with its own definition; text is the fallback
+            } # deterministic (default), triage, delegate or agent (the session itself), each with its own definition, and session:; text is the fallback
           topic: 12 # optional: forum topic; default General
           visibility: public # optional: public (default) or ephemeral (only the newcomer sees it)
           retention: 1h # optional: delete public welcomes after this (at most 48h); default keep

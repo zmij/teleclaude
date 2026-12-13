@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { Formatted } from "../shared/format.js";
 import { classifyJoin, type JoinPerson, type JoinSource } from "../shared/join-source.js";
-import type { HelperRoute } from "../shared/routes.js";
 import {
   answerForSource,
   renderWelcome,
@@ -14,6 +13,7 @@ import {
   type WelcomeRules,
   type WelcomeValues,
   type WelcomeVisibility,
+  type WelcomeWriter,
   welcomeRules,
   welcomesAnyone,
 } from "../shared/welcome.js";
@@ -259,7 +259,7 @@ export class WelcomeService {
       await this.#postFromSettings(answer, values, where, user.id);
       return;
     }
-    const definition = answer[answer.route];
+    const definition = answer.route === "agent" ? undefined : answer[answer.route];
     const welcomeId = this.#nextId++;
     const event: WelcomeRequestEvent = {
       type: "welcome-request",
@@ -302,7 +302,7 @@ export class WelcomeService {
   async postFromHelper(
     welcomeId: number,
     text: string,
-    by: HelperRoute,
+    by: WelcomeWriter,
     photo?: string,
   ): Promise<WelcomeOutcome> {
     const pending = this.#pending.get(welcomeId);

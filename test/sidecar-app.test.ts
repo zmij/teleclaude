@@ -639,6 +639,59 @@ describe("sidecar with Telegram, store and sessions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  describe("dms: routes for other people's private chats", () => {
+    async function restartWith(dms: NonNullable<BotConfig["dms"]>) {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, dms },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    const delivered = (events: SessionEvent[]) =>
+      events.flatMap((event) => (event.type === "message" ? [event] : []));
+
+    it("answers by the sidecar on route deterministic, delivering nothing", async () => {
+      await restartWith({
+        route: { route: "deterministic", response: "Back on Monday." },
+        users: new Map(),
+      });
+      const events = await attachedSession("a");
+      await telegram.receive(dm(PEN_PAL, "are you there?"));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toMatchObject({ chatId: PEN_PAL, text: "Back on Monday." }),
+      );
+      expect(delivered(events)).toEqual([]);
+      // The owner's own private chat never takes it.
+      await telegram.receive(dm(OWNER, "status?"));
+      await vi.waitFor(() => expect(delivered(events).map((m) => m.text)).toEqual(["status?"]));
+    });
+
+    it("carries a handler route to the session, per user over everyone's", async () => {
+      await restartWith({
+        route: { route: "triage", instructions: "Be brief." },
+        users: new Map([[PEN_PAL, { route: { route: "delegate", instructions: "Help." } }]]),
+      });
+      store.grant({ id: FRIEND }, "dm");
+      const events = await attachedSession("a");
+      await telegram.receive(dm(PEN_PAL, "hi"));
+      await telegram.receive(dm(FRIEND, "hello"));
+      await telegram.receive(dm(OWNER, "mine"));
+      await vi.waitFor(() => expect(delivered(events)).toHaveLength(3));
+      expect(delivered(events).map((m) => [m.text, m.dm])).toEqual([
+        ["hi", { route: "delegate", instructions: "Help.", key: String(PEN_PAL) }],
+        ["hello", { route: "triage", instructions: "Be brief.", key: "all" }],
+        ["mine", undefined],
+      ]);
+    });
+  });
+
   describe("how loudly the sidecar's own notices go", () => {
     let shutdowns: string[];
 

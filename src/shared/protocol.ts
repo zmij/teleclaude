@@ -305,8 +305,22 @@ export interface MessagePayload {
   replyToEphemeral?: number;
   /** Set when it carries a watched hashtag (`tags:`), and what the watch says. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached the front desk though it was meant for another session. */
   meantFor?: MeantFor;
+}
+
+/**
+ * The `dms:` route of someone else's private chat: the session itself
+ * (`agent`, past any delegation), or a triage model or delegate with these
+ * instructions. `key` names whose setting it is (`all`, or the user id).
+ */
+export interface DmDelivery {
+  route: "agent" | "triage" | "delegate";
+  instructions?: string;
+  model?: string;
+  key: string;
 }
 
 export type SessionEvent =
@@ -799,7 +813,7 @@ type RequestKind =
       sessionId: string;
       welcomeId: number;
       text: string;
-      by: "triage" | "delegate";
+      by: "triage" | "delegate" | "agent";
       photo?: string;
     }
   /**
@@ -3134,8 +3148,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (typeof text !== "string" || text.trim() === "" || text.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
-      if (by !== "triage" && by !== "delegate") {
-        throw new ProtocolError("by must be triage or delegate");
+      if (by !== "triage" && by !== "delegate" && by !== "agent") {
+        throw new ProtocolError("by must be triage, delegate or agent");
       }
       if (
         photo !== undefined &&

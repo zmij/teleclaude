@@ -63,6 +63,7 @@ import {
   parseRouteSession,
   parseRouteSpec,
   ROUTE_SPEC_KEYS,
+  ROUTES,
   type Route,
   RouteError,
   type RouteSpec,
@@ -449,12 +450,32 @@ export interface StrangersConfig extends StrangerRules {
   groups: ReadonlyMap<number, StrangerRules>;
 }
 
-/** The `dms:` section: the session other people's private chats go to, by name. */
-export interface DmsConfig {
-  /** Everyone's with DM access; unset: the front desk. */
+/**
+ * How other people's private chats are handled (`dms:` `route:`): by the
+ * session (`agent`), a triage model or a delegate with their instructions, or
+ * by the sidecar alone (`deterministic`: `response` and/or `photo`, as a
+ * command's).
+ */
+export interface DmRoute {
+  route: Route;
+  instructions?: string;
+  model?: string;
+  response?: string;
+  photo?: string;
+}
+
+/** One level of `dms:`: everyone's private chats, or one user's. */
+export interface DmsLevel {
+  /** The session they go to, by name; unset: the front desk (or the level below). */
   session?: string;
-  /** Per user id, over `session`. */
-  users: ReadonlyMap<number, { session?: string }>;
+  /** How they are handled; unset: as any message (the bot's delegation). */
+  route?: DmRoute;
+}
+
+/** The `dms:` section: the session and route other people's private chats get. */
+export interface DmsConfig extends DmsLevel {
+  /** Per user id, over the section's own `session` and `route` (each on its own). */
+  users: ReadonlyMap<number, DmsLevel>;
 }
 
 /** The session a user's private chat goes to by the `dms:` config, if it names one. */
@@ -464,6 +485,25 @@ export function dmSession(config: DmsConfig | undefined, userId: number): string
   }
   const own = config.users.get(userId);
   return own?.session ?? config.session;
+}
+
+/**
+ * The route a user's private chat takes by the `dms:` config, if it sets one,
+ * with `key`: whose setting it is (`all`, or the user id), so helpers with
+ * different instructions stay apart.
+ */
+export function dmRoute(
+  config: DmsConfig | undefined,
+  userId: number,
+): (DmRoute & { key: string }) | undefined {
+  if (config === undefined) {
+    return undefined;
+  }
+  const own = config.users.get(userId)?.route;
+  if (own !== undefined) {
+    return { ...own, key: String(userId) };
+  }
+  return config.route === undefined ? undefined : { ...config.route, key: "all" };
 }
 
 export const DEFAULT_STRANGERS: StrangersConfig = {
@@ -1171,7 +1211,9 @@ function parseConfigBody(
           : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
       const dms =
-        bot.dms === undefined || bot.dms === null ? undefined : parseDms(bot.dms, `${where}.dms`);
+        bot.dms === undefined || bot.dms === null
+          ? undefined
+          : parseDms(bot.dms, `${where}.dms`, baseOf("dms"));
       const welcome =
         bot.welcome === undefined || bot.welcome === null
           ? undefined
@@ -2400,12 +2442,18 @@ function parsePeerLimits(value: unknown, where: string): PeerLimits {
  * `strangers:`: route (refuse | ignore), refusal, rate-per-hour and ask-owner,
  * and `groups:` overriding route, refusal and rate-per-hour per chat id.
  */
-/** `dms:`: `session:` for everyone's private chats, and `users: { <id>: { session } }`. */
-function parseDms(value: unknown, where: string): DmsConfig {
+const DMS_LEVEL_KEYS = [...ROUTE_SPEC_KEYS, "response", "photo"] as const;
+
+/**
+ * `dms:`: `session:` and `route:` (with its instructions, model, or a
+ * deterministic `response` and `photo`) for everyone's private chats, and
+ * `users: { <id>: { session, route, ... } }` over them.
+ */
+function parseDms(value: unknown, where: string, baseDir: string | undefined): DmsConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["session", "users"], where);
-  const session = asConfigError(() => parseRouteSession(map.session, where));
-  const users = new Map<number, { session?: string }>();
+  rejectUnknownKeys(map, [...DMS_LEVEL_KEYS, "users"], where);
+  const base = parseDmsLevel(map, where, baseDir);
+  const users = new Map<number, DmsLevel>();
   if (map.users !== undefined && map.users !== null) {
     for (const [key, entry] of Object.entries(expectMap(map.users, `${where}.users`))) {
       const at = `${where}.users.${key}`;
@@ -2414,12 +2462,73 @@ function parseDms(value: unknown, where: string): DmsConfig {
         throw new ConfigError(`${at}: users are named by their numeric Telegram id`);
       }
       const spec = expectMap(entry, at);
-      rejectUnknownKeys(spec, ["session"], at);
-      const own = asConfigError(() => parseRouteSession(spec.session, at));
-      users.set(id, own === undefined ? {} : { session: own });
+      rejectUnknownKeys(spec, [...DMS_LEVEL_KEYS], at);
+      users.set(id, parseDmsLevel(spec, at, baseDir));
     }
   }
-  return { ...(session !== undefined && { session }), users };
+  return { ...base, users };
+}
+
+/** One level of `dms:`: its `session:`, and its route when `route:` is given. */
+function parseDmsLevel(
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): DmsLevel {
+  const session = asConfigError(() => parseRouteSession(map.session, where));
+  const level: DmsLevel = session === undefined ? {} : { session };
+  if (map.route === undefined) {
+    const given = [
+      "instructions",
+      "instructions-file",
+      "model",
+      "triage",
+      "delegate",
+      "response",
+      "photo",
+    ].find((key) => map[key] !== undefined);
+    if (given !== undefined) {
+      throw new ConfigError(`${where}.${given} needs a route`);
+    }
+    return level;
+  }
+  const spec = asConfigError(() =>
+    parseRouteSpec(map, where, {
+      allowed: ROUTES,
+      default: "agent",
+      readInstructions: (file, at) => readInstructionsFile(file, at, baseDir),
+    }),
+  );
+  const route: DmRoute = { route: spec.route };
+  const definition =
+    spec.route === "triage" || spec.route === "delegate" ? spec[spec.route] : undefined;
+  if (definition?.instructions !== undefined) {
+    route.instructions = definition.instructions;
+  }
+  if (definition?.model !== undefined) {
+    route.model = definition.model;
+  }
+  if (spec.route === "deterministic") {
+    if (
+      map.response !== undefined &&
+      (typeof map.response !== "string" || map.response.trim() === "")
+    ) {
+      throw new ConfigError(`${where}.response must be a non-empty text`);
+    }
+    if (typeof map.response === "string") {
+      route.response = map.response;
+    }
+    if (map.photo !== undefined) {
+      route.photo = checkPhoto(map.photo, `${where}.photo`, baseDir);
+    }
+    if (route.response === undefined && route.photo === undefined) {
+      throw new ConfigError(`${where}: a deterministic route needs a response or a photo`);
+    }
+  } else if (map.response !== undefined || map.photo !== undefined) {
+    throw new ConfigError(`${where}: response and photo apply only to route deterministic`);
+  }
+  level.route = route;
+  return level;
 }
 
 function parseStrangers(value: unknown, where: string): StrangersConfig {
@@ -2740,7 +2849,7 @@ function parseWelcomePhotos(
   });
 }
 
-/** A welcome level's route: deterministic, triage or delegate, never the main session. */
+/** A welcome level's route: deterministic, triage, delegate or agent. */
 function parseWelcomeRoute(
   map: Record<string, unknown>,
   where: string,
@@ -2750,7 +2859,6 @@ function parseWelcomeRoute(
     return parseRouteSpec(map, where, {
       allowed: WELCOME_ROUTES,
       default: "deterministic",
-      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
       readInstructions: (value, at) => readInstructionsFile(value, at, baseDir),
     });
   } catch (error) {
@@ -3865,6 +3973,8 @@ export function configuredTargets(bot: BotConfig): string[] {
     if (
       typeof record.session === "string" &&
       record.route !== "deterministic" &&
+      // A `dms:` level whose route the sidecar answers.
+      (record.route as { route?: unknown } | undefined)?.route !== "deterministic" &&
       !names.has(record.session.toLowerCase())
     ) {
       names.set(record.session.toLowerCase(), record.session);

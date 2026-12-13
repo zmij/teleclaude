@@ -526,5 +526,32 @@ describe("WelcomeService", () => {
       expect(posts).toEqual([]);
       expect(logs.some((l) => l.includes("no text is set to fall back on"))).toBe(true);
     });
+
+    it("hands the join to the target session itself on route agent", async () => {
+      config = {
+        groups: new Map([
+          [
+            CHAT,
+            rules({
+              stranger: answer({ route: "agent", session: "greeter", text: "Welcome!" }),
+            }),
+          ],
+        ]),
+      };
+      await service.onMembership(join(STRANGER));
+      expect(helpers).toHaveLength(1);
+      expect(helpers[0]).toMatchObject({ route: "agent", instructions: "", session: "greeter" });
+      expect(helpers[0]).not.toHaveProperty("model");
+      const outcome = await service.postFromHelper(1, "Hi from the session", "agent");
+      expect(outcome.summary).toMatch(/welcomed 3/);
+      expect(posts).toEqual([
+        {
+          chatId: CHAT,
+          text: { text: "Hi from the session", entities: [] },
+          photos: [],
+          by: "agent",
+        },
+      ]);
+    });
   });
 });

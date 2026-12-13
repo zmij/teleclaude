@@ -11,6 +11,7 @@ import {
   DEFAULT_PEER_LIMITS,
   DEFAULT_STRANGERS,
   defaultConfigPath,
+  dmRoute,
   dmSession,
   managedBotsPath,
   RESERVED_COMMANDS,
@@ -2655,10 +2656,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (decision.action !== "forward" || chat.type === "channel") {
       return;
     }
+    // Someone else's private chat (not a command: commands keep their own
+    // handling) takes the `dms:` route: the sidecar's own answer, or a handler.
+    const dm =
+      chat.type === "private" &&
+      message.from !== undefined &&
+      message.from.id !== bot.ownerId &&
+      decision.command === undefined
+        ? dmRoute(bot.dms, message.from.id)
+        : undefined;
+    if (dm?.route === "deterministic") {
+      await answerResponse(message, { text: dm.response, photo: dm.photo });
+      return;
+    }
     const delivery = await incoming(message, decision.text, {
       ...(decision.command !== undefined && { command: decision.command }),
       ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
     });
+    if (dm !== undefined) {
+      delivery.dm = {
+        route: dm.route,
+        ...(dm.instructions !== undefined && { instructions: dm.instructions }),
+        ...(dm.model !== undefined && { model: dm.model }),
+        key: dm.key,
+      };
+    }
     const ephemeral = delivery.ephemeral?.id;
     const commandSession =
       decision.command === undefined ? undefined : commands().get(decision.command.name)?.session;

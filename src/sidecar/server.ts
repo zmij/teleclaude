@@ -27,6 +27,7 @@ import {
   type ContactsResult,
   type Delegation,
   type DeliveryOption,
+  type DmDelivery,
   type DownloadRequest,
   type DownloadResult,
   type ErrorCode,
@@ -266,6 +267,8 @@ export interface IncomingMessage {
   age?: number;
   /** Set when it carries a watched hashtag. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached the front desk though it was meant for another session (#225). */
   meantFor?: MeantFor;
 }
@@ -319,7 +322,7 @@ export interface SidecarServerOptions {
   welcomePost?: (post: {
     welcomeId: number;
     text: string;
-    by: "triage" | "delegate";
+    by: "triage" | "delegate" | "agent";
     photo?: string;
   }) => Promise<WelcomeOutcome>;
   /** Carries out the triage model's decision on a pending join request. Throws to refuse. */
@@ -939,7 +942,7 @@ export class SidecarServer {
    * the front desk, the oldest attached session. A message for a session that
    * is away is held for it, or given to the front desk marked, as the offline
    * rule says. Someone else's private chat goes to the front desk, or to the
-   * session the `dms:` config names for them.
+   * session its command (`session:`) or the `dms:` config names for them.
    */
   async deliverMessage(
     message: IncomingMessage,
@@ -951,13 +954,15 @@ export class SidecarServer {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
       return true;
     }
+    // Someone else's private chat: the command's own `session:` over the
+    // user's `dms.users` entry over `dms:` itself.
     const dmTarget =
       notOwner && message.chat.type === "private"
-        ? this.#namedTarget(this.#options.dmSession?.(message.from.id))
+        ? this.#namedTarget(route.session ?? this.#options.dmSession?.(message.from.id))
         : undefined;
     const decision =
       dmTarget !== undefined
-        ? // Someone else's private chat the config gives a session (`dms:`): only that rule.
+        ? // Someone else's private chat a session is named for: only that rule.
           decideRoute({ target: dmTarget, offline: (identity) => this.#offlineRule(identity) })
         : decideRoute({
             topic: notOwner ? undefined : this.#topicTarget(message),

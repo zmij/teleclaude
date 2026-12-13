@@ -2129,6 +2129,23 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     expect(texts(a.events)).toEqual([]);
   });
 
+  it("gives a command's session: precedence over dms: in other people's private chats", async () => {
+    await start(undefined, { dmSession: () => "beta" });
+    const { a, b } = await two();
+    const command: IncomingMessage = {
+      text: "/plan x",
+      chat: { id: STRANGER, type: "private" },
+      from: { id: STRANGER, name: "Someone" },
+      command: { name: "plan", args: "x" },
+    };
+    await server.deliverMessage(command, { session: "alpha" });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["/plan x"]));
+    // Without its own session, the command follows dms:.
+    await server.deliverMessage({ ...command, text: "/plan y" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["/plan y"]));
+    expect(texts(a.events)).toEqual(["/plan x"]);
+  });
+
   it("lets the owner hand an away session's held messages to another, as one batch", async () => {
     await start();
     const { a, beta } = await two();

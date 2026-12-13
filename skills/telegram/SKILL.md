@@ -38,8 +38,9 @@ plugin's `promptFormat` option, `envelope` by default; `prose` gives the older p
   - `source="telegram"`: `message`, `command`, `tagged`, `watched-topic`, `button-press`,
     `poll-vote`, `poll-closed`, `reaction`, `widget-query`, `topic-closed`, `topic-reopened`,
     `topic-renamed` (of a topic the bot watches; never the bot's own changes), `backlog`,
-    `bot-membership`, `member-change`, `join-request`, `managed-bot`, and for helpers only
-    `welcome-request` and `guard-request`;
+    `bot-membership`, `member-change`, `join-request`, `managed-bot`, `welcome-request` (for
+    helpers, or for you when the bot's welcome settings say `route: agent`), and for helpers only
+    `guard-request`;
   - `source="app"`: `app-request` (with `app`, `route`, `request`, `mode`);
   - `source="command"`: `command-request` (a bot command's code hands you a task);
   - `source="github"`: `github-event` (with `repo`, `item`, `number`, `action`) and
@@ -441,8 +442,10 @@ Telegram reports reactions only when the bot is an administrator.
   run a poll in that topic. Messages say which topic they are in (`in "Name" (topic 42)`).
 - `info`: the bot's settings, or with `chat_id` its role and rights in a group, and whether
   the bot's welcome messages are on there (they need Telegram's "send welcome messages" admin
-  right). Welcomes are posted by the sidecar or its welcome helpers, never by you; joins don't
-  reach you (see docs/welcome.md). It also says whether the bot's guard answers join requests
+  right). Welcomes are posted by the sidecar or its welcome helpers; a join reaches you only when
+  the settings give its welcome to a session (`route: agent`): then write it and post it with
+  `welcome_post` (its `welcome_id`) before the deadline, or post nothing to skip it (see
+  docs/welcome.md). It also says whether the bot's guard answers join requests
   there (docs/guard.md).
 - Join requests the guard queued for a person reach you as data, with the guard's verdict (and
   the triage model's reason, which may echo the applicant's profile). Approve or decline them
