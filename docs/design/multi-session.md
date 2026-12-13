@@ -301,6 +301,14 @@ such a message on explicitly, with [`pass_to`](#passing-a-message-on). That is t
 and it is the front desk's decision or the owner's (the owner can use `/pass`).
 Nothing a sender writes or presses in a DM picks a session for them.
 
+**Changed by the owner ([#246](https://github.com/zmij/teleclaude/pull/246)):** the config may
+give other people's DMs a session (`dms:`, for everyone with DM access and per user; see
+[Target sessions](#target-sessions)). Such a DM goes to that session, by that rule alone; without
+`dms:` it goes to the front desk as above. A Telegram command's own `session:` beats `dms:` there
+too (lowest to highest: `dms:`, its `users:` entry, the command's `session:`): a command may be
+meant for one session. `dms:` also takes a route (agent, triage, delegate, or deterministic with a
+fixed response the sidecar sends), for everyone and per user.
+
 **Why:** a DM is a one-to-one line into the bot, and people with DM access are the least vetted
 input it gets. Sending all of them to one session means untrusted private input reaches one
 session instead of every session. The front desk is the one place to harden for it: its
@@ -332,14 +340,17 @@ first rule that applies:
    - In a DM topic that isn't a session's (General, Status), it shows the sessions, then the
      groups and topics, as above.
 2. **Reply.** A reply to a message a session sent goes to that session.
-3. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
+3. **Target session.** Whatever a route the config or a watch names with `session:` (a tag or
+   topic watch, a GitHub watch, a Telegram command, a widget type, a Mini App model route, a
+   welcome or guard answer) goes to that session, by name. Deterministic routes run on the
+   sidecar and take none. See [Target sessions](#target-sessions).
+4. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
    bot inline, so they go to the front desk (or to the code command that answers them, as today).
-4. **Watch owner.** A message matched by a session's tag or topic watch goes to that session (see
-   [Watches](#watches) for fan-out).
-5. **Dispatch (optional).** The front desk's helper may pick another session (see
+5. **Watch owner.** A message matched by a session's tag or topic watch goes to that session.
+6. **Dispatch (optional).** The front desk's helper may pick another session (see
    [Dispatch](#dispatch)).
-6. **Front desk.** Everything else, and whatever dispatch does not place.
+7. **Front desk.** Everything else, and whatever dispatch does not place.
 
 The rules are fixed and evaluated in this order. A message in a session's topic that replies to
 another session's message therefore goes to the topic's session, because the binding wins.
@@ -347,7 +358,7 @@ another session's message therefore goes to the topic's session, because the bin
 
 Helpers therefore play two separate parts:
 
-- **Dispatch, before the update reaches a session:** only for what rules 1-4 left unrouted, and
+- **Dispatch, before the update reaches a session:** only for what rules 1-5 left unrouted, and
   only by the front desk's helper. It picks a target. It never answers.
 - **Delegation, after routing:** per session. Each session's `triage` or `delegate` helpers see
   only what was routed to that session, with that session's instructions, as today.
@@ -373,12 +384,12 @@ shows in its own topics. The front desk's shows in General and in its dedicated 
 
 An off-by-default option on the front desk (`dispatch: off | triage | delegate`). In private
 chats dispatch applies only to the owner's DMs: other people's go to the front desk, which may
-pass them on itself. In groups it applies to everyone's messages. When rules 1-4 leave an update
+pass them on itself. In groups it applies to everyone's messages. When rules 1-5 leave an update
 unrouted, the front desk's helper chooses where it goes. That means group messages and the
 owner's messages in General, which is always dispatched when dispatch is on: General is exactly
 where undispatched messages land. There are no other unbound DMs: each session has its own topic,
 and other people's DMs always go to the front desk. Button presses, votes and app events never
-take this path: rule 3 routes them.
+take this path: rules 3 and 4 route them.
 
 - **Inputs:** the update (text, chat, sender, topic, and what it replies to), and the attached
   sessions with their ids, names, project folders and a short description or role each session sets
@@ -455,17 +466,64 @@ session (kept in its settings). Presses, votes and app events for an away creato
 
 ## Watches
 
-`tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them.
-Several sessions can watch the same tag or topic, and a matching update goes to each of them
-(fan-out). Watches cover groups and the owner's DMs. Another person's DM goes to the front desk
-even when it matches, with a note naming the watching sessions, and the front desk decides whether
-to pass it on. This is the one exception to the one-session-per-update rule. An update that only
-fans out does not also go to the front desk.
+`tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them, and a
+watch's messages go to that session (rule 5), unless the watch names another with `session:`
+(rule 3). Watches cover groups and the owner's DMs. Another person's DM goes to the front desk
+even when it matches.
 
-Normally the front desk holds the general watches (backlog tags, idea topics). Other sessions
-watch what their project needs. Watches belong to the session's id, so they survive `/clear` and
-restarts (see [Identity](#identity)). When the front-desk role moves, they stay with the session
-that set them, unless the owner asks to carry them over.
+**Replaced:** step 9 (fan-out: one watched update going to every session that watches the tag or
+topic) is not built. Target sessions replace it: each update goes to one session, and a watch, a
+command or any other route says which ([#225](https://github.com/zmij/teleclaude/issues/225)).
+
+## Target sessions
+
+A route says how an update is answered (`agent`, `triage`, `delegate`, `deterministic`); its
+`session:` says by which session: the front desk for general questions, a design session, a coder
+and so on. Every routable entry takes the same optional key with the same meaning, default the
+front desk: watched tags and topics (config, `tag_watch`, `topic_watch`, `manage_topics` create),
+GitHub watches, Telegram commands, widget types (config and `widget_handler`), Mini App model
+routes, welcome messages, guard answers, and other people's private chats (`dms:`, for everyone
+with DM access and per user) ([configuration](../configuration.md#target-sessions)). The owner
+decided these on [#246](https://github.com/zmij/teleclaude/pull/246):
+
+- The session is named by its name, which is unique per bot and kept with its identity (#240);
+  the sidecar looks among attached sessions, then sessions with a topic, then stored identities.
+- Topic and reply win over the target (rule order 1, 2, then 3); a target beats a widget's maker.
+- `session:` alone works everywhere: the entry takes its kind's default route.
+- Deterministic routes, and commands the sidecar answers itself, run on the sidecar:
+  `session:` is ignored there.
+- A tag's or topic's strangers' route inherits its `session:` unless it sets its own.
+- An away target follows the offline rule, for messages and events alike: held, or given to the
+  front desk, marked, with `offline: front-desk`. Widget requests, guard and welcome requests
+  wait only moments: they go to the front desk at once.
+- A widget's target: its maker's `widget_handler` choice for the type, else the config's for the
+  type, else the maker's default choice, else the config's default (the order the handler is
+  picked in). The plugin records its choices with its settings, where the sidecar reads them.
+- A name no session goes by is logged once, the update is routed as if it had none, and status
+  and doctor warn about it.
+- Welcomes may use any route with `session:`, `agent` included (the session writes it and posts
+  it with `welcome_post`); `session:` alone keeps the welcome's route (deterministic by default).
+  The guard stays deterministic or triage: Telegram wants an answer within seconds.
+- `dms:` takes `route:` at both levels (everyone, per user), each level's `session:` and `route:`
+  replacing everyone's on their own. A command's `session:` beats both in other people's DMs; a
+  command keeps its own handling, so the `dms:` route applies to plain messages.
+- Handoff: `/handoff`, the `sessions` tool's `handoff` action and `ctl handoff`; a batch for a
+  delegate carries the last message's context.
+
+### Held messages
+
+Held messages (an away target, the offline rule's `hold`, a front desk out of limits) reach a
+session together: one `held-messages` event when there are several. The plugin runs those its
+route gives triage one by one; the rest go in one go per handler: one turn of the session for
+its own (agent), one text to each delegate. They may contradict or cancel each other, so the
+receiver reads them as a whole; per its project instructions it may split them up or handle them
+in one agent. Messages for a wrapper's own topic still go to the wrapper one by one, and held
+events (presses, votes) one by one.
+
+The owner can hand what is held for a session to another: `/handoff` in Telegram (`<to>` in the
+held session's own topic, `<from> <to>` elsewhere in the owner's private chat), or the `sessions`
+tool's `handoff` (the `handoff` request, owner-only). The target gets them at once as one batch,
+marked `meant_for` (`handoff`), or, if it is away too, holds them until it attaches.
 
 ## Offline sessions
 

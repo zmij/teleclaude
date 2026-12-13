@@ -20,6 +20,11 @@ export interface TagWatch {
   instructions?: string;
   /** For the triage and delegate routes: the helper's model. */
   model?: string;
+  /**
+   * The session its messages go to, by name (#225); unset: the session that
+   * set the watch, or the front desk for the config's.
+   */
+  session?: string;
   /** Whose messages are dispatched (default `all`: everyone's, as data unless they have access). */
   from: TagFrom;
   /** Only messages in these chats (default: every chat the bot is in). */
@@ -42,6 +47,8 @@ export interface TagStrangerRoute {
   route?: "triage";
   instructions?: string;
   model?: string;
+  /** The session whose triage helper answers them, by name; unset: the front desk. */
+  session?: string;
 }
 
 /** How the sender of a moved message is told where it went. */
@@ -153,6 +160,7 @@ export function describeTagWatch(watch: TagWatch): string {
     watch.route === undefined
       ? `#${watch.tag} (kept only)`
       : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["from allowed"] : []),
     ...(watch.chats !== undefined
       ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`]

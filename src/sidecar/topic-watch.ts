@@ -36,6 +36,7 @@ export function matchTopic(watch: TopicWatch, allowed: boolean, stranger: boolea
     from: watch.from,
     ...(watch.instructions !== undefined && { instructions: watch.instructions }),
     ...(watch.model !== undefined && { model: watch.model }),
+    ...(watch.session !== undefined && { session: watch.session }),
   };
   const match: TagMatch = { matched: [asTag], others: [], ...(stranger && { stranger: true }) };
   if (!watch.events.includes("message") || (watch.from === "allowed" && !allowed)) {
@@ -56,6 +57,9 @@ export function matchTopic(watch: TopicWatch, allowed: boolean, stranger: boolea
       route: route.route,
       ...(route.instructions !== undefined && { instructions: route.instructions }),
       ...(route.model !== undefined && { model: route.model }),
+      ...((route.session ?? watch.session) !== undefined && {
+        session: route.session ?? watch.session,
+      }),
     },
   };
 }

@@ -5,11 +5,14 @@
  * 1. topic: the owner's message in a session's own topic of the owner's chat
  *    goes to that session (General and Status are the front desk's);
  * 2. reply: a reply to a message a session sent goes to that session;
- * 3. creator: a press, vote or app event on something a session made goes to
+ * 3. target: what a route names a session for (`session:` on a watched tag
+ *    or topic, a command, a GitHub watch, a widget or app handler, a welcome
+ *    or guard helper) goes to that session, by its name;
+ * 4. creator: a press, vote or app event on something a session made goes to
  *    that session (in private chats only the owner's presses);
- * 4. watch: a message delivered for a watched tag or topic goes to the
- *    session that set the watch (one session per watch for now);
- * 5. the front desk, the oldest attached session.
+ * 5. watch: a message delivered for a watched tag or topic goes to the
+ *    session that set the watch (one session per watch);
+ * 6. the front desk, the oldest attached session.
  *
  * A private chat with anyone but the owner always goes to the front desk,
  * whatever it replies to or presses; the front desk is then told which
@@ -21,7 +24,7 @@
 
 import type { MeantFor, OfflineRule } from "../shared/protocol.js";
 
-export type RoutingRule = "topic" | "reply" | "creator" | "watch" | "front-desk";
+export type RoutingRule = "topic" | "reply" | "target" | "creator" | "watch" | "front-desk";
 
 /** A session a rule names: its identity and name, and whether it is attached now. */
 export interface RouteTarget<S> {
@@ -36,6 +39,12 @@ export interface RoutingFacts<S> {
   topic?: RouteTarget<S> | undefined;
   /** The session that sent the message it replies to. */
   reply?: RouteTarget<S> | undefined;
+  /**
+   * The session the route names (`session:`), found by its name. Away, it
+   * follows the offline rule, for events too (a made thing's events wait for
+   * their creator; a named session's are routed like its messages).
+   */
+  target?: RouteTarget<S> | undefined;
   /** The session that made what an event is about (a message, poll, widget, app). */
   creator?: RouteTarget<S> | undefined;
   /** The session that set the watch a message was delivered for. */
@@ -58,13 +67,19 @@ export type RouteDecision<S> =
   /** Kept for the absent session under this identity until it attaches again. */
   | { action: "hold"; rule: RoutingRule; identity: string; name: string };
 
-const ORDER: readonly Exclude<RoutingRule, "front-desk">[] = ["topic", "reply", "creator", "watch"];
+const ORDER: readonly Exclude<RoutingRule, "front-desk">[] = [
+  "topic",
+  "reply",
+  "target",
+  "creator",
+  "watch",
+];
 
 /** Decides where a message or event goes. `session` absent on a front-desk delivery: the front desk. */
 export function decideRoute<S>(facts: RoutingFacts<S>): RouteDecision<S> {
   if (facts.notOwner === true) {
     // Someone else's private chat: only the front desk answers it.
-    const meant = facts.reply ?? facts.creator;
+    const meant = facts.reply ?? facts.target ?? facts.creator;
     return {
       action: "deliver",
       rule: "front-desk",
@@ -85,7 +100,7 @@ export function decideRoute<S>(facts: RoutingFacts<S>): RouteDecision<S> {
     }
     const offline =
       typeof facts.offline === "function" ? facts.offline(target.identity) : facts.offline;
-    if (facts.event === true || (offline ?? "hold") === "hold") {
+    if ((facts.event === true && rule !== "target") || (offline ?? "hold") === "hold") {
       return { action: "hold", rule, identity: target.identity, name: target.name };
     }
     return {
@@ -123,5 +138,38 @@ export function frontDeskSetting(settings: string | undefined): boolean | undefi
     return typeof value === "boolean" ? value : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The sessions a session's own widget handlers (widget_handler, in its
+ * recorded settings) name for a widget type (#225): the type's own choice,
+ * and its default (`*`); either undefined when it names none.
+ */
+export function widgetTargetSetting(
+  settings: string | undefined,
+  type: string,
+): { type?: string; default?: string } {
+  if (settings === undefined) {
+    return {};
+  }
+  try {
+    const handlers = (JSON.parse(settings) as { widgetHandlers?: unknown }).widgetHandlers;
+    if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
+      return {};
+    }
+    const sessionOf = (entry: unknown): string | undefined => {
+      const session = (entry as { session?: unknown } | null | undefined)?.session;
+      return typeof session === "string" && session !== "" ? session : undefined;
+    };
+    const record = handlers as Record<string, unknown>;
+    const own = type === "*" ? undefined : sessionOf(record[type]);
+    const fallback = sessionOf(record["*"]);
+    return {
+      ...(own !== undefined && { type: own }),
+      ...(fallback !== undefined && { default: fallback }),
+    };
+  } catch {
+    return {};
   }
 }

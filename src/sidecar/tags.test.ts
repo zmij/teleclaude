@@ -112,6 +112,24 @@ describe("matchTags", () => {
     ).toBeUndefined();
   });
 
+  it("gives the strangers' route the tag's session unless it names its own (#225)", () => {
+    const idea = watch("idea", {
+      route: "agent",
+      session: "design",
+      stranger: { route: "triage", instructions: "Thank them." },
+    });
+    expect(matchTags(["idea"], [idea], GROUP, false, true).dispatch?.session).toBe("design");
+    const own = watch("idea", {
+      route: "agent",
+      session: "design",
+      stranger: { route: "triage", instructions: "Thank them.", session: "support" },
+    });
+    expect(matchTags(["idea"], [own], GROUP, false, true).dispatch?.session).toBe("support");
+    expect(tagDelivery(matchTags(["idea"], [own], GROUP, true, false), false)?.session).toBe(
+      "design",
+    );
+  });
+
   it("uses a tag's strangers' route for strangers, and its own route for everyone else", () => {
     const idea = watch("idea", {
       route: "agent",

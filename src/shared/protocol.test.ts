@@ -1245,6 +1245,26 @@ describe("guard decisions", () => {
   });
 });
 
+describe("welcome posts", () => {
+  it("takes a welcome from a helper or the session (route agent)", () => {
+    for (const by of ["triage", "delegate", "agent"]) {
+      expect(
+        parseRequest({ id: 1, type: "welcome-post", sessionId: "s", welcomeId: 2, text: "Hi", by }),
+      ).toMatchObject({ type: "welcome-post", welcomeId: 2, by });
+    }
+    expect(() =>
+      parseRequest({
+        id: 1,
+        type: "welcome-post",
+        sessionId: "s",
+        welcomeId: 2,
+        text: "Hi",
+        by: "deterministic",
+      }),
+    ).toThrow(/by must be triage, delegate or agent/);
+  });
+});
+
 describe("meters", () => {
   const meter = {
     route: "agent",

@@ -319,6 +319,7 @@ export class WatchService {
         ...(definition?.model !== undefined && { model: definition.model }),
         ...(watch.chat !== undefined && { chatId: watch.chat }),
         ...(watch.topic !== undefined && { threadId: watch.topic }),
+        ...(watch.session !== undefined && { session: watch.session }),
       },
       event,
     };

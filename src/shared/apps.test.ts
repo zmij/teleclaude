@@ -435,7 +435,7 @@ describe("parseAppSpec", () => {
       "routes.b.handler.model is for triage and delegate routes; the session answers agent routes",
       "routes.c.handler.model must be a model such as haiku or sonnet",
       "routes.d.handler: instructions or instructions-file, not both",
-      "routes.e.handler: unknown prompt (type, instructions, instructions-file, model)",
+      "routes.e.handler: unknown prompt (type, instructions, instructions-file, model, session)",
       "routes.e.mode must be sync or async",
     ]);
     const ok = parseAppSpec(
@@ -444,6 +444,19 @@ describe("parseAppSpec", () => {
       options,
     ) as AppSpec;
     expect(ok.routes.f?.handler).toEqual({ type: "agent", mode: "async" });
+    // A target session (#225); session: alone is an agent route for that session.
+    const targeted = parseAppSpec(
+      {
+        routes: {
+          g: { handler: { type: "agent", session: "design" } },
+          h: { handler: { session: "coder" }, mode: "async" },
+        },
+      },
+      {},
+      options,
+    ) as AppSpec;
+    expect(targeted.routes.g?.handler).toEqual({ type: "agent", mode: "sync", session: "design" });
+    expect(targeted.routes.h?.handler).toEqual({ type: "agent", mode: "async", session: "coder" });
   });
 });
 

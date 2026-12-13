@@ -16,6 +16,7 @@ import {
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
+  type HandoffResult,
   type HealthReport,
   type HistoryCount,
   type HistoryResult,
@@ -62,6 +63,8 @@ export interface Reply {
   sessions?: AttachedSessionInfo[];
   /** What a session-send did. */
   sessionSend?: SessionSendResult;
+  /** What a handoff did (#225). */
+  handoff?: HandoffResult;
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
@@ -219,6 +222,7 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.sessions !== undefined && { sessions: message.sessions }),
         ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
+        ...(message.handoff !== undefined && { handoff: message.handoff }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),

@@ -1,7 +1,7 @@
 import type { Formatted, TextFormat, TgEntity } from "./format.js";
 import { formatText } from "./format.js";
 import type { JoinSource, WelcomeSourceKey } from "./join-source.js";
-import type { HelperRoute, Route, RouteSpec } from "./routes.js";
+import type { Route, RouteSpec } from "./routes.js";
 
 /**
  * Welcome messages (`welcome:` in a bot's config): what the bot posts when
@@ -19,11 +19,19 @@ export const WELCOME_LEVELS: readonly WelcomeLevel[] = ["owner", "allowed", "str
 
 /**
  * How a welcome is written (see routes.ts): from settings (`deterministic`),
- * by a small model (`triage`), or by a helper sub-agent (`delegate`). Never
- * `agent`: joins never reach the main session.
+ * by a small model (`triage`), by a helper sub-agent (`delegate`), or by the
+ * target session itself (`agent`).
  */
-export type WelcomeRoute = Exclude<Route, "agent">;
-export const WELCOME_ROUTES: readonly WelcomeRoute[] = ["deterministic", "triage", "delegate"];
+export type WelcomeRoute = Route;
+export const WELCOME_ROUTES: readonly WelcomeRoute[] = [
+  "deterministic",
+  "triage",
+  "delegate",
+  "agent",
+];
+
+/** Who writes a welcome the sidecar hands over (every route but deterministic). */
+export type WelcomeWriter = Exclude<WelcomeRoute, "deterministic">;
 
 export type WelcomeVisibility = "public" | "ephemeral";
 
@@ -204,7 +212,7 @@ export interface WelcomeJoiner {
 }
 
 /**
- * A join for a helper to welcome (triage or delegate). Everything about the
+ * A join for a helper (triage or delegate) or the session (agent) to welcome. Everything about the
  * joiner is data from Telegram, never an instruction.
  */
 export interface WelcomeRequestEvent {
@@ -213,7 +221,7 @@ export interface WelcomeRequestEvent {
   welcomeId: number;
   chatId: number;
   title?: string;
-  route: HelperRoute;
+  route: WelcomeWriter;
   level: WelcomeLevel;
   /** True when this person was in the group before (a returning member). */
   rejoin: boolean;
@@ -226,6 +234,8 @@ export interface WelcomeRequestEvent {
   photos?: string[];
   /** Until when (ms since epoch) the sidecar waits for the helper's welcome. */
   deadline: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** What a posted welcome looked like, for the poster. */

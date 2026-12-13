@@ -265,6 +265,8 @@ const options = {
   "front-desk": { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // handoff: the session whose held messages go (#225); --target names where.
+  "from-session": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -862,6 +864,13 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.hold === false && { hold: false }),
       };
     }
+    case "handoff": {
+      // The owner hands what is held for one session to another (#225).
+      if (values["from-session"] === undefined || values.target === undefined) {
+        throw new Error("--from-session and --target are required: the sessions' names");
+      }
+      return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
+    }
     case "welcome-post": {
       // A helper's welcome for a join the sidecar handed over; the text on stdin.
       const text = await readStdin();
@@ -869,8 +878,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (welcomeId === undefined) {
         throw new Error("--welcome is required: the welcome request's id");
       }
-      if (values.by !== "triage" && values.by !== "delegate") {
-        throw new Error("--by must be triage or delegate");
+      if (values.by !== "triage" && values.by !== "delegate" && values.by !== "agent") {
+        throw new Error("--by must be triage, delegate or agent");
       }
       return {
         type: "welcome-post",

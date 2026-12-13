@@ -10,6 +10,8 @@ guides in this folder explain each feature in depth.
   permission relay
 - [The sidecar](#the-sidecar): how it starts, sharing it with other OS users, alerts, telemetry
 - [People without access](#people-without-access)
+- [Target sessions](#target-sessions): `session:`, the session a route goes to; `dms:`; handing
+  held messages over
 - [Groups](#groups): welcome messages, boosts, the guard
 - [Watches, webhooks and Mini Apps](#watches-webhooks-and-mini-apps)
 - [Inline mode](#inline-mode)
@@ -211,6 +213,65 @@ telegram:
         -1001234567890: { route: ignore }
 ```
 
+## Target sessions
+
+Every routable entry takes the same optional `session:` key: the session it goes to, by name. That
+covers watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
+routes, welcome messages, guard answers and other people's private chats (`dms:`). One bot can
+then have a front desk for general questions, a design session, a coder and so on. Without
+`session:`, the front desk answers.
+
+```yaml
+telegram:
+  my_bot:
+    tags:
+      design: { session: design } # #design goes to the session named design (route agent, the default)
+      bug: { route: triage, instructions: "Thank the reporter.", session: coder } # its triage runs there
+    commands:
+      plan: { description: "Plan a feature", session: design }
+    dms: # optional: private chats of people with access (not yours); default the front desk
+      session: support # everyone's
+      route: triage # optional: agent, triage, delegate or deterministic; default as any message (delegation:)
+      instructions: "Answer questions about the project; pass the rest on."
+      users: # optional: per user, by Telegram id; session and route each over everyone's
+        123456789: { session: alice-helper, route: agent }
+        987654321: { route: deterministic, response: "I'm away until Monday." }
+```
+
+- The session is named by its name (`/rename`, `session_name`, `sessions` lists them), any case.
+  Unset: the front desk; a watch a session set with `tag_watch` or `topic_watch` (without
+  `session`) still goes to that session.
+- `session:` alone is enough: the entry then takes its kind's default route (agent for tags,
+  topics, GitHub watches, app routes and widget types without a route of their own; for widget
+  types, the `widgets: default:` route).
+- `dms:` takes a route too, for everyone and per user: `agent` (the session itself, past any
+  `delegation:`), `triage` or `delegate` with their instructions and model, or `deterministic`
+  with a `response` and/or `photo` (as a command's), which the sidecar sends without delivering
+  the message. Without `route:` they are handled as any message. A user's own `session:` and
+  `route:` each replace everyone's. Telegram commands keep their own handling; a command's own
+  `session:` beats the user's entry, which beats everyone's.
+- It applies to the agent, triage and delegate routes. A deterministic route runs on the sidecar,
+  and so does a command it answers itself (`response`, `photo`, `app`, `handler`): there
+  `session:` is ignored.
+- A tag's or topic's `stranger:` route goes to the tag's session unless it names its own.
+- The tools take it too: `tag_watch`, `topic_watch`, `manage_topics` create, `widget_handler`.
+- Rule order: a message in a session's own topic, or a reply to a session's message, goes to that
+  session first; then the route's `session:`; then the maker of a widget, poll or button.
+- A session that is away gets the bot's offline rule (`offline:`): its messages and events are
+  held until it attaches again, or given to the front desk, marked, with `offline: front-desk`.
+  What waits only moments (widget requests, join requests for the guard, welcomes) goes to the
+  front desk at once.
+- Held messages reach a session together, in one turn, when it attaches again: those its route
+  gives triage still run one by one; the rest go as one batch to the session (agent) or its
+  delegate. They may contradict or cancel each other, so the session reads them as a whole.
+- The owner can hand what is held for an away session to another: `/handoff <to>` in that
+  session's own topic, `/handoff <from> <to>` (or `<from> -> <to>` for names with spaces) in the
+  private chat with the bot, or the `sessions` tool's `handoff`. The target gets them at once, as
+  one batch, or when it attaches again.
+- A name no session goes by is logged once, and what it routes goes where it would without
+  `session:`; status and `/teleclaude doctor` warn about it.
+- `status` and the watch listings show the target (`session design`).
+
 ## Groups
 
 ### Welcome messages
@@ -228,7 +289,7 @@ telegram:
               route: delegate,
               delegate: { instructions-file: ~/bot/welcome.md },
               text: "Welcome back!",
-            } # deterministic (default), triage or delegate, each with its own definition; text is the fallback
+            } # deterministic (default), triage, delegate or agent (the session itself), each with its own definition, and session:; text is the fallback
           topic: 12 # optional: forum topic; default General
           visibility: public # optional: public (default) or ephemeral (only the newcomer sees it)
           retention: 1h # optional: delete public welcomes after this (at most 48h); default keep
@@ -279,6 +340,7 @@ telegram:
         repos:
           owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
             events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged, pr-ready-for-review; default all
+            # session: coder # optional: for agent, delegate and triage, the session it goes to, by name; default the front desk
             route: deterministic
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
             topic: 57 # optional
@@ -289,6 +351,7 @@ telegram:
         -1001234567890: # a group chat id
           57: # a topic's thread id
             route: triage # optional: agent (default), delegate or triage (not deterministic)
+            session: design # optional: the session it goes to, by name; default the front desk (see #target-sessions)
             instructions: "Thank people for ideas." # optional: for triage and delegate (or instructions-file, triage:, delegate:)
             model: haiku # optional
             from: all # optional: all (default) or allowed (only people with access)
@@ -363,6 +426,7 @@ telegram:
         chats: [-1001234567890] # optional: only in these chats; default every chat
         retention: 3m # optional: keep tagged messages this long (h, d, w, m, y) or forever; default the bot's retention
         priority: 1 # optional: with several watched tags on a message, the highest wins; default 0, then config order
+        session: coder # optional: the session it goes to, by name; alone, route agent; default the front desk; see #target-sessions
       idea:
         route: agent
         stranger: { route: triage, instructions: "Thank them for the idea." } # optional, config only: people without access go to triage (never agent) or off
@@ -371,7 +435,7 @@ telegram:
           move-to-topic: 3 # forward tagged messages into this forum topic and delete the original (needs the delete right)
           moved-note: ephemeral # optional: ephemeral (default), public or none
     widgets: # optional: who answers widget requests (route: agent, triage or delegate); see docs/widgets.md
-      default: { route: agent } # widget types without their own handler
+      default: { route: agent } # widget types without their own handler; session: names the session that answers (default the widget's maker)
       types: # per widget type (widget_create's type; by default the layout file's name)
         dashboard: { route: triage, instructions: 'Answer "refresh" with {"ok":true}.' }
 ```
@@ -385,6 +449,7 @@ telegram:
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
       hello: { description: "Get a greeting" } # no response: goes to the session
+      plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
       board: { description: "Open the board", app: board } # sends an entry link to the app (needs apps:); see docs/apps.md
       dice: # answered by your program, run by the sidecar; see docs/commands.md
@@ -395,6 +460,9 @@ telegram:
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
 ```
 
+- `session:` sends a command that goes to a session to the one it names (see
+  [Target sessions](#target-sessions)); on a command the sidecar answers (`response`, `photo`,
+  `app`, `handler`) it is ignored.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
 - `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or

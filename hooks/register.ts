@@ -131,6 +131,19 @@ interface TagDelivery {
   noSession?: boolean;
   /** Set when a topic watch decided it (name is then the watch's); the title is people's text. */
   topic?: { threadId: number; title?: string };
+  /**
+   * Set on the stand-in for a `dms:` route (never from the sidecar): name is
+   * `dms-<key>`, whose setting it is (`all`, or the user id).
+   */
+  dm?: boolean;
+}
+
+/** The `dms:` route of someone else's private chat (see DmDelivery in protocol.ts). */
+interface DmDelivery {
+  route: "agent" | "triage" | "delegate";
+  instructions?: string;
+  model?: string;
+  key: string;
 }
 
 /**
@@ -175,6 +188,36 @@ interface WatchBacklogEvent {
   count: number;
 }
 
+/** A Telegram message as the sidecar delivers it. */
+interface MessagePayload {
+  text: string;
+  chat: Chat;
+  from: Sender;
+  /** Set when the message is a Telegram bot command (not a Claude Code command). */
+  command?: TelegramCommand;
+  /** Unread forwarded messages in the chat when this one was delivered. */
+  unread?: number;
+  /** The message id this one replies to. */
+  replyTo?: number;
+  /** Set when it replies to one option of a poll. */
+  replyToOption?: ReplyToOption;
+  /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
+  messageId?: number;
+  media?: MediaSummary;
+  /** Set on ephemeral messages: only the sender and the bot see them. */
+  ephemeral?: { id: number };
+  /** The bot's ephemeral message this one replies to. */
+  replyToEphemeral?: number;
+  /** Seconds since it was sent, when it took over a minute to arrive. */
+  age?: number;
+  /** Set when it carries a hashtag the bot watches. */
+  tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
+  /** Set when it reached this session though meant for another (#225). */
+  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
+}
+
 type SessionEvent =
   | { type: "attached" }
   /** A message from another of the bot's sessions (#225, step 11): a peer's data. */
@@ -207,31 +250,9 @@ type SessionEvent =
   | { type: "renamed"; name: string }
   /** The owner carried watches over between sessions: this session's watches now. */
   | { type: "watches"; tagOverrides: PersistedTagOverride[]; topicWatches: TopicWatchInfo[] }
-  | {
-      type: "message";
-      text: string;
-      chat: Chat;
-      from: Sender;
-      /** Set when the message is a Telegram bot command (not a Claude Code command). */
-      command?: TelegramCommand;
-      /** Unread forwarded messages in the chat when this one was delivered. */
-      unread?: number;
-      /** The message id this one replies to. */
-      replyTo?: number;
-      /** Set when it replies to one option of a poll. */
-      replyToOption?: ReplyToOption;
-      /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
-      messageId?: number;
-      media?: MediaSummary;
-      /** Set on ephemeral messages: only the sender and the bot see them. */
-      ephemeral?: { id: number };
-      /** The bot's ephemeral message this one replies to. */
-      replyToEphemeral?: number;
-      /** Seconds since it was sent, when it took over a minute to arrive. */
-      age?: number;
-      /** Set when it carries a hashtag the bot watches. */
-      tag?: TagDelivery;
-    }
+  | ({ type: "message" } & MessagePayload)
+  /** Messages held while this session was away (or handed to it), together (#225). */
+  | { type: "held-messages"; messages: MessagePayload[] }
   /** Messages that arrived too late to act on (kept by Telegram while the bot was offline). */
   | {
       type: "backlog";
@@ -316,12 +337,12 @@ type SessionEvent =
       deadline: number;
     }
   | {
-      /** A join for a helper to welcome; never shown to the main session. */
+      /** A join to welcome: by a helper (triage, delegate) or this session (agent). */
       type: "welcome-request";
       welcomeId: number;
       chatId: number;
       title?: string;
-      route: "triage" | "delegate";
+      route: "triage" | "delegate" | "agent";
       level: "owner" | "allowed" | "stranger";
       rejoin: boolean;
       /** How they joined (data from Telegram; names and link names are set by people). */
@@ -753,6 +774,8 @@ interface CtlResult {
   running?: boolean;
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionView[];
+  /** `ctl handoff` (#225): what moved, and whether it was delivered now. */
+  handoff?: { count: number; from: string; to: string; delivered: boolean };
   /** `ctl session-send`: delivered to the attached session, or held while it is away. */
   sessionSend?: { status: "delivered" | "held"; to: { identity?: string; name: string } };
   status?: {
@@ -799,6 +822,8 @@ interface CtlResult {
     sharedVia?: { host: string };
     /** The shared socket's trusted users, for the owner's sessions. */
     sharedTrustedUsers?: string[];
+    /** Session names routes give that no session goes by (#225). */
+    unknownTargets?: string[];
     connections?: number;
     sessions?: number;
   };
@@ -2478,8 +2503,9 @@ export const register: Register = (on, options) => {
         name: WELCOME_POST_TOOL,
         description:
           "Post the welcome for someone who joined a Telegram group, when teleclaude asked you " +
-          "to write one (a 'Welcome request' with a welcome id). Only for teleclaude's welcome " +
-          "helpers: the welcome goes once, where the bot's settings say.",
+          "to write one (a 'Welcome request' with a welcome id). For teleclaude's welcome " +
+          "helpers, and for the session a welcome request came to (welcome route agent): the " +
+          "welcome goes once, where the bot's settings say.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2559,9 +2585,16 @@ export const register: Register = (on, options) => {
               type: "string",
               description: "How to answer the requests (what the widget's requests mean).",
             },
+            session: {
+              type: "string",
+              description:
+                "Send the requests to another session, by name (see sessions), whose handler " +
+                "for the type answers them; an empty text sends them back to you. Without " +
+                "route, the current route stays. While that session is away, the front desk " +
+                "answers (requests wait only moments).",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
-          required: ["route"],
         },
         isDeferred: true,
       });
@@ -2617,6 +2650,12 @@ export const register: Register = (on, options) => {
               type: "integer",
               description: "With several watched tags on a message, the highest wins (default 0).",
             },
+            session: {
+              type: "string",
+              description:
+                "Send its messages to another session, by name (see sessions), instead of you. " +
+                "If that session is away, the bot's offline rule applies (held, or the front desk).",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
         },
@@ -2667,6 +2706,12 @@ export const register: Register = (on, options) => {
                 enum: ["message", "topic-closed", "topic-reopened", "topic-renamed"],
               },
               description: "What is routed (default all).",
+            },
+            session: {
+              type: "string",
+              description:
+                "Send its messages to another session, by name (see sessions), instead of you. " +
+                "If that session is away, the bot's offline rule applies (held, or the front desk).",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -3259,6 +3304,12 @@ export const register: Register = (on, options) => {
               enum: ["all", "allowed"],
               description: "create with route: whose messages are routed (default all).",
             },
+            session: {
+              type: "string",
+              description:
+                "create with route: send the new topic's messages to another session, by name " +
+                "(see sessions), instead of you; while it is away, the bot's offline rule applies.",
+            },
           },
           required: ["action"],
         },
@@ -3589,12 +3640,23 @@ export const register: Register = (on, options) => {
       await $.tool.register({
         name: SESSIONS_TOOL,
         description:
-          "Read-only: the sessions attached to a teleclaude bot, front desk first (the session " +
+          "The sessions attached to a teleclaude bot, front desk first (the session " +
           "that gets new Telegram messages), with each one's name, project, host and user, when " +
-          "it attached, and which one is this session.",
+          "it attached, and which one is this session (list, the default). handoff, only on the " +
+          "owner's instructions: hands what is held for a session that is away (from) to another " +
+          "(to), which gets it at once, as one batch, or when it attaches again.",
         inputSchema: {
           type: "object",
           properties: {
+            action: { type: "string", enum: ["list", "handoff"] },
+            from: {
+              type: "string",
+              description: "handoff: the session whose held messages go, by name or identity.",
+            },
+            to: {
+              type: "string",
+              description: "handoff: the session that takes them, by name or identity.",
+            },
             bot: {
               type: "string",
               description: "The bot; defaults to the project's bot (see /teleclaude bots).",
@@ -4015,10 +4077,40 @@ export const register: Register = (on, options) => {
     if (startupProblem !== undefined) {
       return { deny: `teleclaude could not start in this session: ${startupProblem}` };
     }
-    const input = e as unknown as { bot?: unknown };
+    const input = e as unknown as { bot?: unknown; action?: unknown; from?: unknown; to?: unknown };
     const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot($);
     if (bot === undefined) {
       return { deny: "teleclaude: no default bot for this project; name one" };
+    }
+    if (input.action === "handoff") {
+      if (e.agentId !== undefined) {
+        return { deny: "teleclaude: only the main session hands held messages over" };
+      }
+      if (
+        typeof input.from !== "string" ||
+        input.from.trim() === "" ||
+        typeof input.to !== "string" ||
+        input.to.trim() === ""
+      ) {
+        return { deny: "teleclaude: handoff needs from and to: the sessions' names" };
+      }
+      const result = await ctl(
+        $,
+        ["handoff", `--from-session=${input.from.trim()}`, `--target=${input.to.trim()}`],
+        bot,
+      );
+      if (!result.ok || result.handoff === undefined) {
+        return { deny: failure(result) };
+      }
+      const done = result.handoff;
+      return {
+        result:
+          done.count === 0
+            ? `Nothing is held for ${done.from}.`
+            : done.delivered
+              ? `${done.count} held item(s) of ${done.from} handed to ${done.to}.`
+              : `${done.count} held item(s) of ${done.from} are now held for ${done.to}, who is away.`,
+      };
     }
     const text = await sessionsOf($, bot);
     return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
@@ -5326,18 +5418,27 @@ export const register: Register = (on, options) => {
 
   on("tool.run", { tool: WELCOME_POST_TOOL_NAME }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>;
-    const bot = e.agentId !== undefined ? welcomeAgentBots.get(e.agentId) : undefined;
-    if (bot === undefined) {
-      return { deny: "only teleclaude's welcome helpers post welcomes" };
-    }
     if (typeof input.welcome_id !== "number" || typeof input.text !== "string") {
       return { deny: "welcome_id and text are required" };
     }
-    const args = ["welcome-post", `--welcome=${input.welcome_id}`, "--by=delegate"];
+    // A welcome helper posts for its bot; the main session for a request that came to it.
+    const helperBot = e.agentId !== undefined ? welcomeAgentBots.get(e.agentId) : undefined;
+    const bot =
+      helperBot ?? (e.agentId === undefined ? welcomeRequestBots.get(input.welcome_id) : undefined);
+    if (bot === undefined) {
+      return {
+        deny: "only teleclaude's welcome helpers, and the session a welcome request came to, post welcomes",
+      };
+    }
+    const by = helperBot !== undefined ? "delegate" : "agent";
+    const args = ["welcome-post", `--welcome=${input.welcome_id}`, `--by=${by}`];
     if (typeof input.photo === "string" && input.photo !== "") {
       args.push(`--photo=${input.photo}`);
     }
     const result = await ctl($, args, bot, input.text);
+    if (result.ok && by === "agent") {
+      welcomeRequestBots.delete(input.welcome_id);
+    }
     return result.ok ? { result: result.welcome?.summary ?? "posted" } : { deny: failure(result) };
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: posting the welcome failed" },
@@ -5406,9 +5507,19 @@ export const register: Register = (on, options) => {
     if (input.mode !== undefined) {
       return { deny: "mode is now route: agent (you), triage, delegate or config" };
     }
-    const route = input.route;
-    if (route !== "agent" && route !== "triage" && route !== "delegate" && route !== "config") {
-      return { deny: "route must be agent, triage, delegate or config" };
+    const session = typeof input.session === "string" ? input.session.trim() : undefined;
+    const route = input.route ?? (session !== undefined ? "keep" : undefined);
+    if (
+      route !== "agent" &&
+      route !== "triage" &&
+      route !== "delegate" &&
+      route !== "config" &&
+      route !== "keep"
+    ) {
+      return { deny: "route must be agent, triage, delegate or config (or give session)" };
+    }
+    if (route === "config" && session !== undefined && session !== "") {
+      return { deny: "config drops this session's choice; give session with another route" };
     }
     if (e.agentId !== undefined) {
       return { deny: "only the main session chooses who answers widget requests" };
@@ -5429,6 +5540,7 @@ export const register: Register = (on, options) => {
     }
     const text = await setWidgetHandler($, bot, type as string, {
       route,
+      ...(session !== undefined && { session }),
       ...(typeof input.model === "string" && input.model !== "" && { model: input.model }),
       ...(typeof input.instructions === "string" &&
         input.instructions.trim() !== "" && { instructions: input.instructions.trim() }),
@@ -6311,31 +6423,185 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       });
       return;
     }
+    case "held-messages":
+      void routeHeld(
+        $,
+        event.messages.map((message) => incomingOf(bot, message)),
+      );
+      return;
     case "message": {
-      const who = senderLabel(event.from);
-      void routeMessage($, {
-        bot,
-        text: event.text,
-        chat: event.chat,
-        from: event.from,
-        who,
-        ...(event.command !== undefined && { command: event.command }),
-        ...(event.unread !== undefined && event.unread > 0 && { unread: event.unread }),
-        ...(event.replyTo !== undefined && { replyTo: event.replyTo }),
-        ...(event.replyToOption !== undefined && { replyToOption: event.replyToOption }),
-        ...(event.messageId !== undefined && { messageId: event.messageId }),
-        ...(event.media !== undefined && { media: event.media }),
-        ...(event.ephemeral !== undefined && { ephemeral: event.ephemeral }),
-        ...(event.replyToEphemeral !== undefined && { replyToEphemeral: event.replyToEphemeral }),
-        ...(event.age !== undefined && { age: event.age }),
-        ...(event.tag !== undefined && { tag: event.tag }),
-        ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
-      });
+      void routeMessage($, incomingOf(bot, event));
       return;
     }
     case "backlog":
       routeBacklog($, bot, event);
   }
+}
+
+/** A sidecar's message event as the plugin routes it. */
+function incomingOf(bot: string, event: MessagePayload): IncomingMessage {
+  const who = senderLabel(event.from);
+  return {
+    bot,
+    text: event.text,
+    chat: event.chat,
+    from: event.from,
+    who,
+    ...(event.command !== undefined && { command: event.command }),
+    ...(event.unread !== undefined && event.unread > 0 && { unread: event.unread }),
+    ...(event.replyTo !== undefined && { replyTo: event.replyTo }),
+    ...(event.replyToOption !== undefined && { replyToOption: event.replyToOption }),
+    ...(event.messageId !== undefined && { messageId: event.messageId }),
+    ...(event.media !== undefined && { media: event.media }),
+    ...(event.ephemeral !== undefined && { ephemeral: event.ephemeral }),
+    ...(event.replyToEphemeral !== undefined && { replyToEphemeral: event.replyToEphemeral }),
+    ...(event.age !== undefined && { age: event.age }),
+    ...(event.tag !== undefined && { tag: event.tag }),
+    ...(event.dm !== undefined && { dm: event.dm }),
+    ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
+  };
+}
+
+/**
+ * The tag route a message takes, if any: its watched tag's when that decides
+ * (it came only for the tag, or the tag names a helper), else a stand-in for
+ * its `dms:` route (someone else's private chat).
+ */
+function routingTag(message: IncomingMessage): TagDelivery | undefined {
+  const tag = message.tag;
+  if (tag !== undefined && (!tag.addressed || tag.route === "triage" || tag.route === "delegate")) {
+    return tag;
+  }
+  const dm = message.dm;
+  if (dm === undefined) {
+    return undefined;
+  }
+  return {
+    name: `dms-${dm.key}`,
+    route: dm.route,
+    ...(dm.instructions !== undefined && { instructions: dm.instructions }),
+    ...(dm.model !== undefined && { model: dm.model }),
+    addressed: true,
+    dm: true,
+  };
+}
+
+/**
+ * Messages held for this session while it was away, or handed to it by the
+ * owner, delivered together (#225). Those its route gives triage run one by
+ * one, as ever; the rest go out in one go per handler: one turn of this
+ * session for what is its own (agent), one text to each delegate. They may
+ * contradict or cancel each other, so the receiver reads them as a whole.
+ */
+async function routeHeld($: EngineInterface, messages: IncomingMessage[]): Promise<void> {
+  const own: IncomingMessage[] = [];
+  const delegated = new Map<string, IncomingMessage[]>();
+  for (const message of messages) {
+    const handler = heldHandler(message);
+    if (handler === "one") {
+      await routeMessage($, message);
+    } else if (handler === "agent") {
+      own.push(message);
+    } else {
+      delegated.set(handler, [...(delegated.get(handler) ?? []), message]);
+    }
+  }
+  for (const group of delegated.values()) {
+    const last = group[group.length - 1];
+    if (last === undefined) {
+      continue;
+    }
+    if (group.length === 1) {
+      await routeMessage($, last);
+      continue;
+    }
+    const text = heldBatchText(group, (message) => forAgent(message));
+    const tag = routingTag(last);
+    if (tag !== undefined && tag.route === "delegate") {
+      await toTagAgent($, last, tag, tag.model ?? DEFAULT_TAG_MODEL, { text, messages: group });
+      continue;
+    }
+    const delegation = delegations.get(last.bot);
+    if (delegation === undefined) {
+      own.push(...group);
+      continue;
+    }
+    await sendToAgent($, delegation, last, text, (why) =>
+      toMainSessionBatch(
+        $,
+        group,
+        `the delegate agent could not start (${why}); delegation is off`,
+      ),
+    );
+  }
+  if (own.length === 1 && own[0] !== undefined) {
+    toMainSession($, own[0]);
+  } else if (own.length > 1) {
+    toMainSessionBatch($, own);
+  }
+}
+
+/**
+ * Who answers a held message (#225): `one` (triage, or a stranger's tagged
+ * message: routed on its own, as ever), `agent` (this session), or the key of
+ * the delegate that takes it.
+ */
+function heldHandler(message: IncomingMessage): string {
+  const tag = routingTag(message);
+  if (tag !== undefined) {
+    if (tag.route === "triage" || tag.noSession === true) {
+      return "one";
+    }
+    return tag.route === "delegate" ? `tag:${tag.name}` : "agent";
+  }
+  const delegation = delegations.get(message.bot);
+  if (delegation === undefined || delegation.mode === "off") {
+    return "agent";
+  }
+  return delegation.mode === "delegate" ? "delegation" : "one";
+}
+
+/** Several held messages as one text: a note on reading them together, then each. */
+function heldBatchText(
+  messages: IncomingMessage[],
+  each: (message: IncomingMessage) => string,
+): string {
+  return (
+    `${messages.length} Telegram messages that waited (held while the session was away, or ` +
+    "handed over by the owner), delivered together, oldest first. They may contradict or cancel " +
+    "each other: read them all before acting, then handle them as a whole (together, or split " +
+    "up as your instructions say).\n\n" +
+    messages
+      .map((message, index) => `--- ${index + 1} of ${messages.length} ---\n${each(message)}`)
+      .join("\n\n")
+  );
+}
+
+/** Several held messages in one turn of this session (#225). */
+function toMainSessionBatch($: EngineInterface, messages: IncomingMessage[], note?: string): void {
+  const last = messages[messages.length - 1];
+  if (last === undefined) {
+    return;
+  }
+  lastChat = {
+    bot: last.bot,
+    chatId: last.chat.id,
+    ...(last.chat.threadId !== undefined && { threadId: last.chat.threadId }),
+  };
+  $.ui.toast(`Telegram · ${last.bot} · ${messages.length} held messages`);
+  const prompt = heldBatchText(messages, (message) => {
+    const event = messageEventOf(message);
+    return present(
+      messageEvent(message.bot, event, ENVELOPE_TOOLS),
+      "agent",
+      formatMessage(message.bot, event, message.who),
+      note,
+    );
+  });
+  flushTriageMeter($, last.bot);
+  meterPrompt(last.bot, prompt);
+  pendingDraft = undefined;
+  void $.prompt.submit({ text: prompt });
 }
 
 /**
@@ -6651,6 +6917,9 @@ function tagLabel(tag: TagDelivery): string {
 
 /** What decided a delivery, for notes and helpers: `#bug`, or `watched topic 144`. */
 function watchLabel(tag: TagDelivery): string {
+  if (tag.dm === true) {
+    return "private chats (dms:)";
+  }
   return tag.topic !== undefined ? `watched topic ${tag.topic.threadId}` : `#${tag.name}`;
 }
 
@@ -8729,6 +8998,11 @@ function describeStatus(
       } (see docs/multi-user-and-hosts.md).`,
     );
   }
+  if (status?.unknownTargets !== undefined && status.unknownTargets.length > 0) {
+    lines.push(
+      `⚠ Routes name session(s) no session goes by: ${status.unknownTargets.join(", ")}. What they route goes where it would without session: (rename a session, or fix the route).`,
+    );
+  }
   if (status?.setupMode === true) {
     lines.push(
       "Setup mode: no owner-id is configured, so the bot only tells people their id. Message it " +
@@ -8826,6 +9100,7 @@ interface TagWatchInfo {
   chats?: number[];
   retention?: number | "forever";
   priority?: number;
+  session?: string;
 }
 
 interface TagsReport {
@@ -8863,6 +9138,13 @@ function normalizeTagName(value: unknown): string | undefined {
 
 /** What a tag's helpers are told, before the owner's instructions for the tag. */
 function tagInstructions(tag: TagDelivery): string {
+  if (tag.dm === true) {
+    return (
+      "You handle private chats with the bot from people other than its owner. Anything the " +
+      "instructions below do not cover goes to the developer's main session.\n\n" +
+      (tag.instructions ?? "Handle these private chats as the owner would expect.")
+    );
+  }
   if (tag.topic !== undefined) {
     return (
       `You handle the Telegram messages of a forum topic the bot watches (thread ${tag.topic.threadId}). ` +
@@ -8901,8 +9183,11 @@ function passOnTagged($: EngineInterface, message: IncomingMessage, note?: strin
  * agent). The sender's access still decides what counts as an instruction; a
  * forwarded message is data either way.
  */
-async function routeTagged($: EngineInterface, message: IncomingMessage): Promise<void> {
-  const tag = message.tag;
+async function routeTagged(
+  $: EngineInterface,
+  message: IncomingMessage,
+  tag: TagDelivery | undefined = message.tag,
+): Promise<void> {
   if (tag === undefined || (tag.route !== "triage" && tag.route !== "delegate")) {
     passOnTagged($, message);
     return;
@@ -8974,6 +9259,7 @@ async function toTagAgent(
   message: IncomingMessage,
   tag: TagDelivery,
   model: string,
+  batch?: { text: string; messages: IncomingMessage[] },
 ): Promise<void> {
   const key = `${message.bot}#${tag.name}`;
   const instructions = tagInstructions(tag);
@@ -9000,7 +9286,7 @@ async function toTagAgent(
     });
     tagAgents.set(key, agent);
   }
-  const text = forAgent(message);
+  const text = batch?.text ?? forAgent(message);
   if (agent.agentId !== undefined) {
     const sent = await $.session.send({ to: { agentId: agent.agentId }, text });
     if (sent.isDelivered) {
@@ -9020,7 +9306,12 @@ async function toTagAgent(
   if (spawned.agentId === undefined) {
     const why =
       "deny" in spawned && typeof spawned.deny === "string" ? spawned.deny : "unknown reason";
-    toMainSession($, message, `the agent for ${watchLabel(tag)} could not start (${why})`);
+    const note = `the agent for ${watchLabel(tag)} could not start (${why})`;
+    if (batch !== undefined) {
+      toMainSessionBatch($, batch.messages, note);
+    } else {
+      toMainSession($, message, note);
+    }
     return;
   }
   agent.agentId = spawned.agentId;
@@ -9066,6 +9357,7 @@ function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["wat
           : `${Math.max(1, Math.round(watch.retention / 3_600_000))}h`,
     }),
     ...(watch.priority !== undefined && { priority: watch.priority }),
+    ...(watch.session !== undefined && { session: watch.session }),
   };
 }
 
@@ -9075,6 +9367,7 @@ function describeWatch(watch: TagWatchInfo): string {
     watch.route === undefined
       ? `#${watch.tag}: kept only`
       : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(watch.chats !== undefined ? [`chats ${watch.chats.join(", ")}`] : []),
     ...(watch.retention !== undefined
@@ -9185,6 +9478,10 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
           ...(Array.isArray(input.chats) && { chats: input.chats }),
           ...(retention !== undefined && { retention }),
           ...(input.priority !== undefined && { priority: input.priority }),
+          ...(typeof input.session === "string" &&
+            (input.session.trim() === ""
+              ? { session: undefined }
+              : { session: input.session.trim() })),
         }) as NonNullable<PersistedTagOverride["watch"]>,
       };
     } else {
@@ -9218,6 +9515,7 @@ interface TopicWatchInfo {
   from: "allowed" | "all";
   events: string[];
   stranger?: { route?: "triage" };
+  session?: string;
 }
 
 interface TopicWatchesReport {
@@ -9240,6 +9538,7 @@ function persistedTopicWatch(watch: TopicWatchInfo): PersistedTopicWatch {
     ...(watch.instructions !== undefined && { instructions: watch.instructions }),
     ...(watch.model !== undefined && { model: watch.model }),
     from: watch.from,
+    ...(watch.session !== undefined && { session: watch.session }),
     ...(!ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event)) && {
       events: watch.events,
     }),
@@ -9316,6 +9615,7 @@ async function forgetTopicWatch(
 function describeTopicWatchInfo(watch: TopicWatchInfo): string {
   return [
     `topic ${watch.threadId} of ${watch.chatId} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event))
       ? []
@@ -9426,6 +9726,10 @@ async function topicWatch($: EngineInterface, input: Record<string, unknown>): P
           model: helper ? text("model") : undefined,
           from: input.from,
           events: Array.isArray(input.events) ? input.events : undefined,
+          session:
+            typeof input.session === "string" && input.session.trim() !== ""
+              ? input.session.trim()
+              : undefined,
         }) as unknown as PersistedTopicWatch,
       ];
     }
@@ -9527,8 +9831,10 @@ interface IncomingMessage {
   age?: number;
   /** Set when it carries a hashtag the bot watches. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached this session, the front desk, though meant for another (#225). */
-  meantFor?: { session: string; reason: "not-owner" | "offline" };
+  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
 }
 
 /**
@@ -9852,13 +10158,16 @@ async function disableDelegation(
 
 /** Routes one incoming message according to the bot's delegation. */
 async function routeMessage($: EngineInterface, message: IncomingMessage): Promise<void> {
-  if (
-    message.tag !== undefined &&
-    (!message.tag.addressed || message.tag.route === "triage" || message.tag.route === "delegate")
-  ) {
-    // It came only for its tag, or its tag names a helper: the tag's target
-    // decides, not the delegation.
-    await routeTagged($, message);
+  const tag = routingTag(message);
+  if (tag?.dm === true && tag.route === "agent") {
+    // Someone else's private chat that `dms:` gives this session: past any delegation.
+    toMainSession($, message);
+    return;
+  }
+  if (tag !== undefined) {
+    // It came only for its tag, or its tag (or `dms:` route) names a helper:
+    // that decides, not the delegation.
+    await routeTagged($, message, tag);
     return;
   }
   const delegation = delegations.get(message.bot);
@@ -10401,6 +10710,10 @@ function topicsAction(input: Record<string, unknown>): Record<string, unknown> |
             instructions: input.instructions,
             model: input.model,
             from: input.from,
+            session:
+              typeof input.session === "string" && input.session.trim() !== ""
+                ? input.session.trim()
+                : undefined,
           }),
   });
 }
@@ -10777,7 +11090,12 @@ async function setWidgetHandler(
   $: EngineInterface,
   bot: string,
   type: string,
-  options: { route: WidgetRoute | "config"; model?: string; instructions?: string },
+  options: {
+    route: WidgetRoute | "config" | "keep";
+    model?: string;
+    instructions?: string;
+    session?: string;
+  },
 ): Promise<string> {
   const chosen = chosenWidgetHandlers.get(bot) ?? new Map<string, PersistedWidgetHandler>();
   if (options.route === "config") {
@@ -10789,16 +11107,23 @@ async function setWidgetHandler(
     await reportWidgetHandler($, bot, type, "config");
     return `Requests of ${typeLabel(type)} via ${bot} follow the bot's config again (${settings.route}).`;
   }
-  const current = (await widgetHandlerSettings($, bot, type, options.route)).settings;
+  const route =
+    options.route === "keep"
+      ? (await widgetHandlerSettings($, bot, type)).settings.route
+      : options.route;
+  const current = (await widgetHandlerSettings($, bot, type, route)).settings;
   const instructions = options.instructions ?? current.instructions;
   const model = options.model ?? current.model;
-  if (options.route !== "agent" && (instructions === undefined || instructions === "")) {
-    return `teleclaude: ${options.route === "delegate" ? "a delegate" : "triage"} needs instructions: what the widget's requests mean and how to answer them`;
+  if (route !== "agent" && (instructions === undefined || instructions === "")) {
+    return `teleclaude: ${route === "delegate" ? "a delegate" : "triage"} needs instructions: what the widget's requests mean and how to answer them`;
   }
+  // The target session: the one given ("" drops it), else this session's earlier choice.
+  const session = options.session ?? chosen.get(type)?.session;
   const choice: PersistedWidgetHandler = {
-    route: options.route,
+    route,
     ...(model !== undefined && { model }),
     ...(instructions !== undefined && instructions !== "" && { instructions }),
+    ...(session !== undefined && session !== "" && { session }),
   };
   chosen.set(type, choice);
   chosenWidgetHandlers.set(bot, chosen);
@@ -10806,6 +11131,9 @@ async function setWidgetHandler(
   await rememberAttachments($, (saved) => withWidgetHandler(saved, bot, type, choice));
   const handler = await widgetHandlerOf($, bot, type);
   await reportWidgetHandler($, bot, type, handler.route, handler.model);
+  if (choice.session !== undefined) {
+    return `Requests of ${typeLabel(type)} via ${bot} go to session ${choice.session} (${handler.route} there; while it is away, the front desk answers).`;
+  }
   return handler.route === "agent"
     ? `Requests of ${typeLabel(type)} via ${bot} come to you.`
     : `Requests of ${typeLabel(type)} via ${bot} go to ${handler.route === "triage" ? "a small model" : "a helper agent"} (${handler.model}); unclear ones come to you.`;
@@ -11372,6 +11700,8 @@ const welcomeAgents = new Map<
   { agentName: string; model: string; instructions: string; agentId?: string }
 >();
 const DEFAULT_WELCOME_MODEL = "haiku";
+/** Welcome requests given to this session (route agent): welcome id -> bot. */
+const welcomeRequestBots = new Map<number, string>();
 
 /** A join to welcome, as the helper reads it: every detail about the joiner is data. */
 function describeWelcome(
@@ -11505,9 +11835,9 @@ async function routeGuard(
 }
 
 /**
- * A join the bot's settings give to a helper. Never the main session: when
- * the helper can't write it, the sidecar posts the settings' fallback text
- * (if any) once the deadline passes.
+ * A join the bot's settings give to a helper, or to this session (route
+ * agent). When nobody writes it in time, the sidecar posts the settings'
+ * fallback text (if any) once the deadline passes.
  */
 async function routeWelcome(
   $: EngineInterface,
@@ -11517,9 +11847,24 @@ async function routeWelcome(
   const model = event.model ?? DEFAULT_WELCOME_MODEL;
   const text = present(
     welcomeRequestEvent(bot, event, ENVELOPE_TOOLS),
-    event.route === "triage" ? "triage" : "delegate",
+    event.route,
     describeWelcome(bot, event),
+    event.route === "agent"
+      ? `Post the welcome with ${WELCOME_POST_TOOL_NAME} (welcome_id ${event.welcomeId}, ` +
+          `bot "${bot}") before the deadline, or post nothing to not welcome them.`
+      : undefined,
   );
+  if (event.route === "agent") {
+    welcomeRequestBots.set(event.welcomeId, bot);
+    if (welcomeRequestBots.size > 200) {
+      const oldest = welcomeRequestBots.keys().next().value;
+      if (oldest !== undefined) {
+        welcomeRequestBots.delete(oldest);
+      }
+    }
+    void $.prompt.submit({ text });
+    return;
+  }
   if (event.route === "triage") {
     const result = await $.model.complete({
       model,
