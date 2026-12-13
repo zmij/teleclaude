@@ -48831,8 +48831,10 @@ var Attachments = class {
   /**
    * The owner's choice (`/frontdesk`): makes an attached session the front
    * desk. Watches stay where they are; the caller offers to carry them over.
+   * `why` is the reason the owner is told (the choice restored after the
+   * session reconnected says so).
    */
-  makeFront(sessionId) {
+  makeFront(sessionId, why = "the owner's /frontdesk") {
     const connection = this.#bySession.get(sessionId);
     const index = connection === void 0 ? -1 : this.#index(connection);
     if (connection === void 0 || index < 0) {
@@ -48851,7 +48853,7 @@ var Attachments = class {
       ok: true,
       changed: true,
       ...previous !== void 0 && { previous },
-      effects: [this.#switched(connection, "the owner's /frontdesk")]
+      effects: [this.#switched(connection, why)]
     };
   }
   /**
@@ -49684,6 +49686,13 @@ var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
   "shutdown",
   "commands"
 ]);
+function frontDeskLimitWarning(name, limited) {
+  if (limited === void 0) {
+    return "";
+  }
+  return limited.until === "" ? ` \u26A0\uFE0F ${name} is out of its usage limits (reset time unknown): messages for the front desk are held until it has headroom again.` : ` \u26A0\uFE0F ${name} is out of its usage limits${limited.until}: messages for the front desk are held until then.`;
+}
+__name(frontDeskLimitWarning, "frontDeskLimitWarning");
 function offlineReply(name) {
   return `${name} is offline. Your message is held and reaches it when it attaches again.`;
 }
@@ -49729,10 +49738,10 @@ function statusTopicName(status, name) {
   return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark}`;
 }
 __name(statusTopicName, "statusTopicName");
-function userOf(principal) {
-  return principal.kind === "shared" ? principal.user : void 0;
+function shortHostName(host) {
+  return host.split(".")[0] || host;
 }
-__name(userOf, "userOf");
+__name(shortHostName, "shortHostName");
 var SHARE_RETRY_MS = 6e4;
 function ownUserName() {
   try {
@@ -49827,6 +49836,14 @@ var SidecarServer = class {
    * their chat yet, by harness session id, with its name (#225, step 5).
    */
   #roleQueue = /* @__PURE__ */ new Map();
+  /**
+   * The identity the owner last made the front desk (`/frontdesk`): it gets
+   * the role back when it attaches again by itself (a reconnect after a
+   * sidecar restart, or a resume), until the owner chooses another, it ends
+   * on purpose, or the role moves away from it while it is attached. Loaded
+   * from the store on first use (`null` until then).
+   */
+  #frontDeskChoice = null;
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote;
   /** A topic sync runs; another is wanted after it. */
@@ -50924,8 +50941,10 @@ var SidecarServer = class {
     if (!result.ok) {
       return { status: "not-attached", name: target.name };
     }
+    this.#chooseFrontDesk(this.#identityOf(target.session.sessionId));
+    const limited = this.#limitOf(target.session.sessionId);
     if (!result.changed) {
-      return { status: "already", name: target.name };
+      return { status: "already", name: target.name, ...limited !== void 0 && { limited } };
     }
     const previous = result.previous;
     await this.#apply(result.effects);
@@ -50940,7 +50959,19 @@ var SidecarServer = class {
           name: this.#identities.get(previous.sessionId)?.name ?? previous.label,
           watches: this.#watchCount(previous.sessionId)
         }
-      }
+      },
+      ...limited !== void 0 && { limited }
+    };
+  }
+  /** A session's usage limit, while it is out of limits; undefined while it has headroom. */
+  #limitOf(sessionId) {
+    if (this.#attachments.hasHeadroom(sessionId)) {
+      return void 0;
+    }
+    const resetsAt = this.#attachments.usage(sessionId)?.resetsAt;
+    return {
+      ...resetsAt !== void 0 && { resetsAt },
+      until: untilText(resetsAt, Date.now(), this.#options.timeZone)
     };
   }
   /** How many tag changes and topic watches a session holds. */
@@ -51165,6 +51196,9 @@ var SidecarServer = class {
     if (attached !== this.#reportedAttached) {
       const previous = this.#reportedAttached;
       this.#reportedAttached = attached;
+      if (previous !== void 0 && this.#attachments.canSend(previous)) {
+        this.#forgetFrontDeskChoice(this.#identityOf(previous));
+      }
       this.#frontDeskMoved(previous, front);
       this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
@@ -51770,6 +51804,13 @@ var SidecarServer = class {
           ...identity !== void 0 && { identity }
         });
         await this.#apply(result.effects);
+        if (!deliberate && identity !== void 0 && identity.id === this.#ownerFrontDesk() && this.#attachments.attached?.sessionId !== sessionId) {
+          const restored = this.#attachments.makeFront(
+            sessionId,
+            "the owner's /frontdesk, restored"
+          );
+          await this.#apply(restored.effects);
+        }
         if (identity !== void 0 && this.#options.sessionTopics?.known(identity.id) === void 0) {
           const session = this.#attachments.attachedSession(sessionId);
           if (session !== void 0 && this.#identities.get(sessionId)?.id === identity.id) {
@@ -53406,15 +53447,21 @@ var SidecarServer = class {
   /**
    * What an attaching harness says about itself, with a name no other attached
    * session goes by (#231): its own, else one it had before that is free
-   * again, else `name@user` for another OS user's session, else `name-2`,
-   * `name-3`... A name given on purpose is left to {@link #keepNamedUnique}.
+   * again, else one that says where it runs ({@link #nameSuffixes}), else
+   * `name-2`, `name-3`... A name given on purpose is left to {@link #keepNamedUnique}.
    */
   #uniqueClaim(sessionId, claim, known, principal) {
     const base = claim?.name ?? known?.name ?? "session";
     if (known !== void 0 && this.#isNamed(known.id)) {
       return claim ?? {};
     }
-    const name = this.#uniqueName(base, sessionId, known?.id, userOf(principal), known?.name);
+    const name = this.#uniqueName(
+      base,
+      sessionId,
+      known?.id,
+      this.#nameSuffixes(principal),
+      known?.name
+    );
     return { ...claim ?? {}, name };
   }
   /** A name given on purpose that another attached session took meanwhile: made unique. */
@@ -53422,7 +53469,12 @@ var SidecarServer = class {
     if (!this.#isNamed(identity.id)) {
       return;
     }
-    const unique = this.#uniqueName(identity.name, sessionId, identity.id, userOf(principal));
+    const unique = this.#uniqueName(
+      identity.name,
+      sessionId,
+      identity.id,
+      this.#nameSuffixes(principal)
+    );
     if (unique === identity.name) {
       return;
     }
@@ -53442,8 +53494,24 @@ var SidecarServer = class {
       return false;
     }
   }
+  /**
+   * The suffixes that tell a session's name apart by where it runs, tried in
+   * order before `-2`, `-3`...: none for the owner's sessions on this host;
+   * `@host` (the short host name) for the owner's OS user on another host;
+   * `@user` for another OS user, then `@user@host` when it is on another host.
+   */
+  #nameSuffixes(principal) {
+    if (principal.kind !== "shared") {
+      return [];
+    }
+    const host = principal.host === void 0 ? void 0 : shortHostName(principal.host);
+    if (host !== void 0 && principal.user === this.#ownUser()) {
+      return [`@${host}`];
+    }
+    return host === void 0 ? [`@${principal.user}`] : [`@${principal.user}`, `@${principal.user}@${host}`];
+  }
   /** `base`, or the first free variant of it, among the other attached sessions' names. */
-  #uniqueName(base, sessionId, identity, user, previous) {
+  #uniqueName(base, sessionId, identity, suffixes, previous) {
     const taken = /* @__PURE__ */ new Set();
     for (const [other, known] of this.#identities) {
       if (other !== sessionId && known.id !== identity) {
@@ -53461,10 +53529,10 @@ var SidecarServer = class {
       const room = MAX_IDENTITY_NAME - suffix.length;
       return `${base.length <= room ? base : base.slice(0, room).trimEnd()}${suffix}`;
     }, "withSuffix");
-    if (user !== void 0) {
-      const atUser = withSuffix(`@${user}`);
-      if (free(atUser)) {
-        return atUser;
+    for (const suffix of suffixes) {
+      const where = withSuffix(suffix);
+      if (free(where)) {
+        return where;
       }
     }
     for (let n = 2; n < 1e3; n++) {
@@ -53523,8 +53591,48 @@ var SidecarServer = class {
       return void 0;
     }
   }
+  /** The identity the owner last made the front desk, while that choice stands. */
+  #ownerFrontDesk() {
+    if (this.#frontDeskChoice === null) {
+      try {
+        this.#frontDeskChoice = this.#options.sessions?.frontDeskChoice?.();
+      } catch (error2) {
+        this.#frontDeskChoice = void 0;
+        this.#log(`reading the owner's /frontdesk choice failed: ${error2.message}`);
+      }
+    }
+    return this.#frontDeskChoice;
+  }
+  /** Records the owner's /frontdesk choice; a store that fails is logged. */
+  #chooseFrontDesk(identity) {
+    if (this.#ownerFrontDesk() === identity) {
+      return;
+    }
+    this.#frontDeskChoice = identity;
+    try {
+      this.#options.sessions?.setFrontDeskChoice?.(identity);
+    } catch (error2) {
+      this.#log(`recording the owner's /frontdesk choice failed: ${error2.message}`);
+    }
+  }
+  /** Forgets the owner's /frontdesk choice if it is this identity. */
+  #forgetFrontDeskChoice(identity) {
+    if (this.#ownerFrontDesk() !== identity) {
+      return;
+    }
+    this.#frontDeskChoice = void 0;
+    this.#log(`the owner's /frontdesk choice of ${identity} is forgotten`);
+    try {
+      this.#options.sessions?.clearFrontDeskChoice?.(identity);
+    } catch (error2) {
+      this.#log(`forgetting the owner's /frontdesk choice failed: ${error2.message}`);
+    }
+  }
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId, end) {
+    if (end === "disconnected") {
+      this.#forgetFrontDeskChoice(this.#identityOf(sessionId));
+    }
     const identity = this.#identities.get(sessionId);
     if (identity !== void 0) {
       this.#leftIdentities.set(sessionId, identity);
@@ -56353,7 +56461,8 @@ var SESSION_IDENTITIES_SCHEMA = `
     role         TEXT,
     created_at   INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
-    named_at     INTEGER              -- set when the session was named on purpose (schema 45)
+    named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
+    front_desk_at INTEGER             -- the owner's latest /frontdesk chose it (schema 46)
   );
 `;
 function upgradeIdentityNames(db) {
@@ -56363,6 +56472,13 @@ function upgradeIdentityNames(db) {
   }
 }
 __name(upgradeIdentityNames, "upgradeIdentityNames");
+function upgradeFrontDeskChoice(db) {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+  if (!columns.some((column) => column.name === "front_desk_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
+  }
+}
+__name(upgradeFrontDeskChoice, "upgradeFrontDeskChoice");
 var IDENTITY_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS identity_settings (
     identity   TEXT    PRIMARY KEY,   -- session_identities.id
@@ -56480,6 +56596,9 @@ var SessionStore = class {
   #touchIdentity;
   #renameIdentity;
   #deleteIdentity;
+  #chooseFrontDesk;
+  #unchooseFrontDesk;
+  #frontDeskChoice;
   #unlinkIdentity;
   #noteMade;
   #madeBy;
@@ -56537,6 +56656,15 @@ var SessionStore = class {
       "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?"
     );
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
+    this.#chooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = CASE WHEN id = ? THEN ? ELSE NULL END WHERE id = ? OR front_desk_at IS NOT NULL"
+    );
+    this.#unchooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = NULL WHERE id = ? AND front_desk_at IS NOT NULL"
+    );
+    this.#frontDeskChoice = db.prepare(
+      "SELECT id FROM session_identities WHERE front_desk_at IS NOT NULL ORDER BY front_desk_at DESC LIMIT 1"
+    );
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
     this.#noteMade = db.prepare(`
       INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
@@ -56628,6 +56756,22 @@ var SessionStore = class {
   renameIdentity(id, name, at = Date.now()) {
     return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
   }
+  /**
+   * The identity the owner last made the front desk (`/frontdesk`), while
+   * that choice stands; it survives a sidecar restart.
+   */
+  frontDeskChoice() {
+    const row = this.#frontDeskChoice.get();
+    return row?.id;
+  }
+  /** Records the owner's `/frontdesk` choice, replacing any earlier one. */
+  setFrontDeskChoice(identity, at = Date.now()) {
+    this.#chooseFrontDesk.run(identity, at, identity);
+  }
+  /** Forgets the owner's `/frontdesk` choice if it is this identity. */
+  clearFrontDeskChoice(identity) {
+    this.#unchooseFrontDesk.run(identity);
+  }
   /** A stored identity, by id. */
   identity(id) {
     const row = this.#identity.get(id);
@@ -56678,6 +56822,7 @@ var SessionStore = class {
       const identity = this.#ofSession(sessionId);
       if (identity !== void 0) {
         this.#clearSettings.run(identity.id);
+        this.#unchooseFrontDesk.run(identity.id);
       }
     }
   }
@@ -57476,7 +57621,7 @@ function storePath(bot, dir = dataDir()) {
   return path19.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 45;
+var SCHEMA_VERSION = 46;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -57977,6 +58122,7 @@ var MessageStore = class _MessageStore {
     db.exec(MADE_BY_SCHEMA);
     db.exec(HELD_MESSAGES_SCHEMA);
     upgradeIdentityNames(db);
+    upgradeFrontDeskChoice(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -62987,11 +63133,14 @@ async function startSidecar(deps) {
       return;
     }
     if (choice.status === "already") {
-      await answerIn(message, `${choice.name} is the front desk already.`);
+      await answerIn(
+        message,
+        `${choice.name} is the front desk already.${frontDeskLimitWarning(choice.name, choice.limited)}`
+      );
       return;
     }
     const previous = choice.previous;
-    const text4 = `${choice.name} is the front desk now.${previous === void 0 ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}`;
+    const text4 = `${choice.name} is the front desk now.${previous === void 0 ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
     if (previous === void 0 || previous.watches === 0) {
       await answerIn(message, text4);
       return;

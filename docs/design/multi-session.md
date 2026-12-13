@@ -133,6 +133,25 @@ watches (tag changes or topic watches), the reply has a button, owner only, to c
 the new one (the new one's own win where both watch the same tag or topic); by default they stay.
 Both sessions get a `watches` event with what they hold now, and remember it.
 
+**The owner's choice outlives a reconnect.** The sidecar keeps the owner's latest `/frontdesk`
+choice with the chosen identity (`front_desk_at`, schema 46), so a sidecar restart doesn't lose it.
+After a restart the sessions reattach and the front desk is picked as usual; when the chosen
+session attaches again by itself (a reconnect, `ifUnattached`, or a resume after its own restart),
+it gets the role back ("Front desk is now b (the owner's /frontdesk, restored)" in Status, and the
+log line). The choice is forgotten when the owner chooses another session (no flipping back when
+the old one returns), when the chosen session detaches on purpose or forgets its identity, and
+when the role moves away from it while it is still attached (it stopped being capable, ran out of
+limits, or another session took over on purpose): only a dropped connection keeps it. Limits
+win: a failover on usage limits forgets the choice. A reconnect counts however long it took, a
+resume after the session's own restart included. A deliberate attach (`/teleclaude connect`) of
+the chosen session neither restores the role nor forgets the choice: a later reconnect still
+restores it.
+
+`/frontdesk` to a session that is out of its usage limits still gives it the role (the owner's
+word), and the reply says so: "⚠️ b is out of its usage limits until 14:05: messages for the front
+desk are held until then" (or that the reset time is unknown). A later limit report from it fails
+the role over as usual.
+
 What moves with the role: General (and the rest of what has no session of its own, such as other
 people's DMs), and the old front desk's unanswered messages. The sidecar notes each message it
 gives the front desk as the role until that session sends to the chat; when the session goes away
@@ -238,7 +257,10 @@ the id.
 
 **Names (#231, as built):** an attaching session gets a name no other attached session goes by
 (compared without case): the one it says, else a variant it had before that is free again (so its
-topic keeps its name), else `name@user` for another OS user's session, else `name-2`, `name-3`...
+topic keeps its name), else one that says where it runs: `name@host` (the short host name, `teleclaude@zmijs-m4-max`
+for `zmijs-m4-max.local`) for the owner's OS user on another host, `name@user` for another OS
+user's session, then `name@user@host` when that one is on another host and `name@user` is taken
+too; else `name-2`, `name-3`... Names already kept with an identity stay as they are.
 A session names itself on purpose with `/teleclaude name <name>` or the `session_name` tool (the
 `rename` request; any session, other OS users' included, but only itself), and the owner names
 one from Telegram: `/rename <name>` in its own topic, handled by the sidecar, or renaming the
@@ -647,7 +669,7 @@ connect; `users:` narrows that to named users.
   failover when the front desk is out of limits. `Attachments` marks such connections (`foreign`)
   and leaves them out of every pick; the head of the order is the front desk only when it may hold
   the role. The owner's `/frontdesk` gives it the role (`makeFront`), which it keeps only while it
-  holds it. With only such sessions attached there is no front desk, and messages for it are held
+  holds it (and gets back on a reconnect, like any session the owner chose). With only such sessions attached there is no front desk, and messages for it are held
   in memory until one of the owner's (or a trusted user's) sessions attaches. A trusted user's
   sessions pick and are picked like the owner's own. Every change of the role is logged with the
   sessions on both sides and the reason.
