@@ -74,14 +74,7 @@ describe("bridge", () => {
 
     await ctl("attach");
     await vi.waitFor(() =>
-      expect(outputs).toContainEqual({ type: "event", event: { type: "attached" } }),
-    );
-    // The first session to attach is told it holds the front desk.
-    await vi.waitFor(() =>
-      expect(outputs.at(-1)).toMatchObject({
-        type: "event",
-        event: { type: "front-desk", front: true, reason: "the first session attached" },
-      }),
+      expect(outputs.at(-1)).toEqual({ type: "event", event: { type: "attached" } }),
     );
   });
 

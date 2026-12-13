@@ -281,8 +281,10 @@ service message, so there are no other states).
 With several sessions on one bot, `--front-desk` makes the wrapped session front-desk capable on
 every bot it attaches to: the sidecar gives it General and the messages no session has of its own
 when the role is free, or held by a session that isn't capable. Those reach it as teleclaude
-events, as in any other session; only its own topic is its terminal. The session that takes the role
-is told so, the first to attach after a sidecar restart too. `/teleclaude frontdesk off`, sent
+events, as in any other session; only its own topic is its terminal. The front desk and its
+switchovers are for several sessions only: the session that takes the role is told so (the first
+to attach after a sidecar restart too, once several sessions have been attached), and a session
+alone on the bot never hears about it. `/teleclaude frontdesk off`, sent
 to the session, overrides it for one bot. `/frontdesk` in a session's topic moves the role by hand,
 and that choice survives a sidecar restart: the session gets the role back when it reconnects
 (not on a deliberate `/teleclaude connect`; a failover on usage limits forgets the choice). Choosing

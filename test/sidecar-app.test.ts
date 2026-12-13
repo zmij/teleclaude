@@ -2576,9 +2576,7 @@ describe("sidecar with Telegram, store and sessions", () => {
         chatId: OWNER,
         text: "Hi! I relay messages to a busy developer.",
       });
-      expect(
-        events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
-      ).toEqual([]);
+      expect(events).toEqual([{ type: "attached" }]);
     });
 
     it("passes other commands to the session, marked as Telegram commands", async () => {
@@ -2693,9 +2691,7 @@ lines.on("line", async (line) => {
           () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${OWNER}`),
           { timeout: 10_000 },
         );
-        expect(
-          events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
-        ).toEqual([]);
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
       });
 
       it("answers inline queries under its keyword, and runs again for a posted result", async () => {
@@ -2748,9 +2744,7 @@ lines.on("line", async (line) => {
             }),
           { timeout: 10_000 },
         );
-        expect(
-          events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
-        ).toEqual([]);
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
       });
 
       it("refuses a person the command is not for", async () => {
@@ -2821,9 +2815,7 @@ lines.on("line", async (line) => {
         chatId: GROUP,
         text: "Connected to Claude session: project-a",
       });
-      expect(
-        events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
-      ).toEqual([]); // never forwarded to the session
+      expect(events).toEqual([{ type: "attached" }]); // never forwarded to the session
     });
 
     it("answers users with only DM access, in their private chat", async () => {
@@ -3286,9 +3278,7 @@ lines.on("line", async (line) => {
     await telegram.receive(dm(STRANGER, "let me in"));
 
     expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL });
-    expect(
-      events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
-    ).toEqual([]);
+    expect(events).toEqual([{ type: "attached" }]);
   });
 
   it("forwards group mentions from allowed users and lets the session reply there", async () => {
