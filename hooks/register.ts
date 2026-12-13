@@ -784,6 +784,10 @@ interface CtlResult {
     sharedSocket?: string;
     /** The OS user this session proved to be on another user's shared socket. */
     sharedAs?: string;
+    /** That user is trusted: its sessions have the owner's rights. */
+    sharedTrusted?: boolean;
+    /** The shared socket's trusted users, for the owner's sessions. */
+    sharedTrustedUsers?: string[];
     connections?: number;
     sessions?: number;
   };
@@ -7871,6 +7875,7 @@ interface AttachedSessionView {
   frontDesk: boolean;
   wrapped?: boolean;
   self?: boolean;
+  otherUser?: "trusted" | "limited";
 }
 
 /** One line per attached session: the front desk first, this session marked. */
@@ -7888,6 +7893,11 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
       session.frontDesk ? "front desk" : "",
       session.self === true ? "this session" : "",
       session.wrapped === true ? "headless" : "",
+      session.otherUser === "trusted"
+        ? "trusted user"
+        : session.otherUser === "limited"
+          ? "other user"
+          : "",
     ].filter(Boolean);
     return (
       `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
@@ -8653,11 +8663,17 @@ function describeStatus(
   }
   if (status?.sharedAs !== undefined) {
     lines.push(
-      `This is another OS user's sidecar, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
+      status.sharedTrusted === true
+        ? `This is another OS user's sidecar, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (files still travel as contents).`
+        : `This is another OS user's sidecar, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
     );
   } else if (status?.sharedSocket !== undefined) {
     lines.push(
-      `Shared with sessions of other OS users on ${status.sharedSocket} (see docs/multi-user-and-hosts.md).`,
+      `Shared with sessions of other OS users on ${status.sharedSocket}${
+        status.sharedTrustedUsers !== undefined && status.sharedTrustedUsers.length > 0
+          ? `; trusted (the owner's rights): ${status.sharedTrustedUsers.join(", ")}`
+          : ""
+      } (see docs/multi-user-and-hosts.md).`,
     );
   }
   if (status?.setupMode === true) {

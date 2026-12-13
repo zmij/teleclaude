@@ -2218,7 +2218,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     });
     expect(server.attachedLabel).toBe("project-b");
     await vi.waitFor(() =>
-      expect(owner.sent).toContain("Front desk is now project-b (chosen by the owner)."),
+      expect(owner.sent).toContain("Front desk is now project-b (the owner's /frontdesk)."),
     );
     expect(await server.makeFrontDesk(bId)).toEqual({ status: "already", name: "b" });
 

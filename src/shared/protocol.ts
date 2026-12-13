@@ -1602,6 +1602,11 @@ export interface AttachedSessionInfo {
   wrapped?: boolean;
   /** The session that asked. */
   self?: boolean;
+  /**
+   * A session of another OS user (the shared socket): `trusted` has the
+   * owner's rights (`share.trusted`), `limited` does not.
+   */
+  otherUser?: "trusted" | "limited";
 }
 
 export interface StatusResult {
@@ -1611,6 +1616,10 @@ export interface StatusResult {
   sharedSocket?: string;
   /** The OS user the asking connection proved to be, on the shared socket. */
   sharedAs?: string;
+  /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
+  sharedTrusted?: boolean;
+  /** The trusted users of the bot's shared socket, for the owner's sessions. */
+  sharedTrustedUsers?: string[];
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */

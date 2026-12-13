@@ -37,6 +37,8 @@ export interface ShareArgs {
   socket?: string;
   group?: string;
   users?: string[];
+  /** Users whose sessions get the owner's rights (`share.trusted`). */
+  trusted?: string[];
 }
 
 export interface JoinArgs {
@@ -95,6 +97,7 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   }
   const dir = path.dirname(socket);
   const users = args.users ?? bot.share?.users;
+  const trusted = args.trusted ?? bot.share?.trusted;
   let todo = 0;
   out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
 
@@ -170,12 +173,18 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   }
 
   // 3. The config: share: on the bot.
-  const wanted = { socket, group, ...(users !== undefined && { users }) };
+  const wanted = {
+    socket,
+    group,
+    ...(users !== undefined && { users }),
+    ...(trusted !== undefined && { trusted }),
+  };
   const configured =
     bot.share !== undefined &&
     bot.share.socket === socket &&
     bot.share.group === group &&
-    (bot.share.users ?? []).join(",") === (users ?? []).join(",");
+    (bot.share.users ?? []).join(",") === (users ?? []).join(",") &&
+    (bot.share.trusted ?? []).join(",") === (trusted ?? []).join(",");
   if (!configured) {
     todo++;
     out(`\n→ Add share: to ${bot.configName} in ${deps.configFile}:\n`);

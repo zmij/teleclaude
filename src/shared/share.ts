@@ -37,6 +37,11 @@ export interface ShareConfig {
   group: string;
   /** When set, only these OS users (by name) may connect, besides the sidecar's own. */
   users?: readonly string[];
+  /**
+   * OS users whose sessions get the owner's rights: owner-level requests, and
+   * the front desk by themselves. Files still travel as contents for them.
+   */
+  trusted?: readonly string[];
 }
 
 /** A bot whose sidecar another OS user runs (`remote:` in the session user's config). */

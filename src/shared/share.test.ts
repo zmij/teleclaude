@@ -35,6 +35,21 @@ describe("share: and remote: in the config", () => {
     expect(() => parseConfig(bot("{ socket: /s/tcl.sock, group: g, users: [] }"))).toThrow(/users/);
   });
 
+  it("reads trusted users, who must be among users when users is set", () => {
+    const bot = (share: string) =>
+      `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: ${share}\n`;
+    expect(
+      parseConfig(bot("{ socket: /s/tcl.sock, group: g, trusted: [alice] }")).bots.get("tcl")
+        ?.share,
+    ).toEqual({ socket: "/s/tcl.sock", group: "g", trusted: ["alice"] });
+    expect(() =>
+      parseConfig(bot("{ socket: /s/tcl.sock, group: g, users: [bob], trusted: [alice] }")),
+    ).toThrow(/trusted users must be among users/);
+    expect(() => parseConfig(bot("{ socket: /s/tcl.sock, group: g, trusted: ['a b'] }"))).toThrow(
+      /trusted/,
+    );
+  });
+
   it("reads a remote bot: no token, its sidecar's socket, its wrapper settings", () => {
     const config = parseConfig(
       [

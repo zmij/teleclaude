@@ -5400,7 +5400,7 @@ lines.on("line", async (line) => {
       await vi.waitFor(() =>
         expect(telegram.sent).toContainEqual(
           expect.objectContaining({
-            text: "Front desk is now b (chosen by the owner).",
+            text: "Front desk is now b (the owner's /frontdesk).",
             threadId: statusThread,
           }),
         ),

@@ -82,8 +82,10 @@ The design decisions are recorded on issue #2.
   session, only chats it may send to.
 - **Sessions of other OS users** (the shared socket, `share:`; see
   `docs/design/multi-session.md#sessions-of-other-os-users`) pass `#gate` in `server.ts` first. A
-  new request that acts for the owner goes in `OWNER_ONLY_REQUESTS`; one that names a file must
-  take its contents instead (`upload`, `download` with `contents`) or be refused there. Their
+  new request that acts for the owner goes in `OWNER_ONLY_REQUESTS` (trusted users,
+  `share.trusted`, pass those; untrusted ones also never take the front desk by themselves); one
+  that names a file must take its contents instead (`upload`, `download` with `contents`) or be
+  refused there, for trusted users too. Their
   clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
   tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database

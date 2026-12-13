@@ -6,7 +6,7 @@ export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
-  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>]
+  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
       Share the bot's sidecar with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
   teleclaude join <bot> --socket <path>
@@ -207,11 +207,12 @@ export function parseArgs(argv: readonly string[]): Parsed {
   return { kind: "run", run };
 }
 
-/** `share <bot> [--socket] [--group] [--users]` and `join <bot> --socket`. */
+/** `share <bot> [--socket] [--group] [--users] [--trusted]` and `join <bot> --socket`. */
 function parseShareArgs(command: "share" | "join", rest: readonly string[]): Parsed {
   let bot: string | undefined;
   const options = new Map<string, string>();
-  const allowed = command === "share" ? ["--socket", "--group", "--users"] : ["--socket"];
+  const allowed =
+    command === "share" ? ["--socket", "--group", "--users", "--trusted"] : ["--socket"];
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--help" || arg === "-h") {
@@ -246,11 +247,14 @@ function parseShareArgs(command: "share" | "join", rest: readonly string[]): Par
     return { kind: "join", join: { bot, socket } };
   }
   const group = options.get("--group");
-  const users = options
-    .get("--users")
-    ?.split(",")
-    .map((user) => user.trim())
-    .filter(Boolean);
+  const list = (name: string): string[] | undefined =>
+    options
+      .get(name)
+      ?.split(",")
+      .map((user) => user.trim())
+      .filter(Boolean);
+  const users = list("--users");
+  const trusted = list("--trusted");
   return {
     kind: "share",
     share: {
@@ -258,6 +262,7 @@ function parseShareArgs(command: "share" | "join", rest: readonly string[]): Par
       ...(socket !== undefined && { socket }),
       ...(group !== undefined && { group }),
       ...(users !== undefined && users.length > 0 && { users }),
+      ...(trusted !== undefined && trusted.length > 0 && { trusted }),
     },
   };
 }
