@@ -40,6 +40,9 @@ Non-goals:
 
 ## Roles
 
+Owner-defined roles, with the front desk as one of them, are designed in [roles.md](roles.md)
+(not built). The terms below are the ones built today.
+
 - **Session:** a Claude Code session attached to the bot, through the mod or a wrapper. It has a
   stable id and a name (see [Identity](#identity)).
 - **Front desk:** the one session that gets everything not routed elsewhere: the General topic of

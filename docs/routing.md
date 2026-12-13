@@ -285,3 +285,6 @@ Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
+- **Roles:** owner-defined roles per session, routes that name a role instead of a session, and
+  dispatch strategies among a role's holders ([design](design/roles.md),
+  [#255](https://github.com/zmij/teleclaude/issues/255)).
