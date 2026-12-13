@@ -480,6 +480,46 @@ describe("a shared socket", () => {
     expect(sessions?.some((entry) => entry.identity === ownerIdentity)).toBe(true);
   });
 
+  it("lets alice's session resume by its identity after it restarted, and only then", async () => {
+    const first = await asAlice();
+    await first.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const attached = await first.request({
+      type: "attach",
+      sessionId: "a1",
+      identity: { name: "poc" },
+    });
+    const id = attached.identity?.id ?? "";
+    // Her session dies with its bridge; it comes back under a new harness id.
+    first.close();
+    await vi.waitFor(async () => {
+      const { sessions } = await (await asAlice()).request({ type: "sessions", sessionId: "x" });
+      expect(sessions?.some((entry) => entry.identity === id)).toBe(false);
+    });
+    const again = await asAlice();
+    await again.request({ type: "register", sessionId: "a2", label: "alice-proj" });
+    const resumed = await again.request({
+      type: "attach",
+      sessionId: "a2",
+      resume: true,
+      identity: { id, name: "poc" },
+    });
+    expect(resumed.identity?.id).toBe(id);
+    // Detached on purpose: a later restart does not resume.
+    await again.request({ type: "detach", sessionId: "a2" });
+    const third = await asAlice();
+    await third.request({ type: "register", sessionId: "a3", label: "alice-proj" });
+    expect(
+      await refusal(
+        third.request({
+          type: "attach",
+          sessionId: "a3",
+          resume: true,
+          identity: { id, name: "poc" },
+        }),
+      ),
+    ).toBe("not-resumable");
+  });
+
   it("carries messages between alice's and the owner's sessions, naming her (#225, step 11)", async () => {
     const owner = await SidecarConnection.connect(privateSocket);
     open.push(owner);

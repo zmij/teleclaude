@@ -187,8 +187,12 @@ with `TELECLAUDE_BOT=my_bot` (for a service, say).
   `share.listening`.
 - **Their sessions come back by themselves.** When your sidecar restarts, or its shared socket
   opens late, their sessions keep trying to reach it and attach again under their identity once it
-  answers, as yours do. A session that started, reloaded or ran `/teleclaude connect` while the
-  sidecar was out of reach waits for it the same way (`/teleclaude disconnect` stops waiting).
+  answers, as yours do. However long your sidecar is away (a restart on your cadence,
+  maintenance), they keep trying, backing off to once a minute. A session that restarted, reloaded
+  or ran `/teleclaude connect` while it was out of reach waits for it the same way
+  (`/teleclaude disconnect` stops waiting); a restarted session tries to resume on every remote bot
+  it has an identity on, and your sidecar decides (only an attachment that dropped, not one ended
+  on purpose). Your own sessions don't wait: a sidecar of yours that doesn't start is a fault.
 - **`may not connect`**: they are not in the group in this login. `id -Gn` lists their groups; a
   new membership needs a new login.
 - **`is not one of the bot's share.users`**: add them to `users:`, or drop the list.

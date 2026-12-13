@@ -1189,18 +1189,29 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
 /**
  * The configured bots this session may attach to again by itself: their
  * stores, read without starting a sidecar, say its attachment dropped and is
- * still the latest (no deliberate detach, no takeover since).
+ * still the latest (no deliberate detach, no takeover since). Other OS
+ * users' bots, whose stores are not readable here, are listed when this
+ * session has an identity on them: their sidecars decide on attach.
  */
 async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
   const config = await loadClientConfig();
   const found: ResumableBot[] = [];
   for (const bot of config.bots.values()) {
-    // A remote bot's store is its sidecar's user's, not readable here.
-    if (bot.setupMode || bot.remote !== undefined) {
+    if (bot.setupMode) {
       continue;
     }
     // A session that restarted under a new harness id is still the same one by its identity.
     const identity = await readIdentity(identityFile(bot.name));
+    if (bot.remote !== undefined) {
+      if (identity !== undefined) {
+        found.push({
+          bot: bot.name,
+          label: sessionName(values.name, sessionProject()),
+          remote: true,
+        });
+      }
+      continue;
+    }
     const record = readResumable(storePath(bot.fileKey), sessionId, identity);
     if (record !== undefined) {
       found.push({

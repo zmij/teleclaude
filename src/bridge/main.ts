@@ -10,7 +10,7 @@ import { restartSidecar } from "../shared/restart.js";
 import { connectOrStartSidecar, resolveTarget, sidecarScript } from "../shared/sidecar.js";
 import { SidecarUpgrader } from "../shared/upgrade.js";
 import { readBuild } from "../shared/version.js";
-import { type BridgeOutput, runBridge } from "./bridge.js";
+import { type BridgeOutput, REMOTE_RETRY_DELAYS_MS, runBridge } from "./bridge.js";
 
 /** When this build was installed: the sidecar script's mtime, if it can be read. */
 function installedAt(script: string): { ownInstalledAt?: number } {
@@ -41,6 +41,8 @@ async function main(): Promise<number> {
     return 2;
   }
   const target = await resolveTarget(values.project, values.bot);
+  const remote = target.bot.remote !== undefined;
+  emit({ type: "target", bot: target.bot.name, remote });
   const controller = new AbortController();
   process.once("SIGTERM", () => controller.abort());
   process.once("SIGINT", () => controller.abort());
@@ -97,6 +99,7 @@ async function main(): Promise<number> {
       return connectOrStartSidecar(target);
     },
     emit,
+    ...(remote && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
     signal: controller.signal,
   });
   upgrader.stop();

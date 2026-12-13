@@ -1525,6 +1525,11 @@ export interface ResumableBot {
   label: string;
   /** When the attachment dropped (ms), if known. */
   droppedAt?: number;
+  /**
+   * Another OS user's bot, listed because this session has an identity on
+   * it: its store is not readable here, so its sidecar decides on attach.
+   */
+  remote?: boolean;
 }
 
 export type ErrorCode =
