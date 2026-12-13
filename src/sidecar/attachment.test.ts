@@ -340,7 +340,7 @@ describe("Attachments: choosing the front desk", () => {
     const result = registry.makeFront("session-b");
     expect(result).toMatchObject({ ok: true, changed: true, previous: { sessionId: "session-a" } });
     expect(ownerTexts(result.effects)).toEqual([
-      "Front desk is now project-b (chosen by the owner).",
+      "Front desk is now project-b (the owner's /frontdesk).",
     ]);
     expect(registry.attached?.sessionId).toBe("session-b");
     expect(registry.makeFront("session-b")).toEqual({ ok: true, changed: false, effects: [] });
@@ -370,5 +370,72 @@ describe("Attachments: choosing the front desk", () => {
     expect(ownerTexts(registry.setCapable("session-a", false))).toEqual([
       "Front desk is now project-b (project-a is no longer capable).",
     ]);
+  });
+});
+
+describe("Attachments: other OS users' sessions and the front desk", () => {
+  const C = 3;
+  let registry: Attachments;
+  const ownerTexts = (effects: readonly Effect[]): string[] =>
+    effects.flatMap((effect) => (effect.kind === "owner" ? [effect.text] : []));
+
+  beforeEach(() => {
+    registry = new Attachments({ now: () => 1_000 });
+    registry.register(A, "own-a", "owner-a");
+    registry.register(B, "alice", "alice-proj", { foreign: true });
+    registry.register(C, "own-c", "owner-c");
+  });
+
+  it("gives no front desk to another user's session attached alone, even capable or taking over", () => {
+    const result = registry.attach("alice", { at: 1, capable: true, front: true });
+    expect(registry.attached).toBeUndefined();
+    expect(registry.noFrontDesk).toBe(true);
+    expect(registry.isForeign("alice")).toBe(true);
+    expect(ownerTexts(result.effects)[0]).toMatch(/don't take the front desk by themselves/);
+    // The owner's session, capable or not, takes the role.
+    registry.attach("own-a", { at: 2 });
+    expect(registry.attached?.sessionId).toBe("own-a");
+    expect(registry.noFrontDesk).toBe(false);
+  });
+
+  it("never hands another user's session the role: not as stand-in, oldest or on failover", () => {
+    registry.attach("own-a", { at: 2 });
+    // A capable one doesn't take it from a stand-in that isn't.
+    registry.attach("alice", { at: 1, capable: true });
+    expect(registry.attached?.sessionId).toBe("own-a");
+    expect(registry.setCapable("alice", false)).toEqual([]);
+    expect(registry.setCapable("alice", true)).toEqual([]);
+    expect(registry.attached?.sessionId).toBe("own-a");
+    // Out of limits: no failover to it.
+    registry.setCapable("own-a", true);
+    const failed = registry.setUsage("own-a", { limited: true, resetsAt: 5_000, windows: [] });
+    expect(registry.attached?.sessionId).toBe("own-a");
+    expect(ownerTexts(failed)[0]).toMatch(/^No front desk: messages are held/);
+    // The owner's front desk leaving, though alice is older: no front desk.
+    const left = registry.detach("own-a");
+    expect(registry.attached).toBeUndefined();
+    expect(ownerTexts(left)).toEqual([
+      "owner-a detached. No front desk: only sessions of other OS users are attached, and they don't take it by themselves; messages are held.",
+    ]);
+  });
+
+  it("lets the owner's /frontdesk give it the role, only while it holds it", () => {
+    registry.attach("own-a", { at: 1 });
+    registry.attach("alice", { at: 2 });
+    registry.attach("own-c", { at: 3 });
+    const made = registry.makeFront("alice");
+    expect(made.ok && made.changed).toBe(true);
+    expect(ownerTexts(made.effects)).toEqual([
+      "Front desk is now alice-proj (the owner's /frontdesk).",
+    ]);
+    expect(registry.attached?.sessionId).toBe("alice");
+    // The owner moves it on: alice doesn't get it back by herself.
+    registry.makeFront("own-c");
+    registry.detach("own-c");
+    expect(registry.attached?.sessionId).toBe("own-a");
+    // Chosen again, then leaving: the role goes to the owner's session.
+    registry.makeFront("alice");
+    registry.detach("alice");
+    expect(registry.attached?.sessionId).toBe("own-a");
   });
 });

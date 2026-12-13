@@ -22,6 +22,11 @@ import type { NoticeKind } from "./notices.js";
  * ordinary session until it is picked again, or the owner chooses it
  * (`/frontdesk`, {@link Attachments.makeFront}).
  *
+ * Sessions of other OS users (the shared socket, #225 step 12) never take the
+ * role by themselves: not as a stand-in, not as the oldest, not on failover.
+ * Only the owner's `/frontdesk` gives it to one, and it keeps it only while it
+ * holds it. With only such sessions attached there is no front desk.
+ *
  * Pure state, no I/O. Every operation returns the effects it implies (events
  * for connected bridges, notices for the owner) and the caller delivers them.
  * Registrations are keyed by connection, so attachment always belongs to a
@@ -103,6 +108,10 @@ export class Attachments {
   readonly #attached: Entry[] = [];
   /** Connections that declared themselves front-desk capable. */
   readonly #capable = new Set<ConnectionId>();
+  /** Connections of other OS users' sessions (the shared socket). */
+  readonly #foreign = new Set<ConnectionId>();
+  /** Other users' sessions the owner made the front desk (`/frontdesk`), while they hold it. */
+  readonly #chosen = new Set<ConnectionId>();
   readonly #pick: FrontDeskPicker;
   /** The latest usage reading of each connection that reported one (#225, step 6). */
   readonly #readings = new Map<ConnectionId, UsageReading>();
@@ -120,7 +129,12 @@ export class Attachments {
    * same session replaces the older one; if the older one was attached, the
    * attachment is cleared, not inherited.
    */
-  register(connection: ConnectionId, sessionId: string, label: string): Effect[] {
+  register(
+    connection: ConnectionId,
+    sessionId: string,
+    label: string,
+    options: { foreign?: boolean } = {},
+  ): Effect[] {
     if (this.#byConnection.has(connection)) {
       throw new Error(`connection ${connection} is already registered`);
     }
@@ -131,6 +145,9 @@ export class Attachments {
     }
     this.#byConnection.set(connection, { connection, sessionId, label });
     this.#bySession.set(sessionId, connection);
+    if (options.foreign === true) {
+      this.#foreign.add(connection);
+    }
     return effects;
   }
 
@@ -155,7 +172,7 @@ export class Attachments {
     const label = this.#label(connection);
     const index = this.#index(connection);
     if (index >= 0) {
-      if (options.front !== true || index === 0) {
+      if (options.front !== true || index === 0 || !this.#eligible(connection)) {
         return { ok: true, effects: [] };
       }
       this.#toHead(index);
@@ -166,21 +183,36 @@ export class Attachments {
     const replaced =
       options.replacing === undefined ? undefined : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === undefined ? -1 : this.#index(replaced);
-    const front = this.#attached[0]?.connection;
+    const head = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
+    const eligible = this.#eligible(connection);
     let standIn: ConnectionId | undefined;
     let limitedFront: ConnectionId | undefined;
     if (replaced !== undefined && replacedIndex >= 0) {
-      // It takes the replaced session's place, front desk included.
+      // It takes the replaced session's place, front desk included (the
+      // owner's choice of it carries over: it is the same identity).
       this.#attached.splice(replacedIndex, 1, entry);
+      if (this.#chosen.delete(replaced)) {
+        this.#chosen.add(connection);
+      }
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
-    } else if (options.front === true) {
+    } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-    } else if (front !== undefined && !this.#capable.has(front) && this.#capable.has(connection)) {
+    } else if (head !== undefined && front === undefined && eligible) {
+      // Only other users' sessions are attached: the owner's takes the role.
+      this.#attached.unshift(entry);
+    } else if (
+      front !== undefined &&
+      eligible &&
+      !this.#capable.has(front) &&
+      this.#capable.has(connection)
+    ) {
       // A capable session takes the role from one standing in for want of any.
       this.#attached.unshift(entry);
       standIn = front;
     } else if (
       front !== undefined &&
+      eligible &&
       this.#capable.has(connection) &&
       !this.#headroom(front) &&
       this.#headroom(connection)
@@ -225,14 +257,18 @@ export class Attachments {
     if (index === 0) {
       return { ok: true, changed: false, effects: [] };
     }
-    const first = this.#attached[0]?.connection;
+    const first = this.#frontConnection();
     const previous = first === undefined ? undefined : this.#byConnection.get(first);
+    if (this.#foreign.has(connection)) {
+      // The one way another user's session gets the role.
+      this.#chosen.add(connection);
+    }
     this.#toHead(index);
     return {
       ok: true,
       changed: true,
       ...(previous !== undefined && { previous }),
-      effects: [this.#switched(connection, "chosen by the owner")],
+      effects: [this.#switched(connection, "the owner's /frontdesk")],
     };
   }
 
@@ -248,17 +284,17 @@ export class Attachments {
     }
     this.#setCapableFlag(connection, capable);
     const index = this.#index(connection);
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (index < 0 || front === undefined) {
       return [];
     }
-    if (capable && index > 0 && !this.#capable.has(front)) {
+    if (capable && index > 0 && !this.#capable.has(front) && this.#eligible(connection)) {
       this.#toHead(index);
       return [this.#switched(connection, `${this.#label(front)} was standing in`)];
     }
     if (!capable && index === 0) {
       const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection));
-      const next = this.#pickFrom(rest);
+      const next = this.#pickFrom(rest, true);
       if (next !== undefined) {
         this.#toHead(this.#index(next));
         return [this.#switched(next, `${this.#label(connection)} is no longer capable`)];
@@ -280,7 +316,7 @@ export class Attachments {
     }
     const before = this.#readings.get(connection);
     this.#readings.set(connection, reading);
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (front === undefined || this.#index(connection) < 0 || this.#headroom(front)) {
       return [];
     }
@@ -302,14 +338,14 @@ export class Attachments {
    * a limit lifts, so a session whose limit lifted first takes over.
    */
   failOver(): Effect[] {
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (front === undefined || this.#headroom(front)) {
       return [];
     }
     const rest = this.#attached
       .slice(1)
       .filter((entry) => this.#capable.has(entry.connection) && this.#headroom(entry.connection));
-    const next = this.#pickFrom(rest);
+    const next = this.#pickFrom(rest, true);
     if (next !== undefined) {
       this.#toHead(this.#index(next));
       return [this.#switched(next, this.#outOfLimits(front))];
@@ -337,7 +373,7 @@ export class Attachments {
 
   /** Whether the front desk is out of limits now (messages to it are held). */
   frontLimited(): boolean {
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     return front !== undefined && !this.#headroom(front);
   }
 
@@ -381,10 +417,24 @@ export class Attachments {
     return connection !== undefined && this.#index(connection) >= 0;
   }
 
-  /** The front desk: the oldest attached session, which gets every unrouted update. */
+  /**
+   * The front desk, which gets every unrouted update; none while only other
+   * users' sessions (that the owner did not choose) are attached.
+   */
   get attached(): Registration | undefined {
-    const first = this.#attached[0];
-    return first === undefined ? undefined : this.#byConnection.get(first.connection);
+    const front = this.#frontConnection();
+    return front === undefined ? undefined : this.#byConnection.get(front);
+  }
+
+  /** Whether sessions are attached but none may be the front desk (only other users'). */
+  get noFrontDesk(): boolean {
+    return this.#attached.length > 0 && this.#frontConnection() === undefined;
+  }
+
+  /** Whether a session is another OS user's (registered from the shared socket). */
+  isForeign(sessionId: string): boolean {
+    const connection = this.#bySession.get(sessionId);
+    return connection !== undefined && this.#foreign.has(connection);
   }
 
   /** Every attached session, oldest first (the first is the front desk). */
@@ -441,13 +491,18 @@ export class Attachments {
   /** What the owner is told about the front desk when a session attached (none when alone). */
   #frontDeskNote(connection: ConnectionId): string {
     const others = this.#attached.length - 1;
-    const first = this.#attached[0];
-    if (others === 0 || first === undefined) {
+    const first = this.#frontConnection();
+    if (first === undefined) {
+      return this.#foreign.has(connection)
+        ? " Sessions of other OS users don't take the front desk by themselves: messages are held."
+        : "";
+    }
+    if (others === 0) {
       return "";
     }
-    return first.connection === connection
+    return first === connection
       ? ` It is the front desk; ${others} other session(s) attached.`
-      : ` ${this.#label(first.connection)} stays the front desk.`;
+      : ` ${this.#label(first)} stays the front desk.`;
   }
 
   /**
@@ -463,8 +518,16 @@ export class Attachments {
     if (index !== 0) {
       return { kind: "owner", notice, text: `${label} ${notice}.` };
     }
+    this.#chosen.delete(connection);
     const next = this.#pickFrom(this.#attached);
     if (next === undefined) {
+      if (this.#attached.length > 0) {
+        return {
+          kind: "owner",
+          notice,
+          text: `${label} ${notice}. No front desk: only sessions of other OS users are attached, and they don't take it by themselves; messages are held.`,
+        };
+      }
       // Only worth a word where sessions declare the role.
       const none = this.#capable.has(connection) ? " No front desk: no session is attached." : "";
       return { kind: "owner", notice, text: `${label} ${notice}.${none}` };
@@ -477,10 +540,15 @@ export class Attachments {
     };
   }
 
-  /** The next front desk among `entries`: a capable one the picker chooses, else the oldest. */
-  #pickFrom(entries: readonly Entry[]): ConnectionId | undefined {
+  /**
+   * The next front desk among `entries`: a capable one the picker chooses,
+   * else (unless `capableOnly`) the oldest. Other users' sessions are never
+   * picked: only the owner gives them the role.
+   */
+  #pickFrom(entries: readonly Entry[], capableOnly = false): ConnectionId | undefined {
+    const owned = entries.filter((entry) => !this.#foreign.has(entry.connection));
     const candidates: AttachedRegistration[] = [];
-    for (const { connection, at } of entries) {
+    for (const { connection, at } of owned) {
       const registration = this.#byConnection.get(connection);
       if (registration !== undefined && this.#capable.has(connection)) {
         candidates.push({ ...registration, attachedAt: at });
@@ -498,8 +566,11 @@ export class Attachments {
         candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
       return chosen?.connection;
     }
+    if (capableOnly) {
+      return undefined;
+    }
     let oldest: Entry | undefined;
-    for (const entry of entries) {
+    for (const entry of owned) {
       if (oldest === undefined || entry.at < oldest.at) {
         oldest = entry;
       }
@@ -514,8 +585,24 @@ export class Attachments {
     }
     const [entry] = this.#attached.splice(index, 1);
     if (entry !== undefined) {
+      const before = this.#attached[0]?.connection;
+      if (before !== undefined) {
+        // Another user's session the owner chose keeps the role only while it holds it.
+        this.#chosen.delete(before);
+      }
       this.#attached.unshift(entry);
     }
+  }
+
+  /** The front desk's connection: the head, unless it is another user's the owner did not choose. */
+  #frontConnection(): ConnectionId | undefined {
+    const head = this.#attached[0]?.connection;
+    return head !== undefined && this.#eligible(head) ? head : undefined;
+  }
+
+  /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
+  #eligible(connection: ConnectionId): boolean {
+    return !this.#foreign.has(connection) || this.#chosen.has(connection);
   }
 
   /** Whether a connection can take messages: not out of usage limits. */
@@ -562,6 +649,8 @@ export class Attachments {
       effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
     this.#capable.delete(connection);
+    this.#foreign.delete(connection);
+    this.#chosen.delete(connection);
     this.#readings.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {

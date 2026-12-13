@@ -68,6 +68,7 @@ import {
 import { customReaction } from "../shared/reactions.js";
 import {
   groupId,
+  isTrustedUser,
   newNonce,
   PROOF_TTL_MS,
   readProof,
@@ -675,8 +676,9 @@ export interface ShareDeps {
 }
 
 /**
- * Requests sessions of other OS users may not make: they act for the owner on
- * the bot or the sidecar itself, or read what only the owner should.
+ * Requests sessions of other OS users may not make, unless the user is
+ * trusted (`share.trusted`): they act for the owner on the bot or the sidecar
+ * itself, or read what only the owner should.
  */
 const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "shutdown",
@@ -931,6 +933,14 @@ export class SidecarServer {
       return true;
     }
     const attached = this.#attachments.attached;
+    if (attached === undefined && this.#attachments.noFrontDesk) {
+      // Only other users' sessions are attached: they don't take the front
+      // desk's messages; held until a session of the owner's attaches.
+      this.#limitHeld.push(routed);
+      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
+      this.#log("a message for the front desk is held: only other OS users' sessions are attached");
+      return false;
+    }
     if (attached === undefined) {
       this.#options.telemetry?.sessionEvent("message", false);
       if ((message.tag !== undefined && !message.tag.addressed) || message.from.peer === true) {
@@ -1005,10 +1015,18 @@ export class SidecarServer {
 
   /** After the front desk moved (#225, step 5): the sessions are told who holds the role. */
   #frontDeskMoved(previous: string | undefined, current: Registration | undefined): void {
+    const reason = this.#frontDeskNote;
     const note =
-      this.#frontDeskNote ??
-      (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
+      reason ?? (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
     this.#frontDeskNote = undefined;
+    // Every change of the role, with why (session ids and labels only).
+    this.#log(
+      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${
+        current !== undefined && this.#attachments.isForeign(current.sessionId)
+          ? " (another OS user's session)"
+          : ""
+      }: ${reason ?? (current === undefined ? (this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached") : previous === undefined ? "the first session attached" : "the front desk left")}`,
+    );
     const before = previous === undefined ? undefined : this.#attachments.attachedSession(previous);
     if (before !== undefined && before.sessionId !== current?.sessionId) {
       this.#write(before.connection, {
@@ -2094,9 +2112,11 @@ export class SidecarServer {
     if (holder !== undefined && holder !== owner) {
       return refuse("that session belongs to another user", "unauthorized");
     }
-    if (OWNER_ONLY_REQUESTS.has(request.type)) {
+    if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal.user)) {
       return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
+    // Trusted or not, files travel as contents: the sidecar runs as the owner,
+    // so a path would read the owner's files.
     if (request.type === "download" && request.contents !== true) {
       return refuse(
         "files travel as contents for sessions of other OS users: download with contents",
@@ -2143,6 +2163,20 @@ export class SidecarServer {
 
   #principalOf(connection: ConnectionId): Principal {
     return this.#principals.get(connection) ?? { kind: "local" };
+  }
+
+  /** Whether an OS user's sessions have the owner's rights (`share.trusted`). */
+  #isTrusted(user: string): boolean {
+    return isTrustedUser(this.#shared?.config.trusted, user);
+  }
+
+  /** How another OS user's session stands, from whose it is; undefined for the owner's own. */
+  #otherUser(sessionId: string): "trusted" | "limited" | undefined {
+    const owner = this.#sessionOwners.get(sessionId);
+    if (owner === undefined || !owner.startsWith("user:")) {
+      return undefined;
+    }
+    return this.#isTrusted(owner.slice("user:".length)) ? "trusted" : "limited";
   }
 
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
@@ -2283,7 +2317,13 @@ export class SidecarServer {
         let effects: Effect[];
         try {
           const wasAttached = this.#attachments.canSend(sessionId);
-          effects = this.#attachments.register(connection, sessionId, request.label);
+          effects = this.#attachments.register(connection, sessionId, request.label, {
+            // Other users' sessions don't take the front desk by themselves, unless trusted.
+            foreign: (() => {
+              const principal = this.#principalOf(connection);
+              return principal.kind === "shared" && !this.#isTrusted(principal.user);
+            })(),
+          });
           if (wasAttached) {
             // A new bridge replaced the attached one: that attachment dropped.
             this.#recordEnd(sessionId, "dropped");
@@ -2567,7 +2607,15 @@ export class SidecarServer {
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
             ...(this.#principalOf(connection).kind === "shared" && {
               sharedAs: (this.#principalOf(connection) as { user: string }).user,
+              ...(this.#isTrusted((this.#principalOf(connection) as { user: string }).user) && {
+                sharedTrusted: true,
+              }),
             }),
+            ...(this.#principalOf(connection).kind === "local" &&
+              this.#shared?.config.trusted !== undefined && {
+                sharedTrustedUsers:
+                  this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted],
+              }),
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(this.tagWatches.length > 0 && {
@@ -3914,7 +3962,9 @@ export class SidecarServer {
    */
   attachedSessions(asking?: string): AttachedSessionInfo[] {
     const all = this.#attachments.attachedAll();
-    return all.map((attached, index) => {
+    const front = this.#attachments.attached?.sessionId;
+    return all.map((attached) => {
+      const otherUser = this.#otherUser(attached.sessionId);
       const known = this.#identities.get(attached.sessionId);
       let details: IdentityDetails | undefined;
       if (known !== undefined) {
@@ -3933,7 +3983,8 @@ export class SidecarServer {
         ...(details?.user !== undefined && { user: details.user }),
         ...(details?.role !== undefined && { role: details.role }),
         attachedAt: attached.attachedAt,
-        frontDesk: index === 0,
+        frontDesk: attached.sessionId === front,
+        ...(otherUser !== undefined && { otherUser }),
         ...(this.#wrappers.has(attached.sessionId) && { wrapped: true }),
         ...(asking !== undefined && attached.sessionId === asking && { self: true }),
       };

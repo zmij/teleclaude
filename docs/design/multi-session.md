@@ -567,15 +567,25 @@ connect; `users:` narrows that to named users.
   prove the user, and never start, restart, upgrade or stop the sidecar. The bot's delegation and
   widget defaults come from the sidecar (`bot-settings`), since the owner's config is not readable.
 - **What other users' sessions may not do:** owner-level requests (`shutdown`, `resume-polling`,
-  `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`); requests that name
-  files (paths in `send-media`, `download` into a folder, `stickers` and `apps` with paths); and
-  anything for a session another user registered. A registered harness session belongs to the
+  `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`), unless the user is
+  trusted (`share.trusted`); requests that name files (paths in `send-media`, `download` into a
+  folder, `stickers` and `apps` with paths), trusted or not, because the sidecar runs as the owner
+  and a path would read the owner's files; and anything for a session another user registered. A registered harness session belongs to the
   user that registered it; an attach presenting an identity recorded for another user gets a new
   identity instead; `forget` of another user's identity is refused.
 - **Files as contents:** `upload` sends a file in base64 chunks (512 KiB, under the IPC line limit)
   to a private folder of the sidecar's, and a `send-media` file names the upload; `download` with
   `contents` keeps the file there and `fetch` returns it in chunks. Transfers belong to the
   connection that made them and go when it closes, after the first full fetch, or after 10 minutes.
+- **The front desk:** a session of an untrusted user never takes the role by itself: not as the
+  first or oldest session, as a stand-in for want of a capable one, on a capable declaration, or on
+  failover when the front desk is out of limits. `Attachments` marks such connections (`foreign`)
+  and leaves them out of every pick; the head of the order is the front desk only when it may hold
+  the role. The owner's `/frontdesk` gives it the role (`makeFront`), which it keeps only while it
+  holds it. With only such sessions attached there is no front desk, and messages for it are held
+  in memory until one of the owner's (or a trusted user's) sessions attaches. A trusted user's
+  sessions pick and are picked like the owner's own. Every change of the role is logged with the
+  sessions on both sides and the reason.
 - **Staying up:** a sidecar with `share:` doesn't exit when idle; other users' sessions can't start
   it again.
 - **Setup:** `teleclaude share <bot>` (the owner: group, folder, config lines, the running sidecar,
@@ -624,7 +634,8 @@ in chunks.
 No new security layer. The assumptions, stated explicitly:
 
 - Everyone who can connect to the socket is trusted as much as the owner's own sessions, short
-  of owner-level requests and the owner's files (see above). Locally, group membership (narrowed
+  of owner-level requests, the front desk by itself, and the owner's files (see above); users in
+  `share.trusted` get the first two as well, never the owner's files. Locally, group membership (narrowed
   by `users:`) is the whole gate. Remotely, it is whoever holds an SSH key that can open the
   tunnel: anyone with that key can attach a session and act as the owner's own.
 - The machines and OS users are the owner's own accounts, hosts and service users, not strangers.

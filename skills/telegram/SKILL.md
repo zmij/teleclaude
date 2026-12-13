@@ -196,7 +196,10 @@ user, a "remote" bot), the bot and its sidecar are theirs: you can't restart it,
 use owner-level tools (`access`, `bots`, `manage_group`, `manage_members`, `manage_topics`,
 `welcome_post`, `inline`); they answer `not-shared`. Sending files and downloading work as usual
 (the files travel through the connection); `sticker_create`, `sticker_pack` with files and
-`app_publish` don't yet. Ask the bot's owner for anything owner-level.
+`app_publish` don't yet. Ask the bot's owner for anything owner-level. Such a session doesn't
+become the front desk by itself; the owner's `/frontdesk` can make it one. When status says this
+user is **trusted**, the owner-level tools work too, and the session can take the front desk like
+the owner's own; file paths still don't (files travel as contents).
 
 ## Forwarded messages and history
 

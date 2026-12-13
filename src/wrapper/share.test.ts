@@ -177,6 +177,14 @@ describe("parseArgs for share and join", () => {
       kind: "share",
       share: { bot: "tcl", group: "tlc", users: ["alice", "bob"] },
     });
+    expect(parseArgs(["share", "tcl", "--trusted=alice"])).toEqual({
+      kind: "share",
+      share: { bot: "tcl", trusted: ["alice"] },
+    });
+    expect(parseArgs(["share", "tcl", "--trusted=*"])).toEqual({
+      kind: "share",
+      share: { bot: "tcl", trusted: ["*"] },
+    });
     expect(parseArgs(["join", "tcl", "--socket", "/srv/t.sock"])).toEqual({
       kind: "join",
       join: { bot: "tcl", socket: "/srv/t.sock" },

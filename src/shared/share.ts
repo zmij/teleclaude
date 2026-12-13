@@ -37,6 +37,22 @@ export interface ShareConfig {
   group: string;
   /** When set, only these OS users (by name) may connect, besides the sidecar's own. */
   users?: readonly string[];
+  /**
+   * OS users whose sessions get the owner's rights: owner-level requests, and
+   * the front desk by themselves. Files still travel as contents for them.
+   * `"*"`: everyone the share lets in (the group, narrowed by `users`).
+   */
+  trusted?: readonly string[] | "*";
+}
+
+/** What `share.trusted` says, for people: the names, or everyone the share lets in. */
+export function describeTrusted(trusted: readonly string[] | "*"): string {
+  return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
+}
+
+/** Whether `share.trusted` trusts an OS user. */
+export function isTrustedUser(trusted: readonly string[] | "*" | undefined, user: string): boolean {
+  return trusted === "*" || trusted?.includes(user) === true;
 }
 
 /** A bot whose sidecar another OS user runs (`remote:` in the session user's config). */

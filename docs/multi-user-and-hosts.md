@@ -31,7 +31,7 @@ end.
 
 ### What other users' sessions may do
 
-The same as your own sessions, except:
+Untrusted users (the default) may do the same as your own sessions, except:
 
 - nothing owner-level: no `restart`, `resume`, `logs`, `access`, `bots`, group and topic
   administration (`manage_group`, `manage_members`, `manage_topics`), `welcome_post`, the guard's
@@ -39,7 +39,27 @@ The same as your own sessions, except:
 - no file paths: `sticker_create` and `sticker_pack` with files, and `app_publish` of a folder, are
   not available to them yet (sending files and downloading are);
 - nothing for another user's sessions: they can't detach, forget or take over a session of yours
-  (or of another user), nor attach under its identity.
+  (or of another user), nor attach under its identity;
+- no front desk by themselves: their sessions never take the role as the first or oldest session,
+  as a stand-in, or when yours runs out of usage limits, even when they declare themselves
+  front-desk capable. Your `/frontdesk` in such a session's topic gives it the role, and it keeps
+  it only while it holds it. With only their sessions attached, there is no front desk: messages
+  for it are held until one of your sessions attaches.
+
+**Trusted users** (`trusted: [alice]` in `share:`) have your rights: their sessions may make the
+owner-level requests above, and take the front desk by themselves like your own. One thing stays
+refused for them too: file paths. The sidecar runs as you, so a path would read your files; their
+sessions send and fetch files as contents. They still can't act on a session another user
+registered. `teleclaude share my_bot --trusted alice` prints the line; `/teleclaude status` lists
+the trusted users, `/teleclaude sessions` marks other users' sessions as "trusted user" or "other
+user", and their own status says whether they are trusted.
+
+`trusted: "*"` (or `["*"]`) trusts everyone the share lets in: the group's members, narrowed by
+`users:` when it is set. It stands alone: `"*"` among names is a config error. Status and doctor
+show it as "everyone the share lets in"; `teleclaude share my_bot --trusted='*'` prints it.
+
+Every change of the front desk is logged by the sidecar (`front desk: <from> -> <to>: <why>`),
+with the session ids and the reason, such as the owner's `/frontdesk`.
 
 The Telegram side doesn't change: your allowlist, owner-only buttons and the untrusted marking of
 Telegram input apply to every session, whoever runs it.
@@ -52,7 +72,8 @@ for long.
 
 **Trust:** everyone in the group can attach a session to your bot and act through it as your own
 sessions do (send to your chats, read the history the bot keeps). Put only accounts you trust that
-much in the group, or list them under `users:`.
+much in the group, or list them under `users:`. A trusted user (`trusted:`) can do everything
+you can through the bot, short of reading your files: trust only your own accounts that much.
 
 ## Setting it up
 
@@ -75,7 +96,7 @@ others can't pass through it.
 ### 2. You: share the bot
 
 ```sh
-teleclaude share my_bot                        # or: --group <name> --socket <path> --users alice,bob
+teleclaude share my_bot                        # or: --group <name> --socket <path> --users alice,bob --trusted alice
 ```
 
 It checks the group and your membership, makes the folder the group's with the right mode if it is

@@ -1862,10 +1862,10 @@ function parseSocketPath(value: unknown, where: string): string {
   return socket;
 }
 
-/** `share: { socket, group, users }`: a shared socket for other OS users' sessions. */
+/** `share: { socket, group, users, trusted }`: a shared socket for other OS users' sessions. */
 function parseShare(value: unknown, where: string): ShareConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  rejectUnknownKeys(map, ["socket", "group", "users", "trusted"], where);
   const socket = parseSocketPath(map.socket, where);
   if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
     throw new ConfigError(`${where}: group must name an OS group`);
@@ -1881,7 +1881,34 @@ function parseShare(value: unknown, where: string): ShareConfig {
     }
     users = map.users as string[];
   }
-  return { socket, group: map.group, ...(users !== undefined && { users }) };
+  let trusted: string[] | "*" | undefined;
+  if (map.trusted === "*" || (Array.isArray(map.trusted) && map.trusted.includes("*"))) {
+    // Everyone the share lets in; "*" among names would be ambiguous, so it stands alone.
+    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+      throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
+    }
+    trusted = "*";
+  } else if (map.trusted !== undefined) {
+    if (
+      !Array.isArray(map.trusted) ||
+      !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))
+    ) {
+      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    }
+    trusted = map.trusted as string[];
+    const outside = users === undefined ? [] : trusted.filter((user) => !users?.includes(user));
+    if (outside.length > 0) {
+      throw new ConfigError(
+        `${where}: trusted users must be among users (${outside.join(", ")} is not)`,
+      );
+    }
+  }
+  return {
+    socket,
+    group: map.group,
+    ...(users !== undefined && { users }),
+    ...(trusted !== undefined && trusted.length > 0 && { trusted }),
+  };
 }
 
 /** `remote: { socket }`: another OS user's sidecar, reached on its shared socket. */

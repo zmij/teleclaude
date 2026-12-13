@@ -7,7 +7,7 @@ import { fetchDownload, uploadFile } from "../src/shared/contents.js";
 import type { DownloadRequest, SendMediaRequest, SessionEvent } from "../src/shared/protocol.js";
 import { readProof, writeProof } from "../src/shared/share.js";
 import { proveUser } from "../src/shared/sidecar.js";
-import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
+import { type IncomingMessage, type Messenger, SidecarServer } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
 
 /**
@@ -26,6 +26,15 @@ class Quiet implements Messenger {
   }
 }
 
+/** A private message from the owner. */
+function ownerMessage(text: string): IncomingMessage {
+  return {
+    text,
+    chat: { id: OWNER_CHAT, type: "private" },
+    from: { id: OWNER_CHAT, name: "Owner" },
+  };
+}
+
 describe("a shared socket", () => {
   let dir: string;
   let shareDir: string;
@@ -40,7 +49,7 @@ describe("a shared socket", () => {
   let downloads: DownloadRequest[];
   const open: SidecarConnection[] = [];
 
-  async function start(allowed?: string[]): Promise<void> {
+  async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
     server = new SidecarServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
@@ -74,6 +83,7 @@ describe("a shared socket", () => {
         socket: sharedSocket,
         group: "teleclaude",
         ...(allowed !== undefined && { users: allowed }),
+        ...(trusted !== undefined && { trusted }),
       },
       {
         groupId: async () => gid,
@@ -211,6 +221,106 @@ describe("a shared socket", () => {
       ),
     ).toBe("not-shared");
     expect(sent).toEqual([]);
+  });
+
+  it("gives a trusted user's sessions the owner's rights, but never file paths", async () => {
+    await server.close();
+    await start(undefined, ["alice"]);
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1" });
+    // Past the gate: whatever it answers, it is not the owner-only refusal.
+    expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).not.toBe(
+      "not-shared",
+    );
+    const { status } = await alice.request({ type: "status", sessionId: "a1" });
+    expect(status?.sharedAs).toBe("alice");
+    expect(status?.sharedTrusted).toBe(true);
+    // The sidecar runs as the owner: a path would read the owner's files.
+    expect(
+      await refusal(
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+      ),
+    ).toBe("not-shared");
+    expect(
+      await refusal(
+        alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),
+      ),
+    ).toBe("not-shared");
+    expect(sent).toEqual([]);
+  });
+
+  it("never makes an untrusted user's session the front desk by itself; the owner's /frontdesk does", async () => {
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const hers = await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      takeover: true,
+      frontDesk: true,
+      identity: { name: "helper" },
+    });
+    // Alone, capable, even asking to take over: no front desk.
+    expect(server.isAttached).toBe(false);
+    expect(await server.deliverMessage(ownerMessage("for the front desk"))).toBe(false);
+
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    const ownerEvents: SessionEvent[] = [];
+    owner.onEvent((event) => ownerEvents.push(event));
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    await owner.request({ type: "attach", sessionId: "own", identity: { name: "main" } });
+    // The owner's session takes the role, and gets what was held.
+    await vi.waitFor(() =>
+      expect(ownerEvents).toContainEqual(
+        expect.objectContaining({ type: "message", text: "for the front desk" }),
+      ),
+    );
+    let { sessions } = await owner.request({ type: "sessions", sessionId: "own" });
+    expect(sessions?.find((entry) => entry.frontDesk)?.name).toBe("main");
+    expect(sessions?.find((entry) => entry.name === "helper")?.otherUser).toBe("limited");
+
+    // Only the owner gives it the role.
+    const choice = await server.makeFrontDesk(hers.identity?.id ?? "");
+    expect(choice.status).toBe("moved");
+    ({ sessions } = await owner.request({ type: "sessions", sessionId: "own" }));
+    expect(sessions?.find((entry) => entry.frontDesk)?.name).toBe("helper");
+  });
+
+  it("lets a trusted user's session take the front desk like the owner's", async () => {
+    await server.close();
+    await start(undefined, ["alice"]);
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    expect(server.isAttached).toBe(true);
+    const { sessions } = await alice.request({ type: "sessions", sessionId: "a1" });
+    expect(sessions?.[0]).toMatchObject({ name: "helper", frontDesk: true, otherUser: "trusted" });
+  });
+
+  it('trusts everyone the share lets in with trusted: "*"', async () => {
+    await server.close();
+    await start(["alice"], "*");
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    expect(server.isAttached).toBe(true);
+    expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).not.toBe(
+      "not-shared",
+    );
+    const { status } = await alice.request({ type: "status", sessionId: "a1" });
+    expect(status?.sharedTrusted).toBe(true);
+    // Still no paths.
+    expect(
+      await refusal(
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+      ),
+    ).toBe("not-shared");
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const mine = await owner.request({ type: "status", sessionId: "own" });
+    expect(mine.status?.sharedTrustedUsers).toEqual(["*"]);
   });
 
   it("keeps each user's sessions their own", async () => {
