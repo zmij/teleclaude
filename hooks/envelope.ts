@@ -187,11 +187,14 @@ export interface EnvelopeReplyToOption {
  */
 export interface EnvelopeMeantFor {
   session: string;
-  reason: "not-owner" | "offline";
+  reason: "not-owner" | "offline" | "handoff";
 }
 
 /** The guidance for a message or press meant for another session. */
 function meantForGuidance(meant: EnvelopeMeantFor, what: string): string {
+  if (meant.reason === "handoff") {
+    return `The owner handed this ${what} to you: it was held for another session (meant_for), which was away. Handle it.`;
+  }
   return meant.reason === "offline"
     ? `You are the front desk: this ${what} was meant for another session (meant_for), which is away; ` +
         "handle it or tell the person that session is away."

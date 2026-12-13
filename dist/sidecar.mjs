@@ -25142,6 +25142,267 @@ function parseUserAuth(value, where, resolvePath2) {
 }
 __name(parseUserAuth, "parseUserAuth");
 
+// src/shared/identity.ts
+import { createHash, randomBytes } from "node:crypto";
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function isUuid(value) {
+  return typeof value === "string" && UUID.test(value);
+}
+__name(isUuid, "isUuid");
+function uuidv7(now = Date.now(), random = randomBytes(10)) {
+  const bytes2 = Buffer.alloc(16);
+  bytes2.writeUIntBE(Math.max(0, Math.floor(now)) % 2 ** 48, 0, 6);
+  random.copy(bytes2, 6, 0, 10);
+  bytes2[6] = 112 | (bytes2[6] ?? 0) & 15;
+  bytes2[8] = 128 | (bytes2[8] ?? 0) & 63;
+  const hex = bytes2.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+__name(uuidv7, "uuidv7");
+var MAX_IDENTITY_NAME = 64;
+var TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
+function cleanSessionName(raw) {
+  if (/[\p{Cc}\u2028\u2029]/u.test(raw.replace(/[ \t]/g, ""))) {
+    throw new Error("a session name is one line without control characters");
+  }
+  const name = raw.replace(TOPIC_MARKS, "").replace(/\s+/g, " ").trim();
+  if (name === "" || name.length > MAX_IDENTITY_NAME) {
+    throw new Error(`a session name is 1 to ${MAX_IDENTITY_NAME} characters`);
+  }
+  return name;
+}
+__name(cleanSessionName, "cleanSessionName");
+
+// src/shared/unknown-keys.ts
+var sink;
+function collectUnknownKeys(parse3) {
+  const outer = sink;
+  const warnings = [];
+  sink = warnings;
+  try {
+    return { value: parse3(), warnings };
+  } finally {
+    sink = outer;
+  }
+}
+__name(collectUnknownKeys, "collectUnknownKeys");
+function noteWarning(message) {
+  sink?.push(message);
+}
+__name(noteWarning, "noteWarning");
+function checkUnknownKeys(map, known, where, fail2) {
+  for (const key of Object.keys(map)) {
+    if (known.includes(key)) {
+      continue;
+    }
+    const near = closest(key, known);
+    if (sink === void 0) {
+      throw fail2(
+        `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known.join(", ")})`
+      );
+    }
+    delete map[key];
+    sink.push(
+      `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
+    );
+  }
+}
+__name(checkUnknownKeys, "checkUnknownKeys");
+function closest(key, known) {
+  const limit = key.length <= 4 ? 1 : 2;
+  let best;
+  let bestDistance = limit + 1;
+  for (const candidate of known) {
+    const distance = editDistance(key.toLowerCase(), candidate.toLowerCase());
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+__name(closest, "closest");
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        (previous[j] ?? 0) + 1,
+        (current[j - 1] ?? 0) + 1,
+        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length] ?? 0;
+}
+__name(editDistance, "editDistance");
+
+// src/shared/routes.ts
+var ROUTES = ["agent", "delegate", "triage", "deterministic"];
+var HELPER_ROUTES = ["delegate", "triage"];
+var ROUTE_SPEC_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model",
+  "session"
+];
+function parseRouteSession(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "string") {
+    throw new RouteError(`${where}.session must be a session's name`);
+  }
+  try {
+    return cleanSessionName(value);
+  } catch (error2) {
+    throw new RouteError(`${where}.session: ${error2.message}`);
+  }
+}
+__name(parseRouteSession, "parseRouteSession");
+var RouteError = class extends Error {
+  static {
+    __name(this, "RouteError");
+  }
+  name = "RouteError";
+};
+function parseRouteSpec(map, where, options) {
+  const route2 = map.route ?? options.default;
+  if (typeof route2 !== "string" || !ROUTES.includes(route2)) {
+    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
+  }
+  if (!options.allowed.includes(route2)) {
+    const reason = options.refused?.[route2];
+    throw new RouteError(
+      `${where}.route: ${route2} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
+    );
+  }
+  const spec = { route: route2 };
+  const session = parseRouteSession(map.session, where);
+  if (session !== void 0) {
+    spec.session = session;
+  }
+  for (const helper of HELPER_ROUTES) {
+    if (map[helper] === void 0) {
+      continue;
+    }
+    if (!options.allowed.includes(helper)) {
+      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
+    }
+    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
+  }
+  const flat = parseFlatDefinition(map, where, options);
+  if (flat !== void 0) {
+    if (!isHelperRoute(spec.route)) {
+      throw new RouteError(
+        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
+      );
+    }
+    if (spec[spec.route] !== void 0) {
+      throw new RouteError(
+        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
+      );
+    }
+    spec[spec.route] = flat;
+  }
+  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
+    throw new RouteError(
+      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
+    );
+  }
+  return spec;
+}
+__name(parseRouteSpec, "parseRouteSpec");
+function isHelperRoute(route2) {
+  return route2 === "delegate" || route2 === "triage";
+}
+__name(isHelperRoute, "isHelperRoute");
+function parseDefinition(value, where, options) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RouteError(
+      `${where} must be a map with instructions or instructions-file, and model`
+    );
+  }
+  const map = value;
+  checkUnknownKeys(
+    map,
+    ["instructions", "instructions-file", "model"],
+    where,
+    (message) => new RouteError(message)
+  );
+  const definition = parseFlatDefinition(map, where, options);
+  if (definition === void 0) {
+    throw new RouteError(`${where} needs instructions or instructions-file`);
+  }
+  return definition;
+}
+__name(parseDefinition, "parseDefinition");
+function parseFlatDefinition(map, where, options) {
+  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
+    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
+  }
+  let instructions;
+  if (map["instructions-file"] !== void 0) {
+    const text4 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text4.trim() === "") {
+      throw new RouteError(`${where}.instructions-file is empty`);
+    }
+    instructions = text4.trim();
+  } else if (map.instructions !== void 0) {
+    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+      throw new RouteError(`${where}.instructions must be a non-empty text`);
+    }
+    instructions = map.instructions.trim();
+  }
+  let model;
+  if (map.model !== void 0) {
+    if (typeof map.model !== "string" || map.model.trim() === "") {
+      throw new RouteError(`${where}.model must be a model name`);
+    }
+    model = map.model.trim();
+  }
+  if (instructions === void 0) {
+    if (model !== void 0) {
+      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
+    }
+    return void 0;
+  }
+  return { instructions, ...model !== void 0 && { model } };
+}
+__name(parseFlatDefinition, "parseFlatDefinition");
+function parseLooseRouteSpec(map, where, options) {
+  const loose = { ...options, definitionOptional: true };
+  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
+  if (!modelOnly) {
+    return parseRouteSpec(map, where, loose);
+  }
+  if (typeof map.model !== "string" || map.model.trim() === "") {
+    throw new RouteError(`${where}.model must be a model name`);
+  }
+  const { model, ...rest } = map;
+  const spec = parseRouteSpec(rest, where, loose);
+  if (!isHelperRoute(spec.route)) {
+    throw new RouteError(`${where}: model applies only to route triage or delegate`);
+  }
+  if (spec[spec.route] !== void 0) {
+    throw new RouteError(
+      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
+    );
+  }
+  spec[spec.route] = { model: model.trim() };
+  return spec;
+}
+__name(parseLooseRouteSpec, "parseLooseRouteSpec");
+function looseRouteDefinition(spec) {
+  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
+}
+__name(looseRouteDefinition, "looseRouteDefinition");
+
 // src/shared/apps.ts
 var CSP_DIRECTIVES = [
   "connect",
@@ -25867,11 +26128,12 @@ function parseRoutes(value, storage, errors) {
       errors.push(`${at}.method must be GET or POST`);
       continue;
     }
-    const handler = route2.handler;
-    if (handler === null || typeof handler !== "object" || Array.isArray(handler)) {
+    const given = route2.handler;
+    if (given === null || typeof given !== "object" || Array.isArray(given)) {
       errors.push(`${at}.handler must be an object with a type`);
       continue;
     }
+    const handler = given.type === void 0 && given.session !== void 0 ? { ...given, type: "agent" } : given;
     const model = handler.type === "triage" || handler.type === "delegate" || handler.type === "agent";
     if (route2.mode !== void 0 && !model) {
       errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
@@ -25986,7 +26248,7 @@ function parseRoutes(value, storage, errors) {
   return routes;
 }
 __name(parseRoutes, "parseRoutes");
-var MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model"];
+var MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model", "session"];
 function parseModelHandler(handler, mode, at, errors) {
   const type = handler.type;
   const before = errors.length;
@@ -26025,6 +26287,12 @@ function parseModelHandler(handler, mode, at, errors) {
   if (mode !== void 0 && mode !== "sync" && mode !== "async") {
     errors.push(`${at}.mode must be sync or async`);
   }
+  let session;
+  try {
+    session = parseRouteSession(handler.session, `${at}.handler`);
+  } catch (error2) {
+    errors.push(error2.message);
+  }
   if (errors.length > before) {
     return void 0;
   }
@@ -26033,7 +26301,8 @@ function parseModelHandler(handler, mode, at, errors) {
     ...typeof instructions === "string" && { instructions: instructions.trim() },
     ...typeof file === "string" && { instructionsFile: file },
     ...typeof model === "string" && { model },
-    mode: mode === "async" ? "async" : "sync"
+    mode: mode === "async" ? "async" : "sync",
+    ...session !== void 0 && { session }
   };
 }
 __name(parseModelHandler, "parseModelHandler");
@@ -26905,72 +27174,6 @@ function isEntityError(error2) {
 }
 __name(isEntityError, "isEntityError");
 
-// src/shared/unknown-keys.ts
-var sink;
-function collectUnknownKeys(parse3) {
-  const outer = sink;
-  const warnings = [];
-  sink = warnings;
-  try {
-    return { value: parse3(), warnings };
-  } finally {
-    sink = outer;
-  }
-}
-__name(collectUnknownKeys, "collectUnknownKeys");
-function noteWarning(message) {
-  sink?.push(message);
-}
-__name(noteWarning, "noteWarning");
-function checkUnknownKeys(map, known, where, fail2) {
-  for (const key of Object.keys(map)) {
-    if (known.includes(key)) {
-      continue;
-    }
-    const near = closest(key, known);
-    if (sink === void 0) {
-      throw fail2(
-        `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known.join(", ")})`
-      );
-    }
-    delete map[key];
-    sink.push(
-      `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
-    );
-  }
-}
-__name(checkUnknownKeys, "checkUnknownKeys");
-function closest(key, known) {
-  const limit = key.length <= 4 ? 1 : 2;
-  let best;
-  let bestDistance = limit + 1;
-  for (const candidate of known) {
-    const distance = editDistance(key.toLowerCase(), candidate.toLowerCase());
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  return best;
-}
-__name(closest, "closest");
-function editDistance(a, b) {
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(
-        (previous[j] ?? 0) + 1,
-        (current[j - 1] ?? 0) + 1,
-        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)
-      );
-    }
-    previous = current;
-  }
-  return previous[b.length] ?? 0;
-}
-__name(editDistance, "editDistance");
-
 // src/shared/inline.ts
 var INLINE_APPS_OFFERS = ["open", "share", "both"];
 var DEFAULT_INLINE_CACHE_MS = 3e4;
@@ -27445,154 +27648,9 @@ function describeReaction(text4, lookup) {
 }
 __name(describeReaction, "describeReaction");
 
-// src/shared/routes.ts
-var ROUTES = ["agent", "delegate", "triage", "deterministic"];
-var HELPER_ROUTES = ["delegate", "triage"];
-var ROUTE_SPEC_KEYS = [
-  "route",
-  "delegate",
-  "triage",
-  "instructions",
-  "instructions-file",
-  "model"
-];
-var RouteError = class extends Error {
-  static {
-    __name(this, "RouteError");
-  }
-  name = "RouteError";
-};
-function parseRouteSpec(map, where, options) {
-  const route2 = map.route ?? options.default;
-  if (typeof route2 !== "string" || !ROUTES.includes(route2)) {
-    throw new RouteError(`${where}.route must be one of ${options.allowed.join(", ")}`);
-  }
-  if (!options.allowed.includes(route2)) {
-    const reason = options.refused?.[route2];
-    throw new RouteError(
-      `${where}.route: ${route2} is not allowed here${reason ? ` (${reason})` : ""}; use ${options.allowed.join(", ")}`
-    );
-  }
-  const spec = { route: route2 };
-  for (const helper of HELPER_ROUTES) {
-    if (map[helper] === void 0) {
-      continue;
-    }
-    if (!options.allowed.includes(helper)) {
-      throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
-    }
-    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options);
-  }
-  const flat = parseFlatDefinition(map, where, options);
-  if (flat !== void 0) {
-    if (!isHelperRoute(spec.route)) {
-      throw new RouteError(
-        `${where}: instructions and model apply only to route ${HELPER_ROUTES.filter((r) => options.allowed.includes(r)).join(" or ")}`
-      );
-    }
-    if (spec[spec.route] !== void 0) {
-      throw new RouteError(
-        `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat instructions and model`
-      );
-    }
-    spec[spec.route] = flat;
-  }
-  if (isHelperRoute(spec.route) && spec[spec.route] === void 0 && !options.definitionOptional) {
-    throw new RouteError(
-      `${where}: route ${spec.route} needs instructions (under ${spec.route}:, or instructions / instructions-file)`
-    );
-  }
-  return spec;
-}
-__name(parseRouteSpec, "parseRouteSpec");
-function isHelperRoute(route2) {
-  return route2 === "delegate" || route2 === "triage";
-}
-__name(isHelperRoute, "isHelperRoute");
-function parseDefinition(value, where, options) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new RouteError(
-      `${where} must be a map with instructions or instructions-file, and model`
-    );
-  }
-  const map = value;
-  checkUnknownKeys(
-    map,
-    ["instructions", "instructions-file", "model"],
-    where,
-    (message) => new RouteError(message)
-  );
-  const definition = parseFlatDefinition(map, where, options);
-  if (definition === void 0) {
-    throw new RouteError(`${where} needs instructions or instructions-file`);
-  }
-  return definition;
-}
-__name(parseDefinition, "parseDefinition");
-function parseFlatDefinition(map, where, options) {
-  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
-    throw new RouteError(`${where}: set instructions or instructions-file, not both`);
-  }
-  let instructions;
-  if (map["instructions-file"] !== void 0) {
-    const text4 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text4.trim() === "") {
-      throw new RouteError(`${where}.instructions-file is empty`);
-    }
-    instructions = text4.trim();
-  } else if (map.instructions !== void 0) {
-    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
-      throw new RouteError(`${where}.instructions must be a non-empty text`);
-    }
-    instructions = map.instructions.trim();
-  }
-  let model;
-  if (map.model !== void 0) {
-    if (typeof map.model !== "string" || map.model.trim() === "") {
-      throw new RouteError(`${where}.model must be a model name`);
-    }
-    model = map.model.trim();
-  }
-  if (instructions === void 0) {
-    if (model !== void 0) {
-      throw new RouteError(`${where}.model needs instructions or instructions-file too`);
-    }
-    return void 0;
-  }
-  return { instructions, ...model !== void 0 && { model } };
-}
-__name(parseFlatDefinition, "parseFlatDefinition");
-function parseLooseRouteSpec(map, where, options) {
-  const loose = { ...options, definitionOptional: true };
-  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
-  if (!modelOnly) {
-    return parseRouteSpec(map, where, loose);
-  }
-  if (typeof map.model !== "string" || map.model.trim() === "") {
-    throw new RouteError(`${where}.model must be a model name`);
-  }
-  const { model, ...rest } = map;
-  const spec = parseRouteSpec(rest, where, loose);
-  if (!isHelperRoute(spec.route)) {
-    throw new RouteError(`${where}: model applies only to route triage or delegate`);
-  }
-  if (spec[spec.route] !== void 0) {
-    throw new RouteError(
-      `${where}: route ${spec.route} is defined under ${spec.route}:, so leave out the flat model`
-    );
-  }
-  spec[spec.route] = { model: model.trim() };
-  return spec;
-}
-__name(parseLooseRouteSpec, "parseLooseRouteSpec");
-function looseRouteDefinition(spec) {
-  return isHelperRoute(spec.route) ? spec[spec.route] : void 0;
-}
-__name(looseRouteDefinition, "looseRouteDefinition");
-
 // src/shared/share.ts
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes as randomBytes2 } from "node:crypto";
 import { lstat, open, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -27646,7 +27704,7 @@ function proofPath(socket, nonce) {
 }
 __name(proofPath, "proofPath");
 function newNonce() {
-  return randomBytes(16).toString("hex");
+  return randomBytes2(16).toString("hex");
 }
 __name(newNonce, "newNonce");
 async function readProof(socket, nonce) {
@@ -27798,6 +27856,7 @@ function describeTagWatch(watch) {
   const day = 24 * 60 * 60 * 1e3;
   const parts = [
     watch.route === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.session !== void 0 ? [`session ${watch.session}`] : [],
     ...watch.from === "allowed" ? ["from allowed"] : [],
     ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
     ...watch.retention !== void 0 ? [
@@ -27843,6 +27902,7 @@ function describeTopicWatch(watch, name) {
   const all = TOPIC_EVENTS.every((event) => watch.events.includes(event));
   return [
     `topic ${watch.threadId}${name !== void 0 ? ` "${name}"` : ""} of ${watch.chatId} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
+    ...watch.session !== void 0 ? [`session ${watch.session}`] : [],
     ...watch.from === "allowed" ? ["only from people with access"] : [],
     ...all ? [] : [`events ${watch.events.join(", ")}`],
     ...watch.stranger?.route !== void 0 ? ["strangers \u2192 triage"] : []
@@ -27928,7 +27988,8 @@ function describeRepoWatch(watch, intervalMs) {
   const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
   const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
   const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
-  return `github ${watch.repo} \u2192 ${watch.route}${where}, ${events}, ${how}`;
+  const target = watch.session !== void 0 && watch.route !== "deterministic" ? ` (session ${watch.session})` : "";
+  return `github ${watch.repo} \u2192 ${watch.route}${target}${where}, ${events}, ${how}`;
 }
 __name(describeRepoWatch, "describeRepoWatch");
 
@@ -27940,7 +28001,12 @@ var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 // src/shared/welcome.ts
 var WELCOME_LEVELS = ["owner", "allowed", "stranger"];
-var WELCOME_ROUTES = ["deterministic", "triage", "delegate"];
+var WELCOME_ROUTES = [
+  "deterministic",
+  "triage",
+  "delegate",
+  "agent"
+];
 function answerForSource(answer2, source) {
   if (answer2.sources === void 0 || source === void 0) {
     return answer2;
@@ -28274,7 +28340,8 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
   return {
     route: spec.route,
     ...spec.triage !== void 0 && { triage: spec.triage },
-    ...spec.delegate !== void 0 && { delegate: spec.delegate }
+    ...spec.delegate !== void 0 && { delegate: spec.delegate },
+    ...spec.session !== void 0 && { session: spec.session }
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
@@ -28318,7 +28385,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
       if (!isMap(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
-      if (entry.route === void 0 && entry.handler === void 0) {
+      if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
         throw new WidgetError(`${at}.route is required (${WIDGET_ROUTES.join(", ")})`);
       }
       types[type] = parseHandlerConfig(entry, at, base.route, readInstructions);
@@ -28403,6 +28470,25 @@ var Secret = class {
   }
 };
 var STRANGER_ROUTES = ["refuse", "ignore"];
+function dmSession(config, userId) {
+  if (config === void 0) {
+    return void 0;
+  }
+  const own = config.users.get(userId);
+  return own?.session ?? config.session;
+}
+__name(dmSession, "dmSession");
+function dmRoute(config, userId) {
+  if (config === void 0) {
+    return void 0;
+  }
+  const own = config.users.get(userId)?.route;
+  if (own !== void 0) {
+    return { ...own, key: String(userId) };
+  }
+  return config.route === void 0 ? void 0 : { ...config.route, key: "all" };
+}
+__name(dmRoute, "dmRoute");
 var DEFAULT_STRANGERS = {
   route: "refuse",
   ratePerHour: 3,
@@ -28806,6 +28892,7 @@ function parseConfigBody(text4, source, managed, options) {
           "peers",
           "status-message",
           "strangers",
+          "dms",
           "welcome",
           "boosts",
           "guard",
@@ -28821,6 +28908,7 @@ function parseConfigBody(text4, source, managed, options) {
       );
       const share = bot.share === void 0 || bot.share === null ? void 0 : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const dms = bot.dms === void 0 || bot.dms === null ? void 0 : parseDms(bot.dms, `${where}.dms`, baseOf("dms"));
       const welcome = bot.welcome === void 0 || bot.welcome === null ? void 0 : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
       const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
       const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
@@ -29008,6 +29096,7 @@ function parseConfigBody(text4, source, managed, options) {
         peers,
         statusMessage,
         strangers,
+        ...dms !== void 0 && { dms },
         ...welcome !== void 0 && { welcome },
         ...boosts !== void 0 && { boosts },
         ...guard !== void 0 && { guard },
@@ -29074,6 +29163,7 @@ function parseCommandEntries(value, where, options = {}) {
         "response",
         "photo",
         "ephemeral",
+        "session",
         // A session's commands arrive parsed already (the project file was read by ctl).
         ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
         ...options.apps === true ? ["app"] : []
@@ -29117,6 +29207,7 @@ function parseCommandEntries(value, where, options = {}) {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
     const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
+    const session = asConfigError(() => parseRouteSession(map.session, at));
     commands.set(name, {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
@@ -29124,7 +29215,8 @@ function parseCommandEntries(value, where, options = {}) {
       ...map.ephemeral === true && { ephemeral: true },
       ...typeof map.app === "string" && { app: map.app },
       ...code !== void 0 && { code },
-      ...typeof inlineKeyword === "string" && { inline: inlineKeyword }
+      ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
+      ...session !== void 0 && { session }
     });
   }
   return commands;
@@ -29481,7 +29573,16 @@ function parseShortDuration(value, where) {
   return amount * unit;
 }
 __name(parseShortDuration, "parseShortDuration");
-var TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+var TAG_KEYS = [
+  "route",
+  "instructions",
+  "model",
+  "session",
+  "from",
+  "chats",
+  "retention",
+  "priority"
+];
 var TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
 var OLD_TAG_TARGETS = {
   session: "agent",
@@ -29532,7 +29633,7 @@ function parseTagWatch(tag, value, where, options = {}) {
     }
   }, "readInstructions");
   const watch = { tag, from: "all" };
-  if (map.route !== void 0) {
+  if (map.route !== void 0 || map.session !== void 0) {
     const spec = looseRouteSpecOf(map, where, {
       allowed: TAG_ROUTES,
       default: "agent",
@@ -29548,6 +29649,9 @@ function parseTagWatch(tag, value, where, options = {}) {
     }
     if (definition?.model !== void 0) {
       watch.model = definition.model;
+    }
+    if (spec.session !== void 0) {
+      watch.session = spec.session;
     }
   } else {
     const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
@@ -29640,7 +29744,8 @@ function parseTagStranger(value, where, readInstructions) {
   return {
     route: "triage",
     ...definition?.instructions !== void 0 && { instructions: definition.instructions },
-    ...definition?.model !== void 0 && { model: definition.model }
+    ...definition?.model !== void 0 && { model: definition.model },
+    ...spec.session !== void 0 && { session: spec.session }
   };
 }
 __name(parseTagStranger, "parseTagStranger");
@@ -29709,6 +29814,80 @@ function parsePeerLimits(value, where) {
   };
 }
 __name(parsePeerLimits, "parsePeerLimits");
+var DMS_LEVEL_KEYS = [...ROUTE_SPEC_KEYS, "response", "photo"];
+function parseDms(value, where, baseDir) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, [...DMS_LEVEL_KEYS, "users"], where);
+  const base = parseDmsLevel(map, where, baseDir);
+  const users = /* @__PURE__ */ new Map();
+  if (map.users !== void 0 && map.users !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map.users, `${where}.users`))) {
+      const at = `${where}.users.${key}`;
+      const id = Number(key);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new ConfigError(`${at}: users are named by their numeric Telegram id`);
+      }
+      const spec = expectMap2(entry, at);
+      rejectUnknownKeys(spec, [...DMS_LEVEL_KEYS], at);
+      users.set(id, parseDmsLevel(spec, at, baseDir));
+    }
+  }
+  return { ...base, users };
+}
+__name(parseDms, "parseDms");
+function parseDmsLevel(map, where, baseDir) {
+  const session = asConfigError(() => parseRouteSession(map.session, where));
+  const level = session === void 0 ? {} : { session };
+  if (map.route === void 0) {
+    const given = [
+      "instructions",
+      "instructions-file",
+      "model",
+      "triage",
+      "delegate",
+      "response",
+      "photo"
+    ].find((key) => map[key] !== void 0);
+    if (given !== void 0) {
+      throw new ConfigError(`${where}.${given} needs a route`);
+    }
+    return level;
+  }
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: ROUTES,
+      default: "agent",
+      readInstructions: /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, baseDir), "readInstructions")
+    })
+  );
+  const route2 = { route: spec.route };
+  const definition = spec.route === "triage" || spec.route === "delegate" ? spec[spec.route] : void 0;
+  if (definition?.instructions !== void 0) {
+    route2.instructions = definition.instructions;
+  }
+  if (definition?.model !== void 0) {
+    route2.model = definition.model;
+  }
+  if (spec.route === "deterministic") {
+    if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
+      throw new ConfigError(`${where}.response must be a non-empty text`);
+    }
+    if (typeof map.response === "string") {
+      route2.response = map.response;
+    }
+    if (map.photo !== void 0) {
+      route2.photo = checkPhoto(map.photo, `${where}.photo`, baseDir);
+    }
+    if (route2.response === void 0 && route2.photo === void 0) {
+      throw new ConfigError(`${where}: a deterministic route needs a response or a photo`);
+    }
+  } else if (map.response !== void 0 || map.photo !== void 0) {
+    throw new ConfigError(`${where}: response and photo apply only to route deterministic`);
+  }
+  level.route = route2;
+  return level;
+}
+__name(parseDmsLevel, "parseDmsLevel");
 function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
@@ -29991,7 +30170,6 @@ function parseWelcomeRoute(map, where, baseDir) {
     return parseRouteSpec(map, where, {
       allowed: WELCOME_ROUTES,
       default: "deterministic",
-      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
       readInstructions: /* @__PURE__ */ __name((value, at) => readInstructionsFile(value, at, baseDir), "readInstructions")
     });
   } catch (error2) {
@@ -30245,7 +30423,7 @@ function parseTopicWatches(value, where, baseDir) {
   return watches;
 }
 __name(parseTopicWatches, "parseTopicWatches");
-var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 function parseTopicWatch(chatId, threadId, value, where, options = {}) {
   const map = expectMap2(value, where);
@@ -30271,7 +30449,8 @@ function parseTopicWatch(chatId, threadId, value, where, options = {}) {
     from: "all",
     events: [...TOPIC_EVENTS],
     ...definition?.instructions !== void 0 && { instructions: definition.instructions },
-    ...definition?.model !== void 0 && { model: definition.model }
+    ...definition?.model !== void 0 && { model: definition.model },
+    ...spec.session !== void 0 && { session: spec.session }
   };
   if (map.from !== void 0) {
     if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
@@ -30836,6 +31015,42 @@ function normaliseDir(dir, where) {
   return path2.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
+function configuredTargets(bot) {
+  const names = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  const visit = /* @__PURE__ */ __name((value) => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (value instanceof Secret) {
+      return;
+    }
+    if (value instanceof Map) {
+      for (const entry of value.values()) {
+        visit(entry);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        visit(entry);
+      }
+      return;
+    }
+    const record = value;
+    if (typeof record.session === "string" && record.route !== "deterministic" && // A `dms:` level whose route the sidecar answers.
+    record.route?.route !== "deterministic" && !names.has(record.session.toLowerCase())) {
+      names.set(record.session.toLowerCase(), record.session);
+    }
+    for (const entry of Object.values(record)) {
+      visit(entry);
+    }
+  }, "visit");
+  visit(bot);
+  return [...names.values()];
+}
+__name(configuredTargets, "configuredTargets");
 
 // src/shared/detach.ts
 import { spawn } from "node:child_process";
@@ -30855,7 +31070,7 @@ function detachFromParent() {
 __name(detachFromParent, "detachFromParent");
 
 // src/shared/paths.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path3 from "node:path";
@@ -30871,7 +31086,7 @@ __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
   let socket = path3.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
-    const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
+    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
     socket = path3.join(dir, `${digest}.sock`);
   }
   return {
@@ -31262,7 +31477,7 @@ __name(parseLevel, "parseLevel");
 
 // src/shared/telemetry/traces.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes3 } from "node:crypto";
 var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
 var NOOP = {
   traceId: "",
@@ -31302,7 +31517,7 @@ var Tracer = class {
     return new RecordingSpan(
       name,
       options.kind ?? "internal",
-      recordingParent?.traceId ?? randomBytes2(16).toString("hex"),
+      recordingParent?.traceId ?? randomBytes3(16).toString("hex"),
       recordingParent?.spanId,
       options.attributes ?? {},
       this.#options
@@ -31350,7 +31565,7 @@ var RecordingSpan = class {
     __name(this, "RecordingSpan");
   }
   recording = true;
-  spanId = randomBytes2(8).toString("hex");
+  spanId = randomBytes3(8).toString("hex");
   #attributes;
   #start;
   #error;
@@ -32200,37 +32415,6 @@ __name(isChatAction, "isChatAction");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
-// src/shared/identity.ts
-import { createHash as createHash2, randomBytes as randomBytes3 } from "node:crypto";
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function isUuid(value) {
-  return typeof value === "string" && UUID.test(value);
-}
-__name(isUuid, "isUuid");
-function uuidv7(now = Date.now(), random = randomBytes3(10)) {
-  const bytes2 = Buffer.alloc(16);
-  bytes2.writeUIntBE(Math.max(0, Math.floor(now)) % 2 ** 48, 0, 6);
-  random.copy(bytes2, 6, 0, 10);
-  bytes2[6] = 112 | (bytes2[6] ?? 0) & 15;
-  bytes2[8] = 128 | (bytes2[8] ?? 0) & 63;
-  const hex = bytes2.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-__name(uuidv7, "uuidv7");
-var MAX_IDENTITY_NAME = 64;
-var TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
-function cleanSessionName(raw) {
-  if (/[\p{Cc}\u2028\u2029]/u.test(raw.replace(/[ \t]/g, ""))) {
-    throw new Error("a session name is one line without control characters");
-  }
-  const name = raw.replace(TOPIC_MARKS, "").replace(/\s+/g, " ").trim();
-  if (name === "" || name.length > MAX_IDENTITY_NAME) {
-    throw new Error(`a session name is 1 to ${MAX_IDENTITY_NAME} characters`);
-  }
-  return name;
-}
-__name(cleanSessionName, "cleanSessionName");
-
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
 var MAX_PREVIEW_LENGTH = 4e3;
@@ -33079,6 +33263,18 @@ function parseRequestKind(record) {
       }
       return { id, type, sessionId, to: to.trim(), text: text4, ...hold === false && { hold } };
     }
+    case "handoff": {
+      const { from, to } = record;
+      for (const [key, value] of [
+        ["from", from],
+        ["to", to]
+      ]) {
+        if (typeof value !== "string" || value.trim() === "" || value.length > 128) {
+          throw new ProtocolError(`${key} must name a session: its name or identity`);
+        }
+      }
+      return { id, type, sessionId, from: from.trim(), to: to.trim() };
+    }
     case "usage": {
       const range = record.range ?? "today";
       if (typeof range !== "string" || !USAGE_RANGES.includes(range)) {
@@ -33767,8 +33963,8 @@ function parseRequestKind(record) {
       if (typeof text4 !== "string" || text4.trim() === "" || text4.length > LIMITS.text) {
         throw new ProtocolError("text must be a non-empty welcome text");
       }
-      if (by !== "triage" && by !== "delegate") {
-        throw new ProtocolError("by must be triage or delegate");
+      if (by !== "triage" && by !== "delegate" && by !== "agent") {
+        throw new ProtocolError("by must be triage, delegate or agent");
       }
       if (photo !== void 0 && (typeof photo !== "string" || photo === "" || /[\\/]/.test(photo))) {
         throw new ProtocolError("photo must be the file name of one of the offered pictures");
@@ -34360,6 +34556,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -35193,6 +35390,10 @@ var BOT_COMMANDS = {
   rename: {
     description: "Rename this session (in a session's own topic): /rename <name>",
     ownerOnly: true
+  },
+  handoff: {
+    description: "Hand a session's held messages to another: /handoff <to> in its topic, else /handoff <from> <to>",
+    ownerOnly: true
   }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
@@ -35540,7 +35741,7 @@ var WelcomeService = class {
       await this.#postFromSettings(answer2, values2, where, user.id);
       return;
     }
-    const definition = answer2[answer2.route];
+    const definition = answer2.route === "agent" ? void 0 : answer2[answer2.route];
     const welcomeId = this.#nextId++;
     const event = {
       type: "welcome-request",
@@ -35555,7 +35756,8 @@ var WelcomeService = class {
       instructions: definition?.instructions ?? "",
       ...definition?.model !== void 0 && { model: definition.model },
       ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path7.basename(p)) },
-      deadline: now + this.#helperTimeoutMs
+      deadline: now + this.#helperTimeoutMs,
+      ...answer2.session !== void 0 && { session: answer2.session }
     };
     const timer = setTimeout(() => {
       void this.#fallback(welcomeId, "the helper wrote no welcome in time");
@@ -40780,7 +40982,8 @@ ${result.url}`}`
         ...restPath.length > 0 && { path: restPath.join("/") },
         ...Object.keys(query).length > 0 && { query },
         user: { id: person2.userId, access: person2.access },
-        ...body !== void 0 && { body }
+        ...body !== void 0 && { body },
+        ...handler.session !== void 0 && { session: handler.session }
       },
       route2.limits.timeoutMs
     );
@@ -42633,9 +42836,33 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return "Send /frontdesk in a session's own topic to make that session the front desk.";
     case "rename":
       return "Send /rename <name> in a session's own topic to rename that session.";
+    case "handoff":
+      return HANDOFF_USAGE;
   }
 }
 __name(answerCommand, "answerCommand");
+var HANDOFF_USAGE = "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> for names with spaces) in your private chat with the bot, to hand what is held for a session to another.";
+function parseHandoffArgs(args) {
+  const text4 = args.trim();
+  if (text4 === "") {
+    return void 0;
+  }
+  const arrow = /\s*(?:->|→)\s*/.exec(text4);
+  if (arrow !== null) {
+    const from = text4.slice(0, arrow.index).trim();
+    const to = text4.slice(arrow.index + arrow[0].length).trim();
+    return from === "" || to === "" ? void 0 : { from, to };
+  }
+  const words = text4.split(/\s+/);
+  if (words.length === 1) {
+    return { to: text4 };
+  }
+  if (words.length === 2) {
+    return { from: words[0], to: words[1] };
+  }
+  return void 0;
+}
+__name(parseHandoffArgs, "parseHandoffArgs");
 var INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";
 async function inlineCommand(args, context) {
   const settings = context.settings;
@@ -46267,7 +46494,8 @@ var GuardService = class {
       applicant,
       instructions: definition?.instructions ?? "",
       ...definition?.model !== void 0 && { model: definition.model },
-      deadline: now + timeout
+      deadline: now + timeout,
+      ...answer2.session !== void 0 && { session: answer2.session }
     };
     const timer = setTimeout(() => {
       void this.#fallback(requestId, "the model gave no decision in time");
@@ -49191,10 +49419,16 @@ var SendWindow = class {
 };
 
 // src/sidecar/session-routing.ts
-var ORDER = ["topic", "reply", "creator", "watch"];
+var ORDER = [
+  "topic",
+  "reply",
+  "target",
+  "creator",
+  "watch"
+];
 function decideRoute(facts) {
   if (facts.notOwner === true) {
-    const meant = facts.reply ?? facts.creator;
+    const meant = facts.reply ?? facts.target ?? facts.creator;
     return {
       action: "deliver",
       rule: "front-desk",
@@ -49213,7 +49447,7 @@ function decideRoute(facts) {
       continue;
     }
     const offline = typeof facts.offline === "function" ? facts.offline(target.identity) : facts.offline;
-    if (facts.event === true || (offline ?? "hold") === "hold") {
+    if (facts.event === true && rule !== "target" || (offline ?? "hold") === "hold") {
       return { action: "hold", rule, identity: target.identity, name: target.name };
     }
     return {
@@ -49249,6 +49483,31 @@ function frontDeskSetting(settings) {
   }
 }
 __name(frontDeskSetting, "frontDeskSetting");
+function widgetTargetSetting(settings, type) {
+  if (settings === void 0) {
+    return {};
+  }
+  try {
+    const handlers = JSON.parse(settings).widgetHandlers;
+    if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
+      return {};
+    }
+    const sessionOf = /* @__PURE__ */ __name((entry) => {
+      const session = entry?.session;
+      return typeof session === "string" && session !== "" ? session : void 0;
+    }, "sessionOf");
+    const record = handlers;
+    const own = type === "*" ? void 0 : sessionOf(record[type]);
+    const fallback = sessionOf(record["*"]);
+    return {
+      ...own !== void 0 && { type: own },
+      ...fallback !== void 0 && { default: fallback }
+    };
+  } catch {
+    return {};
+  }
+}
+__name(widgetTargetSetting, "widgetTargetSetting");
 
 // src/sidecar/transfers.ts
 import { randomBytes as randomBytes14 } from "node:crypto";
@@ -49464,7 +49723,8 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "logs",
   "guard-decide",
   "welcome-post",
-  "inline"
+  "inline",
+  "handoff"
 ]);
 var SidecarServer = class {
   static {
@@ -49515,6 +49775,8 @@ var SidecarServer = class {
   #topicStatus = /* @__PURE__ */ new Map();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   #ownTopics = /* @__PURE__ */ new Map();
+  /** Session names routes named that no session went by, each logged once: by lower case. */
+  #unknownTargets = /* @__PURE__ */ new Map();
   /** Identities whose topic got the "offline, held" reply since they went away. */
   #offlineTold = /* @__PURE__ */ new Set();
   /** How many messages each session sent others lately (#225, step 11), by identity. */
@@ -49654,18 +49916,24 @@ var SidecarServer = class {
    * delivered for a watch goes to the session that set it; everything else to
    * the front desk, the oldest attached session. A message for a session that
    * is away is held for it, or given to the front desk marked, as the offline
-   * rule says. Someone else's private chat always goes to the front desk.
+   * rule says. Someone else's private chat goes to the front desk, or to the
+   * session its command (`session:`) or the `dms:` config names for them.
    */
-  async deliverMessage(message) {
+  async deliverMessage(message, route2 = {}) {
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const wrapper = notOwner ? void 0 : this.#topicWrapper(message);
     if (wrapper !== void 0) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
       return true;
     }
-    const decision = decideRoute({
+    const dmTarget = notOwner && message.chat.type === "private" ? this.#namedTarget(route2.session ?? this.#options.dmSession?.(message.from.id)) : void 0;
+    const decision = dmTarget !== void 0 ? (
+      // Someone else's private chat a session is named for: only that rule.
+      decideRoute({ target: dmTarget, offline: /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline") })
+    ) : decideRoute({
       topic: notOwner ? void 0 : this.#topicTarget(message),
       reply: this.#replyTarget(message),
+      target: this.#namedTarget(route2.session ?? message.tag?.session),
       watch: this.#watchTarget(message),
       notOwner,
       offline: /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline")
@@ -49855,11 +50123,12 @@ var SidecarServer = class {
     }
     const held = this.#limitHeld;
     this.#limitHeld = [];
+    this.#deliverHeldItems(
+      held.map((message) => JSON.stringify(message)),
+      front,
+      "the front desk"
+    );
     for (const message of held) {
-      this.#write(this.#connectionFor(front, message), {
-        type: "event",
-        event: { type: "message", ...message }
-      });
       this.#queueForRole(front.sessionId, message);
     }
     this.#log(`${held.length} message(s) held for want of usage limits delivered`);
@@ -49911,6 +50180,80 @@ var SidecarServer = class {
     const name = (session === void 0 ? void 0 : this.#identities.get(session.sessionId)?.name) ?? this.#ownTopics.get(identity)?.name ?? this.#identityName(identity) ?? "This session";
     return { identity, name, ...session !== void 0 && { session } };
   }
+  /**
+   * The session a route names (`session:`, #225), by its name: an attached
+   * session going by it, else one away that does (its own topic's name, then
+   * the store's identities, the most recently seen first). Undefined when no
+   * session goes by it: the route then goes where it would without a name.
+   */
+  #namedTarget(name) {
+    if (name === void 0) {
+      return void 0;
+    }
+    const found = this.#findNamed(name);
+    const key = name.toLowerCase();
+    if (found !== void 0) {
+      this.#unknownTargets.delete(key);
+      return found;
+    }
+    if (!this.#unknownTargets.has(key)) {
+      this.#unknownTargets.set(key, name);
+      this.#log(
+        `a route names session ${JSON.stringify(name)}, but no session goes by that name: it goes where it would without one`
+      );
+    }
+    return void 0;
+  }
+  /**
+   * The session names routes give (the config's, the watches', and those
+   * met while routing) that no session goes by now (#225), for status and
+   * doctor.
+   */
+  unknownTargets() {
+    const names = /* @__PURE__ */ new Map();
+    const add = /* @__PURE__ */ __name((name) => {
+      if (name !== void 0 && !names.has(name.toLowerCase())) {
+        names.set(name.toLowerCase(), name);
+      }
+    }, "add");
+    for (const name of this.#options.configuredTargets?.() ?? []) {
+      add(name);
+    }
+    for (const watch of this.tagWatches) {
+      add(watch.session);
+      add(watch.stranger?.session);
+    }
+    for (const watch of this.topicWatches) {
+      add(watch.session);
+      add(watch.stranger?.session);
+    }
+    for (const name of this.#unknownTargets.values()) {
+      add(name);
+    }
+    return [...names.values()].filter((name) => this.#findNamed(name) === void 0);
+  }
+  /** The session going by a name, attached or away; no log. */
+  #findNamed(name) {
+    const key = name.toLowerCase();
+    for (const session of this.#attachments.attachedAll()) {
+      const own = this.#identities.get(session.sessionId)?.name ?? session.label;
+      if (own.toLowerCase() === key) {
+        return this.#sessionTarget(session);
+      }
+    }
+    for (const [identity, topic] of this.#ownTopics) {
+      if ((this.#identityName(identity) ?? topic.name).toLowerCase() === key) {
+        return this.#identityTarget(identity);
+      }
+    }
+    let stored;
+    try {
+      stored = this.#options.sessions?.identitiesNamed?.(name)[0];
+    } catch (error2) {
+      this.#log(`looking up session ${JSON.stringify(name)} failed: ${error2.message}`);
+    }
+    return stored === void 0 ? void 0 : this.#identityTarget(stored.id);
+  }
   /** An attached session as a routing target. */
   #sessionTarget(session) {
     const identity = this.#identities.get(session.sessionId);
@@ -49939,6 +50282,33 @@ var SidecarServer = class {
     const sessionId = this.#created.get(key);
     const session = sessionId === void 0 ? void 0 : this.#attachments.attachedSession(sessionId);
     return session === void 0 ? void 0 : this.#sessionTarget(session);
+  }
+  /**
+   * The session a widget's requests go to (`session:`, #225), as its maker
+   * and the config name it: the maker's widget_handler choice for the type,
+   * else the config's for the type, else the maker's default choice, else the
+   * config's default; the same order as the handler itself is picked in.
+   */
+  widgetTarget(widget, config) {
+    let identity;
+    try {
+      identity = this.#options.sessions?.madeBy?.(createdKey(widget.chatId, widget.messageId));
+    } catch {
+      identity = void 0;
+    }
+    if (identity === void 0) {
+      const sessionId = this.#created.get(createdKey(widget.chatId, widget.messageId));
+      identity = sessionId === void 0 ? void 0 : this.#identities.get(sessionId)?.id;
+    }
+    let own = {};
+    if (identity !== void 0) {
+      try {
+        own = widgetTargetSetting(this.#options.sessions?.settings(identity), widget.type);
+      } catch {
+        own = {};
+      }
+    }
+    return own.type ?? config?.types[widget.type]?.session ?? own.default ?? config?.default.session;
   }
   /** The offline rule for a session: its own setting, else the bot's, else hold. */
   #offlineRule(identity) {
@@ -49989,7 +50359,10 @@ var SidecarServer = class {
    * session under an identity, in the store when there is one.
    */
   #hold(identity, item) {
-    const text4 = JSON.stringify(item);
+    this.#holdText(identity, JSON.stringify(item));
+  }
+  /** Holds an item already in its stored form (JSON). */
+  #holdText(identity, text4) {
     const hold = this.#options.sessions?.hold;
     if (hold !== void 0) {
       try {
@@ -50004,8 +50377,8 @@ var SidecarServer = class {
     held.splice(0, Math.max(0, held.length - MAX_HELD_IN_MEMORY));
     this.#heldInMemory.set(identity, held);
   }
-  /** Delivers what was held for an identity to the session now attached under it. */
-  #deliverHeld(identity, session) {
+  /** Takes what was held for an identity (the store's, then memory's), oldest first. */
+  #takeHeld(identity) {
     let held = [];
     try {
       held = this.#options.sessions?.takeHeld?.(identity) ?? [];
@@ -50016,27 +50389,109 @@ var SidecarServer = class {
     }
     held.push(...this.#heldInMemory.get(identity) ?? []);
     this.#heldInMemory.delete(identity);
+    return held;
+  }
+  /** Delivers what was held for an identity to the session now attached under it. */
+  #deliverHeld(identity, session) {
+    const held = this.#takeHeld(identity);
+    this.#deliverHeldItems(held, session, identity);
+    if (held.length > 0) {
+      this.#log(`session ${identity}: ${held.length} held message(s) delivered`);
+    }
+  }
+  /**
+   * Delivers held items to a session (#225): events one by one, as they
+   * came; messages for its wrapper one by one too (the owner's own turns);
+   * the rest together, as one `held-messages` event when there are several,
+   * so the session reads them as a whole (they may contradict or cancel each
+   * other). `meantFor` marks messages handed over from another session.
+   */
+  #deliverHeldItems(held, session, from, meantFor) {
+    const batch = [];
     for (const text4 of held) {
       let parsed;
       try {
         parsed = JSON.parse(text4);
       } catch {
-        this.#log(`a message held for session ${identity} is unreadable; dropped`);
+        this.#log(`a message held for session ${from} is unreadable; dropped`);
         continue;
       }
       if ("heldEvent" in parsed) {
         this.#write(session.connection, { type: "event", event: parsed.heldEvent });
         continue;
       }
-      const message = parsed;
-      this.#write(this.#connectionFor(session, message), {
+      const message = meantFor === void 0 ? parsed : { ...parsed, meantFor };
+      const connection = this.#connectionFor(session, message);
+      if (connection !== session.connection) {
+        this.#write(connection, { type: "event", event: { type: "message", ...message } });
+        continue;
+      }
+      batch.push(message);
+    }
+    const [only] = batch;
+    if (batch.length === 1 && only !== void 0) {
+      this.#write(session.connection, { type: "event", event: { type: "message", ...only } });
+    } else if (batch.length > 1) {
+      this.#write(session.connection, {
         type: "event",
-        event: { type: "message", ...message }
+        event: { type: "held-messages", messages: batch }
       });
     }
-    if (held.length > 0) {
-      this.#log(`session ${identity}: ${held.length} held message(s) delivered`);
+  }
+  /**
+   * The owner hands what is held for one session to another (#225): both
+   * named by name (or identity). An attached target gets it now, as one
+   * batch; one that is away has it held for it instead. Returns how many.
+   */
+  handOffHeld(from, to) {
+    const source = this.#findNamed(from) ?? this.#identityByIdOrUndefined(from);
+    if (source?.identity === void 0) {
+      return { ok: false, reason: `no session goes by ${JSON.stringify(from)}` };
     }
+    const target = this.#findNamed(to) ?? this.#identityByIdOrUndefined(to);
+    if (target === void 0) {
+      return { ok: false, reason: `no session goes by ${JSON.stringify(to)}` };
+    }
+    if (target.identity === source.identity) {
+      return { ok: false, reason: "that is the same session" };
+    }
+    const held = this.#takeHeld(source.identity);
+    const meantFor = { session: source.name, reason: "handoff" };
+    const counted = { count: held.length, from: source.name, to: target.name };
+    if (held.length === 0) {
+      return { ok: true, ...counted, delivered: false };
+    }
+    if (target.session !== void 0) {
+      this.#deliverHeldItems(held, target.session, source.identity, meantFor);
+      this.#log(`${held.length} held message(s) of ${source.name} handed to ${target.name}`);
+      return { ok: true, ...counted, delivered: true };
+    }
+    if (target.identity === void 0) {
+      for (const text4 of held) {
+        this.#holdText(source.identity, text4);
+      }
+      return {
+        ok: false,
+        reason: `${target.name} is not attached and has no identity to hold for`
+      };
+    }
+    for (const text4 of held) {
+      let item;
+      try {
+        item = JSON.parse(text4);
+      } catch {
+        continue;
+      }
+      const marked = item !== null && typeof item === "object" && !("heldEvent" in item) ? { ...item, meantFor } : item;
+      this.#holdText(target.identity, JSON.stringify(marked));
+    }
+    this.#log(`${held.length} held message(s) of ${source.name} now held for ${target.name}`);
+    return { ok: true, ...counted, delivered: false };
+  }
+  /** An identity by its id, as a target, when the store or a topic knows it. */
+  #identityByIdOrUndefined(id) {
+    const known = this.#ownTopics.has(id) || [...this.#identities.values()].some((identity) => identity.id === id) || this.#identityName(id) !== void 0;
+    return known ? this.#identityTarget(id) : void 0;
   }
   /** Brings the sessions' own topics up to date; runs one at a time, again when asked meanwhile. */
   #syncTopics() {
@@ -50290,12 +50745,18 @@ var SidecarServer = class {
     }
     const key = this.#creatorOf(event);
     let creator = key === void 0 ? void 0 : this.#madeByTarget(key);
+    let target = this.#namedTarget(routedSessionOf(event));
     if (event.type === "widget-query" && creator?.session === void 0) {
       creator = void 0;
     }
+    if (SHORT_LIVED_EVENTS.has(event.type) && target !== void 0 && target.session === void 0) {
+      target = void 0;
+    }
     const decision = decideRoute({
+      target,
       creator,
       notOwner: event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
+      offline: /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline"),
       event: true
     });
     if (decision.action === "hold") {
@@ -51295,6 +51756,20 @@ var SidecarServer = class {
       case "session-send":
         this.#sessionSend(connection, request);
         return;
+      case "handoff": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const result = this.handOffHeld(request.from, request.to);
+        if (!result.ok) {
+          this.#respond(connection, id, "handoff-failed", result.reason);
+          return;
+        }
+        const { ok: _ok, ...handoff } = result;
+        this.#write(connection, { type: "response", id, ok: true, handoff });
+        return;
+      }
       case "rename": {
         const identity = this.#identities.get(sessionId);
         if (identity === void 0 || !this.#attachments.canSend(sessionId)) {
@@ -51366,6 +51841,7 @@ var SidecarServer = class {
       }
       case "status": {
         const polling = this.#options.polling;
+        const unknownTargets = this.unknownTargets();
         const transcription = await this.#options.transcription?.();
         const extras = await this.#options.statusExtras?.() ?? {};
         this.#write(connection, {
@@ -51396,6 +51872,7 @@ var SidecarServer = class {
               sharedTrustedUsers: this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted]
             },
             ...polling !== void 0 && { polling: polling.active },
+            ...unknownTargets.length > 0 && { unknownTargets },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
             ...this.tagWatches.length > 0 && {
               tags: {
@@ -53141,6 +53618,26 @@ function withDefaultChat(action, chatId) {
   }
 }
 __name(withDefaultChat, "withDefaultChat");
+var SHORT_LIVED_EVENTS = /* @__PURE__ */ new Set([
+  "widget-query",
+  "guard-request",
+  "welcome-request"
+]);
+function routedSessionOf(event) {
+  switch (event.type) {
+    case "watch-event":
+      return event.watch.session;
+    case "topic-watch-event":
+    case "app-request":
+    case "widget-query":
+    case "welcome-request":
+    case "guard-request":
+      return event.session;
+    default:
+      return void 0;
+  }
+}
+__name(routedSessionOf, "routedSessionOf");
 
 // src/sidecar/status-message.ts
 var STATUS_KINDS = /* @__PURE__ */ new Set([
@@ -55884,6 +56381,7 @@ var SessionStore = class {
   #label;
   #identityOf;
   #identity;
+  #identitiesNamed;
   #insertIdentity;
   #touchIdentity;
   #renameIdentity;
@@ -55928,6 +56426,9 @@ var SessionStore = class {
     this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
     this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
     this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
+    this.#identitiesNamed = db.prepare(
+      "SELECT * FROM session_identities ORDER BY last_seen_at DESC, rowid DESC"
+    );
     this.#insertIdentity = db.prepare(`
       INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -56037,6 +56538,14 @@ var SessionStore = class {
   identity(id) {
     const row = this.#identity.get(id);
     return row === void 0 ? void 0 : toIdentity(row);
+  }
+  /**
+   * The stored identities going by a name, case-insensitively, the most
+   * recently seen first (a route names its session by name, #225).
+   */
+  identitiesNamed(name) {
+    const key = name.toLowerCase();
+    return this.#identitiesNamed.all().filter((row) => row.name.toLowerCase() === key).map(toIdentity);
   }
   #ofSession(sessionId) {
     const row = this.#identityOf.get(sessionId);
@@ -59138,7 +59647,8 @@ function strangerWatch(watch, route2) {
     ...rest,
     ...route2.route !== void 0 && { route: route2.route },
     ...route2.instructions !== void 0 && { instructions: route2.instructions },
-    ...route2.model !== void 0 && { model: route2.model }
+    ...route2.model !== void 0 && { model: route2.model },
+    ...route2.session !== void 0 && { session: route2.session }
   };
 }
 __name(strangerWatch, "strangerWatch");
@@ -59167,6 +59677,7 @@ function tagDelivery(match, addressed, forwardedFrom) {
     ...dispatch?.route !== void 0 && { route: dispatch.route },
     ...dispatch?.instructions !== void 0 && { instructions: dispatch.instructions },
     ...dispatch?.model !== void 0 && { model: dispatch.model },
+    ...dispatch?.session !== void 0 && { session: dispatch.session },
     ...match.others.length > 0 && { others: match.others },
     addressed,
     ...forwardedFrom !== void 0 && { forwardedFrom },
@@ -59183,7 +59694,8 @@ function matchTopic(watch, allowed, stranger) {
     route: watch.route,
     from: watch.from,
     ...watch.instructions !== void 0 && { instructions: watch.instructions },
-    ...watch.model !== void 0 && { model: watch.model }
+    ...watch.model !== void 0 && { model: watch.model },
+    ...watch.session !== void 0 && { session: watch.session }
   };
   const match = { matched: [asTag], others: [], ...stranger && { stranger: true } };
   if (!watch.events.includes("message") || watch.from === "allowed" && !allowed) {
@@ -59203,7 +59715,10 @@ function matchTopic(watch, allowed, stranger) {
       from: asTag.from,
       route: route2.route,
       ...route2.instructions !== void 0 && { instructions: route2.instructions },
-      ...route2.model !== void 0 && { model: route2.model }
+      ...route2.model !== void 0 && { model: route2.model },
+      ...(route2.session ?? watch.session) !== void 0 && {
+        session: route2.session ?? watch.session
+      }
     }
   };
 }
@@ -60472,7 +60987,8 @@ var WatchService = class {
         ...definition !== void 0 && { instructions: definition.instructions },
         ...definition?.model !== void 0 && { model: definition.model },
         ...watch.chat !== void 0 && { chatId: watch.chat },
-        ...watch.topic !== void 0 && { threadId: watch.topic }
+        ...watch.topic !== void 0 && { threadId: watch.topic },
+        ...watch.session !== void 0 && { session: watch.session }
       },
       event
     };
@@ -61085,6 +61601,11 @@ var WidgetService = class {
       ...query.from.username !== void 0 && { username: query.from.username },
       ...tag !== void 0 && { access: tag }
     };
+    const session = this.#deps.sessionOf?.({
+      type: widget.type,
+      chatId: widget.chatId,
+      messageId: widget.messageId
+    });
     const delivered = this.#deps.notify({
       type: "widget-query",
       widgetId: widget.id,
@@ -61094,7 +61615,8 @@ var WidgetService = class {
       queryId: query.id,
       data: query.data,
       user,
-      deadline: now + autoAnswerMs
+      deadline: now + autoAnswerMs,
+      ...session !== void 0 && { session }
     });
     routed(delivered ? "session" : "undelivered");
     if (!delivered) {
@@ -62432,6 +62954,21 @@ async function startSidecar(deps) {
       result.ok ? result.previous === void 0 || result.previous === result.name ? `This session goes by ${result.name}.` : `${result.previous} goes by ${result.name} now.` : `Not renamed: ${result.reason}.`
     );
   }, "renameCommand");
+  const handoffCommand = /* @__PURE__ */ __name(async (message, args) => {
+    const parsed = parseHandoffArgs(args);
+    const threadId = threadOf(message);
+    const here = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    const from = parsed?.from ?? here;
+    if (parsed === void 0 || from === void 0) {
+      await answerIn(message, HANDOFF_USAGE);
+      return;
+    }
+    const result = server.handOffHeld(from, parsed.to);
+    await answerIn(
+      message,
+      !result.ok ? `Not handed off: ${result.reason}.` : result.count === 0 ? `Nothing is held for ${result.from}.` : result.delivered ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.` : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`
+    );
+  }, "handoffCommand");
   const onSessionTopicRenamed = /* @__PURE__ */ __name(async (message, threadId) => {
     const title2 = message.forum_topic_edited?.name;
     const identity2 = sessionTopics.identityOf(threadId);
@@ -62549,6 +63086,10 @@ async function startSidecar(deps) {
     }
     if (decision.command === "rename" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       await renameCommand(message, decision.args);
+      return;
+    }
+    if (decision.command === "handoff" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      await handoffCommand(message, decision.args);
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
@@ -63219,12 +63760,29 @@ async function startSidecar(deps) {
     if (decision.action !== "forward" || chat.type === "channel") {
       return;
     }
+    const dm = chat.type === "private" && message.from !== void 0 && message.from.id !== bot.ownerId && decision.command === void 0 ? dmRoute(bot.dms, message.from.id) : void 0;
+    if (dm?.route === "deterministic") {
+      await answerResponse2(message, { text: dm.response, photo: dm.photo });
+      return;
+    }
     const delivery = await incoming(message, decision.text, {
       ...decision.command !== void 0 && { command: decision.command },
       ...deliveryTag(true) !== void 0 && { tag: deliveryTag(true) }
     });
+    if (dm !== void 0) {
+      delivery.dm = {
+        route: dm.route,
+        ...dm.instructions !== void 0 && { instructions: dm.instructions },
+        ...dm.model !== void 0 && { model: dm.model },
+        key: dm.key
+      };
+    }
     const ephemeral = delivery.ephemeral?.id;
-    const delivered = await server.deliverMessage(delivery);
+    const commandSession = decision.command === void 0 ? void 0 : commands().get(decision.command.name)?.session;
+    const delivered = await server.deliverMessage(
+      delivery,
+      commandSession === void 0 ? {} : { session: commandSession }
+    );
     if (delivered && ephemeral === void 0) {
       typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
@@ -63744,6 +64302,7 @@ async function startSidecar(deps) {
       server.notifyAttached(event);
       return true;
     }, "notify"),
+    sessionOf: /* @__PURE__ */ __name((widget) => server.widgetTarget(widget, bot.widgets), "sessionOf"),
     log: log2,
     events: events.child("widgets"),
     metrics: {
@@ -63949,7 +64508,8 @@ async function startSidecar(deps) {
       ...topic !== void 0 && { topic },
       event,
       ...by !== void 0 && { by: { id: by.id, ...name !== void 0 && { name } } },
-      at: message.date * 1e3
+      at: message.date * 1e3,
+      ...watch2.session !== void 0 && { session: watch2.session }
     };
     events.info("topic_watch.event", "a watched topic changed", {
       chat_id: chatId,
@@ -64814,6 +65374,8 @@ async function startSidecar(deps) {
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...bot.offline !== void 0 && { offlineRule: bot.offline },
+    ...bot.dms !== void 0 && { dmSession: /* @__PURE__ */ __name((userId) => dmSession(bot.dms, userId), "dmSession") },
+    configuredTargets: /* @__PURE__ */ __name(() => configuredTargets(bot), "configuredTargets"),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: /* @__PURE__ */ __name(() => ({
       ...bot.delegate !== void 0 && { delegate: bot.delegate },

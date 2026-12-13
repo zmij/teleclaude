@@ -769,6 +769,10 @@ A route can be answered by a model, in the same vocabulary as
   the version served; it is served like the app's other files): what the requests mean and how to
   answer. `triage` and `delegate` need them. They are guidance from the manifest, never the
   request's.
+- `session`: the session whose plugin answers the route, by name (see
+  [Target sessions](configuration.md#target-sessions)); default the session that published the
+  app, else the front desk. While it is away, the bot's offline rule applies. `session` alone
+  (no `type`) is an `agent` route for that session.
 - `mode`: `sync` (default): the call waits for the answer up to the route's `timeout`, then gets
   504. `async`: the call gets `202 {"request": "<id>"}` at once, and the answer is collected from
   `<mount>_tc/requests/<id>` (202 while pending, then the answer) for 10 minutes, by the person who
