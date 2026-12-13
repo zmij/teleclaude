@@ -557,7 +557,13 @@ describe("sidecar with Telegram, store and sessions", () => {
     const events: SessionEvent[] = [];
     bridge.onEvent((event) => events.push(event));
     await bridge.request({ type: "register", sessionId: id, label: id });
-    await bridge.request({ type: "attach", sessionId: id, ...(takeover && { takeover }) });
+    // Named as its label: notices name sessions as `sessions` does.
+    await bridge.request({
+      type: "attach",
+      sessionId: id,
+      identity: { name: id },
+      ...(takeover && { takeover }),
+    });
     return events;
   }
 
@@ -663,9 +669,9 @@ describe("sidecar with Telegram, store and sessions", () => {
       await attachedSession("a");
       const b = await SidecarConnection.connect(socketPath);
       await b.request({ type: "register", sessionId: "b", label: "b" });
-      await b.request({ type: "attach", sessionId: "b" });
+      await b.request({ type: "attach", sessionId: "b", identity: { name: "b" } });
       await b.request({ type: "detach", sessionId: "b" });
-      await b.request({ type: "attach", sessionId: "b" });
+      await b.request({ type: "attach", sessionId: "b", identity: { name: "b" } });
       b.close();
       await vi.waitFor(() =>
         expect(ownerNotices().map((notice) => notice.text)).toContain("b disconnected."),
