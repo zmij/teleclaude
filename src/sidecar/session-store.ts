@@ -141,7 +141,8 @@ export const SESSION_IDENTITIES_SCHEMA = `
     role         TEXT,
     created_at   INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
-    named_at     INTEGER              -- set when the session was named on purpose (schema 45)
+    named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
+    front_desk_at INTEGER             -- the owner's latest /frontdesk chose it (schema 46)
   );
 `;
 
@@ -154,6 +155,18 @@ export function upgradeIdentityNames(db: DatabaseSync): void {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
   if (!columns.some((column) => column.name === "named_at")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
+  }
+}
+
+/**
+ * 45 → 46: the owner's `/frontdesk` choice survives a sidecar restart. The
+ * identity the owner last made the front desk is marked; it gets the role
+ * back when it attaches again by itself (see SidecarServer).
+ */
+export function upgradeFrontDeskChoice(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "front_desk_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
   }
 }
 
@@ -387,6 +400,9 @@ export class SessionStore {
   readonly #touchIdentity;
   readonly #renameIdentity;
   readonly #deleteIdentity;
+  readonly #chooseFrontDesk;
+  readonly #unchooseFrontDesk;
+  readonly #frontDeskChoice;
   readonly #unlinkIdentity;
   readonly #noteMade;
   readonly #madeBy;
@@ -445,6 +461,15 @@ export class SessionStore {
       "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?",
     );
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
+    this.#chooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = CASE WHEN id = ? THEN ? ELSE NULL END WHERE id = ? OR front_desk_at IS NOT NULL",
+    );
+    this.#unchooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = NULL WHERE id = ? AND front_desk_at IS NOT NULL",
+    );
+    this.#frontDeskChoice = db.prepare(
+      "SELECT id FROM session_identities WHERE front_desk_at IS NOT NULL ORDER BY front_desk_at DESC LIMIT 1",
+    );
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
     this.#noteMade = db.prepare(`
       INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
@@ -553,6 +578,25 @@ export class SessionStore {
     return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
   }
 
+  /**
+   * The identity the owner last made the front desk (`/frontdesk`), while
+   * that choice stands; it survives a sidecar restart.
+   */
+  frontDeskChoice(): string | undefined {
+    const row = this.#frontDeskChoice.get() as { id: string } | undefined;
+    return row?.id;
+  }
+
+  /** Records the owner's `/frontdesk` choice, replacing any earlier one. */
+  setFrontDeskChoice(identity: string, at = Date.now()): void {
+    this.#chooseFrontDesk.run(identity, at, identity);
+  }
+
+  /** Forgets the owner's `/frontdesk` choice if it is this identity. */
+  clearFrontDeskChoice(identity: string): void {
+    this.#unchooseFrontDesk.run(identity);
+  }
+
   /** A stored identity, by id. */
   identity(id: string): SessionIdentity | undefined {
     const row = this.#identity.get(id) as IdentityRow | undefined;
@@ -617,6 +661,8 @@ export class SessionStore {
       const identity = this.#ofSession(sessionId);
       if (identity !== undefined) {
         this.#clearSettings.run(identity.id);
+        // A session that ended on purpose no longer holds the owner's /frontdesk.
+        this.#unchooseFrontDesk.run(identity.id);
       }
     }
   }

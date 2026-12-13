@@ -8,6 +8,7 @@ import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import {
   type DraftRequest,
+  frontDeskLimitWarning,
   type IncomingMessage,
   type Messenger,
   NO_SESSION_REPLY,
@@ -1265,6 +1266,194 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     });
     expect(back.identity).toEqual({ ...first.identity, fresh: false });
     expect(back.settings).toEqual(SETTINGS);
+  });
+});
+
+describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
+  let dir: string;
+  let socketPath: string;
+  let owner: FakeOwner;
+  let store: MessageStore;
+  let server: SidecarServer;
+  const open: SidecarConnection[] = [];
+  /** Each session's identity, by its name. */
+  const ids = new Map<string, string>();
+
+  async function startServer(): Promise<void> {
+    server = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  }
+
+  async function restart(): Promise<void> {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await startServer();
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  /**
+   * Connects a front-desk capable session `name` and attaches it under its
+   * identity: on purpose the first time, by itself (`ifUnattached`, as after a
+   * sidecar restart) when `again`.
+   */
+  async function attach(name: string, again = false): Promise<void> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    await bridge.request({ type: "register", sessionId: name, label: `project-${name}` });
+    const known = ids.get(name);
+    const reply = await ctl({
+      type: "attach",
+      sessionId: name,
+      identity: { ...(known !== undefined && { id: known }), name },
+      frontDesk: true,
+      ...(again && { ifUnattached: true }),
+    });
+    ids.set(name, reply.identity?.id ?? "");
+  }
+
+  const front = () => server.attachedSessions().find((session) => session.frontDesk)?.name;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-front-choice-"));
+    socketPath = path.join(dir, "bot.sock");
+    owner = new FakeOwner();
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    ids.clear();
+    await startServer();
+  });
+
+  afterEach(async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("gives the role back to the chosen session when it reconnects after a sidecar restart", async () => {
+    await attach("a");
+    await attach("b");
+    await server.makeFrontDesk(ids.get("b") ?? "");
+    expect(front()).toBe("b");
+
+    await restart();
+    // a comes back first and takes the role as usual; b gets it back when it reconnects.
+    await attach("a", true);
+    expect(front()).toBe("a");
+    await attach("b", true);
+    expect(front()).toBe("b");
+    await vi.waitFor(() =>
+      expect(owner.sent).toContain("Front desk is now b (the owner's /frontdesk, restored)."),
+    );
+
+    // The choice stands: the next restart gives it back again.
+    await restart();
+    await attach("a", true);
+    await attach("b", true);
+    expect(front()).toBe("b");
+  });
+
+  it("does not flip back once the owner chose another session", async () => {
+    await attach("a");
+    await attach("b");
+    await server.makeFrontDesk(ids.get("b") ?? "");
+    await restart();
+    await attach("a", true);
+    expect(await server.makeFrontDesk(ids.get("a") ?? "")).toMatchObject({ status: "already" });
+    await attach("b", true);
+    expect(front()).toBe("a");
+    expect(store.sessions.frontDeskChoice()).toBe(ids.get("a"));
+  });
+
+  it("forgets the choice when the chosen session detaches on purpose", async () => {
+    await attach("a");
+    await attach("b");
+    await server.makeFrontDesk(ids.get("b") ?? "");
+    await ctl({ type: "detach", sessionId: "b" });
+    expect(front()).toBe("a");
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    await restart();
+    await attach("a", true);
+    await attach("b", true);
+    expect(front()).toBe("a");
+  });
+
+  it("forgets the choice when the role moves away while the chosen session is attached", async () => {
+    await attach("a");
+    await attach("b");
+    await server.makeFrontDesk(ids.get("b") ?? "");
+    // b stops being capable: the role goes to a, while b stays attached.
+    await ctl({ type: "settings", sessionId: "b", settings: { frontDesk: false } });
+    expect(front()).toBe("a");
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+  });
+
+  it("gives the role to a session out of limits on the owner's word, and says until when", async () => {
+    await attach("a");
+    await attach("b");
+    const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
+    await ctl({
+      type: "limits",
+      sessionId: "b",
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt }],
+      limited: true,
+      resetsAt,
+    });
+    const choice = await server.makeFrontDesk(ids.get("b") ?? "");
+    expect(choice).toMatchObject({ status: "moved", name: "b", limited: { resetsAt } });
+    // The owner's word holds: b is the front desk, its messages wait for the limit.
+    expect(front()).toBe("b");
+    const limited = choice.status === "moved" ? choice.limited : undefined;
+    expect(limited?.until).toMatch(/^ until (\w{3} )?\d\d:\d\d$/);
+    expect(frontDeskLimitWarning("b", limited)).toBe(
+      ` ⚠️ b is out of its usage limits${limited?.until}: messages for the front desk are held until then.`,
+    );
+    expect(await server.makeFrontDesk(ids.get("b") ?? "")).toMatchObject({
+      status: "already",
+      limited: { resetsAt },
+    });
+    // A new limit report fails the role over to a (limits win), and forgets the choice.
+    await ctl({ type: "limits", sessionId: "b", windows: [], limited: true });
+    expect(front()).toBe("a");
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    // Chosen again, without a known reset time.
+    const again = await server.makeFrontDesk(ids.get("b") ?? "");
+    expect(again).toMatchObject({ status: "moved", name: "b", limited: { until: "" } });
+    expect(again.status === "moved" && again.limited?.resetsAt).toBe(undefined);
+    expect(front()).toBe("b");
+    expect(frontDeskLimitWarning("b", { until: "" })).toBe(
+      " ⚠️ b is out of its usage limits (reset time unknown): messages for the front desk are held until it has headroom again.",
+    );
+    expect(frontDeskLimitWarning("b", undefined)).toBe("");
+  });
+
+  it("keeps the choice while the chosen session's connection is gone", async () => {
+    await attach("a");
+    await attach("b");
+    await server.makeFrontDesk(ids.get("b") ?? "");
+    open[1]?.close();
+    await vi.waitFor(() => expect(front()).toBe("a"));
+    expect(store.sessions.frontDeskChoice()).toBe(ids.get("b"));
+    await attach("b", true);
+    expect(front()).toBe("b");
   });
 });
 

@@ -117,6 +117,7 @@ import {
 import {
   type DraftRequest,
   type ForwardRequest,
+  frontDeskLimitWarning,
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
@@ -1493,11 +1494,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     if (choice.status === "already") {
-      await answerIn(message, `${choice.name} is the front desk already.`);
+      await answerIn(
+        message,
+        `${choice.name} is the front desk already.${frontDeskLimitWarning(choice.name, choice.limited)}`,
+      );
       return;
     }
     const previous = choice.previous;
-    const text = `${choice.name} is the front desk now.${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}`;
+    const text = `${choice.name} is the front desk now.${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
     if (previous === undefined || previous.watches === 0) {
       await answerIn(message, text);
       return;

@@ -116,7 +116,7 @@ describe("SessionStore", () => {
     attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     check.close();
   });
 
@@ -235,7 +235,7 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("old")).toBe(true);
     expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     expect(
       check
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
@@ -258,7 +258,7 @@ describe("SessionStore", () => {
     store.sessions.noteMade(id, ["1001:5"], 2000);
     expect(store.sessions.madeBy("1001:5")).toBe(id);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     check.close();
   });
 
@@ -276,7 +276,7 @@ describe("SessionStore", () => {
     store.sessions.hold(id, '{"text":"hi"}', 2000);
     expect(store.sessions.takeHeld(id)).toEqual(['{"text":"hi"}']);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     check.close();
   });
 
@@ -314,7 +314,47 @@ describe("SessionStore", () => {
     store.sessions.renameIdentity(id, "named", 3000);
     expect(store.sessions.identity(id)?.named).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
+    check.close();
+  });
+
+  it("keeps the owner's /frontdesk choice until another is made or it ends on purpose", () => {
+    const a = attach("s1", "a (s1)", 1000, undefined, { name: "a" });
+    const b = attach("s2", "b (s2)", 1000, undefined, { name: "b" });
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    store.sessions.setFrontDeskChoice(a, 2000);
+    expect(store.sessions.frontDeskChoice()).toBe(a);
+    store.sessions.setFrontDeskChoice(b, 3000);
+    expect(store.sessions.frontDeskChoice()).toBe(b);
+    // Forgetting another identity's choice changes nothing.
+    store.sessions.clearFrontDeskChoice(a);
+    expect(store.sessions.frontDeskChoice()).toBe(b);
+    // A drop keeps it; a deliberate detach forgets it.
+    store.sessions.ended("s2", "dropped", 4000);
+    expect(store.sessions.frontDeskChoice()).toBe(b);
+    attach("s2", "b (s2)", 5000, undefined, { id: b, name: "b" });
+    store.sessions.ended("s2", "disconnected", 6000);
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    // Forgetting the identity forgets it too.
+    store.sessions.setFrontDeskChoice(a, 7000);
+    store.sessions.forgetIdentity(a);
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+  });
+
+  it("upgrades a schema 45 store: no /frontdesk choice is kept", () => {
+    const id = attach("s1", "proj (s1)", 1000, undefined, { name: "proj" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE session_identities DROP COLUMN front_desk_at; PRAGMA user_version = 45;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.identity(id)).toMatchObject({ name: "proj" });
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    store.sessions.setFrontDeskChoice(id, 2000);
+    expect(store.sessions.frontDeskChoice()).toBe(id);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     check.close();
   });
 
@@ -405,7 +445,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 46 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.
