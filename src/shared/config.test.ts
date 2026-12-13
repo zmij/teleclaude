@@ -337,6 +337,32 @@ ${extra}`);
     expect(both.invalidBots?.get("a")).toMatch(/dispatch is required/);
   });
 
+  it("routes by role: role: on any route, checked against roles: (roles, step 2)", () => {
+    const roles = "    roles:\n      reviewer: { dispatch: round-robin }\n";
+    const config = bot(
+      `${roles}    commands:\n      review: { description: Review it, role: reviewer }\n    tags:\n      bug: { role: reviewer }\n    dms:\n      role: reviewer\n      users:\n        42: { session: alice }\n`,
+    );
+    expect(config?.commands.get("review")).toEqual({ description: "Review it", role: "reviewer" });
+    expect(config?.tags.find((watch) => watch.tag === "bug")).toMatchObject({
+      route: "agent",
+      role: "reviewer",
+    });
+    expect(dmSession(config?.dms, 43)).toEqual({ role: "reviewer" });
+    // A user's own entry wins as a whole.
+    expect(dmSession(config?.dms, 42)).toEqual({ session: "alice" });
+    // The built-in front desk can be named without roles:.
+    expect(bot("    tags:\n      ask: { role: front-desk }\n")?.tags[0]).toMatchObject({
+      role: "front-desk",
+    });
+    expect(() => bot("    tags:\n      bug: { role: reviewer }\n")).toThrow(
+      /routes name role reviewer, which roles: does not define/,
+    );
+    expect(() => bot("    tags:\n      bug: { role: generic }\n")).toThrow(/generic means no role/);
+    expect(() => bot("    tags:\n      bug: { role: Reviewer }\n")).toThrow(
+      /role must be a role's name/,
+    );
+  });
+
   it("holds messages for an away session unless offline is front-desk (#225)", () => {
     expect(bot("")?.offline).toBeUndefined();
     expect(bot("    offline: hold")?.offline).toBeUndefined();

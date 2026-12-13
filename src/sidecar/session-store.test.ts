@@ -404,6 +404,32 @@ describe("SessionStore", () => {
     check.close();
   });
 
+  it("keeps the owner's lead choice per role, and upgrades a schema 47 store to hold them", () => {
+    const one = attach("s1", "one (s1)", 1000, undefined, { name: "one" });
+    const two = attach("s2", "two (s2)", 1000, undefined, { name: "two" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE role_leads; PRAGMA user_version = 47;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.roleLead("reviewer")).toBeUndefined();
+    store.sessions.setRoleLead("reviewer", one);
+    store.sessions.setRoleLead("reviewer", two);
+    store.sessions.setRoleLead("planner", one);
+    expect(store.sessions.roleLead("reviewer")).toBe(two);
+    // Cleared only by the identity it names.
+    store.sessions.clearRoleLead("reviewer", one);
+    expect(store.sessions.roleLead("reviewer")).toBe(two);
+    store.sessions.clearRoleLead("reviewer", two);
+    expect(store.sessions.roleLead("reviewer")).toBeUndefined();
+    store.sessions.forgetIdentity(one);
+    expect(store.sessions.roleLead("planner")).toBeUndefined();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
+    check.close();
+  });
+
   it("holds messages for an identity until taken, the latest MAX_HELD, and drops them with it", () => {
     const a = attach("a", "a (a)", 1000);
     const b = attach("b", "b (b)", 1000);

@@ -2559,6 +2559,109 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     expect(reply.status?.unknownTargets).toEqual(["design", "ghost"]);
   });
 
+  /** Roles for routing by role (docs/design/roles.md, step 2). */
+  const ROLES = {
+    default: "generic",
+    defined: new Map([
+      ["front-desk", { dispatch: "one-active" as const }],
+      ["turns", { dispatch: "round-robin" as const }],
+      ["everyone", { dispatch: "all" as const }],
+      ["lead", { dispatch: "one-active" as const }],
+      ["held", { dispatch: "first-available" as const }],
+      ["fd", { dispatch: "first-available" as const, offline: "front-desk" as const }],
+    ]),
+  };
+
+  it("routes a role's work by its dispatch: round-robin, all (roles, step 2)", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a, b } = await two();
+    await ctl({ type: "roles", sessionId: "a", roles: ["turns", "everyone"] });
+    await ctl({ type: "roles", sessionId: "b", roles: ["turns", "everyone"] });
+    await server.deliverMessage(inThread("one"), { role: "turns" });
+    await server.deliverMessage(inThread("two"), { role: "turns" });
+    await server.deliverMessage(inThread("three"), { role: "turns" });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["one", "three"]));
+    expect(texts(b.events)).toEqual(["two"]);
+    await server.deliverMessage(inThread("all of you"), { role: "everyone" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["two", "all of you"]));
+    expect(texts(a.events)).toEqual(["one", "three", "all of you"]);
+  });
+
+  it("gives session: precedence over role:, and role: to a route whose session is unknown", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a, b } = await two();
+    await ctl({ type: "roles", sessionId: "b", roles: ["turns"] });
+    await server.deliverMessage(inThread("pinned"), { session: "alpha", role: "turns" });
+    await server.deliverMessage(inThread("nobody"), { session: "nobody", role: "turns" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["nobody"]));
+    expect(texts(a.events)).toEqual(["pinned"]);
+  });
+
+  it("keeps a one-active role with its holder; /role lead moves it, and lasts (roles, step 2)", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a, b, beta } = await two();
+    await ctl({ type: "roles", sessionId: "a", roles: ["lead"] });
+    await ctl({ type: "roles", sessionId: "b", roles: ["lead"] });
+    await server.deliverMessage(inThread("first"), { role: "lead" });
+    await server.deliverMessage(inThread("second"), { role: "lead" });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["first", "second"]));
+    expect(server.leadProblem("lead")).toBeUndefined();
+    expect(server.leadProblem("turns")).toMatch(/not one-active/);
+    const choice = await server.makeRoleLead(beta, "lead");
+    expect(choice).toMatchObject({ status: "moved", name: "beta" });
+    await server.deliverMessage(inThread("third"), { role: "lead" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["third"]));
+    expect(store.sessions.roleLead("lead")).toBe(beta);
+    expect(await server.makeRoleLead(beta, "lead")).toMatchObject({ status: "already" });
+  });
+
+  it("holds a role's work with no holder attached, and gives it to the first that takes the role", async () => {
+    await start(undefined, { roles: ROLES });
+    const { b } = await two();
+    expect(await server.deliverMessage(inThread("wait"), { role: "held" })).toBe(false);
+    expect(owner.sent.some((text) => text.startsWith("No session holding held"))).toBe(true);
+    await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["wait"]));
+  });
+
+  it("gives a role's work to the front desk, marked, when its offline: is front-desk", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a } = await two();
+    expect(await server.deliverMessage(inThread("for fd"), { role: "fd" })).toBe(true);
+    await vi.waitFor(() =>
+      expect(messages(a.events)).toEqual([
+        expect.objectContaining({
+          text: "for fd",
+          meantFor: { session: "fd", role: "fd", reason: "offline" },
+        }),
+      ]),
+    );
+  });
+
+  it("ignores roles on a bot with one session", async () => {
+    await start(undefined, { roles: ROLES });
+    const a = await session("a");
+    await attach("a", "alpha");
+    expect(await server.deliverMessage(inThread("anyway"), { role: "held" })).toBe(true);
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["anyway"]));
+  });
+
+  it("routes events a role's route names to its holder (roles, step 2)", async () => {
+    await start(undefined, { roles: ROLES });
+    const { a, b } = await two();
+    await ctl({ type: "roles", sessionId: "a", roles: ["everyone"] });
+    await ctl({ type: "roles", sessionId: "b", roles: ["everyone"] });
+    const guard = {
+      type: "guard-request",
+      requestId: "g1",
+      role: "everyone",
+    } as unknown as SessionEvent;
+    server.notifyAttached(guard);
+    await vi.waitFor(() => expect(a.events).toContainEqual(guard));
+    // A request needs one answer: only the first holder gets it.
+    expect(b.events).not.toContainEqual(guard);
+  });
+
   it("sends a widget's requests where its maker's widget_handler names (#225)", async () => {
     await start();
     await two();
