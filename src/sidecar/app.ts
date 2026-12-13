@@ -53,6 +53,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
+import { rolesText } from "../shared/roles.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -78,7 +79,13 @@ import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
-import { answerCommand, HANDOFF_USAGE, parseHandoffArgs, RECENT_FORWARD_MS } from "./commands.js";
+import {
+  answerCommand,
+  HANDOFF_USAGE,
+  parseHandoffArgs,
+  RECENT_FORWARD_MS,
+  ROLE_USAGE,
+} from "./commands.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
@@ -1494,15 +1501,18 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       await answerIn(message, `${choice.name} is not attached; the front desk stays where it is.`);
       return;
     }
+    const given = choice.roleAdded === true ? " It was given the front-desk role." : "";
     if (choice.status === "already") {
       await answerIn(
         message,
-        `${choice.name} is the front desk already.${frontDeskLimitWarning(choice.name, choice.limited)}`,
+        choice.roleAdded === true
+          ? `${choice.name} is the front desk now.${given}${frontDeskLimitWarning(choice.name, choice.limited)}`
+          : `${choice.name} is the front desk already.${frontDeskLimitWarning(choice.name, choice.limited)}`,
       );
       return;
     }
     const previous = choice.previous;
-    const text = `${choice.name} is the front desk now.${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
+    const text = `${choice.name} is the front desk now.${given}${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
     if (previous === undefined || previous.watches === 0) {
       await answerIn(message, text);
       return;
@@ -1534,6 +1544,99 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     });
     recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
+  };
+
+  /**
+   * `/role`, `/role add|remove|lead <role>` (docs/design/roles.md), the
+   * owner's, in a session's own topic of their private chat: shows or changes
+   * that session's roles. `/role lead front-desk` is `/frontdesk`. Handled
+   * here, it never reaches a session.
+   */
+  const roleCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      await answerIn(message, ROLE_USAGE);
+      return;
+    }
+    const words = args
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word !== "");
+    const [op, role, ...rest] = words;
+    if (op === undefined) {
+      const shown = server.rolesOf(identity);
+      const others = shown.defined.filter((name) => !shown.held.includes(name));
+      await answerIn(
+        message,
+        `${shown.name} holds ${rolesText(shown.held)}${
+          shown.front ? " and is the front desk" : ""
+        }${shown.attached ? "" : " (not attached)"}.${
+          others.length === 0 ? "" : ` Roles it can be given: ${others.join(", ")}.`
+        }`,
+      );
+      return;
+    }
+    if (
+      (op !== "add" && op !== "remove" && op !== "lead") ||
+      role === undefined ||
+      rest.length > 0
+    ) {
+      await answerIn(
+        message,
+        "Use /role, /role add <role>, /role remove <role> or /role lead <role>.",
+      );
+      return;
+    }
+    const name = role.toLowerCase();
+    if (op === "lead") {
+      const problem = server.leadProblem(name);
+      if (problem !== undefined) {
+        await answerIn(message, problem);
+        return;
+      }
+      await frontDeskCommand(message);
+      return;
+    }
+    const change = await server.changeRoles(identity, op, name);
+    switch (change.status) {
+      case "not-attached":
+        await answerIn(
+          message,
+          `${change.name} is not attached; its roles change when it is (its own copy wins when it attaches).`,
+        );
+        return;
+      case "generic":
+        await answerIn(
+          message,
+          "generic means no role: remove the session's roles to make it generic.",
+        );
+        return;
+      case "undefined":
+        await answerIn(
+          message,
+          `The bot config does not define ${change.role}. It defines ${change.defined.join(", ")}.`,
+        );
+        return;
+      case "already":
+        await answerIn(message, `${change.name} holds ${name} already.`);
+        return;
+      case "not-held":
+        await answerIn(
+          message,
+          `${change.name} does not hold ${name}; it holds ${rolesText(change.held)}.`,
+        );
+        return;
+      case "changed":
+        await answerIn(message, `${change.name} holds ${rolesText(change.held)} now.`);
+        return;
+      case "default":
+        await answerIn(
+          message,
+          `${change.name} has no roles set now, so it holds the bot's default role, ${rolesText(change.held)}.`,
+        );
+        return;
+    }
   };
 
   /**
@@ -1735,6 +1838,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await frontDeskCommand(message);
+      return;
+    }
+    if (
+      decision.command === "role" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await roleCommand(message, decision.args);
       return;
     }
     if (
@@ -4474,6 +4585,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
+    ...(bot.roles !== undefined && { roles: bot.roles }),
     ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
     configuredTargets: () => configuredTargets(bot),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).

@@ -1,0 +1,363 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Reply, SidecarConnection } from "../src/shared/client.js";
+import type { SessionEvent } from "../src/shared/protocol.js";
+import type { RolesConfig } from "../src/shared/roles.js";
+import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
+import { MessageStore } from "../src/sidecar/store.js";
+
+const OWNER_CHAT = 1001;
+
+class FakeOwner implements Messenger {
+  readonly sent: string[] = [];
+
+  async send(chatId: number, text: string): Promise<number[]> {
+    if (chatId === OWNER_CHAT) {
+      this.sent.push(text);
+    }
+    return [this.sent.length];
+  }
+}
+
+interface Session {
+  id: string;
+  bridge: SidecarConnection;
+  events: SessionEvent[];
+}
+
+const DESIGNER: RolesConfig = {
+  default: "generic",
+  defined: new Map([
+    ["front-desk", { dispatch: "one-active" }],
+    ["designer", { dispatch: "first-available" }],
+  ]),
+};
+
+describe("sidecar IPC: roles (docs/design/roles.md)", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let owner: FakeOwner;
+  let server: SidecarServer | undefined;
+  const open: SidecarConnection[] = [];
+
+  async function start(roles?: RolesConfig): Promise<SidecarServer> {
+    const started = new SidecarServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+      ...(roles !== undefined && { roles }),
+    });
+    await started.listen(socketPath);
+    server = started;
+    return started;
+  }
+
+  async function stop(): Promise<void> {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server?.close();
+    server = undefined;
+  }
+
+  async function session(id: string): Promise<Session> {
+    const bridge = await SidecarConnection.connect(socketPath);
+    open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return { id, bridge, events };
+  }
+
+  async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
+    const connection = await SidecarConnection.connect(socketPath);
+    try {
+      return await connection.request(body);
+    } finally {
+      connection.close();
+    }
+  }
+
+  const rolesEvents = (events: SessionEvent[]) => events.filter((event) => event.type === "roles");
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-roles-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    owner = new FakeOwner();
+  });
+
+  afterEach(async () => {
+    await stop();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("attaches with the plugin's roles, stores them and lists them", async () => {
+    const sidecar = await start(DESIGNER);
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const reply = await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { name: "b" },
+      roles: ["designer", "front-desk"],
+    });
+    expect(reply.roles).toEqual({
+      set: ["designer", "front-desk"],
+      byCommand: true,
+      held: ["designer", "front-desk"],
+    });
+    // Holding the front-desk role makes b the front desk over a, which does not.
+    expect(sidecar.attachedLabel).toBe("project-b");
+    const listed = (await ctl({ type: "sessions", sessionId: "a" })).sessions;
+    expect(listed?.map((s) => [s.name, s.roles])).toEqual([
+      ["b", ["designer", "front-desk"]],
+      ["a", []],
+    ]);
+    expect(store.sessions.roles(reply.identity?.id ?? "")).toEqual({
+      roles: ["designer", "front-desk"],
+      byCommand: true,
+    });
+  });
+
+  it("gives a session with none set, or its roles cleared, the bot's default role", async () => {
+    await start({ ...DESIGNER, default: "front-desk" });
+    await session("a");
+    const reply = await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    expect(reply.roles).toEqual({ byCommand: false, held: ["front-desk"] });
+    await session("b");
+    const cleared = await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { name: "b" },
+      roles: [],
+    });
+    expect(cleared.roles).toEqual({ set: [], byCommand: true, held: ["front-desk"] });
+    const set = await ctl({ type: "roles", sessionId: "b", roles: ["designer"] });
+    expect(set.roles?.held).toEqual(["designer"]);
+    const again = await ctl({ type: "roles", sessionId: "b", roles: [] });
+    expect(again.roles?.held).toEqual(["front-desk"]);
+  });
+
+  it("takes the lead on a person's /teleclaude role lead, as the owner's /role lead", async () => {
+    const sidecar = await start(DESIGNER);
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" }, roles: ["front-desk"] });
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } });
+    expect(sidecar.attachedLabel).toBe("project-a");
+    const led = await ctl({ type: "lead", sessionId: "b", role: "front-desk" });
+    expect(led.lead).toEqual({ moved: true, roleAdded: true });
+    expect(led.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(sidecar.attachedLabel).toBe("project-b");
+    expect((await ctl({ type: "lead", sessionId: "b", role: "front-desk" })).lead).toEqual({
+      moved: false,
+    });
+    await expect(ctl({ type: "lead", sessionId: "b", role: "designer" })).rejects.toThrow(
+      /designer has no lead: its dispatch is first-available/,
+    );
+    await expect(ctl({ type: "lead", sessionId: "b", role: "coder" })).rejects.toThrow(
+      /does not define coder/,
+    );
+  });
+
+  it("reports the default role back when the owner removes it", async () => {
+    const sidecar = await start({ ...DESIGNER, default: "designer" });
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const bId =
+      (await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } })).identity?.id ?? "";
+    expect(await sidecar.changeRoles(bId, "remove", "designer")).toEqual({
+      status: "default",
+      name: "b",
+      held: ["designer"],
+    });
+  });
+
+  it("lets a person's command win over roles given at launch", async () => {
+    await start(DESIGNER);
+    await session("a");
+    const first = await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { name: "a" },
+      roles: ["designer"],
+      rolesSource: "launch",
+    });
+    const id = first.identity?.id ?? "";
+    expect(store.sessions.roles(id)).toEqual({ roles: ["designer"], byCommand: false });
+    // A person's /teleclaude role sets them: kept as by command.
+    const set = await ctl({ type: "roles", sessionId: "a", roles: ["front-desk"] });
+    expect(set.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    await ctl({ type: "detach", sessionId: "a" });
+    // A later launch with --role does not replace what a person set.
+    const again = await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id, name: "a" },
+      roles: ["designer"],
+      rolesSource: "launch",
+    });
+    expect(again.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    // An attach that names none keeps what is stored.
+    await ctl({ type: "detach", sessionId: "a" });
+    const silent = await ctl({ type: "attach", sessionId: "a", identity: { id, name: "a" } });
+    expect(silent.roles?.set).toEqual(["front-desk"]);
+  });
+
+  it("refuses roles the bot config does not define, and a session not attached", async () => {
+    await start(DESIGNER);
+    await session("a");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    await expect(ctl({ type: "roles", sessionId: "a", roles: ["coder"] })).rejects.toThrow(
+      /does not define coder; it defines front-desk, designer/,
+    );
+    await session("b");
+    await expect(ctl({ type: "roles", sessionId: "b", roles: [] })).rejects.toThrow(
+      /only an attached session/,
+    );
+  });
+
+  it("drops roles the config no longer defines, telling the session and the owner", async () => {
+    await start(DESIGNER);
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const reply = await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { name: "b" },
+      roles: ["designer", "front-desk"],
+    });
+    await stop();
+    // The bot config no longer defines designer.
+    await start();
+    const a = await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const back = await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { id: reply.identity?.id ?? "", name: "b" },
+      roles: ["designer", "front-desk"],
+    });
+    expect(back.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    await vi.waitFor(() =>
+      expect(rolesEvents(b.events)).toEqual([
+        {
+          type: "roles",
+          roles: ["front-desk"],
+          held: ["front-desk"],
+          by: "config",
+          dropped: ["designer"],
+        },
+      ]),
+    );
+    expect(owner.sent).toContain(
+      "b no longer holds designer: the bot config does not define it any more. It holds front-desk.",
+    );
+    expect(rolesEvents(a.events)).toEqual([]);
+  });
+
+  it("drops roles quietly on a bot with one session", async () => {
+    await start();
+    const a = await session("a");
+    const reply = await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { name: "a" },
+      roles: ["designer"],
+    });
+    // Nothing left: none set, the bot's default (generic) applies.
+    expect(reply.roles).toEqual({ byCommand: false, held: [] });
+    expect(rolesEvents(a.events)).toEqual([]);
+    expect(owner.sent.some((text) => text.includes("no longer holds"))).toBe(false);
+  });
+
+  it("changes roles on the owner's word, telling the session, and moves the front desk", async () => {
+    const sidecar = await start(DESIGNER);
+    await session("a");
+    const b = await session("b");
+    const aId =
+      (
+        await ctl({
+          type: "attach",
+          sessionId: "a",
+          identity: { name: "a" },
+          roles: ["front-desk"],
+        })
+      ).identity?.id ?? "";
+    const bId =
+      (await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } })).identity?.id ?? "";
+    expect(sidecar.attachedLabel).toBe("project-a");
+    expect(await sidecar.changeRoles(bId, "add", "designer")).toEqual({
+      status: "changed",
+      name: "b",
+      held: ["designer"],
+    });
+    await vi.waitFor(() =>
+      expect(rolesEvents(b.events)).toEqual([
+        { type: "roles", roles: ["designer"], held: ["designer"], by: "owner" },
+      ]),
+    );
+    expect(store.sessions.roles(bId)).toEqual({ roles: ["designer"], byCommand: true });
+    expect(await sidecar.changeRoles(bId, "add", "designer")).toMatchObject({
+      status: "already",
+    });
+    expect(await sidecar.changeRoles(bId, "remove", "front-desk")).toMatchObject({
+      status: "not-held",
+    });
+    expect(await sidecar.changeRoles(bId, "add", "coder")).toMatchObject({
+      status: "undefined",
+      defined: ["front-desk", "designer"],
+    });
+    expect(await sidecar.changeRoles(bId, "add", "generic")).toMatchObject({ status: "generic" });
+    // b takes the front-desk role, a gives it up: b is the front desk.
+    await sidecar.changeRoles(bId, "add", "front-desk");
+    expect(await sidecar.changeRoles(aId, "remove", "front-desk")).toEqual({
+      status: "changed",
+      name: "a",
+      held: [],
+    });
+    expect(sidecar.attachedLabel).toBe("project-b");
+    expect(sidecar.rolesOf(bId)).toMatchObject({
+      held: ["designer", "front-desk"],
+      front: true,
+      attached: true,
+      defined: ["front-desk", "designer"],
+      defaultRole: "generic",
+    });
+    // A detached session's roles stay: its own copy would win when it attaches.
+    await ctl({ type: "detach", sessionId: "a" });
+    expect(await sidecar.changeRoles(aId, "add", "designer")).toEqual({
+      status: "not-attached",
+      name: "a",
+    });
+    expect(sidecar.rolesOf(aId)).toMatchObject({ held: [], attached: false });
+  });
+
+  it("gives the front-desk role to the session the owner makes the front desk", async () => {
+    const sidecar = await start(DESIGNER);
+    await session("a");
+    const b = await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const bId =
+      (await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } })).identity?.id ?? "";
+    expect(await sidecar.makeFrontDesk(bId)).toMatchObject({ status: "moved", roleAdded: true });
+    await vi.waitFor(() =>
+      expect(rolesEvents(b.events)).toEqual([
+        { type: "roles", roles: ["front-desk"], held: ["front-desk"], by: "owner" },
+      ]),
+    );
+    expect(store.sessions.roles(bId)).toEqual({ roles: ["front-desk"], byCommand: true });
+  });
+});

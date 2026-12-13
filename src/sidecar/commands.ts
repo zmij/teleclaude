@@ -122,8 +122,15 @@ export async function answerCommand(
     case "handoff":
       // The sidecar's app answers it in the owner's private chat (#225); anywhere else, this.
       return HANDOFF_USAGE;
+    case "role":
+      // The sidecar's app answers it in a session's own topic (#255); anywhere else, this.
+      return ROLE_USAGE;
   }
 }
+
+export const ROLE_USAGE =
+  "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> " +
+  "and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
 
 export const HANDOFF_USAGE =
   "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> " +

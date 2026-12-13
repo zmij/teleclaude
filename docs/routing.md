@@ -32,14 +32,14 @@ The **front desk** is the one session that gets everything not routed to a parti
 the General topic of your private chat, groups and topics nobody claimed, commands without a
 target, and other people's private chats.
 
-- **Who may hold it:** sessions declare themselves front-desk capable (`/teleclaude frontdesk on`,
-  or the wrapper's `--front-desk`). The sidecar picks among the capable ones, those with usage
-  left first and the least used of them; with none capable, the oldest attached session stands
-  in. Sessions of other OS users don't take the role by themselves unless that user is trusted
-  ([sharing](multi-user-and-hosts.md)).
+- **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The sidecar picks
+  among them, those with usage left first and the least used of them; with none holding it, the
+  oldest attached session stands in. Sessions of other OS users don't take the role by
+  themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
 - **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
   limits. The role never switches back by itself.
-- **By hand:** `/frontdesk` in a session's own topic moves the role there. Your choice outlives a
+- **By hand:** `/frontdesk` (or `/role lead front-desk`) in a session's own topic moves the role
+  there, giving that session the `front-desk` role if it did not hold it. Your choice outlives a
   reconnect: when that session comes back by itself (a sidecar restart, its own restart), it gets
   the role back. The choice is forgotten when you choose another session, when the chosen one
   disconnects or forgets its identity, and when the role moves away from it while it is attached
@@ -49,6 +49,28 @@ target, and other people's private chats.
 - **Who is told:** every move is noted in your Status topic, and the old and new front desk are
   each told once (`front-desk-changed`). A session that held the role before a sidecar restart and
   comes back without it is told too.
+
+### Roles
+
+A **role** says what a session is for on a bot ([design](design/roles.md)). The bot config's
+`roles:` defines them ([configuration](configuration.md)); `front-desk` is built in, and
+`generic` means no role. A session can hold several; with none set it holds the bot's default
+role (`roles.default`, generic unless set). On a bot with one session, roles change nothing.
+
+- **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
+  its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`
+  makes it the active holder of a one-active role; `/frontdesk` is `/role lead front-desk`. In
+  any session (yours or a shared one), a person's `/teleclaude role add|remove|lead <role>` does
+  the same; the model has no tool for it. A wrapped session starts with
+  `teleclaude run --role <role>` (repeatable). Clearing a session's roles gives it the bot's
+  default role.
+- **Which wins:** a person's command beats `--role`, and the latest command wins. The session's
+  plugin keeps what a command set and sends it on every attach; the sidecar keeps a copy with the
+  session's identity.
+- **What they do so far:** holding `front-desk` makes a session eligible for the front desk.
+  Routing by role (`role:` on routes, each role's dispatch and offline settings) comes next.
+- **A role removed from the config** is dropped from the sessions holding it; they and you are
+  told when they attach.
 
 ### Topics in your private chat
 
@@ -208,11 +230,11 @@ the build number and the URL.
 Routing comes from three places. The config is the baseline; sessions change their own part of it
 at runtime; you steer from Telegram.
 
-| Where                                          | What                                                                                                                                                                                                                                                |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The config** (`config.yaml`, settings files) | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, `apps:` model routes, `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change.         |
-| **A session, at runtime**                      | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude frontdesk on\|off`, `/teleclaude name`. |
-| **You, from Telegram**                         | `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                   |
+| Where                                                        | What                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, `apps:` model routes, `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
+| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                          |
+| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                  |
 
 How they combine:
 

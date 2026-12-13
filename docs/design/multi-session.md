@@ -59,6 +59,10 @@ Owner-defined roles, with the front desk as one of them, are designed in [roles.
 
 ### Choosing the front desk
 
+**Superseded by [roles](roles.md):** a session is front-desk capable by holding the `front-desk`
+role; `--front-desk` and `/teleclaude frontdesk on|off` are gone. The text below is the
+history.
+
 **Declaring.** A session declares itself front-desk capable, per bot: the wrapper's
 `--front-desk`, or a key in the session's own settings. A session can be front-desk capable on
 one bot and a regular session on another. Sessions that don't declare it are never picked.

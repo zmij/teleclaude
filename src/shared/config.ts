@@ -57,6 +57,18 @@ import { INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.j
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
+  FRONT_DESK_DEFINITION,
+  FRONT_DESK_ROLE,
+  GENERIC_ROLE,
+  ROLE_DISPATCHES,
+  ROLE_NAME,
+  ROLE_OFFLINES,
+  type RoleDefinition,
+  type RoleDispatch,
+  type RoleOffline,
+  type RolesConfig,
+} from "./roles.js";
+import {
   type LooseRouteSpec,
   looseRouteDefinition,
   type PartialRouteDefinition,
@@ -333,6 +345,12 @@ export interface BotConfig {
   streamDrafts?: boolean;
   /** The headless wrapper (`teleclaude run`) of sessions on this bot (`wrapper:`). */
   wrapper?: WrapperConfig;
+  /**
+   * The roles sessions may hold on this bot (`roles:`, docs/design/roles.md):
+   * the default role and the defined ones. Unset: only the built-in front
+   * desk, default generic (`DEFAULT_ROLES`).
+   */
+  roles?: RolesConfig;
   /**
    * Claude Code's permission prompts in the attached session are also put to
    * the owner in Telegram (`permission-relay`, default false); the first
@@ -872,6 +890,7 @@ export const RESERVED_COMMANDS = [
   "frontdesk",
   "rename",
   "handoff",
+  "role",
 ] as const;
 
 /** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */
@@ -1224,6 +1243,7 @@ function parseConfigBody(
             "inline",
             "wrapper",
             "share",
+            "roles",
           ],
           where,
         );
@@ -1344,6 +1364,10 @@ function parseConfigBody(
           bot.wrapper === undefined || bot.wrapper === null
             ? undefined
             : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const roles =
+          bot.roles === undefined || bot.roles === null
+            ? undefined
+            : parseRoles(bot.roles, `${where}.roles`);
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -1473,6 +1497,7 @@ function parseConfigBody(
           ...(offline === "front-desk" && { offline }),
           ...(streamDrafts && { streamDrafts: true }),
           ...(wrapper !== undefined && { wrapper }),
+          ...(roles !== undefined && { roles }),
           permissionRelay,
           permissionRelayTimeoutMs,
           // A bot's own sidecar section overrides the top-level one.
@@ -3930,6 +3955,65 @@ export const DEFAULT_WRAPPER_STALL: WrapperStall = {
   quick: 2 * 60_000,
   background: 30 * 60_000,
 };
+
+/**
+ * `roles:` (docs/design/roles.md): `default:` names the role a session holds
+ * when none is set (`generic` unless set); every other key defines a role,
+ * with its `dispatch` (required, but on the built-in front desk) and
+ * `offline`. `generic` is no role and cannot be defined.
+ */
+function parseRoles(value: unknown, where: string): RolesConfig {
+  const map = expectMap(value, where);
+  const defined = new Map<string, RoleDefinition>([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
+  for (const [name, entry] of Object.entries(map)) {
+    if (name === "default") {
+      continue;
+    }
+    const at = `${where}.${name}`;
+    if (name === GENERIC_ROLE) {
+      throw new ConfigError(`${at}: generic means no role; it cannot be defined`);
+    }
+    if (!ROLE_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: a role's name has lowercase letters, digits and dashes, starting with a letter (up to 32)`,
+      );
+    }
+    const builtIn = name === FRONT_DESK_ROLE;
+    const fields = entry === null ? {} : expectMap(entry, at);
+    rejectUnknownKeys(fields, ["dispatch", "offline"], at);
+    const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : undefined);
+    if (dispatch === undefined) {
+      throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
+    }
+    if (
+      typeof dispatch !== "string" ||
+      !(ROLE_DISPATCHES as readonly string[]).includes(dispatch)
+    ) {
+      throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const offline = fields.offline;
+    if (
+      offline !== undefined &&
+      (typeof offline !== "string" || !(ROLE_OFFLINES as readonly string[]).includes(offline))
+    ) {
+      throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
+    }
+    defined.set(name, {
+      dispatch: dispatch as RoleDispatch,
+      ...(offline !== undefined && { offline: offline as RoleOffline }),
+    });
+  }
+  const fallback = map.default ?? GENERIC_ROLE;
+  if (typeof fallback !== "string") {
+    throw new ConfigError(`${where}.default must be a role's name`);
+  }
+  if (fallback !== GENERIC_ROLE && !defined.has(fallback)) {
+    throw new ConfigError(
+      `${where}.default: ${fallback} is not a defined role (generic, ${[...defined.keys()].join(", ")})`,
+    );
+  }
+  return { default: fallback, defined };
+}
 
 function parseWrapperStall(value: unknown, where: string): WrapperStall | false {
   if (value === false) {

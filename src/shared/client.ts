@@ -23,10 +23,12 @@ import {
   type InfoResult,
   type InlineState,
   type KeepResult,
+  type LeadResult,
   type OwnMessageOutcome,
   type PinsResult,
   parseServerMessage,
   type RequestBody,
+  type RolesResult,
   type SendOutcome,
   type SessionEvent,
   type SessionSendResult,
@@ -71,6 +73,10 @@ export interface Reply {
   topicWatches?: TopicWatchesResult;
   settings?: Record<string, unknown>;
   identity?: AttachIdentity;
+  /** On an attach or a roles request: the session's roles (docs/design/roles.md). */
+  roles?: RolesResult;
+  /** On a lead: what it did. */
+  lead?: LeadResult;
   forgotten?: boolean;
   info?: InfoResult;
   history?: HistoryResult;
@@ -229,6 +235,8 @@ export class SidecarConnection {
         ...(message.topicWatches !== undefined && { topicWatches: message.topicWatches }),
         ...(message.settings !== undefined && { settings: message.settings }),
         ...(message.identity !== undefined && { identity: message.identity }),
+        ...(message.roles !== undefined && { roles: message.roles }),
+        ...(message.lead !== undefined && { lead: message.lead }),
         ...(message.forgotten !== undefined && { forgotten: message.forgotten }),
         ...(message.info !== undefined && { info: message.info }),
         ...(message.history !== undefined && { history: message.history }),

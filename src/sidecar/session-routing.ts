@@ -126,22 +126,6 @@ export function offlineSetting(settings: string | undefined): OfflineRule | unde
 }
 
 /**
- * Whether a session's recorded settings (JSON) declare it front-desk capable
- * (#225, step 5); undefined when they say nothing.
- */
-export function frontDeskSetting(settings: string | undefined): boolean | undefined {
-  if (settings === undefined) {
-    return undefined;
-  }
-  try {
-    const value = (JSON.parse(settings) as { frontDesk?: unknown }).frontDesk;
-    return typeof value === "boolean" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * The sessions a session's own widget handlers (widget_handler, in its
  * recorded settings) name for a widget type (#225): the type's own choice,
  * and its default (`*`); either undefined when it names none.

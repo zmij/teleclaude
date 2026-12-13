@@ -283,7 +283,7 @@ describe("a shared socket", () => {
       type: "attach",
       sessionId: "a1",
       takeover: true,
-      frontDesk: true,
+      roles: ["front-desk"],
       identity: { name: "helper" },
     });
     // Alone, capable, even asking to take over: no front desk.

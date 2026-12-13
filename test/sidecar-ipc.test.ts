@@ -189,12 +189,14 @@ describe("sidecar IPC with several sessions", () => {
         label: "project-a",
         attachedAt: expect.any(Number),
         frontDesk: true,
+        roles: [],
       },
       {
         name: "project-b",
         label: "project-b",
         attachedAt: expect.any(Number),
         frontDesk: false,
+        roles: [],
         self: true,
       },
     ];
@@ -245,8 +247,8 @@ describe("sidecar IPC with several sessions", () => {
   it("fails the front desk over when it is out of usage limits (#225, step 6)", async () => {
     const a = await session("a");
     const b = await session("b");
-    await ctl({ type: "attach", sessionId: "a", frontDesk: true });
-    await ctl({ type: "attach", sessionId: "b", frontDesk: true });
+    await ctl({ type: "attach", sessionId: "a", roles: ["front-desk"] });
+    await ctl({ type: "attach", sessionId: "b", roles: ["front-desk"] });
     const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
     // b is busier, but has headroom.
     await ctl({
@@ -298,7 +300,7 @@ describe("sidecar IPC with several sessions", () => {
 
   it("holds the front desk's messages while no session has headroom", async () => {
     const a = await session("a");
-    await ctl({ type: "attach", sessionId: "a", frontDesk: true });
+    await ctl({ type: "attach", sessionId: "a", roles: ["front-desk"] });
     const resetsAt = Date.now() + 60 * 60 * 1000;
     await ctl({ type: "limits", sessionId: "a", windows: [], limited: true, resetsAt });
     await vi.waitFor(() =>
@@ -1363,7 +1365,7 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
       type: "attach",
       sessionId: name,
       identity: { ...(known !== undefined && { id: known }), name },
-      frontDesk: true,
+      roles: ["front-desk"],
       ...(again && { ifUnattached: true }),
     });
     ids.set(name, reply.identity?.id ?? "");
@@ -1442,7 +1444,7 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
     await attach("b");
     await server.makeFrontDesk(ids.get("b") ?? "");
     // b stops being capable: the role goes to a, while b stays attached.
-    await ctl({ type: "settings", sessionId: "b", settings: { frontDesk: false } });
+    await ctl({ type: "roles", sessionId: "b", roles: [] });
     expect(front()).toBe("a");
     expect(store.sessions.frontDeskChoice()).toBeUndefined();
   });
@@ -2641,7 +2643,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
       type: "attach",
       sessionId,
       identity: { name: sessionId },
-      ...(frontDesk !== undefined && { frontDesk }),
+      ...(frontDesk !== undefined && { roles: frontDesk ? ["front-desk"] : [] }),
     });
     return reply.identity?.id ?? "";
   }
@@ -2704,15 +2706,15 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     expect(server.attachedLabel).toBe("project-a");
   });
 
-  it("takes capability from the session's recorded settings, and re-picks when they change", async () => {
+  it("takes capability from the roles stored with the identity, and re-picks when they change", async () => {
     await session("a");
     const b = await session("b");
     await attach("a");
     const id = await attach("b");
-    // b declares itself capable (as /teleclaude frontdesk does): the role moves to it.
-    await ctl({ type: "settings", sessionId: "b", settings: { frontDesk: true } });
+    // b is given the front-desk role (as /teleclaude role add does): the role moves to it.
+    await ctl({ type: "roles", sessionId: "b", roles: ["front-desk"] });
     expect(server.attachedLabel).toBe("project-b");
-    // b's connection drops, and it comes back under its identity, whose settings say capable.
+    // b's connection drops, and it comes back under its identity, which holds the role.
     b.bridge.close();
     await vi.waitFor(() => expect(server.attachedLabel).toBe("project-a"));
     await session("b2");
@@ -2791,6 +2793,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
       name: "b",
       sessionId: "b",
       previous: { sessionId: "a", name: "a", watches: 2 },
+      roleAdded: true,
     });
     expect(server.attachedLabel).toBe("project-b");
     await vi.waitFor(() =>

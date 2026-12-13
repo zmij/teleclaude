@@ -52,6 +52,7 @@ import {
   type ReplyToOption,
   type Request,
   type Response,
+  type RolesSource,
   type SenderRef,
   type SendMediaRequest,
   type SendOutcome,
@@ -68,6 +69,16 @@ import {
   type WrapStatus,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
+import {
+  checkRoles,
+  DEFAULT_ROLES,
+  effectiveRoles,
+  FRONT_DESK_ROLE,
+  GENERIC_ROLE,
+  type RoleDefinition,
+  type RolesConfig,
+  rolesText,
+} from "../shared/roles.js";
 import {
   groupId,
   groupName,
@@ -121,12 +132,11 @@ import {
 } from "./session-messages.js";
 import {
   decideRoute,
-  frontDeskSetting,
   offlineSetting,
   type RouteTarget,
   widgetTargetSetting,
 } from "./session-routing.js";
-import type { IdentityClaim, IdentityDetails, SessionEnd } from "./session-store.js";
+import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 import { Transfers } from "./transfers.js";
 
@@ -392,6 +402,11 @@ export interface SidecarServerOptions {
    */
   offlineRule?: OfflineRule;
   /**
+   * The bot's roles (`roles:`, see docs/design/roles.md): the default role and
+   * the defined ones. Without it, only the built-in front desk, and generic.
+   */
+  roles?: RolesConfig;
+  /**
    * The session a private chat of someone with access (not the owner) goes
    * to, by name (`dms:`, #225); undefined: the front desk.
    */
@@ -551,6 +566,12 @@ export interface SessionRecorder {
   setFrontDeskChoice?(identity: string): void;
   /** Forgets the owner's `/frontdesk` choice if it is this identity. */
   clearFrontDeskChoice?(identity: string): void;
+  /** The roles stored for an identity (none: generic), and whether a person's command set them. */
+  roles?(identity: string): StoredRoles | undefined;
+  /** Stores an identity's roles; undefined forgets them. */
+  setRoles?(identity: string, roles: readonly string[] | undefined, byCommand: boolean): void;
+  /** Every identity with roles stored. */
+  everyRoles?(): { id: string; stored: StoredRoles }[];
 }
 
 /**
@@ -581,14 +602,23 @@ export interface SessionTopics {
   othersKnown?(identity: string): boolean;
 }
 
+/** What `/role add|remove` did (see {@link SidecarServer.changeRoles}). */
+export type RoleChange =
+  | { status: "not-attached"; name: string }
+  | { status: "generic"; name: string }
+  | { status: "undefined"; name: string; role: string; defined: string[] }
+  | { status: "already" | "not-held" | "changed" | "default"; name: string; held: string[] };
+
 /** What `/frontdesk` did (see {@link SidecarServer.makeFrontDesk}). */
 export type FrontDeskChoice =
   | { status: "not-attached"; name: string }
-  | { status: "already"; name: string; limited?: FrontDeskLimit }
+  | { status: "already"; name: string; limited?: FrontDeskLimit; roleAdded?: true }
   | {
       status: "moved";
       name: string;
       sessionId: string;
+      /** The session did not hold the front-desk role: it was given it. */
+      roleAdded?: true;
       previous?: { sessionId: string; name: string; watches: number };
       limited?: FrontDeskLimit;
     };
@@ -875,6 +905,11 @@ export class SidecarServer {
    * from the store on first use (`null` until then).
    */
   #frontDeskChoice: string | undefined | null = null;
+  /**
+   * The roles set for each attached session, by session id (docs/design/roles.md);
+   * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
+   */
+  readonly #roles = new Map<string, string[]>();
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote: { text?: string; why?: string } | undefined;
   /** A topic sync runs; another is wanted after it. */
@@ -912,6 +947,7 @@ export class SidecarServer {
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
     this.#groupsOf = cachedGroups(options.groupsOf);
+    this.#sweepRoles();
   }
 
   /**
@@ -1332,6 +1368,244 @@ export class SidecarServer {
     }
   }
 
+  /** The bot's roles: its `roles:`, or the built-in front desk alone. */
+  get #rolesConfig(): RolesConfig {
+    return this.#options.roles ?? DEFAULT_ROLES;
+  }
+
+  /** An identity's stored roles; a store that fails is logged. */
+  #storedRoles(identity: string): StoredRoles | undefined {
+    try {
+      return this.#options.sessions?.roles?.(identity);
+    } catch (error) {
+      this.#log(`reading a session's roles failed: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Stores an identity's roles (undefined: none set); a store that fails is logged. */
+  #storeRoles(identity: string, roles: readonly string[] | undefined, byCommand: boolean): void {
+    try {
+      this.#options.sessions?.setRoles?.(identity, roles, byCommand);
+    } catch (error) {
+      this.#log(`recording a session's roles failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * The roles a session attaches with (docs/design/roles.md): what its plugin
+   * kept from a person's command wins; roles given at launch (`--role`) apply
+   * unless a person's command set the stored ones; nothing given keeps what is
+   * stored. Roles the bot no longer defines are dropped; when that leaves
+   * none, none is set (the bot's default applies).
+   */
+  #rolesAtAttach(
+    request: { roles?: string[]; rolesSource?: RolesSource },
+    identity: string | undefined,
+  ): { set: string[] | undefined; byCommand: boolean; dropped: string[] } {
+    const stored = identity === undefined ? undefined : this.#storedRoles(identity);
+    let given: readonly string[] | undefined;
+    let byCommand = false;
+    if (request.roles !== undefined && !(request.rolesSource === "launch" && stored?.byCommand)) {
+      given = request.roles;
+      byCommand = request.rolesSource !== "launch";
+    } else if (stored !== undefined) {
+      given = stored.roles;
+      byCommand = stored.byCommand;
+    }
+    if (given === undefined) {
+      return { set: undefined, byCommand: false, dropped: [] };
+    }
+    const { kept, undefinedRoles } = checkRoles(given, this.#rolesConfig);
+    if (kept.length === 0 && undefinedRoles.length > 0) {
+      return { set: undefined, byCommand: false, dropped: undefinedRoles };
+    }
+    return { set: kept, byCommand, dropped: undefinedRoles };
+  }
+
+  /** The roles an attached session holds (its default role included). */
+  #heldBy(sessionId: string): string[] {
+    return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
+  }
+
+  /** Whether holding these roles (set, or none: the default) makes a session eligible for the front desk. */
+  #frontDeskCapable(set: readonly string[] | undefined): boolean {
+    return effectiveRoles(set, this.#rolesConfig).includes(FRONT_DESK_ROLE);
+  }
+
+  /**
+   * Tells a session (and the owner) that roles it held were dropped because
+   * the bot config no longer defines them; not on a bot with one session.
+   */
+  async #tellRolesDropped(sessionId: string, dropped: string[]): Promise<void> {
+    const session = this.#attachments.attachedSession(sessionId);
+    if (session === undefined || !this.#roleMatters(session)) {
+      return;
+    }
+    const set = this.#roles.get(sessionId);
+    const held = this.#heldBy(sessionId);
+    this.#write(session.connection, {
+      type: "event",
+      event: {
+        type: "roles",
+        ...(set !== undefined && { roles: set }),
+        held,
+        by: "config",
+        dropped,
+      },
+    });
+    const name = this.#sessionName(sessionId, session);
+    await this.#notice(
+      "roles",
+      this.#options.ownerChatId,
+      `${name} no longer holds ${dropped.join(", ")}: the bot config does not define ${
+        dropped.length === 1 ? "it" : "them"
+      } any more. It holds ${rolesText(held)}.`,
+    );
+  }
+
+  /**
+   * Drops the roles the bot config no longer defines from every stored
+   * identity, at start (the holders are told when they attach next).
+   */
+  #sweepRoles(): void {
+    let every: { id: string; stored: StoredRoles }[];
+    try {
+      every = this.#options.sessions?.everyRoles?.() ?? [];
+    } catch (error) {
+      this.#log(`reading the sessions' roles failed: ${(error as Error).message}`);
+      return;
+    }
+    for (const { id, stored } of every) {
+      const { undefinedRoles } = checkRoles(stored.roles, this.#rolesConfig);
+      if (undefinedRoles.length > 0) {
+        this.#log(
+          `session ${id} holds ${undefinedRoles.join(", ")}, which the bot config does not define; they are dropped when it attaches`,
+        );
+      }
+    }
+  }
+
+  /**
+   * A session's roles as the owner sees them in its topic (`/role`): the roles
+   * it holds (generic for none), and the ones the bot defines.
+   */
+  rolesOf(identity: string): {
+    name: string;
+    attached: boolean;
+    held: string[];
+    front: boolean;
+    defined: string[];
+    defaultRole: string;
+  } {
+    const target = this.#identityTarget(identity);
+    let held: string[];
+    if (target.session === undefined) {
+      const stored = this.#storedRoles(identity);
+      const kept =
+        stored === undefined ? undefined : checkRoles(stored.roles, this.#rolesConfig).kept;
+      held = effectiveRoles(kept, this.#rolesConfig);
+    } else {
+      held = this.#heldBy(target.session.sessionId);
+    }
+    return {
+      name: target.name,
+      attached: target.session !== undefined,
+      held,
+      front:
+        target.session !== undefined &&
+        this.#attachments.attached?.sessionId === target.session.sessionId,
+      defined: [...this.#rolesConfig.defined.keys()],
+      defaultRole: this.#rolesConfig.default,
+    };
+  }
+
+  /** A role as the bot config defines it; undefined when it does not. */
+  roleDefinition(role: string): RoleDefinition | undefined {
+    return this.#rolesConfig.defined.get(role);
+  }
+
+  /**
+   * Why a role can't be led (`/role lead`, `/teleclaude role lead`), or
+   * undefined when it can: only `one-active` roles have a lead, and so far
+   * only the front desk's is built (the others come with routing by role).
+   */
+  leadProblem(role: string): string | undefined {
+    const definition = this.roleDefinition(role);
+    if (definition === undefined) {
+      return `The bot config does not define ${role}.`;
+    }
+    if (definition.dispatch !== "one-active") {
+      return `${role} has no lead: its dispatch is ${definition.dispatch}, not one-active.`;
+    }
+    if (role !== FRONT_DESK_ROLE) {
+      return `${role} gets its lead with routing by role, which is not built yet; only the front desk has one so far.`;
+    }
+    return undefined;
+  }
+
+  /**
+   * The owner's `/role add|remove <role>` in a session's topic: changes the
+   * roles of the session attached under that identity, tells it (its plugin
+   * stores them) and moves the front desk if eligibility changed. A detached
+   * session is not changed: its plugin's copy would win when it attaches.
+   */
+  async changeRoles(identity: string, op: "add" | "remove", role: string): Promise<RoleChange> {
+    const target = this.#identityTarget(identity);
+    if (target.session === undefined) {
+      return { status: "not-attached", name: target.name };
+    }
+    const config = this.#rolesConfig;
+    if (role === GENERIC_ROLE) {
+      return { status: "generic", name: target.name };
+    }
+    if (op === "add" && !config.defined.has(role)) {
+      return { status: "undefined", name: target.name, role, defined: [...config.defined.keys()] };
+    }
+    const sessionId = target.session.sessionId;
+    // Changing roles starts from what the session holds, its default role included.
+    const current = this.#heldBy(sessionId);
+    if (op === "add" ? current.includes(role) : !current.includes(role)) {
+      return { status: op === "add" ? "already" : "not-held", name: target.name, held: current };
+    }
+    const next = op === "add" ? [...current, role] : current.filter((held) => held !== role);
+    await this.#setRoles(sessionId, next);
+    const held = this.#heldBy(sessionId);
+    // Clearing a session's roles gives it the bot's default role.
+    return {
+      status: held.includes(role) && op === "remove" ? "default" : "changed",
+      name: target.name,
+      held,
+    };
+  }
+
+  /**
+   * Sets an attached session's roles by a person's command: stored, sent to
+   * the session (by the owner) unless it set them itself, and the front desk
+   * follows its eligibility.
+   */
+  async #setRoles(sessionId: string, roles: string[], tell = true): Promise<void> {
+    this.#roles.set(sessionId, roles);
+    const identity = this.#identities.get(sessionId)?.id;
+    if (identity !== undefined) {
+      this.#storeRoles(identity, roles, true);
+    }
+    const session = this.#attachments.attachedSession(sessionId);
+    if (tell && session !== undefined) {
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "roles",
+          roles,
+          held: effectiveRoles(roles, this.#rolesConfig),
+          by: "owner",
+        },
+      });
+    }
+    await this.#apply(this.#attachments.setCapable(sessionId, this.#frontDeskCapable(roles)));
+    this.#checkCommands();
+  }
+
   /**
    * A session's identity, as `sessions` shows it and `session_send` takes it;
    * the harness's session id only for a session that has none yet.
@@ -1625,16 +1899,6 @@ export class SidecarServer {
       own = undefined;
     }
     return own ?? this.#options.offlineRule ?? "hold";
-  }
-
-  /** Whether an identity's recorded settings declare it front-desk capable, if they say. */
-  #recordedFrontDesk(identity: string): boolean | undefined {
-    try {
-      return frontDeskSetting(this.#options.sessions?.settings(identity));
-    } catch (error) {
-      this.#log(`reading a session's settings failed: ${(error as Error).message}`);
-      return undefined;
-    }
   }
 
   /**
@@ -2226,6 +2490,10 @@ export class SidecarServer {
     if (target.session === undefined) {
       return { status: "not-attached", name: target.name };
     }
+    // `/frontdesk` is `/role lead front-desk`: a session that does not hold the role gets it.
+    // Moved first: holding the role at the head of the queue moves nothing more.
+    const held = this.#heldBy(target.session.sessionId);
+    const added = !held.includes(FRONT_DESK_ROLE);
     const result = this.#attachments.makeFront(target.session.sessionId);
     if (!result.ok) {
       return { status: "not-attached", name: target.name };
@@ -2234,15 +2502,27 @@ export class SidecarServer {
     this.#chooseFrontDesk(this.#identityOf(target.session.sessionId));
     const limited = this.#limitOf(target.session.sessionId);
     if (!result.changed) {
-      return { status: "already", name: target.name, ...(limited !== undefined && { limited }) };
+      if (added) {
+        await this.#setRoles(target.session.sessionId, [...held, FRONT_DESK_ROLE]);
+      }
+      return {
+        status: "already",
+        name: target.name,
+        ...(limited !== undefined && { limited }),
+        ...(added && { roleAdded: true }),
+      };
     }
     const previous = result.previous;
     await this.#apply(result.effects);
+    if (added) {
+      await this.#setRoles(target.session.sessionId, [...held, FRONT_DESK_ROLE]);
+    }
     this.#checkCommands();
     return {
       status: "moved",
       name: target.name,
       sessionId: target.session.sessionId,
+      ...(added && { roleAdded: true }),
       ...(previous !== undefined && {
         previous: {
           sessionId: previous.sessionId,
@@ -3151,11 +3431,6 @@ export class SidecarServer {
         // A takeover on purpose replaces the session under the same identity,
         // or, when there is none, makes this one the front desk.
         const takeover = deliberate && request.takeover === true;
-        // Front-desk capable (#225, step 5): as the session says, else as its identity recorded.
-        const capable =
-          request.frontDesk ??
-          (known === undefined ? undefined : this.#recordedFrontDesk(known.id)) ??
-          false;
         if (this.#attachments.bySession(sessionId) === undefined) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
@@ -3169,6 +3444,18 @@ export class SidecarServer {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
+        // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one.
+        const roles = this.#rolesAtAttach(request, identity?.id);
+        if (roles.set === undefined) {
+          this.#roles.delete(sessionId);
+        } else {
+          this.#roles.set(sessionId, roles.set);
+        }
+        if (identity !== undefined) {
+          this.#storeRoles(identity.id, roles.set, roles.byCommand);
+        }
+        // Front-desk capable (#225, step 5): holding the front-desk role.
+        const capable = this.#frontDeskCapable(roles.set);
         const result = this.#attachments.attach(sessionId, {
           ...(!deliberate && { ifUnattached: true }),
           ...(takeover && holder !== undefined && { replacing: holder.sessionId }),
@@ -3201,8 +3488,19 @@ export class SidecarServer {
           ok: true,
           ...(settings !== undefined && { settings }),
           ...(identity !== undefined && { identity }),
+          roles: {
+            ...(roles.set !== undefined && { set: roles.set }),
+            byCommand: roles.byCommand,
+            held: this.#heldBy(sessionId),
+          },
         });
         await this.#apply(result.effects);
+        if (roles.dropped.length > 0) {
+          this.#log(
+            `session ${sessionId} held ${roles.dropped.join(", ")}, which the bot config does not define: dropped`,
+          );
+          await this.#tellRolesDropped(sessionId, roles.dropped);
+        }
         if (
           !deliberate &&
           identity !== undefined &&
@@ -3553,9 +3851,73 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
-        // Declaring (or no longer declaring) itself front-desk capable may move the role.
-        const frontDesk = (request.settings as { frontDesk?: unknown }).frontDesk;
-        await this.#apply(this.#attachments.setCapable(sessionId, frontDesk === true));
+        return;
+      }
+      case "lead": {
+        // A person's `/teleclaude role lead <role>`: as the owner's `/role lead` in Telegram.
+        const identity = this.#identities.get(sessionId)?.id;
+        if (!this.#attachments.canSend(sessionId) || identity === undefined) {
+          this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
+          return;
+        }
+        const problem = this.leadProblem(request.role);
+        if (problem !== undefined) {
+          this.#respond(
+            connection,
+            id,
+            this.roleDefinition(request.role) === undefined ? "undefined-role" : "bad-request",
+            problem,
+          );
+          return;
+        }
+        const choice = await this.makeFrontDesk(identity);
+        if (choice.status === "not-attached") {
+          this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
+          return;
+        }
+        const set = this.#roles.get(sessionId);
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          lead: {
+            moved: choice.status === "moved",
+            ...(choice.roleAdded === true && { roleAdded: true }),
+            ...(choice.limited !== undefined && { limitedUntil: choice.limited.until }),
+          },
+          roles: {
+            ...(set !== undefined && { set }),
+            byCommand: set !== undefined,
+            held: this.#heldBy(sessionId),
+          },
+        });
+        return;
+      }
+      case "roles": {
+        // A person's `/teleclaude role` in the session: its plugin stores the set and sends it.
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only an attached session sets its roles");
+          return;
+        }
+        const { kept, undefinedRoles } = checkRoles(request.roles, this.#rolesConfig);
+        if (undefinedRoles.length > 0) {
+          this.#respond(
+            connection,
+            id,
+            "undefined-role",
+            `the bot config does not define ${undefinedRoles.join(", ")}; it defines ${[
+              ...this.#rolesConfig.defined.keys(),
+            ].join(", ")}`,
+          );
+          return;
+        }
+        await this.#setRoles(sessionId, kept, false);
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          roles: { set: kept, byCommand: true, held: this.#heldBy(sessionId) },
+        });
         return;
       }
       case "commands": {
@@ -4795,6 +5157,7 @@ export class SidecarServer {
         ...(details?.role !== undefined && { role: details.role }),
         attachedAt: attached.attachedAt,
         frontDesk: attached.sessionId === front,
+        roles: this.#heldBy(attached.sessionId),
         ...(otherUser !== undefined && { otherUser }),
         ...(this.#viaSsh(attached.sessionId) && { viaSsh: true }),
         ...(this.#wrappers.has(attached.sessionId) && { wrapped: true }),

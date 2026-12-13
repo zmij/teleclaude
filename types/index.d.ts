@@ -54,6 +54,8 @@ export interface PersistedBot {
   tagOverrides?: PersistedTagOverride[];
   /** Forum topics this session watches, in order. */
   topicWatches?: PersistedTopicWatch[];
+  /** This session's roles on the bot, as a person's command last set them (empty: cleared, the bot's default applies). */
+  roles?: string[];
 }
 
 export interface PersistedAttachments {

@@ -1,5 +1,6 @@
 /** The `teleclaude` command line, parsed without side effects. */
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
+import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
@@ -42,8 +43,9 @@ Options of run:
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
-  --front-desk              the session may be the bot's front desk: it gets General and
-                            other people's messages when the role is free (see the docs)
+  --role <role>             a role the session holds on the bot, as its config defines them
+                            (repeatable; front-desk makes it eligible for the front desk);
+                            a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
@@ -80,8 +82,8 @@ export interface RunArgs {
   stallModelMs?: number;
   stallToolMs?: number;
   name?: string;
-  /** --front-desk: the session declares itself front-desk capable (#225). */
-  frontDesk: boolean;
+  /** --role, repeatable: the session's roles on the bot (docs/design/roles.md), in order. */
+  roles: string[];
   debug: boolean;
   extraArgs: string[];
 }
@@ -96,6 +98,7 @@ const VALUED = new Set([
   "--name",
   "--stall-model",
   "--stall-tool",
+  "--role",
 ]);
 
 export function parseArgs(argv: readonly string[]): Parsed {
@@ -119,7 +122,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run: RunArgs = { keepShell: false, frontDesk: false, debug: false, extraArgs: [] };
+  const run: RunArgs = { keepShell: false, roles: [], debug: false, extraArgs: [] };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--") {
@@ -135,10 +138,6 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--debug") {
       run.debug = true;
-      continue;
-    }
-    if (arg === "--front-desk") {
-      run.frontDesk = true;
       continue;
     }
     if (arg === "--no-drafts") {
@@ -189,6 +188,17 @@ export function parseArgs(argv: readonly string[]): Parsed {
         break;
       case "--name":
         run.name = value;
+        break;
+      case "--role":
+        if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {
+          return {
+            kind: "error",
+            message: `--role takes a role the bot config defines (lowercase letters, digits and dashes), not "${value}"`,
+          };
+        }
+        if (!run.roles.includes(value)) {
+          run.roles.push(value);
+        }
         break;
       case "--stall-model":
       case "--stall-tool": {

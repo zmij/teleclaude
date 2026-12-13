@@ -1310,6 +1310,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "frontdesk",
           "rename",
           "handoff",
+          "role",
         ],
       },
     ]);
@@ -5442,6 +5443,59 @@ lines.on("line", async (line) => {
       }
     });
 
+    it("shows and changes a session's roles on the owner's /role in its topic (roles)", async () => {
+      await restartWith();
+      const attachAs = async (id: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return { bridge, events, identity: reply.identity?.id ?? "" };
+      };
+      await attachAs("a");
+      const b = await attachAs("b");
+      const topicOf = (identity: string) => store.dmTopics.get(OWNER, `session:${identity}`);
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(topicOf(b.identity)).toBeDefined());
+      const role = (args: string, threadId: number | undefined): TgMessage => ({
+        ...dm(OWNER, `/role${args === "" ? "" : ` ${args}`}`),
+        ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
+        entities: [{ type: "bot_command", offset: 0, length: 5 }],
+      });
+      const answer = async (args: string, threadId: number | undefined): Promise<string> => {
+        const before = telegram.sent.length;
+        await telegram.receive(role(args, threadId));
+        await vi.waitFor(() => expect(telegram.sent.length).toBeGreaterThan(before));
+        return telegram.sent.at(-1)?.text ?? "";
+      };
+      const topic = topicOf(b.identity);
+
+      expect(await answer("", undefined)).toMatch(/^Send \/role in a session's own topic/);
+      expect(await answer("", topic)).toBe("b holds generic. Roles it can be given: front-desk.");
+      expect(await answer("add designer", topic)).toBe(
+        "The bot config does not define designer. It defines front-desk.",
+      );
+      expect(await answer("add front-desk", topic)).toBe("b holds front-desk now.");
+      await vi.waitFor(() =>
+        expect(b.events).toContainEqual(
+          expect.objectContaining({ type: "roles", roles: ["front-desk"], by: "owner" }),
+        ),
+      );
+      // b holds the role now, a does not: b is the front desk.
+      expect(await answer("", topic)).toBe("b holds front-desk and is the front desk.");
+      expect(await answer("lead designer", topic)).toBe("The bot config does not define designer.");
+      expect(await answer("remove front-desk", topic)).toBe("b holds generic now.");
+      expect(await answer("promote front-desk", topic)).toMatch(/^Use \/role, \/role add/);
+      // It never reaches a session.
+      expect(b.events.some((e) => e.type === "message" && e.text.startsWith("/role"))).toBe(false);
+    });
+
     it("moves the front desk on the owner's /frontdesk in a session's topic (#225, step 5)", async () => {
       await restartWith();
       const attachAs = async (id: string) => {
@@ -5494,7 +5548,7 @@ lines.on("line", async (line) => {
       const reply = telegram.sent.findIndex((s) => s.text.startsWith("b is the front desk now."));
       const sent = telegram.sent[reply];
       expect(sent?.text).toBe(
-        "b is the front desk now. a keeps its topic, its conversations and its watches.",
+        "b is the front desk now. It was given the front-desk role. a keeps its topic, its conversations and its watches.",
       );
       expect(sent?.threadId).toBe(topicOf(b.identity));
       const status = (await request({ type: "status", sessionId: "c" })).status;

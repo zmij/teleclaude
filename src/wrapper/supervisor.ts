@@ -69,8 +69,8 @@ export interface SupervisorOptions {
   bot?: string;
   /** The session's name: its identity with the bot is kept per project and name (#225). */
   name?: string;
-  /** The session may be the bot's front desk (`--front-desk`, #225): TELECLAUDE_FRONT_DESK. */
-  frontDesk?: boolean;
+  /** The session's roles on the bot (`--role`, docs/design/roles.md): TELECLAUDE_ROLES. */
+  roles?: readonly string[];
   permissionMode?: string;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
@@ -232,8 +232,8 @@ async function runOnce(
   if (options.name !== undefined) {
     env.TELECLAUDE_NAME = options.name;
   }
-  if (options.frontDesk === true) {
-    env.TELECLAUDE_FRONT_DESK = "1";
+  if (options.roles !== undefined && options.roles.length > 0) {
+    env.TELECLAUDE_ROLES = options.roles.join(",");
   }
   if (options.shell !== undefined) {
     env.SHELL = options.shell;

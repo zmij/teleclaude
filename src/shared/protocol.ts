@@ -53,6 +53,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
+import { ROLE_NAME } from "./roles.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -379,6 +380,20 @@ export type SessionEvent =
     }
   /** The owner renamed this session in Telegram (#231): its name with the bot is now `name`. */
   | { type: "renamed"; name: string }
+  /**
+   * This session's roles on the bot changed (#255): `roles` is the set to
+   * keep (a person's command: the plugin stores it; absent: none set), `held`
+   * the roles it holds now (the bot's default when none are set; empty:
+   * generic). `by` `owner`: the owner's command in Telegram; `config`: roles
+   * the bot config no longer defines (`dropped`) were taken away.
+   */
+  | {
+      type: "roles";
+      roles?: string[];
+      held: string[];
+      by: "owner" | "config";
+      dropped?: string[];
+    }
   /**
    * The owner moved watches between sessions (`/frontdesk`, carrying the old
    * front desk's watches over): this session's tag changes and topic watches
@@ -714,8 +729,15 @@ type RequestKind =
        * Without it, a second live claim of an attached identity is refused (`claimed`).
        */
       takeover?: boolean;
-      /** The session declares itself front-desk capable (#225, step 5). */
-      frontDesk?: boolean;
+      /**
+       * The roles set for the session on this bot (#255): a person's command
+       * stored by its plugin (`rolesSource` `command`, the default), or what it
+       * was launched with (`launch`: `teleclaude run --role`). Left out: the
+       * roles the sidecar keeps for its identity, if any. A command's roles
+       * win over the sidecar's; launch roles do not replace a command's.
+       */
+      roles?: string[];
+      rolesSource?: RolesSource;
       /**
        * The session was last told it holds the front desk (a sidecar that
        * restarted since cannot know): once the role is settled, a session that
@@ -724,6 +746,15 @@ type RequestKind =
       wasFront?: boolean;
     }
   | { id: number; type: "detach"; sessionId: string }
+  /**
+   * Sets the attached session's roles on this bot (#255): a person's command
+   * in the session (`/teleclaude role`), never the model's own. Roles the
+   * bot does not define are refused; an empty set means none (the bot's
+   * default role).
+   */
+  | { id: number; type: "roles"; sessionId: string; roles: string[] }
+  /** A person's `/teleclaude role lead <role>`: makes the session the active holder of a one-active role. */
+  | { id: number; type: "lead"; sessionId: string; role: string }
   /**
    * Drops a session identity and what it holds (#225): the given one, else the
    * one this session is attached under. Detaches the session when it is attached.
@@ -1576,9 +1607,31 @@ export interface ResumableBot {
   remote?: boolean;
 }
 
+/** A session's roles on a bot, as the sidecar holds them. */
+export interface RolesResult {
+  /** The roles set for it (empty: cleared, the default applies); absent: none set, the default applies. */
+  set?: string[];
+  /** Whether a person's command set them (the plugin keeps those). */
+  byCommand: boolean;
+  /** The roles it holds: the set, else the bot's default; empty: generic. */
+  held: string[];
+}
+
+/** What a `lead` request did. */
+export interface LeadResult {
+  /** The session became the active holder now (false: it was already). */
+  moved: boolean;
+  /** It did not hold the role and was given it. */
+  roleAdded?: true;
+  /** It is out of its usage limits: until when, as text. */
+  limitedUntil?: string;
+}
+
 export type ErrorCode =
   /** The request was malformed. */
   | "bad-request"
+  /** A role the bot config does not define. */
+  | "undefined-role"
   /** The session has no live bridge registered. */
   | "not-registered"
   /** Only the attached session may do this. */
@@ -1680,6 +1733,8 @@ export interface AttachedSessionInfo {
   attachedAt: number;
   /** The front desk: it gets every update not routed to a particular session. */
   frontDesk: boolean;
+  /** The roles it holds on the bot (#255); empty: generic (no role). */
+  roles: string[];
   /** Run by the headless wrapper. */
   wrapped?: boolean;
   /** The session that asked. */
@@ -1915,6 +1970,10 @@ export type Response =
       settings?: Record<string, unknown>;
       /** On an attach: the identity the session is attached under (#225). */
       identity?: AttachIdentity;
+      /** On an attach or a roles request: the session's roles (docs/design/roles.md). */
+      roles?: RolesResult;
+      /** On a lead: whether the role moved to the session, and whether it was given the role. */
+      lead?: LeadResult;
       /** On a forget: whether the identity was known. */
       forgotten?: boolean;
       /** The sessions attached to the bot, oldest (the front desk) first. */
@@ -2109,6 +2168,26 @@ const BOT_COMMAND = /^[a-z0-9_]{1,32}$/;
 
 export class ProtocolError extends Error {
   override name = "ProtocolError";
+}
+
+/** Where an attach's roles come from: a person's command (kept by the plugin) or the launch. */
+export type RolesSource = "command" | "launch";
+
+/** Most roles one session can hold, as a sanity bound. */
+const MAX_ROLES = 32;
+
+function parseRoleNames(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_ROLES) {
+    throw new ProtocolError(`roles must be a list of at most ${MAX_ROLES} role names`);
+  }
+  const roles: string[] = [];
+  for (const role of value) {
+    if (typeof role !== "string" || !ROLE_NAME.test(role)) {
+      throw new ProtocolError("roles must be role names (lowercase letters, digits and -)");
+    }
+    if (!roles.includes(role)) roles.push(role);
+  }
+  return roles;
 }
 
 /** Validates a decoded value as a request. Throws {@link ProtocolError}. */
@@ -2432,7 +2511,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover, frontDesk, wasFront } = record;
+      const { ifUnattached, resume, takeover, wasFront, rolesSource } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -2442,8 +2521,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (takeover !== undefined && typeof takeover !== "boolean") {
         throw new ProtocolError("takeover must be a boolean");
       }
-      if (frontDesk !== undefined && typeof frontDesk !== "boolean") {
-        throw new ProtocolError("frontDesk must be a boolean");
+      const roles = record.roles === undefined ? undefined : parseRoleNames(record.roles);
+      if (rolesSource !== undefined && rolesSource !== "command" && rolesSource !== "launch") {
+        throw new ProtocolError("rolesSource must be command or launch");
       }
       if (wasFront !== undefined && typeof wasFront !== "boolean") {
         throw new ProtocolError("wasFront must be a boolean");
@@ -2457,7 +2537,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
-        ...(frontDesk !== undefined && { frontDesk }),
+        ...(roles !== undefined && { roles }),
+        ...(roles !== undefined && rolesSource === "launch" && { rolesSource }),
         ...(wasFront === true && { wasFront }),
         ...(identity !== undefined && { identity }),
       };
@@ -2479,6 +2560,14 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("identity must be a session identity (a UUID)");
       }
       return { id, type, sessionId, ...(identity !== undefined && { identity }) };
+    }
+    case "lead": {
+      const [role] = parseRoleNames([record.role]);
+      return { id, type, sessionId, role: role ?? "" };
+    }
+    case "roles": {
+      const roles = parseRoleNames(record.roles);
+      return { id, type, sessionId, roles };
     }
     case "detach":
     case "status":

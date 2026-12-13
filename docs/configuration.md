@@ -152,6 +152,28 @@ telegram:
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
 ```
 
+### Roles
+
+What each session is for on the bot ([Routing: roles](routing.md#roles),
+[design](design/roles.md)). Roles are defined here; you give them to sessions with `/role` in a
+session's topic, `/teleclaude role` in the session, or `teleclaude run --role`.
+
+```yaml
+telegram:
+  my_bot:
+    roles: # optional
+      default: generic # the role a session holds when none is set: generic (no role) or a role defined here; default generic
+      designer: # a role's name: lowercase letters, digits and dashes, starting with a letter
+        dispatch: first-available # required: how a message for the role picks among its holders: one-active, all, first-available, round-robin or pick
+        offline: front-desk # optional: when no holder is online: hold, or front-desk
+      front-desk: # built in, always defined; only dispatch (default one-active) and offline may be tuned
+        dispatch: one-active
+```
+
+Today a role's `dispatch` and `offline` are validated but only the front desk acts: holding
+`front-desk` makes a session eligible for it. Routing by role follows. A role you remove from
+here is dropped from the sessions holding it, and they and you are told when they attach.
+
 ## The sidecar
 
 ```yaml
