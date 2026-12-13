@@ -92,6 +92,7 @@ describe("Attachments", () => {
         kind: "owner",
         notice: "detached",
         text: "Front desk is now project-b (project-a detached).",
+        why: "project-a detached",
       },
     ]);
     expect(registry.attached?.sessionId).toBe("session-b");
@@ -111,7 +112,12 @@ describe("Attachments", () => {
     expect(registry.attach("session-b", { front: true })).toEqual({
       ok: true,
       effects: [
-        { kind: "owner", notice: "front-desk", text: "Front desk is now project-b (taken over)." },
+        {
+          kind: "owner",
+          notice: "front-desk",
+          text: "Front desk is now project-b (taken over).",
+          why: "taken over",
+        },
       ],
     });
     expect(registry.attachedAll().map((attached) => attached.sessionId)).toEqual([
@@ -125,6 +131,7 @@ describe("Attachments", () => {
       kind: "owner",
       notice: "attached",
       text: "Attached to project-c. It is the front desk; 2 other session(s) attached.",
+      why: "taken over",
     });
     expect(registry.attached?.sessionId).toBe("session-c");
   });

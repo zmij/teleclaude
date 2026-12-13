@@ -768,8 +768,8 @@ export class SidecarServer {
     string,
     { message: IncomingMessage; at: number; name?: string }[]
   >();
-  /** The owner's notice of the front desk's latest move, for the sessions' front-desk events. */
-  #frontDeskNote: string | undefined;
+  /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
+  #frontDeskNote: { text?: string; why?: string } | undefined;
   /** A topic sync runs; another is wanted after it. */
   #syncing = false;
   #syncAgain = false;
@@ -778,6 +778,8 @@ export class SidecarServer {
   #reportedCommands = "{}";
   /** The front desk {@link SidecarServerOptions.onAttachedChange} last reported. */
   #reportedAttached: string | undefined;
+  /** Its name then, for telling the next front desk who held the role after it left. */
+  #reportedAttachedName: string | undefined;
   /** The attached sessions {@link SidecarServerOptions.onSessionsChange} last reported. */
   #reportedSessions = "";
   readonly #options: SidecarServerOptions;
@@ -1013,33 +1015,79 @@ export class SidecarServer {
     }
   }
 
-  /** After the front desk moved (#225, step 5): the sessions are told who holds the role. */
+  /**
+   * After the front desk moved (#225, step 5): the old and the new front desk
+   * are told, with who holds the role now and why. A session that is no
+   * longer attached is not told; the first session to attach is not told
+   * either (its attach says it).
+   */
   #frontDeskMoved(previous: string | undefined, current: Registration | undefined): void {
-    const reason = this.#frontDeskNote;
-    const note =
-      reason ?? (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
+    const owner = this.#frontDeskNote;
     this.#frontDeskNote = undefined;
+    const note =
+      owner?.text ??
+      (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
+    const reason =
+      owner?.why ??
+      (current === undefined
+        ? this.#attachments.noFrontDesk
+          ? "only other OS users' sessions are attached"
+          : "no session attached"
+        : previous === undefined
+          ? "the first session attached"
+          : "the front desk left");
     // Every change of the role, with why (session ids and labels only).
     this.#log(
       `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${
         current !== undefined && this.#attachments.isForeign(current.sessionId)
           ? " (another OS user's session)"
           : ""
-      }: ${reason ?? (current === undefined ? (this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached") : previous === undefined ? "the first session attached" : "the front desk left")}`,
+      }: ${reason}`,
     );
     const before = previous === undefined ? undefined : this.#attachments.attachedSession(previous);
+    const from =
+      previous === undefined
+        ? undefined
+        : {
+            session: previous,
+            name:
+              before !== undefined || this.#reportedAttachedName === undefined
+                ? this.#sessionName(previous, before)
+                : this.#reportedAttachedName,
+          };
+    const to =
+      current === undefined
+        ? undefined
+        : { session: current.sessionId, name: this.#sessionName(current.sessionId, current) };
+    this.#reportedAttachedName = to?.name;
+    const moved = {
+      note,
+      reason,
+      ...(from !== undefined && { from }),
+      ...(to !== undefined && { to }),
+    };
     if (before !== undefined && before.sessionId !== current?.sessionId) {
       this.#write(before.connection, {
         type: "event",
-        event: { type: "front-desk", front: false, note },
+        event: { type: "front-desk", front: false, ...moved },
       });
     }
     if (current !== undefined && previous !== undefined) {
       this.#write(current.connection, {
         type: "event",
-        event: { type: "front-desk", front: true, note },
+        event: { type: "front-desk", front: true, ...moved },
       });
     }
+  }
+
+  /** A session's name: its identity's, else the label it attached with. */
+  #sessionName(sessionId: string, registration?: Registration): string {
+    return (
+      this.#identities.get(sessionId)?.name ??
+      registration?.label ??
+      this.#attachments.bySession(sessionId)?.label ??
+      sessionId
+    );
   }
 
   /**
@@ -4301,8 +4349,11 @@ export class SidecarServer {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
-        if (effect.text.startsWith("Front desk is now ")) {
-          this.#frontDeskNote = effect.text;
+        if (effect.why !== undefined || effect.text.startsWith("Front desk is now ")) {
+          this.#frontDeskNote = {
+            ...(effect.text.startsWith("Front desk is now ") && { text: effect.text }),
+            ...(effect.why !== undefined && { why: effect.why }),
+          };
         }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }

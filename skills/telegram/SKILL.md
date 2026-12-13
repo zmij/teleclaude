@@ -535,9 +535,14 @@ the file in parts, then delete it.
   it. The sidecar picks it among the sessions that declared themselves front-desk capable
   (`/teleclaude frontdesk on`, or the wrapper's `--front-desk`), else the oldest, and picks again
   when it leaves; the owner moves it with `/frontdesk` in a session's topic. Whether this session
-  may be the front desk is the person's call, never yours. When the role reaches this session you
-  are told, and may get the old front desk's unanswered messages, marked `meant_for` it; when the
-  owner carries watches over, you are told too. Presses, votes and reactions on what this
+  may be the front desk is the person's call, never yours. When the role moves, the old and the
+  new front desk are each told once (`kind="front-desk-changed"`, `role="taken"` or
+  `role="given-up"`, with who held it, who holds it now and why); it is teleclaude's notice, not
+  a message, so don't answer it. Taking the role: answer what comes to the front desk from now on
+  (General in the owner's chat, new DMs); you may also get the old front desk's unanswered
+  messages, marked `meant_for` it. Giving it up: finish what you are doing in this session's own
+  topic, and leave new conversations to the new front desk. When the owner carries watches over,
+  you are told too. Presses, votes and reactions on what this
   session sent come back to this session, and so do replies to its messages (the owner's in their
   DM, anyone's in a group); other people's DMs always go to the front desk. The read-only `sessions` tool lists who is attached
   (this session marked); `status` lists them too.

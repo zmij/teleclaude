@@ -260,6 +260,12 @@ export interface SessionSendResult {
 }
 
 /** Events the sidecar pushes to a session's bridge. */
+/** A session that held or holds the front desk, in a front-desk event. */
+export interface FrontDeskHolder {
+  session: string;
+  name: string;
+}
+
 export type SessionEvent =
   | { type: "attached" }
   /**
@@ -324,9 +330,18 @@ export type SessionEvent =
   | { type: "polling-resumed" }
   /**
    * This session became the front desk, or stopped being it (#225, step 5):
-   * `front` says which; `note` is the owner's notice of the move.
+   * `front` says which; `note` is the owner's notice of the move, `reason`
+   * why it moved, `from` and `to` the sessions that held it and hold it now
+   * (no `to`: there is no front desk).
    */
-  | { type: "front-desk"; front: boolean; note: string }
+  | {
+      type: "front-desk";
+      front: boolean;
+      note: string;
+      reason?: string;
+      from?: FrontDeskHolder;
+      to?: FrontDeskHolder;
+    }
   /** The owner renamed this session in Telegram (#231): its name with the bot is now `name`. */
   | { type: "renamed"; name: string }
   /**
