@@ -199,8 +199,10 @@ describe("teleclaude join", () => {
 
 describe("teleclaude share's steps for other hosts", () => {
   it("prints the join --ssh line for this account and host", async () => {
+    // Its own socket under the temp folder: the default /srv/teleclaude may not exist here.
+    const socket = path.join(dir, "shared", "tcl.sock");
     const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
-    await share({ bot: "tcl" }, deps(config, { hostName: "box" }));
+    await share({ bot: "tcl", socket }, deps(config, { hostName: "box" }));
     const text = lines.join("\n");
     expect(text).toMatch(/dial in over SSH/);
     expect(text).toMatch("teleclaude join tcl --ssh owner@box");
