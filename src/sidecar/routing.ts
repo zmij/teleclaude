@@ -27,6 +27,7 @@
  * module reads; grammY's types are structurally compatible.
  */
 
+import type { ReservedCommand } from "../shared/config.js";
 import { mediaOf, type TgMedia } from "./media.js";
 
 export interface TgUser {
@@ -217,7 +218,8 @@ export const BOT_COMMANDS = {
       "Hand a session's held messages to another: /handoff <to> in its topic, else /handoff <from> <to>",
     ownerOnly: true,
   },
-} as const;
+  // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
+} as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;
 

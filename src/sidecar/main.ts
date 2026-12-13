@@ -14,7 +14,7 @@ import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { defaultConfigPath, loadConfig } from "../shared/config.js";
+import { defaultConfigPath, invalidBotError, loadConfig } from "../shared/config.js";
 import { detachFromParent } from "../shared/detach.js";
 import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import { ownScope } from "../shared/scope.js";
@@ -92,11 +92,17 @@ async function main(): Promise<number> {
   }
 
   const config = await loadConfig(values.config ?? defaultConfigPath());
+  const invalid = invalidBotError(config, botName);
+  if (invalid !== undefined) {
+    log(invalid.message);
+    return 2;
+  }
   const bot = config.bots.get(botName);
   if (bot === undefined) {
     log(`no bot "${botName}" in the configuration`);
     return 2;
   }
+
   if (bot.remote !== undefined) {
     log(
       `${botName} is a remote bot: its sidecar is ${
@@ -147,6 +153,10 @@ async function main(): Promise<number> {
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
   for (const warning of config.warnings ?? []) {
     logger.warn("config.unknown-key", warning);
+  }
+  // Sibling bots set aside as invalid don't stop this one; they are noted.
+  for (const [name, reason] of config.invalidBots ?? []) {
+    logger.warn("config.invalid-bot", `bot "${name}" is set aside: ${reason}`);
   }
 
   // Metrics snapshots and (when enabled) spans, each to its own OTLP file.

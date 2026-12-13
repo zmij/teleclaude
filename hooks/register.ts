@@ -867,6 +867,8 @@ interface CtlResult {
   /** bots: the ones on Telegram's test server, and the ones in setup mode (no owner-id). */
   test?: string[];
   setup?: string[];
+  /** Bots set aside because their own config section is invalid: name → why. */
+  invalid?: Record<string, string>;
   info?: InfoResult;
   // delegate-settings: the mode, and each helper's model and instructions
   model?: string;
@@ -7540,6 +7542,9 @@ async function describeBots($: EngineInterface): Promise<string> {
       .join(", ");
     return `• ${bot}${marks ? ` (${marks})` : ""}`;
   });
+  for (const [bot, why] of Object.entries(result.invalid ?? {})) {
+    lines.push(`• ${bot} (not usable, its configuration is invalid: ${why})`);
+  }
   return ["Configured Telegram bots:", ...lines].join("\n");
 }
 

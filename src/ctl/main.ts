@@ -125,6 +125,7 @@ import {
   DELEGATE_MODES,
   type DelegateMode,
   defaultConfigPath,
+  invalidBotError,
   loadClientConfig,
   parseDuration,
   resolveBot,
@@ -1105,6 +1106,10 @@ const TRANSCRIPTION_ACTIONS = [
  */
 async function transcription(action: string): Promise<number> {
   const config = await loadClientConfig();
+  const invalid = values.bot ? invalidBotError(config, values.bot) : undefined;
+  if (invalid !== undefined) {
+    throw invalid;
+  }
   const bot = values.bot
     ? config.bots.get(values.bot)
     : resolveBot(config, { projectDir: values.project });

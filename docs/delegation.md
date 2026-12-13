@@ -110,8 +110,9 @@ commands:
 
 The commands use the same form as `commands` in the config; a project command replaces a configured
 one of the same name, and [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands)
-cannot be redefined. Changes take effect on the next `/teleclaude connect` (or delegate, for the
-instructions).
+cannot be redefined: a project file that names one has none of its commands loaded, and
+`/teleclaude connect` says why (the session still attaches). Changes take effect on the next
+`/teleclaude connect` (or delegate, for the instructions).
 
 A project command without `session:` goes to the front desk like any other command, not
 necessarily to this project's session; give it `session: <this session's name>` to send it here.

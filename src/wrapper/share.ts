@@ -6,6 +6,7 @@ import {
   type BotConfig,
   type Config,
   ConfigError,
+  invalidBotError,
   remoteBot,
   withRemoteFromEnv,
 } from "../shared/config.js";
@@ -83,6 +84,11 @@ function snippet(bot: BotConfig, entry: Record<string, unknown>): string {
 export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   const { out } = deps;
   const config = await deps.loadConfig();
+  const invalid = config === undefined ? undefined : invalidBotError(config, args.bot);
+  if (invalid !== undefined) {
+    out(invalid.message);
+    return 1;
+  }
   const bot = config?.bots.get(args.bot);
   if (bot === undefined) {
     out(`no bot "${args.bot}" in ${deps.configFile}`);

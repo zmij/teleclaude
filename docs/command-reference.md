@@ -41,9 +41,8 @@ for `connect`, `disconnect`, `restart` and `status`.
 ## In Telegram: the bot's own commands
 
 The sidecar answers these itself, without involving a session. This is the canonical list. The
-sidecar always takes these names first, so a command of the same name in the config or a project
-file is never used; the config refuses `help`, `status`, `allow`, `revoke`, `users` and `info`
-outright.
+config, a project file and a session's commands all refuse these names (a project file that names
+one has none of its commands loaded).
 
 | Command                  | Who            | What it does                                                                                          |
 | ------------------------ | -------------- | ----------------------------------------------------------------------------------------------------- |

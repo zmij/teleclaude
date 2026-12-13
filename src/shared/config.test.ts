@@ -1158,6 +1158,24 @@ describe("commands", () => {
     expect(() => parseConfig(withCommands(body))).toThrow(message);
   });
 
+  it.each([
+    "help",
+    "status",
+    "allow",
+    "revoke",
+    "users",
+    "info",
+    "usage",
+    "inline",
+    "frontdesk",
+    "rename",
+    "handoff",
+  ])("refuses /%s: the sidecar answers it itself", (name) => {
+    expect(() => parseConfig(withCommands(`      ${name}: { description: x }\n`))).toThrow(
+      new RegExp(`commands\\.${name}: /${name} is one of teleclaude's own commands`),
+    );
+  });
+
   it("ignores an unknown key with a warning", () => {
     const config = parseConfig(withCommands("      hello: { description: x, action: y }\n"));
     expect(config.bots.get("a")?.commands.get("hello")?.description).toBe("x");
@@ -1269,6 +1287,68 @@ describe("github", () => {
     ],
   ])("refuses user-auth with %s", (_name, body, message) => {
     expect(() => parseConfig(userAuth(body))).toThrow(message);
+  });
+});
+
+describe("a bot with an invalid section", () => {
+  const config = `default-bot: good
+projects:
+  /srv/broken: broken
+telegram:
+  good:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+  broken:
+    api-key: "${TOKEN_B}"
+    owner-id: 1
+    commands:
+      usage: { description: x }
+`;
+
+  it("is set aside while the other bots load", () => {
+    const parsed = parseConfig(config);
+    expect([...parsed.bots.keys()]).toEqual(["good"]);
+    expect(parsed.invalidBots?.get("broken")).toMatch(
+      /telegram\.broken\.commands\.usage: \/usage is one of teleclaude's own commands/,
+    );
+    expect(resolveBot(parsed, { env: {} }).name).toBe("good");
+  });
+
+  it("gives its own error when it is used", () => {
+    const parsed = parseConfig(config);
+    expect(() => resolveBot(parsed, { env: { TELECLAUDE_BOT: "broken" } })).toThrow(
+      /bot "broken" is not usable: its configuration is invalid: .*\/usage is one of/,
+    );
+    expect(() => resolveBot(parsed, { projectDir: "/srv/broken", env: {} })).toThrow(
+      /bot "broken" is not usable/,
+    );
+  });
+
+  it("is still named by default-bot, which then fails with its error", () => {
+    const parsed = parseConfig(config.replace("default-bot: good", "default-bot: broken"));
+    expect(() => resolveBot(parsed, { env: {} })).toThrow(/bot "broken" is not usable/);
+  });
+
+  it("fails the whole config when every bot is invalid", () => {
+    expect(() =>
+      parseConfig(`telegram:
+  broken:
+    api-key: "${TOKEN_B}"
+    owner-id: 1
+    commands:
+      usage: { description: x }
+`),
+    ).toThrow(/telegram\.broken\.commands\.usage: \/usage is one of/);
+  });
+
+  it("still fails the whole config for a shared part", () => {
+    expect(() => parseConfig(`retention: forever-ish\n${config}`)).toThrow(/retention/);
+  });
+
+  it("never puts the token in the error", () => {
+    const parsed = parseConfig(config.replace(`api-key: "${TOKEN_B}"`, `api-key: "${TOKEN_B}x y"`));
+    expect(parsed.invalidBots?.get("broken")).toMatch(/api-key must be a bot token/);
+    expect(parsed.invalidBots?.get("broken")).not.toContain(TOKEN_B);
   });
 });
 
@@ -1762,9 +1842,10 @@ ${bot}`);
       types: {},
     });
     expect(parsed.bots.get("a")?.widgets).toBeUndefined();
-    expect(() => config("", "    widgets:\n      default: { route: robot }")).toThrow(
-      /route must be one of/,
-    );
+    // Bot b's section is invalid: it is set aside, bot a still loads.
+    const broken = config("", "    widgets:\n      default: { route: robot }");
+    expect(broken.bots.has("a")).toBe(true);
+    expect(broken.invalidBots?.get("b")).toMatch(/route must be one of/);
   });
 });
 

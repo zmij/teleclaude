@@ -33,6 +33,12 @@ works on an older one. The warning names the key, and a likely one for a typo; i
 `/teleclaude status`, `/teleclaude doctor` and the sidecar's log. A bad value for a known key is
 still an error.
 
+An error in one bot's own section sets only that bot aside: the other bots load and run, their
+sidecars note it in their log and `/teleclaude status`, `/teleclaude doctor` and
+`/teleclaude bots` name it, and using the bot itself fails with its error. An error in the shared,
+top-level keys (or in a check across bots, such as two bots' webhook listeners) still refuses the
+whole file, and so does a file whose every bot is invalid.
+
 The examples below show each key in place: per-bot keys under `telegram:` and the bot's name,
 top-level keys at the top of the file.
 
@@ -473,9 +479,9 @@ telegram:
   [Target sessions](#target-sessions)); on a command the sidecar answers (`response`, `photo`,
   `app`, `handler`) it is ignored.
 - `/start` is always in the bot's menu; without a `response` it goes to a session.
-  [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands) always win
-  their names: `help`, `status`, `allow`, `revoke`, `users` and `info` are refused here, and a
-  command named like one of the others is never used.
+  [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands), which the
+  sidecar answers itself, cannot be redefined: `help`, `status`, `allow`, `revoke`, `users`,
+  `info`, `usage`, `inline`, `frontdesk`, `rename` and `handoff` are refused here.
 - Without `session:`, a command a session answers goes to the session whose topic it is typed in
   (or whose message it replies to), else to the front desk; see
   [Routing: commands](routing.md#commands).

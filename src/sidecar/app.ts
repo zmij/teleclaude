@@ -13,8 +13,8 @@ import {
   defaultConfigPath,
   dmRoute,
   dmSession,
+  isReservedCommand,
   managedBotsPath,
-  RESERVED_COMMANDS,
   type Secret,
   type StrangersConfig,
   strangerRules,
@@ -3660,7 +3660,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await sendText(chatId, text, undefined, "sidecar", { silent: true });
       },
       commandTaken: (name) =>
-        Object.hasOwn(BOT_COMMANDS, name) || RESERVED_COMMANDS.includes(name)
+        Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name)
           ? "one of teleclaude's own commands"
           : bot.commands.has(name)
             ? "a command of the bot's configuration"
