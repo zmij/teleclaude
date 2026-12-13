@@ -2576,7 +2576,9 @@ describe("sidecar with Telegram, store and sessions", () => {
         chatId: OWNER,
         text: "Hi! I relay messages to a busy developer.",
       });
-      expect(events).toEqual([{ type: "attached" }]);
+      expect(
+        events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
+      ).toEqual([]);
     });
 
     it("passes other commands to the session, marked as Telegram commands", async () => {
@@ -2691,7 +2693,9 @@ lines.on("line", async (line) => {
           () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${OWNER}`),
           { timeout: 10_000 },
         );
-        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+        expect(
+          events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
+        ).toEqual([]);
       });
 
       it("answers inline queries under its keyword, and runs again for a posted result", async () => {
@@ -2744,7 +2748,9 @@ lines.on("line", async (line) => {
             }),
           { timeout: 10_000 },
         );
-        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+        expect(
+          events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
+        ).toEqual([]);
       });
 
       it("refuses a person the command is not for", async () => {
@@ -2815,7 +2821,9 @@ lines.on("line", async (line) => {
         chatId: GROUP,
         text: "Connected to Claude session: project-a",
       });
-      expect(events).toEqual([{ type: "attached" }]); // never forwarded to the session
+      expect(
+        events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
+      ).toEqual([]); // never forwarded to the session
     });
 
     it("answers users with only DM access, in their private chat", async () => {
@@ -3278,7 +3286,9 @@ lines.on("line", async (line) => {
     await telegram.receive(dm(STRANGER, "let me in"));
 
     expect(telegram.sent.at(-1)).toEqual({ chatId: STRANGER, text: REFUSAL });
-    expect(events).toEqual([{ type: "attached" }]);
+    expect(
+      events.filter((event) => event.type !== "attached" && event.type !== "front-desk"),
+    ).toEqual([]);
   });
 
   it("forwards group mentions from allowed users and lets the session reply there", async () => {
@@ -5396,6 +5406,50 @@ lines.on("line", async (line) => {
         forum_topic_edited: { name: "whq 🟢" },
       } as TgMessage);
       await vi.waitFor(() => expect(store.sessions.identity(b.identity)?.name).toBe("whq"));
+    });
+
+    it("handles /frontdesk in a wrapped session's own topic itself, never handing it to the wrapper", async () => {
+      await restartWith();
+      const attachAs = async (id: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return { bridge, events, identity: reply.identity?.id ?? "" };
+      };
+      const a = await attachAs("a");
+      const b = await attachAs("b");
+      // b runs headless: its wrapper takes the owner's messages in b's topic.
+      const wrapper = await SidecarConnection.connect(socketPath);
+      connections.push(wrapper);
+      const wrapped: SessionEvent[] = [];
+      wrapper.onEvent((event) => wrapped.push(event));
+      const wrap = await wrapper.request({ type: "wrap", sessionId: "b", name: "b" });
+      const topic = store.dmTopics.get(OWNER, `session:${b.identity}`);
+      expect(wrap.wrap?.threadId).toBe(topic);
+
+      await telegram.receive({
+        ...dm(OWNER, "/frontdesk"),
+        message_thread_id: topic,
+        is_topic_message: true,
+        entities: [{ type: "bot_command", offset: 0, length: 10 }],
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.some((s) => s.text.startsWith("b is the front desk now."))).toBe(true),
+      );
+      const status = (await request({ type: "status", sessionId: "a" })).status;
+      expect(status?.attachedSessions?.find((s) => s.frontDesk)?.label).toBe("b");
+      for (const events of [wrapped, a.events, b.events]) {
+        expect(events.some((e) => e.type === "message" && e.text.startsWith("/frontdesk"))).toBe(
+          false,
+        );
+      }
     });
 
     it("moves the front desk on the owner's /frontdesk in a session's topic (#225, step 5)", async () => {

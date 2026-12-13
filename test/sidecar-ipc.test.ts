@@ -64,6 +64,15 @@ function incoming(text: string, chatId = OWNER_CHAT): IncomingMessage {
   };
 }
 
+/** What the first session to attach is told: it holds the front desk. */
+const firstFront = (name: string, session: string): SessionEvent => ({
+  type: "front-desk",
+  front: true,
+  note: `Front desk is now ${name}.`,
+  reason: "the first session attached",
+  to: { session, name },
+});
+
 const messageEvent = (text: string, chatId = OWNER_CHAT): SessionEvent => ({
   type: "message",
   ...incoming(text, chatId),
@@ -161,7 +170,11 @@ describe("sidecar IPC with several sessions", () => {
     await server.deliverMessage(incoming("hello a"));
 
     await vi.waitFor(() =>
-      expect(a.events).toEqual([{ type: "attached" }, messageEvent("hello a")]),
+      expect(a.events).toEqual([
+        { type: "attached" },
+        firstFront("project-a", "a"),
+        messageEvent("hello a"),
+      ]),
     );
     expect(b.events).toEqual([]);
     expect(owner.sent).toEqual(["Attached to project-a."]);
@@ -176,7 +189,11 @@ describe("sidecar IPC with several sessions", () => {
     await server.deliverMessage(incoming("for the front desk"));
 
     await vi.waitFor(() =>
-      expect(a.events).toEqual([{ type: "attached" }, messageEvent("for the front desk")]),
+      expect(a.events).toEqual([
+        { type: "attached" },
+        firstFront("project-a", "a"),
+        messageEvent("for the front desk"),
+      ]),
     );
     expect(b.events).toEqual([{ type: "attached" }]);
     expect(owner.sent).toEqual([
@@ -386,8 +403,8 @@ describe("sidecar IPC with several sessions", () => {
 
     await vi.waitFor(() => expect(b.events).toHaveLength(3));
     expect(b.events.slice(1)).toMatchObject([{ text: "to b" }, { text: "to b in the group" }]);
-    await vi.waitFor(() => expect(a.events).toHaveLength(3));
-    expect(a.events.slice(1)).toMatchObject([
+    await vi.waitFor(() => expect(a.events).toHaveLength(4));
+    expect(a.events.slice(2)).toMatchObject([
       { text: "to nobody" },
       { text: "a stranger's reply" },
     ]);
@@ -432,7 +449,11 @@ describe("sidecar IPC with several sessions", () => {
       ]),
     );
     // a stays attached, no longer the front desk.
-    expect(a.events).toEqual([{ type: "attached" }, { ...moved, front: false }]);
+    expect(a.events).toEqual([
+      { type: "attached" },
+      firstFront("project-a", "a"),
+      { ...moved, front: false },
+    ]);
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
   });
 
@@ -716,10 +737,11 @@ describe("sidecar IPC with several sessions", () => {
       });
 
       await vi.waitFor(() => expect(wrapped.events).toEqual([messageEvent("from the owner")]));
-      await vi.waitFor(() => expect(a.events).toHaveLength(3));
+      await vi.waitFor(() => expect(a.events).toHaveLength(4));
       expect(a.events[0]).toEqual({ type: "attached" });
-      expect(a.events[1]).toEqual(messageEvent("in a group", GROUP_CHAT));
-      expect(a.events[2]).toMatchObject({ type: "message", text: "someone else" });
+      expect(a.events[1]).toEqual(firstFront("project-a", "a"));
+      expect(a.events[2]).toEqual(messageEvent("in a group", GROUP_CHAT));
+      expect(a.events[3]).toMatchObject({ type: "message", text: "someone else" });
     });
 
     it("takes only its topic when the owner's chat has topics", async () => {
@@ -747,8 +769,8 @@ describe("sidecar IPC with several sessions", () => {
 
       await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
       expect(wrapped.events[0]).toMatchObject({ text: "thread 77" });
-      await vi.waitFor(() => expect(a.events).toHaveLength(2));
-      expect(a.events[1]).toMatchObject({ text: "thread 5" });
+      await vi.waitFor(() => expect(a.events).toHaveLength(3));
+      expect(a.events[2]).toMatchObject({ text: "thread 5" });
     });
 
     it("gets the owner's messages in its topic even when another session is the front desk", async () => {
@@ -777,13 +799,53 @@ describe("sidecar IPC with several sessions", () => {
       await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
       expect(wrapped.events[0]).toMatchObject({ text: "for b's topic" });
       await vi.waitFor(() =>
-        expect(a.events).toEqual([{ type: "attached" }, messageEvent("for the front desk")]),
+        expect(a.events).toEqual([
+          { type: "attached" },
+          firstFront("project-a", "a"),
+          messageEvent("for the front desk"),
+        ]),
       );
       const listed = await ctl({ type: "sessions", sessionId: "a" });
       expect(listed.sessions?.map((s) => [s.label, s.frontDesk, s.wrapped ?? false])).toEqual([
         ["project-a", true, false],
         ["project-b", false, true],
       ]);
+    });
+
+    it("leaves a reply to a message no session wrote in General to the front desk", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      await ctl({ type: "attach", sessionId: "b" });
+      const wrapped = await wrapper("b");
+      // b, wrapped, sends in its topic; the owner then replies in General
+      // (thread 5) to a message the sidecar wrote (General's creation, 4153).
+      await wrapped.connection.request({ type: "send", sessionId: "b", text: "from b" });
+      const inGeneral: IncomingMessage = {
+        ...incoming("replying to General's first message"),
+        chat: { id: OWNER_CHAT, type: "private", threadId: 5 },
+        replyTo: 4153,
+      };
+      await server.deliverMessage(inGeneral);
+
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([
+          { type: "attached" },
+          firstFront("project-a", "a"),
+          { type: "message", ...inGeneral },
+        ]),
+      );
+      expect(wrapped.events).toEqual([]);
     });
 
     it("keeps its topic's messages even when they reply to another session's", async () => {
@@ -814,7 +876,7 @@ describe("sidecar IPC with several sessions", () => {
 
       await vi.waitFor(() => expect(wrapped.events).toHaveLength(1));
       expect(wrapped.events[0]).toMatchObject({ text: "in b's topic, replying to a" });
-      expect(a.events).toEqual([{ type: "attached" }]);
+      expect(a.events).toEqual([{ type: "attached" }, firstFront("project-a", "a")]);
     });
 
     it("hands the owner's messages back to the bridge once the wrapper is gone", async () => {
@@ -826,7 +888,11 @@ describe("sidecar IPC with several sessions", () => {
 
       await server.deliverMessage(incoming("back to the bridge"));
       await vi.waitFor(() =>
-        expect(a.events).toEqual([{ type: "attached" }, messageEvent("back to the bridge")]),
+        expect(a.events).toEqual([
+          { type: "attached" },
+          firstFront("project-a", "a"),
+          messageEvent("back to the bridge"),
+        ]),
       );
       expect(wrapped.events).toEqual([]);
     });
@@ -839,7 +905,11 @@ describe("sidecar IPC with several sessions", () => {
 
       await server.deliverMessage(incoming("for a"));
       await vi.waitFor(() =>
-        expect(a.events).toEqual([{ type: "attached" }, messageEvent("for a")]),
+        expect(a.events).toEqual([
+          { type: "attached" },
+          firstFront("project-a", "a"),
+          messageEvent("for a"),
+        ]),
       );
       expect(wrapped.events).toEqual([]);
     });
@@ -905,7 +975,7 @@ describe("sidecar IPC with several sessions", () => {
       );
       // Once only.
       expect(server.draftStopped(OWNER_CHAT, 3)).toBe(false);
-      expect(a.events).toEqual([{ type: "attached" }]);
+      expect(a.events).toEqual([{ type: "attached" }, firstFront("project-a", "a")]);
     });
 
     it("routes presses under its questions to it, and only the owner's", async () => {
@@ -937,14 +1007,18 @@ describe("sidecar IPC with several sessions", () => {
       server.buttonPressed(press(messageId + 100, OWNER_CHAT + 1));
       await vi.waitFor(() => expect(wrapped.events).toEqual([press(messageId, OWNER_CHAT)]));
       await vi.waitFor(() =>
-        expect(a.events).toEqual([{ type: "attached" }, press(messageId + 100, OWNER_CHAT + 1)]),
+        expect(a.events).toEqual([
+          { type: "attached" },
+          firstFront("project-a", "a"),
+          press(messageId + 100, OWNER_CHAT + 1),
+        ]),
       );
       // Once the wrapper is gone, its buttons reach nobody (never the bridge).
       wrapped.connection.close();
       await new Promise((resolve) => setTimeout(resolve, 50));
       server.buttonPressed(press(messageId, OWNER_CHAT));
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(a.events).toHaveLength(2);
+      expect(a.events).toHaveLength(3);
     });
 
     it("shows the session's coarse status in its topic's name, on changes only", async () => {
@@ -1313,9 +1387,11 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
    * identity: on purpose the first time, by itself (`ifUnattached`, as after a
    * sidecar restart) when `again`.
    */
-  async function attach(name: string, again = false): Promise<void> {
+  async function attach(name: string, again = false): Promise<SessionEvent[]> {
     const bridge = await SidecarConnection.connect(socketPath);
     open.push(bridge);
+    const events: SessionEvent[] = [];
+    bridge.onEvent((event) => events.push(event));
     await bridge.request({ type: "register", sessionId: name, label: `project-${name}` });
     const known = ids.get(name);
     const reply = await ctl({
@@ -1326,6 +1402,7 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
       ...(again && { ifUnattached: true }),
     });
     ids.set(name, reply.identity?.id ?? "");
+    return events;
   }
 
   const front = () => server.attachedSessions().find((session) => session.frontDesk)?.name;
@@ -1346,6 +1423,33 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
     await server.close();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("tells the session that takes the role after a sidecar restart, the first to attach too", async () => {
+    await attach("a");
+    await attach("b");
+    expect(front()).toBe("a");
+
+    await restart();
+    // b reconnects first: it holds the role now, and is told so.
+    const b = await attach("b", true);
+    expect(front()).toBe("b");
+    await vi.waitFor(() =>
+      expect(b.filter((event) => event.type === "front-desk")).toEqual([
+        {
+          type: "front-desk",
+          front: true,
+          note: "Front desk is now b.",
+          reason: "the first session attached",
+          to: { session: ids.get("b"), name: "b" },
+        },
+      ]),
+    );
+    // a reconnects later: the role stays with b, and a is not told it has it.
+    const a = await attach("a", true);
+    expect(front()).toBe("b");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(a.filter((event) => event.type === "front-desk")).toEqual([]);
   });
 
   it("gives the role back to the chosen session when it reconnects after a sidecar restart", async () => {
@@ -2525,7 +2629,8 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     await vi.waitFor(() =>
       expect(owner.sent).toContain("Front desk is now b (a was standing in)."),
     );
-    await vi.waitFor(() => expect(roles(a.events)).toEqual([false]));
+    // a was told it held the role as the first to attach, then that it gave it up.
+    await vi.waitFor(() => expect(roles(a.events)).toEqual([true, false]));
     expect(roles(b.events)).toEqual([true]);
     const status = await ctl({ type: "status", sessionId: "a" });
     expect(status.status?.attachedSessions?.map((s) => [s.label, s.frontDesk])).toEqual([
@@ -2645,6 +2750,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     };
     await vi.waitFor(() =>
       expect(a.events.filter((event) => event.type === "front-desk")).toEqual([
+        expect.objectContaining({ front: true, reason: "the first session attached" }),
         { ...moved, front: false },
       ]),
     );

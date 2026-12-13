@@ -1190,8 +1190,9 @@ export class SidecarServer {
   /**
    * After the front desk moved (#225, step 5): the old and the new front desk
    * are told, with who holds the role now and why. A session that is no
-   * longer attached is not told; the first session to attach is not told
-   * either (its attach says it).
+   * longer attached is not told. The session taking the role is always told,
+   * the first one to attach too (after a sidecar restart, say), so it knows
+   * General and new DMs are its own.
    */
   #frontDeskMoved(previous: string | undefined, current: Registration | undefined): void {
     const owner = this.#frontDeskNote;
@@ -1251,7 +1252,7 @@ export class SidecarServer {
         event: { type: "front-desk", front: false, ...moved },
       });
     }
-    if (current !== undefined && previous !== undefined) {
+    if (current !== undefined) {
       this.#write(current.connection, {
         type: "event",
         event: { type: "front-desk", front: true, ...moved },

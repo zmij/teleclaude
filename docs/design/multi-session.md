@@ -164,7 +164,8 @@ Every switch posts a note in the Status topic (`Front desk is now b (a detached)
 owner)`, `(a was standing in)`), and so does a capable front desk leaving with nobody attached (`No
 front desk: no session is attached`). The old and the new front desk each get one `front-desk`
 event, with who held the role, who holds it now and why (`reason`, `from`, `to`; a session no
-longer attached is not told, nor the first session to attach). The plugin shows a toast and hands
+longer attached is not told; the first session to attach is, with `reason: "the first session
+attached"` and no `from`, so one that takes the role after a sidecar restart knows it). The plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
 new DMs and the old one finishes in its own topic.

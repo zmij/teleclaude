@@ -198,7 +198,9 @@ that chat by itself, with a short line of tool progress. Answer them in your rep
 terminal; don't `send` the same answer again. Write for Telegram: Markdown bold, italics, code,
 code blocks, links and quotes show; headings and tables don't. Everything else (groups, other
 people, the owner's other topics) still arrives as teleclaude events and is answered with the
-tools, as described above. The owner's `/stop` interrupts your current turn.
+tools, as described above. When the owner's chat has topics, only your own topic is the
+terminal: as the front desk, General and the owner's messages outside any topic arrive as
+teleclaude events too. The owner's `/stop` interrupts your current turn.
 
 ## On another OS user's sidecar
 

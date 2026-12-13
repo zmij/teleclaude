@@ -117,7 +117,10 @@ its own and sends `wrap` with the session's id once claude reports it. From then
 session is attached, the sidecar routes the owner's own private-chat messages (in the session's
 topic, when the chat has topics) to the wrapper's connection instead of the session's bridge, so
 nothing arrives twice; everything else still goes to the bridge, and when the wrapper's connection
-closes the owner's messages go back to the bridge. The wrapper writes them to claude's stdin one
+closes the owner's messages go back to the bridge. With topics, that is the session's own topic only:
+as the front desk, it gets General and the owner's messages outside any topic through the bridge,
+as plugin events. The sidecar's own commands (`/frontdesk`, `/rename`, `/status`, ...) are handled
+by the sidecar before any of this, in the session's topic too. The wrapper writes them to claude's stdin one
 turn at a time (a queue of at most 20), and sends claude's text, progress and turn ends back with
 the ordinary `send`, `edit` and `chat-action` requests, as the session. The session is told about
 all this in its system prompt (`--append-system-prompt`), so it answers in its reply and not with
