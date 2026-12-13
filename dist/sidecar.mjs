@@ -32019,6 +32019,18 @@ function uuidv7(now = Date.now(), random = randomBytes2(10)) {
 }
 __name(uuidv7, "uuidv7");
 var MAX_IDENTITY_NAME = 64;
+var TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
+function cleanSessionName(raw) {
+  if (/[\p{Cc}\u2028\u2029]/u.test(raw.replace(/[ \t]/g, ""))) {
+    throw new Error("a session name is one line without control characters");
+  }
+  const name = raw.replace(TOPIC_MARKS, "").replace(/\s+/g, " ").trim();
+  if (name === "" || name.length > MAX_IDENTITY_NAME) {
+    throw new Error(`a session name is 1 to ${MAX_IDENTITY_NAME} characters`);
+  }
+  return name;
+}
+__name(cleanSessionName, "cleanSessionName");
 
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
@@ -32887,6 +32899,17 @@ function parseRequestKind(record) {
         ...frontDesk !== void 0 && { frontDesk },
         ...identity !== void 0 && { identity }
       };
+    }
+    case "rename": {
+      const name = record.name;
+      if (typeof name !== "string") {
+        throw new ProtocolError("name must be a string");
+      }
+      try {
+        return { id, type, sessionId, name: cleanSessionName(name) };
+      } catch (error2) {
+        throw new ProtocolError(error2.message);
+      }
     }
     case "forget": {
       const identity = record.identity;
@@ -34927,6 +34950,10 @@ var BOT_COMMANDS = {
   },
   frontdesk: {
     description: "Make this session the front desk (in a session's own topic)",
+    ownerOnly: true
+  },
+  rename: {
+    description: "Rename this session (in a session's own topic): /rename <name>",
     ownerOnly: true
   }
 };
@@ -42366,6 +42393,8 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return inlineCommand(args, context);
     case "frontdesk":
       return "Send /frontdesk in a session's own topic to make that session the front desk.";
+    case "rename":
+      return "Send /rename <name> in a session's own topic to rename that session.";
   }
 }
 __name(answerCommand, "answerCommand");
@@ -49044,6 +49073,10 @@ function statusTopicName(status, name) {
   return `${chars.length <= room ? name : chars.slice(0, room).join("")}${mark}`;
 }
 __name(statusTopicName, "statusTopicName");
+function userOf(principal) {
+  return principal.kind === "shared" ? principal.user : void 0;
+}
+__name(userOf, "userOf");
 var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "shutdown",
   "resume-polling",
@@ -49800,13 +49833,13 @@ var SidecarServer = class {
     const current = state;
     current.timer = setTimeout(() => {
       current.timer = void 0;
-      const wanted = current.wanted;
-      if (wanted === current.shown || this.#closing) {
+      const title2 = statusTopicName(current.wanted, current.name);
+      if (title2 === current.shown || this.#closing) {
         return;
       }
-      rename4(threadId, statusTopicName(wanted, current.name)).then(
+      rename4(threadId, title2).then(
         () => {
-          current.shown = wanted;
+          current.shown = title2;
         },
         (error2) => this.#log(`renaming the wrapped session's topic failed: ${error2.message}`)
       );
@@ -50561,8 +50594,12 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
-        const identity = this.#resolveIdentity(sessionId, request.identity);
+        const identity = this.#resolveIdentity(
+          sessionId,
+          this.#uniqueClaim(sessionId, request.identity, known, this.#principalOf(connection))
+        );
         if (identity !== void 0) {
+          this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
         if (holder !== void 0 && takeover) {
@@ -50601,13 +50638,14 @@ var SidecarServer = class {
         } catch (error2) {
           this.#log(`the topic for wrapped session ${sessionId}: ${error2.message}`);
         }
+        const wrapName = identity?.name ?? request.name;
         this.#wrappers.set(sessionId, {
           connection,
-          name: request.name,
+          name: wrapName,
           ...threadId !== void 0 && { threadId }
         });
         if (threadId !== void 0) {
-          this.#setTopicStatus(threadId, request.name, "online");
+          this.#setTopicStatus(threadId, wrapName, "online");
         }
         this.#log(
           `session ${sessionId} is wrapped${threadId === void 0 ? "" : ` (topic ${threadId})`}`
@@ -50656,6 +50694,25 @@ var SidecarServer = class {
       case "session-send":
         this.#sessionSend(connection, request);
         return;
+      case "rename": {
+        const identity = this.#identities.get(sessionId);
+        if (identity === void 0 || !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const result = this.renameSession(identity.id, request.name);
+        if (!result.ok) {
+          this.#respond(connection, id, result.code, result.reason);
+          return;
+        }
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          identity: { id: identity.id, name: result.name, fresh: false }
+        });
+        return;
+      }
       case "forget": {
         const target = request.identity ?? this.#identities.get(sessionId)?.id;
         const holder = target === void 0 ? void 0 : this.#attachedUnder(target, sessionId);
@@ -52059,6 +52116,181 @@ var SidecarServer = class {
    * The identity a harness would attach under, when the store knows it: the
    * presented one, else the one its session last attached under. Writes nothing.
    */
+  /**
+   * Names a session's identity on purpose (#231): the session itself (the
+   * `rename` request) or the owner in Telegram (its topic renamed, or
+   * `/rename`). The name is kept with the identity, the session's own topic
+   * in the owner's chat follows it (with its status mark), and an attached
+   * session renamed by the owner is told. A name another attached session
+   * goes by (whatever its case) is refused.
+   */
+  renameSession(identity, raw, options = {}) {
+    const refused = /* @__PURE__ */ __name((code, reason) => {
+      if (options.topicTitle !== void 0) {
+        this.#retitle(identity, options.topicTitle);
+      }
+      return { ok: false, code, reason };
+    }, "refused");
+    let name;
+    try {
+      name = cleanSessionName(raw);
+    } catch (error2) {
+      return refused("bad-request", error2.message);
+    }
+    const holder = [...this.#identities.values()].find(
+      (other) => other.id !== identity && other.name.toLowerCase() === name.toLowerCase()
+    );
+    if (holder !== void 0) {
+      return refused("name-taken", `another attached session goes by ${holder.name}`);
+    }
+    const store = this.#options.sessions;
+    if (store?.renameIdentity === void 0) {
+      return refused("rename-failed", "this sidecar keeps no session names");
+    }
+    const previous = this.#currentName(identity);
+    if (previous === name) {
+      if (options.topicTitle !== void 0) {
+        this.#retitle(identity, options.topicTitle);
+      }
+      return { ok: true, name, previous };
+    }
+    try {
+      if (!store.renameIdentity(identity, name)) {
+        return refused("not-attached", "no session has that identity");
+      }
+    } catch (error2) {
+      this.#log(`renaming session ${identity} failed: ${error2.message}`);
+      return refused("rename-failed", "could not record the name");
+    }
+    let session;
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id === identity) {
+        known.name = name;
+        session = this.#attachments.attachedSession(sessionId) ?? session;
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper !== void 0) {
+          wrapper.name = name;
+        }
+      }
+    }
+    const own = this.#ownTopics.get(identity);
+    if (own !== void 0) {
+      own.name = name;
+    }
+    const threadId = own?.threadId ?? this.#options.sessionTopics?.known(identity);
+    if (threadId !== void 0) {
+      const state = this.#topicStatus.get(threadId);
+      if (state !== void 0 && options.topicTitle !== void 0) {
+        state.shown = options.topicTitle;
+      }
+      const status = state?.wanted ?? (session !== void 0 ? "online" : "offline");
+      this.#setTopicStatus(threadId, name, status);
+    }
+    this.#log(`session ${identity} is named ${JSON.stringify(name)} now`);
+    if (options.by === "owner" && session !== void 0) {
+      this.#write(session.connection, { type: "event", event: { type: "renamed", name } });
+    }
+    return { ok: true, name, ...previous !== void 0 && { previous } };
+  }
+  /** A session's own topic that now has `title`: renamed back to its name and status mark. */
+  #retitle(identity, title2) {
+    const own = this.#ownTopics.get(identity);
+    const threadId = own?.threadId ?? this.#options.sessionTopics?.known(identity);
+    const name = this.#currentName(identity);
+    if (threadId === void 0 || name === void 0) {
+      return;
+    }
+    const state = this.#topicStatus.get(threadId);
+    if (state !== void 0) {
+      state.shown = title2;
+    }
+    this.#setTopicStatus(threadId, name, state?.wanted ?? (own?.online ? "online" : "offline"));
+  }
+  /** The name a session goes by, by its identity (#231). */
+  sessionName(identity) {
+    return this.#currentName(identity);
+  }
+  /** An identity's name: an attached session's, its topic's, else the stored one. */
+  #currentName(identity) {
+    for (const known of this.#identities.values()) {
+      if (known.id === identity) {
+        return known.name;
+      }
+    }
+    return this.#ownTopics.get(identity)?.name ?? this.#identityName(identity);
+  }
+  /**
+   * What an attaching harness says about itself, with a name no other attached
+   * session goes by (#231): its own, else one it had before that is free
+   * again, else `name@user` for another OS user's session, else `name-2`,
+   * `name-3`... A name given on purpose is left to {@link #keepNamedUnique}.
+   */
+  #uniqueClaim(sessionId, claim, known, principal) {
+    const base = claim?.name ?? known?.name ?? "session";
+    if (known !== void 0 && this.#isNamed(known.id)) {
+      return claim ?? {};
+    }
+    const name = this.#uniqueName(base, sessionId, known?.id, userOf(principal), known?.name);
+    return { ...claim ?? {}, name };
+  }
+  /** A name given on purpose that another attached session took meanwhile: made unique. */
+  #keepNamedUnique(sessionId, identity, principal) {
+    if (!this.#isNamed(identity.id)) {
+      return;
+    }
+    const unique = this.#uniqueName(identity.name, sessionId, identity.id, userOf(principal));
+    if (unique === identity.name) {
+      return;
+    }
+    try {
+      if (this.#options.sessions?.renameIdentity?.(identity.id, unique) === true) {
+        this.#log(`session ${identity.id}: ${identity.name} is taken; named ${unique}`);
+        identity.name = unique;
+      }
+    } catch (error2) {
+      this.#log(`renaming session ${identity.id} failed: ${error2.message}`);
+    }
+  }
+  #isNamed(identity) {
+    try {
+      return this.#options.sessions?.identity?.(identity)?.named === true;
+    } catch {
+      return false;
+    }
+  }
+  /** `base`, or the first free variant of it, among the other attached sessions' names. */
+  #uniqueName(base, sessionId, identity, user, previous) {
+    const taken = /* @__PURE__ */ new Set();
+    for (const [other, known] of this.#identities) {
+      if (other !== sessionId && known.id !== identity) {
+        taken.add(known.name.toLowerCase());
+      }
+    }
+    const free = /* @__PURE__ */ __name((name) => !taken.has(name.toLowerCase()), "free");
+    if (previous?.toLowerCase().startsWith(base.toLowerCase()) === true && /^(@\S+|-\d+)$/.test(previous.slice(base.length)) && free(previous)) {
+      return previous;
+    }
+    if (free(base)) {
+      return base;
+    }
+    const withSuffix = /* @__PURE__ */ __name((suffix) => {
+      const room = MAX_IDENTITY_NAME - suffix.length;
+      return `${base.length <= room ? base : base.slice(0, room).trimEnd()}${suffix}`;
+    }, "withSuffix");
+    if (user !== void 0) {
+      const atUser = withSuffix(`@${user}`);
+      if (free(atUser)) {
+        return atUser;
+      }
+    }
+    for (let n = 2; n < 1e3; n++) {
+      const numbered = withSuffix(`-${n}`);
+      if (free(numbered)) {
+        return numbered;
+      }
+    }
+    return base;
+  }
   #knownIdentity(sessionId, presented) {
     const live = this.#identities.get(sessionId);
     if (presented === void 0 && live !== void 0) {
@@ -54909,9 +55141,17 @@ var SESSION_IDENTITIES_SCHEMA = `
     os_user      TEXT,
     role         TEXT,
     created_at   INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL
+    last_seen_at INTEGER NOT NULL,
+    named_at     INTEGER              -- set when the session was named on purpose (schema 45)
   );
 `;
+function upgradeIdentityNames(db) {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+  if (!columns.some((column) => column.name === "named_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
+  }
+}
+__name(upgradeIdentityNames, "upgradeIdentityNames");
 var IDENTITY_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS identity_settings (
     identity   TEXT    PRIMARY KEY,   -- session_identities.id
@@ -54989,6 +55229,7 @@ function toIdentity(row) {
     ...row.host !== null && { host: row.host },
     ...row.os_user !== null && { user: row.os_user },
     ...row.role !== null && { role: row.role },
+    ...typeof row.named_at === "number" && { named: true },
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at
   };
@@ -55025,6 +55266,7 @@ var SessionStore = class {
   #identity;
   #insertIdentity;
   #touchIdentity;
+  #renameIdentity;
   #deleteIdentity;
   #unlinkIdentity;
   #noteMade;
@@ -55071,10 +55313,14 @@ var SessionStore = class {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     this.#touchIdentity = db.prepare(`
-      UPDATE session_identities SET name = ?, project = COALESCE(?, project),
+      UPDATE session_identities
+        SET name = CASE WHEN named_at IS NULL THEN ? ELSE name END, project = COALESCE(?, project),
         host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
       WHERE id = ?
     `);
+    this.#renameIdentity = db.prepare(
+      "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?"
+    );
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
     this.#noteMade = db.prepare(`
@@ -55159,6 +55405,13 @@ var SessionStore = class {
    */
   knownIdentity(sessionId, presented) {
     return (presented !== void 0 ? this.identity(presented) : void 0) ?? this.#ofSession(sessionId);
+  }
+  /**
+   * Names an identity on purpose (#231): kept from then on, whatever name its
+   * harness says on attach. False when the identity is unknown.
+   */
+  renameIdentity(id, name, at = Date.now()) {
+    return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
   }
   /** A stored identity, by id. */
   identity(id) {
@@ -56000,7 +56253,7 @@ function storePath(bot, dir = dataDir()) {
   return path18.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 44;
+var SCHEMA_VERSION = 45;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -56500,6 +56753,7 @@ var MessageStore = class _MessageStore {
     }
     db.exec(MADE_BY_SCHEMA);
     db.exec(HELD_MESSAGES_SCHEMA);
+    upgradeIdentityNames(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db);
   }
@@ -61534,6 +61788,41 @@ async function startSidecar(deps) {
     });
     recordSent({ chatId: message.chat.id, threadId, messageIds, text: text4, by: "sidecar" });
   }, "frontDeskCommand");
+  const renameCommand = /* @__PURE__ */ __name(async (message, args) => {
+    const threadId = threadOf(message);
+    const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    if (identity2 === void 0) {
+      await answerIn(
+        message,
+        "Send /rename <name> in a session's own topic to rename that session."
+      );
+      return;
+    }
+    const current = server.sessionName(identity2);
+    if (args.trim() === "") {
+      await answerIn(
+        message,
+        `This session goes by ${current ?? "no name yet"}. Rename it: /rename <name>`
+      );
+      return;
+    }
+    const result = server.renameSession(identity2, args, { by: "owner" });
+    await answerIn(
+      message,
+      result.ok ? result.previous === void 0 || result.previous === result.name ? `This session goes by ${result.name}.` : `${result.previous} goes by ${result.name} now.` : `Not renamed: ${result.reason}.`
+    );
+  }, "renameCommand");
+  const onSessionTopicRenamed = /* @__PURE__ */ __name(async (message, threadId) => {
+    const title2 = message.forum_topic_edited?.name;
+    const identity2 = sessionTopics.identityOf(threadId);
+    if (title2 === void 0 || identity2 === void 0) {
+      return;
+    }
+    const result = server.renameSession(identity2, title2, { by: "owner", topicTitle: title2 });
+    if (!result.ok) {
+      await answerIn(message, `The session keeps its name: ${result.reason}.`);
+    }
+  }, "onSessionTopicRenamed");
   const onFrontDeskPress = /* @__PURE__ */ __name(async (press) => {
     const match = /^fd:(\d+)$/.exec(press.data ?? "");
     if (match === null) {
@@ -61636,6 +61925,10 @@ async function startSidecar(deps) {
     }
     if (decision.command === "frontdesk" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       await frontDeskCommand(message);
+      return;
+    }
+    if (decision.command === "rename" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      await renameCommand(message, decision.args);
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
@@ -62247,6 +62540,9 @@ async function startSidecar(deps) {
     }
     if (message.chat.type === "supergroup" && threadId !== void 0 && isTopicService(message)) {
       onTopicService(message, threadId);
+    }
+    if (message.chat.type === "private" && message.chat.id === bot.ownerId && message.from?.id === bot.ownerId && message.forum_topic_edited?.name !== void 0 && threadId !== void 0) {
+      await onSessionTopicRenamed(message, threadId);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);

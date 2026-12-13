@@ -227,9 +227,22 @@ that conversation there again.
 The sidecar assigns each harness a UUIDv7 when it first connects. That id is the session's
 identity: topics, bindings, watches, held messages and routing decisions all hang off it, not off
 the harness's own session id. Everything else is metadata used to find peers: name (the wrapper's
-`--name`, or the project folder), project path, host, OS user, role description. Names need not be
-unique. Where a name is ambiguous (`pass_to`, `session_send`), the tool lists the matches with
-their metadata and asks for the id.
+`--name`, or the project folder), project path, host, OS user, role description. Where a name is
+ambiguous (`pass_to`, `session_send`), the tool lists the matches with their metadata and asks for
+the id.
+
+**Names (#231, as built):** an attaching session gets a name no other attached session goes by
+(compared without case): the one it says, else a variant it had before that is free again (so its
+topic keeps its name), else `name@user` for another OS user's session, else `name-2`, `name-3`...
+A session names itself on purpose with `/teleclaude name <name>` or the `session_name` tool (the
+`rename` request; any session, other OS users' included, but only itself), and the owner names
+one from Telegram: `/rename <name>` in its own topic, handled by the sidecar, or renaming the
+topic itself (the status mark is dropped from the new title). A name given on purpose is kept with
+the identity (`named_at`, schema 45): what the harness says on later attaches no longer replaces
+it. The session's own topic follows its name, with the status mark after it; a name another
+attached session goes by is refused (a refused topic rename is put back), and a session the owner
+renamed is told (`renamed` event). Labels on the session's messages in General are not built: with
+two or more sessions attached each has its own topic, which already says who is talking.
 
 - **Keeping it:** the harness stores its id locally, per project and name, as the wrapper's state
   file does, and presents it when it attaches again. So a restart, a crash or `/clear` reattaches
