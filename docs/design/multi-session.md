@@ -1,8 +1,11 @@
 # Several sessions on one bot: design
 
-Status: proposal; steps 1–6 built (session identity, several attached sessions, threaded DMs per
-session, routing rules, choosing the front desk, and limits and failover)
-([#225](https://github.com/zmij/teleclaude/issues/225)). Follows the design decisions on
+Status: steps 1–6 and 11–13 built (session identity, several attached sessions, threaded DMs per
+session, routing rules, choosing the front desk, limits and failover, inter-session messages,
+sessions of other OS users and on other hosts), and target sessions in place of step 9; keyboards,
+`pass_to`, `/pass`, `/bind` and dispatch (steps 7, 8, 10) are not built
+([#225](https://github.com/zmij/teleclaude/issues/225)). What is built is described for users in
+[Routing](../routing.md); this document keeps the design and its reasons. Follows the design decisions on
 [#2](https://github.com/zmij/teleclaude/issues/2) and the [headless wrapper](headless-wrapper.md).
 
 Before step 2 a bot had one attached session at a time, and attaching another took over. With headless

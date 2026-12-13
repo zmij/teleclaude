@@ -11,6 +11,10 @@ messages: `/teleclaude delegate [bot] [mode]` (or Claude itself, through its `de
 | `delegate`        | a background helper agent answers what its instructions allow and escalates the rest          |
 | `delegate+triage` | the small model screens first: routine messages to the delegate, the rest to the main session |
 
+Here the **main session** is the session that delegated, as opposed to its helpers. With several
+sessions attached to a bot, each delegates on its own: its helpers see only what was
+[routed](routing.md) to it, and escalate to it. The main session need not be the front desk.
+
 - **Each helper has its own definition:** the triage model and the delegate each take a `model`
   (default `haiku`) and instructions, under `delegation: triage:` and `delegation: delegate:` in the
   config. The tool's `model` replaces both for the session.
@@ -46,13 +50,16 @@ Every routing setting in teleclaude uses one vocabulary for where something goes
 
 | Route           | Meaning                                                   |
 | --------------- | --------------------------------------------------------- |
-| `agent`         | the main session (the Claude Code session attached)       |
+| `agent`         | the session itself (not a helper)                         |
 | `delegate`      | a helper sub-agent, with its own instructions and model   |
 | `triage`        | a small, cheap model, with its own instructions and model |
 | `deterministic` | no model: the configured answer as written                |
 
-It is used by [tags](tags.md) (`route:`), [widget handlers](widgets.md) (`route:`), delegation modes
-(above), [welcomes](welcome.md), and strangers' tag routes. Where a setting takes `triage` or
+It is used by [tags](tags.md) (`route:`), topic and GitHub [watches](watch.md), [widget
+handlers](widgets.md) (`route:`), Mini App model routes (`handler.type`), delegation modes (above),
+[welcomes](welcome.md), [the guard](guard.md), other people's private chats (`dms:`) and strangers'
+tag routes. Which session answers is a separate key, `session:`
+([Routing](routing.md#targets-which-session-answers)). Where a setting takes `triage` or
 `delegate`, each may have its own definition under `triage:` / `delegate:`, so switching `route`
 alone picks the right one. Not every setting takes every route: people without access never reach
 `agent`. The older names are configuration errors that name their replacement:
@@ -102,9 +109,15 @@ commands:
 ```
 
 The commands use the same form as `commands` in the config; a project command replaces a configured
-one of the same name, and teleclaude's own commands (`/help`, `/status`, `/allow`, ...) cannot be
-redefined. Changes take effect on the next `/teleclaude connect` (or delegate, for the
-instructions). This repository's own [`.claude/teleclaude.md`](../.claude/teleclaude.md) is an
+one of the same name, and [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands)
+cannot be redefined. Changes take effect on the next `/teleclaude connect` (or delegate, for the
+instructions).
+
+A project command without `session:` goes to the front desk like any other command, not
+necessarily to this project's session; give it `session: <this session's name>` to send it here.
+The text after the frontmatter reaches the helpers only: what a command means for the session
+itself belongs in the project's `CLAUDE.md`. See
+[Routing: commands](routing.md#commands). This repository's own [`.claude/teleclaude.md`](../.claude/teleclaude.md) is an
 example. To keep the file elsewhere, set the plugin's `projectFile` option (`/config`, or
 `pluginConfigs.teleclaude.options` in Claude Code's settings) to a path relative to the project, or
 an absolute one.
