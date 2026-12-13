@@ -210,7 +210,7 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
-    share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you; trusted: [alice] gives those users' sessions your rights: owner-level requests and the front desk by themselves, never file paths); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
+    share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you; trusted: [alice], or "*" for everyone the share lets in, gives those users' sessions your rights: owner-level requests and the front desk by themselves, never file paths); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
     alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
       cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
       polling: true # optional: polling stopped (conflict, refused token, error); default true

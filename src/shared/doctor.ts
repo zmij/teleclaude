@@ -5,6 +5,7 @@ import { type BotConfig, type Config, loadClientConfig, withRemoteFromEnv } from
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import {
+  describeTrusted,
   folderGivesGroup,
   groupId,
   ownGroups,
@@ -635,7 +636,7 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
       name,
       status: "pass",
       bot: bot.name,
-      detail: `shared with ${share.group}${share.users === undefined ? "" : ` (only ${share.users.join(", ")})`}${share.trusted === undefined ? "" : `, trusted: ${share.trusted.join(", ")}`} on ${share.socket}`,
+      detail: `shared with ${share.group}${share.users === undefined ? "" : ` (only ${share.users.join(", ")})`}${share.trusted === undefined ? "" : `, trusted: ${describeTrusted(share.trusted)}`} on ${share.socket}`,
     });
   }
   return checks;

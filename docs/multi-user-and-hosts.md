@@ -54,6 +54,10 @@ registered. `teleclaude share my_bot --trusted alice` prints the line; `/telecla
 the trusted users, `/teleclaude sessions` marks other users' sessions as "trusted user" or "other
 user", and their own status says whether they are trusted.
 
+`trusted: "*"` (or `["*"]`) trusts everyone the share lets in: the group's members, narrowed by
+`users:` when it is set. It stands alone: `"*"` among names is a config error. Status and doctor
+show it as "everyone the share lets in"; `teleclaude share my_bot --trusted='*'` prints it.
+
 Every change of the front desk is logged by the sidecar (`front desk: <from> -> <to>: <why>`),
 with the session ids and the reason, such as the owner's `/frontdesk`.
 

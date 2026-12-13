@@ -68,6 +68,7 @@ import {
 import { customReaction } from "../shared/reactions.js";
 import {
   groupId,
+  isTrustedUser,
   newNonce,
   PROOF_TTL_MS,
   readProof,
@@ -2166,7 +2167,7 @@ export class SidecarServer {
 
   /** Whether an OS user's sessions have the owner's rights (`share.trusted`). */
   #isTrusted(user: string): boolean {
-    return this.#shared?.config.trusted?.includes(user) === true;
+    return isTrustedUser(this.#shared?.config.trusted, user);
   }
 
   /** How another OS user's session stands, from whose it is; undefined for the owner's own. */
@@ -2612,7 +2613,8 @@ export class SidecarServer {
             }),
             ...(this.#principalOf(connection).kind === "local" &&
               this.#shared?.config.trusted !== undefined && {
-                sharedTrustedUsers: [...this.#shared.config.trusted],
+                sharedTrustedUsers:
+                  this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted],
               }),
             ...(polling !== undefined && { polling: polling.active }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),

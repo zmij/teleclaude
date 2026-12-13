@@ -49,7 +49,7 @@ describe("a shared socket", () => {
   let downloads: DownloadRequest[];
   const open: SidecarConnection[] = [];
 
-  async function start(allowed?: string[], trusted?: string[]): Promise<void> {
+  async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
     server = new SidecarServer({
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
@@ -296,6 +296,31 @@ describe("a shared socket", () => {
     expect(server.isAttached).toBe(true);
     const { sessions } = await alice.request({ type: "sessions", sessionId: "a1" });
     expect(sessions?.[0]).toMatchObject({ name: "helper", frontDesk: true, otherUser: "trusted" });
+  });
+
+  it('trusts everyone the share lets in with trusted: "*"', async () => {
+    await server.close();
+    await start(["alice"], "*");
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    expect(server.isAttached).toBe(true);
+    expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).not.toBe(
+      "not-shared",
+    );
+    const { status } = await alice.request({ type: "status", sessionId: "a1" });
+    expect(status?.sharedTrusted).toBe(true);
+    // Still no paths.
+    expect(
+      await refusal(
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+      ),
+    ).toBe("not-shared");
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const mine = await owner.request({ type: "status", sessionId: "own" });
+    expect(mine.status?.sharedTrustedUsers).toEqual(["*"]);
   });
 
   it("keeps each user's sessions their own", async () => {

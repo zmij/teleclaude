@@ -1618,7 +1618,7 @@ export interface StatusResult {
   sharedAs?: string;
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
   sharedTrusted?: boolean;
-  /** The trusted users of the bot's shared socket, for the owner's sessions. */
+  /** The trusted users of the bot's shared socket, for the owner's sessions; `["*"]`: everyone it lets in. */
   sharedTrustedUsers?: string[];
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
   setupMode?: boolean;

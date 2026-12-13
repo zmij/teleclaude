@@ -1881,13 +1881,19 @@ function parseShare(value: unknown, where: string): ShareConfig {
     }
     users = map.users as string[];
   }
-  let trusted: string[] | undefined;
-  if (map.trusted !== undefined) {
+  let trusted: string[] | "*" | undefined;
+  if (map.trusted === "*" || (Array.isArray(map.trusted) && map.trusted.includes("*"))) {
+    // Everyone the share lets in; "*" among names would be ambiguous, so it stands alone.
+    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+      throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
+    }
+    trusted = "*";
+  } else if (map.trusted !== undefined) {
     if (
       !Array.isArray(map.trusted) ||
       !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))
     ) {
-      throw new ConfigError(`${where}: trusted must list OS user names`);
+      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
     }
     trusted = map.trusted as string[];
     const outside = users === undefined ? [] : trusted.filter((user) => !users?.includes(user));

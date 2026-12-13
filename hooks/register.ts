@@ -8671,7 +8671,11 @@ function describeStatus(
     lines.push(
       `Shared with sessions of other OS users on ${status.sharedSocket}${
         status.sharedTrustedUsers !== undefined && status.sharedTrustedUsers.length > 0
-          ? `; trusted (the owner's rights): ${status.sharedTrustedUsers.join(", ")}`
+          ? `; trusted (the owner's rights): ${
+              status.sharedTrustedUsers.includes("*")
+                ? "everyone the share lets in"
+                : status.sharedTrustedUsers.join(", ")
+            }`
           : ""
       } (see docs/multi-user-and-hosts.md).`,
     );
