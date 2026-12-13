@@ -293,6 +293,29 @@ describe("a shared socket", () => {
     );
   });
 
+  it("names alice's session after her when its name is taken, and lets her rename it (#231)", async () => {
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    await owner.request({ type: "attach", sessionId: "own", identity: { name: "teleclaude" } });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const hers = await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      identity: { name: "teleclaude" },
+    });
+    expect(hers.identity?.name).toBe("teleclaude@alice");
+    // Naming itself is not owner-level: her session may do it, for itself only.
+    const renamed = await alice.request({ type: "rename", sessionId: "a1", name: "tcld-whq" });
+    expect(renamed.identity?.name).toBe("tcld-whq");
+    expect(await refusal(alice.request({ type: "rename", sessionId: "own", name: "mine" }))).toBe(
+      "unauthorized",
+    );
+    const { sessions } = await owner.request({ type: "sessions", sessionId: "own" });
+    expect(sessions?.map((entry) => entry.name).sort()).toEqual(["tcld-whq", "teleclaude"]);
+  });
+
   it("gives the bot's defaults to other users' sessions", async () => {
     const alice = await asAlice();
     const { botSettings } = await alice.request({ type: "bot-settings", sessionId: "a1" });

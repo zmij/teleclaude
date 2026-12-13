@@ -4143,8 +4143,7 @@ export class SidecarServer {
     const free = (name: string): boolean => !taken.has(name.toLowerCase());
     // A variant it went by before stays, while free: its topic keeps its name.
     if (
-      previous !== undefined &&
-      previous.toLowerCase().startsWith(base.toLowerCase()) &&
+      previous?.toLowerCase().startsWith(base.toLowerCase()) === true &&
       /^(@\S+|-\d+)$/.test(previous.slice(base.length)) &&
       free(previous)
     ) {
@@ -4153,18 +4152,18 @@ export class SidecarServer {
     if (free(base)) {
       return base;
     }
-    const fit = (suffix: string): string => {
+    const withSuffix = (suffix: string): string => {
       const room = MAX_IDENTITY_NAME - suffix.length;
       return `${base.length <= room ? base : base.slice(0, room).trimEnd()}${suffix}`;
     };
     if (user !== undefined) {
-      const atUser = fit(`@${user}`);
+      const atUser = withSuffix(`@${user}`);
       if (free(atUser)) {
         return atUser;
       }
     }
     for (let n = 2; n < 1000; n++) {
-      const numbered = fit(`-${n}`);
+      const numbered = withSuffix(`-${n}`);
       if (free(numbered)) {
         return numbered;
       }

@@ -121,7 +121,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     expect(messages(a)[0]).toMatchObject({ text: "hello back", from: { name: "poc" } });
   });
 
-  it("refuses an unknown or ambiguous name, listing the sessions, and the sender itself", async () => {
+  it("refuses an unknown name, listing the sessions, and the sender itself", async () => {
     await attach("a", "teleclaude");
     const b = await attach("b", "poc");
     const c = await attach("c", "poc");
@@ -132,12 +132,10 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     expect(unknown.message).toContain(`poc (${b.identity})`);
     expect(unknown.message).not.toContain("teleclaude (");
 
-    const twins = await refusal(
-      ctl({ type: "session-send", sessionId: "a", to: "poc", text: "x" }),
-    );
-    expect(twins.code).toBe("session-send-failed");
-    expect(twins.message).toContain(b.identity);
-    expect(twins.message).toContain(c.identity);
+    // Attached sessions' names are unique (#231): the second poc is poc-2.
+    expect(unknown.message).toContain(`poc-2 (${c.identity})`);
+    const first = await ctl({ type: "session-send", sessionId: "a", to: "poc", text: "x" });
+    expect(first.sessionSend?.to).toEqual({ identity: b.identity, name: "poc" });
 
     const self = await refusal(
       ctl({ type: "session-send", sessionId: "a", to: "teleclaude", text: "x" }),
