@@ -8,7 +8,8 @@
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
 //       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
 //       --takeover replaces a live harness attached under the same identity (#225);
-//       --front-desk=on|off declares whether the session may be the front desk (#225, step 5)
+//       --front-desk=on|off declares whether the session may be the front desk (#225, step 5);
+//       --was-front: the session was last told it holds the front desk (told once if it no longer does)
 //   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
 //       to the bot, front desk first; read-only)
 //   node ctl.mjs rename --session <id> --new-name=<name> [--bot <name>]   (names the attached
@@ -264,6 +265,7 @@ const options = {
   "new-name": { type: "string" },
   takeover: { type: "boolean" },
   "front-desk": { type: "string" },
+  "was-front": { type: "boolean" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // handoff: the session whose held messages go (#225); --target names where.
@@ -448,6 +450,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values["front-desk"] !== undefined && {
           frontDesk: frontDeskFlag(values["front-desk"]),
         }),
+        ...(values["was-front"] === true && { wasFront: true }),
       };
     case "forget":
       return { type: "forget", sessionId };
