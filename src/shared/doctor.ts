@@ -191,7 +191,7 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
       name: "config",
       status: "fail",
       detail: `${file} does not exist`,
-      hint: "create it with a telegram: section (see the README's configuration reference)",
+      hint: "create it with a telegram: section (see docs/configuration.md)",
     });
     return undefined;
   }
@@ -213,7 +213,7 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
       name: "config",
       status: "fail",
       detail: redact((error as Error).message),
-      hint: "fix the config file; see the README's configuration reference",
+      hint: "fix the config file; see docs/configuration.md",
     });
     return undefined;
   }

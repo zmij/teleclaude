@@ -67,8 +67,8 @@ and report the real results.
 - `skills/telegram/` — the skill shipped with the plugin: how a session uses the tools.
 - `scripts/` — the build, the release assembly, and `transcribe.py` and `github-app-token.mjs`
   (shipped with releases).
-- `docs/` — human-facing guides, one per topic; the README is a short overview with the
-  configuration reference.
+- `docs/` — human-facing guides, one per topic; the README is a short overview, and
+  `docs/configuration.md` is the configuration reference.
 
 The design decisions are recorded on issue #2.
 
