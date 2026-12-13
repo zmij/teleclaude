@@ -28,7 +28,7 @@ same machine.
    `PATH`. With [fnm](https://github.com/Schniz/fnm): `fnm install 24 && fnm default 24`.
 4. **A Telegram bot** and the teleclaude configuration, `~/.config/teleclaude/config.yaml`; see the
    [configuration reference](configuration.md) and
-   [Securing your bot](../README.md#securing-your-bot). Headless, the bot is the only way to reach
+   [Securing your bot](security.md). Headless, the bot is the only way to reach
    a session that can run commands on the machine: keep its allowlist short.
 5. **Headless only:** `screen` or `tmux`.
 
@@ -72,8 +72,10 @@ to stay alive and idle between messages, as an interactive `claude` does:
 - **Anything with `--bare`:** does not work; `--bare` skips plugins, so teleclaude never loads.
 
 A new session has to be attached once, so give it `/teleclaude connect` as its first prompt. A
-session that comes back under the **same session id** reattaches by itself, and `claude --continue`
-(or `--resume <id>`) keeps the id, so later starts continue the conversation instead:
+session that comes back under the **same session id** (Claude Code's id of the conversation)
+reattaches by itself, and `claude --continue` (or `--resume <id>`) keeps the id, so later starts
+continue the conversation instead. Either way the session keeps its teleclaude **identity**, which
+belongs to the project and name, not to the conversation (see [the glossary](glossary.md)):
 
 ```sh
 claude "/teleclaude connect" --permission-mode acceptEdits   # the first start
@@ -368,18 +370,16 @@ control:
 Then message the bot. The message reaches Claude once its current turn ends; Claude replies through
 the bot, in the same chat and thread.
 
-`/teleclaude status` shows the bot, whether its sidecar is polling and which session is attached;
-`/teleclaude disconnect` detaches. Several sessions can attach to one bot at once: the first
-attached is the front desk and gets new messages (the next oldest takes over when it leaves), and
-presses, votes, reactions and replies go to the session that made the message or poll (another
-person's DM goes to the front desk whatever it replies to). When a second session attaches, the
-sidecar turns on topics in the bot's private chats (unless `dm-topics: false`) and gives each
-session its own topic in your DM, named after it: what you write there goes to that session, and
-its messages to you land there; General and Status go to the front desk, and attach and detach
-notices go to Status. A detached session's topic shows 🔴; what you write there is held and
-delivered when it attaches again. Watches, delegation
-and widget handlers still work for the front desk only, so a bot per project is still simplest. If another program starts polling the same bot, teleclaude
-pauses and tells the attached session; `/teleclaude resume` takes the bot back.
+`/teleclaude status` shows the bot, whether its sidecar is polling and which sessions are
+attached; `/teleclaude disconnect` detaches. If another program starts polling the same bot,
+teleclaude pauses and tells the attached sessions; `/teleclaude resume` takes the bot back.
+
+Several sessions can attach to one bot at once, each with its own topic in your private chat with
+the bot (from the second one on). One of them is the **front desk**: it gets General, other
+people's private chats, and whatever is not routed to a particular session. Give the service's
+sessions `--front-desk` (wrapper) or `/teleclaude frontdesk on` to let them take that role; each
+session keeps its own watches, delegation and widget handlers. Where each message goes, and how
+to steer it, is in [Routing](routing.md).
 
 Each session has an identity with the bot, kept per project and name (the wrapper's `--name`, or
 the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
