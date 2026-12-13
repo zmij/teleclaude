@@ -29098,6 +29098,10 @@ function shareDirProblems(facts, uid, gid) {
   return problems;
 }
 __name(shareDirProblems, "shareDirProblems");
+function folderGivesGroup(facts, uid, gid) {
+  return facts.isDirectory && !facts.isSymbolicLink && facts.uid === uid && facts.gid === gid && (facts.mode & 1024) !== 0;
+}
+__name(folderGivesGroup, "folderGivesGroup");
 async function shareDirFacts(dir) {
   try {
     const info = await lstat(dir);
@@ -29660,7 +29664,8 @@ async function checkShare(bot, deps) {
   }
   const checks = [];
   const groups = await (deps.share?.ownGroups ?? ownGroups)();
-  if (!groups.includes(gid)) {
+  const facts = await (deps.share?.dirFacts ?? shareDirFacts)(dir);
+  if (!groups.includes(gid) && (facts === void 0 || !folderGivesGroup(facts, deps.uid ?? -1, gid))) {
     checks.push({
       name,
       status: "fail",
@@ -29669,7 +29674,6 @@ async function checkShare(bot, deps) {
       hint: `sudo usermod -aG ${share.group} $USER, then log in again`
     });
   }
-  const facts = await (deps.share?.dirFacts ?? shareDirFacts)(dir);
   const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid);
   if (problems.length > 0) {
     checks.push({

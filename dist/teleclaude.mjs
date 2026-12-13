@@ -11816,6 +11816,10 @@ function shareDirProblems(facts, uid, gid) {
   return problems;
 }
 __name(shareDirProblems, "shareDirProblems");
+function folderGivesGroup(facts, uid, gid) {
+  return facts.isDirectory && !facts.isSymbolicLink && facts.uid === uid && facts.gid === gid && (facts.mode & 1024) !== 0;
+}
+__name(folderGivesGroup, "folderGivesGroup");
 var SHARE_DIR_MODE = 2040;
 async function shareDirFacts(dir) {
   try {
@@ -15347,16 +15351,27 @@ async function share(args, deps) {
     out("  then log in again (or run newgrp) and run this again.");
     return 1;
   }
-  if (!(await deps.ownGroups()).includes(gid)) {
+  const member = (await deps.ownGroups()).includes(gid);
+  const notMember = /* @__PURE__ */ __name(() => {
     out(`
 \u2717 ${deps.userName} is not in ${group} (in this login). As root:`);
     out(`    sudo usermod -aG ${group} ${deps.userName}`);
     out("  then log in again (or run newgrp) and run this again.");
-    return 1;
+  }, "notMember");
+  if (member) {
+    out(`\u2713 the group ${group} exists and ${deps.userName} is in it`);
   }
-  out(`\u2713 the group ${group} exists and ${deps.userName} is in it`);
   const factsOf = deps.dirFacts ?? shareDirFacts;
   let facts = await factsOf(dir);
+  if (!member && (facts === void 0 || !folderGivesGroup(facts, deps.uid, gid))) {
+    notMember();
+    return 1;
+  }
+  if (!member) {
+    out(
+      `\u2713 the group ${group} exists; ${deps.userName} is not in it in this login, but ${dir} is setgid to it, so the socket gets the group anyway`
+    );
+  }
   if (facts === void 0) {
     try {
       await mkdir2(dir, { recursive: true, mode: 448 });
@@ -15423,7 +15438,8 @@ async function share(args, deps) {
   }
   const who = users?.join(" ") ?? "<user>";
   out("\nFor each OS user whose sessions should use the bot:");
-  out(`  1. As root: sudo usermod -aG ${group} ${who}  (they log in again afterwards)`);
+  const add = users !== void 0 && users.length > 1 ? `for u in ${who}; do sudo usermod -aG ${group} "$u"; done` : `sudo usermod -aG ${group} ${who}`;
+  out(`  1. As root: ${add}  (they log in again afterwards)`);
   out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
   out(`       teleclaude join ${bot.name} --socket ${socket}`);
   out(`  3. In their sessions: /teleclaude connect ${bot.name}`);

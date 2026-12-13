@@ -2,4 +2,9 @@
 # The teleclaude executable of this plugin version. Claude Code puts the plugin's
 # bin/ on PATH in its sessions; /teleclaude install-cli puts a launcher on yours.
 root="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
+if ! command -v node >/dev/null 2>&1; then
+  echo "teleclaude needs Node.js 24 or later on PATH, and there is no \`node\` on it (see Requirements in the README)." >&2
+  echo "Install Node.js 24 for this OS user; when Claude Code runs as a service, put Node's bin folder in the unit's PATH." >&2
+  exit 127
+fi
 exec node "$root/dist/teleclaude.mjs" "$@"
