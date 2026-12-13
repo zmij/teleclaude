@@ -4,14 +4,25 @@ import type { Reply } from "./client.js";
 import { type RequestBody, TRANSFER_CHUNK_BYTES } from "./protocol.js";
 
 /**
- * Files as contents (#225, step 12): a session of another OS user can't hand
- * the sidecar a path (the sidecar's user can't read its files), nor have the
- * sidecar write into its folders. Its ctl uploads what it sends and fetches
- * what it downloads, in chunks over the same connection.
+ * Files as contents (#225, step 12): the sidecar of another OS user never
+ * writes into this user's folders, and from another host it can't open this
+ * host's files. Its ctl uploads what it sends (on the same host: what the
+ * sidecar's user couldn't read) and fetches what it downloads, in chunks
+ * over the same connection.
  */
 
 /** Telegram's limits for bots, checked here before anything is sent. */
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Whether a file's mode bits let users other than its owner read it (group or
+ * world), so another user's sidecar on this host may open it by its path.
+ * The sidecar checks for itself; this only spares the upload.
+ */
+export async function othersMayRead(file: string): Promise<boolean> {
+  const info = await stat(file).catch(() => undefined);
+  return info?.isFile() === true && (info.mode & 0o044) !== 0;
+}
 
 /** What {@link RequestSender} needs of a connection. */
 export interface RequestSender {

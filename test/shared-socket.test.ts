@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,10 @@ describe("a shared socket", () => {
   let users: Record<number, string>;
   let sent: SendMediaRequest[];
   let downloads: DownloadRequest[];
+  /** alice's groups, as `id -G` would give them. */
+  let aliceGroups: number[];
+  /** A file only the sidecar's user may read (0600). */
+  let privateFile: string;
   const open: SidecarConnection[] = [];
 
   async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
@@ -59,6 +63,7 @@ describe("a shared socket", () => {
       onShutdown: () => {},
       sessions: store.sessions,
       transfersDir: dir,
+      groupsOf: async () => aliceGroups,
       botSettings: () => ({ delegate: { mode: "triage", triage: { model: "haiku" } } }),
       media: {
         async download(request) {
@@ -133,6 +138,12 @@ describe("a shared socket", () => {
     users = { 4242: "alice", 4343: "bob", [uid]: "owner" };
     sent = [];
     downloads = [];
+    aliceGroups = [];
+    // Others may pass through the test folder, as through a home folder they can enter.
+    await chmod(dir, 0o711);
+    privateFile = path.join(dir, "private.txt");
+    await writeFile(privateFile, "secret");
+    await chmod(privateFile, 0o600);
     await start();
   });
 
@@ -202,7 +213,7 @@ describe("a shared socket", () => {
     await expect(proveUser(connection, sharedSocket)).rejects.toThrow(/share\.users/);
   });
 
-  it("refuses owner-level requests and file paths", async () => {
+  it("refuses owner-level requests and files the user can't read", async () => {
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
     await alice.request({ type: "attach", sessionId: "a1" });
@@ -217,13 +228,13 @@ describe("a shared socket", () => {
     ).toBe("not-shared");
     expect(
       await refusal(
-        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
       ),
     ).toBe("not-shared");
     expect(sent).toEqual([]);
   });
 
-  it("gives a trusted user's sessions the owner's rights, but never file paths", async () => {
+  it("gives a trusted user's sessions the owner's rights, but not files they can't read", async () => {
     await server.close();
     await start(undefined, ["alice"]);
     const alice = await asAlice();
@@ -236,10 +247,10 @@ describe("a shared socket", () => {
     const { status } = await alice.request({ type: "status", sessionId: "a1" });
     expect(status?.sharedAs).toBe("alice");
     expect(status?.sharedTrusted).toBe(true);
-    // The sidecar runs as the owner: a path would read the owner's files.
+    // The sidecar runs as the owner: a path alice can't read herself is refused.
     expect(
       await refusal(
-        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
       ),
     ).toBe("not-shared");
     expect(
@@ -310,10 +321,10 @@ describe("a shared socket", () => {
     );
     const { status } = await alice.request({ type: "status", sessionId: "a1" });
     expect(status?.sharedTrusted).toBe(true);
-    // Still no paths.
+    // Still no paths alice couldn't read herself.
     expect(
       await refusal(
-        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: "/etc/passwd" }] }),
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
       ),
     ).toBe("not-shared");
     const owner = await SidecarConnection.connect(privateSocket);
@@ -321,6 +332,101 @@ describe("a shared socket", () => {
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
     const mine = await owner.request({ type: "status", sessionId: "own" });
     expect(mine.status?.sharedTrustedUsers).toEqual(["*"]);
+  });
+
+  describe("paths from another user on this host", () => {
+    let pub: string;
+
+    beforeEach(async () => {
+      pub = path.join(dir, "pub");
+      await mkdir(pub);
+      await chmod(pub, 0o755);
+    });
+
+    async function aliceSends(file: string): Promise<string> {
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      return refusal(
+        alice.request({ type: "send-media", sessionId: "a1", files: [{ path: file }] }),
+      );
+    }
+
+    it("takes a world-readable file by its path", async () => {
+      const file = path.join(pub, "world.txt");
+      await writeFile(file, "hi");
+      await chmod(file, 0o644);
+      expect(await aliceSends(file)).toBe("accepted");
+      expect(sent[0]?.files[0]?.path).toBe(file);
+    });
+
+    it("refuses a group-readable file when the user is not in its group", async () => {
+      const file = path.join(pub, "group.txt");
+      await writeFile(file, "hi");
+      await chmod(file, 0o640);
+      expect(await aliceSends(file)).toBe("not-shared");
+      expect(sent).toEqual([]);
+    });
+
+    it("takes a group-readable file when the user is in its group", async () => {
+      aliceGroups = [gid];
+      const file = path.join(pub, "group.txt");
+      await writeFile(file, "hi");
+      await chmod(file, 0o640);
+      expect(await aliceSends(file)).toBe("accepted");
+    });
+
+    it("refuses the owner's private file, also through a symlink", async () => {
+      expect(await aliceSends(privateFile)).toBe("not-shared");
+      const link = path.join(pub, "link.txt");
+      await symlink(privateFile, link);
+      expect(await aliceSends(link)).toBe("not-shared");
+      expect(sent).toEqual([]);
+    });
+
+    it("refuses a readable file in a folder the user can't pass through", async () => {
+      const closed = path.join(dir, "closed");
+      await mkdir(closed);
+      await chmod(closed, 0o700);
+      const file = path.join(closed, "world.txt");
+      await writeFile(file, "hi");
+      await chmod(file, 0o644);
+      expect(await aliceSends(file)).toBe("not-shared");
+    });
+
+    it("checks every file of an app folder to publish", async () => {
+      const app = path.join(pub, "app");
+      await mkdir(app);
+      await chmod(app, 0o755);
+      await writeFile(path.join(app, "index.html"), "<p>hi</p>");
+      await chmod(path.join(app, "index.html"), 0o644);
+      await writeFile(path.join(app, "secret.json"), "{}");
+      await chmod(path.join(app, "secret.json"), 0o600);
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      const publish = () =>
+        alice.request({ type: "apps", sessionId: "a1", action: { kind: "publish", dir: app } });
+      expect(await refusal(publish())).toBe("not-shared");
+      await chmod(path.join(app, "secret.json"), 0o644);
+      // Past the path check: this test sidecar has no apps, so it says so.
+      expect(await refusal(publish())).not.toBe("not-shared");
+    });
+
+    it("never takes a path for sticker files it would write as the owner", async () => {
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      expect(
+        await refusal(
+          alice.request({
+            type: "stickers",
+            sessionId: "a1",
+            action: { kind: "create", source: { path: path.join(pub, "x.png") }, dir: pub },
+          }),
+        ),
+      ).toBe("not-shared");
+    });
   });
 
   it("keeps each user's sessions their own", async () => {
