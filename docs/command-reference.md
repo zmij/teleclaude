@@ -18,7 +18,7 @@ from project files; see [Your own Telegram commands](#your-own-telegram-commands
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md)) |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                       |
 | `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk      |
-| `/teleclaude frontdesk [bot] [on\|off]`                      | Whether this session may be the bot's front desk                                   |
+| `/teleclaude role [add\|remove\|lead <role>] [bot]`          | This session's roles on the bot ([Routing](routing.md#roles)); a person's command  |
 | `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity          |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows                     |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                          |
@@ -44,19 +44,20 @@ The sidecar answers these itself, without involving a session. This is the canon
 config, a project file and a session's commands all refuse these names (a project file that names
 one has none of its commands loaded).
 
-| Command                  | Who            | What it does                                                                                          |
-| ------------------------ | -------------- | ----------------------------------------------------------------------------------------------------- |
-| `/help`                  | anyone allowed | What the bot does and how to use it                                                                   |
-| `/status`                | anyone allowed | Whether a Claude session is connected, and which                                                      |
-| `/allow dm\|group\|both` | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)     |
-| `/revoke [dm\|group]`    | you            | Remove access the same way                                                                            |
-| `/users`                 | you            | Who has access                                                                                        |
-| `/info`                  | you            | The bot's settings and its rights in groups                                                           |
-| `/usage [range] [by]`    | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                   |
-| `/inline [on\|off]`      | you            | Inline mode on or off ([Inline mode](inline.md))                                                      |
-| `/frontdesk`             | you            | In a session's own topic: make that session the front desk ([Routing](routing.md#the-front-desk))     |
-| `/rename [name]`         | you            | In a session's own topic: rename that session (and its topic); no name: show it                       |
-| `/handoff <to>`          | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions)) |
+| Command                            | Who            | What it does                                                                                                               |
+| ---------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                        |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which                                                                           |
+| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                          |
+| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                 |
+| `/users`                           | you            | Who has access                                                                                                             |
+| `/info`                            | you            | The bot's settings and its rights in groups                                                                                |
+| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                        |
+| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                           |
+| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk)) |
+| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                |
+| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                            |
+| `/handoff <to>`                    | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions))                      |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`

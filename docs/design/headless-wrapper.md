@@ -267,8 +267,9 @@ the config for one run.
 
 **One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
 one bot (a topic each) came with [#225](https://github.com/zmij/teleclaude/issues/225); see
-[the multi-session design](multi-session.md). `--front-desk` sets `TELECLAUDE_FRONT_DESK=1` for
-the session, which the plugin reads as its default front-desk capability on every bot.
+[the multi-session design](multi-session.md). `--role <role>` (repeatable) sets `TELECLAUDE_ROLES`
+for the session, which the plugin sends on attach as roles given at launch
+([roles](roles.md)).
 
 Relation to what exists:
 

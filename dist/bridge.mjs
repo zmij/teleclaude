@@ -8922,6 +8922,20 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
+// src/shared/roles.ts
+var GENERIC_ROLE = "generic";
+var FRONT_DESK_ROLE = "front-desk";
+var ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+var ROLE_DISPATCHES = [
+  "one-active",
+  "all",
+  "first-available",
+  "round-robin",
+  "pick"
+];
+var ROLE_OFFLINES = ["hold", "front-desk"];
+var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
+
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { lstat, open, rm } from "node:fs/promises";
@@ -9443,7 +9457,8 @@ var RESERVED_COMMANDS = [
   "inline",
   "frontdesk",
   "rename",
-  "handoff"
+  "handoff",
+  "role"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -9675,7 +9690,8 @@ function parseConfigBody(text2, source, managed, options) {
             "github",
             "inline",
             "wrapper",
-            "share"
+            "share",
+            "roles"
           ],
           where
         );
@@ -9765,6 +9781,7 @@ function parseConfigBody(text2, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const roles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`);
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -9859,6 +9876,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...wrapper !== void 0 && { wrapper },
+          ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           // A bot's own sidecar section overrides the top-level one.
@@ -11811,6 +11829,53 @@ var DEFAULT_WRAPPER_STALL = {
   quick: 2 * 6e4,
   background: 30 * 6e4
 };
+function parseRoles(value, where) {
+  const map = expectMap2(value, where);
+  const defined = /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
+  for (const [name, entry] of Object.entries(map)) {
+    if (name === "default") {
+      continue;
+    }
+    const at = `${where}.${name}`;
+    if (name === GENERIC_ROLE) {
+      throw new ConfigError(`${at}: generic means no role; it cannot be defined`);
+    }
+    if (!ROLE_NAME.test(name)) {
+      throw new ConfigError(
+        `${at}: a role's name has lowercase letters, digits and dashes, starting with a letter (up to 32)`
+      );
+    }
+    const builtIn = name === FRONT_DESK_ROLE;
+    const fields = entry === null ? {} : expectMap2(entry, at);
+    rejectUnknownKeys(fields, ["dispatch", "offline"], at);
+    const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
+    if (dispatch === void 0) {
+      throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
+    }
+    if (typeof dispatch !== "string" || !ROLE_DISPATCHES.includes(dispatch)) {
+      throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const offline = fields.offline;
+    if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
+      throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
+    }
+    defined.set(name, {
+      dispatch,
+      ...offline !== void 0 && { offline }
+    });
+  }
+  const fallback = map.default ?? GENERIC_ROLE;
+  if (typeof fallback !== "string") {
+    throw new ConfigError(`${where}.default must be a role's name`);
+  }
+  if (fallback !== GENERIC_ROLE && !defined.has(fallback)) {
+    throw new ConfigError(
+      `${where}.default: ${fallback} is not a defined role (generic, ${[...defined.keys()].join(", ")})`
+    );
+  }
+  return { default: fallback, defined };
+}
+__name(parseRoles, "parseRoles");
 function parseWrapperStall(value, where) {
   if (value === false) {
     return false;
@@ -12077,6 +12142,8 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topicWatches !== void 0 && { topicWatches: message.topicWatches },
         ...message.settings !== void 0 && { settings: message.settings },
         ...message.identity !== void 0 && { identity: message.identity },
+        ...message.roles !== void 0 && { roles: message.roles },
+        ...message.lead !== void 0 && { lead: message.lead },
         ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
         ...message.history !== void 0 && { history: message.history },

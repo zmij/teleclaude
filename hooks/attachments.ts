@@ -75,10 +75,26 @@ export interface PersistedBot {
    */
   offline?: "hold" | "front-desk";
   /**
-   * Whether this session may be the bot's front desk (#225, step 5): `/teleclaude frontdesk`, or
-   * the wrapper's `--front-desk`. Absent: not capable.
+   * This session's roles on the bot as a person's command last set them
+   * (docs/design/roles.md: `/teleclaude role`, or the owner's `/role` in
+   * Telegram); an empty list: cleared (the bot's default role). Absent: none set (the
+   * wrapper's `--role`, else the bot's default). Sent on every attach: this
+   * copy wins over the sidecar's.
    */
-  frontDesk?: boolean;
+  roles?: string[];
+}
+
+/** A role's name, as src/shared/roles.ts has it. */
+export const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+function readRoles(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > 32) {
+    return undefined;
+  }
+  const roles = value.filter(
+    (role): role is string => typeof role === "string" && ROLE_NAME.test(role),
+  );
+  return roles.length === value.length ? [...new Set(roles)] : undefined;
 }
 
 export interface PersistedAttachments {
@@ -131,14 +147,14 @@ export function readAttachments(value: unknown): PersistedAttachments {
     const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
     const topics = readTopicWatches((entry as { topicWatches?: unknown }).topicWatches);
     const offline = (entry as { offline?: unknown }).offline;
-    const frontDesk = (entry as { frontDesk?: unknown }).frontDesk;
+    const roles = readRoles((entry as { roles?: unknown }).roles);
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),
       ...(tags !== undefined && { tagOverrides: tags }),
       ...(topics !== undefined && { topicWatches: topics }),
       ...((offline === "hold" || offline === "front-desk") && { offline }),
-      ...(typeof frontDesk === "boolean" && { frontDesk }),
+      ...(roles !== undefined && { roles }),
     };
   }
   return { version: 1, bots };
@@ -310,23 +326,23 @@ export function withOffline(
 }
 
 /**
- * Records whether this session declares itself front-desk capable on a bot
- * (#225, step 5); `undefined` clears it (not capable). Only for a bot the
- * session is attached to.
+ * Records this session's roles on a bot as a person's command set them
+ * (docs/design/roles.md); `undefined` clears them (none set). Only for a bot
+ * the session is attached to.
  */
-export function withFrontDesk(
+export function withRoles(
   state: PersistedAttachments,
   bot: string,
-  frontDesk: boolean | undefined,
+  roles: readonly string[] | undefined,
 ): PersistedAttachments {
   const entry = state.bots[bot];
   if (entry === undefined) {
     return state;
   }
-  const { frontDesk: _old, ...rest } = entry;
+  const { roles: _old, ...rest } = entry;
   return {
     version: 1,
-    bots: { ...state.bots, [bot]: frontDesk === undefined ? rest : { ...rest, frontDesk } },
+    bots: { ...state.bots, [bot]: roles === undefined ? rest : { ...rest, roles: [...roles] } },
   };
 }
 
