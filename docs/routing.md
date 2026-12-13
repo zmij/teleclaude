@@ -77,8 +77,12 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
-  - `pick`: a helper would choose the holder, but none can be configured yet: you are told when
-    the sidecar starts, and it is routed as `first-available`.
+  - `pick`: the role's `pick:` says where the holder is chosen: `deterministic` (the sidecar's
+    rule, `first-available` so far) or `triage` (a model; not built yet). Without `pick:`, or with
+    `triage` for now, you are told when the sidecar starts, and it routes as `first-available`.
+- **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
+  running out of usage limits), the old and the new lead are told, each only while it can take it
+  in, as the front desk's are.
 - **No holder attached:** the role's `offline:` says what happens (else the bot's `offline:`):
   `hold` keeps the work for the role and gives it, together, to the first session that attaches
   holding it or is given it; `front-desk` gives it to the front desk, marked as meant for the role.
@@ -124,9 +128,10 @@ the front desk answers, except for a watch a session set itself, which stays wit
 A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
 nothing there.
 
-With both, `session:` wins: it pins one session. A `session:` no session goes by falls back to
-the `role:`. A `role:` must be one the bot's `roles:` defines (or `front-desk`, the front desk
-itself); otherwise the bot's config is invalid. On a bot with one session, roles change nothing:
+A route names a session or a role, never both: the config and the tools refuse both. A `role:`
+must be one the bot's `roles:` defines (or `front-desk`, the front desk itself); otherwise the
+bot's config is invalid, and a session's `tag_watch`, `topic_watch` or `manage_topics` create is
+refused. On a bot with one session, roles change nothing:
 the lone session gets what a `role:` names.
 
 `session:` or `role:` alone is enough: the entry keeps its kind's default route. The reference is

@@ -329,6 +329,25 @@ ${extra}`);
       /roles\.default: coder is not a defined role/,
     );
     expect(() => bot("    roles: [coder]")).toThrow(/roles must be a mapping/);
+    // A pick role says where its holder is chosen: the sidecar, or a model.
+    const picks = bot(
+      "    roles:\n      a: { dispatch: pick, pick: { route: deterministic } }\n      b: { dispatch: pick, pick: { route: triage, instructions: Choose one., model: haiku } }",
+    )?.roles?.defined;
+    expect(picks?.get("a")?.pick).toEqual({ route: "deterministic" });
+    expect(picks?.get("b")?.pick).toEqual({
+      route: "triage",
+      instructions: "Choose one.",
+      model: "haiku",
+    });
+    expect(() => bot("    roles:\n      a: { dispatch: pick, pick: { route: agent } }")).toThrow(
+      /route: agent is not allowed here/,
+    );
+    expect(() => bot("    roles:\n      a: { dispatch: pick, pick: { route: triage } }")).toThrow(
+      /needs instructions/,
+    );
+    expect(() =>
+      bot("    roles:\n      a: { dispatch: all, pick: { route: deterministic } }"),
+    ).toThrow(/only a role with dispatch: pick/);
     // An invalid roles: spares the other bots (#253).
     const both = parseConfig(
       `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    roles:\n      coder: {}\n  b:\n    api-key: "${TOKEN_B}"\n    owner-id: 2\n`,

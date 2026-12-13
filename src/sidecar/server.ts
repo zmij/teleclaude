@@ -1662,18 +1662,28 @@ export class SidecarServer {
   }
 
   /**
-   * The bot config's `pick` roles: a helper should choose their holder, and
-   * none can be configured yet, so they are routed as `first-available`; the
-   * owner is told once, when the sidecar starts.
+   * The bot config's `pick` roles whose holder can't be chosen as configured:
+   * no `pick:` (nothing says where it is chosen), or `pick: { route: triage }`,
+   * whose model pick is not built yet. They are routed as `first-available`,
+   * and the owner is told once, when the sidecar starts. `route: deterministic`
+   * is the sidecar's own rule, which is `first-available` so far.
    */
   #reportPickRoles(): void {
-    const picked = [...this.#rolesConfig.defined]
-      .filter(([, definition]) => definition.dispatch === "pick")
-      .map(([role]) => role);
-    if (picked.length === 0) {
+    const lines: string[] = [];
+    for (const [role, definition] of this.#rolesConfig.defined) {
+      if (definition.dispatch !== "pick") {
+        continue;
+      }
+      if (definition.pick === undefined) {
+        lines.push(`${role} has dispatch pick but no pick: saying where its holder is chosen`);
+      } else if (definition.pick.route === "triage") {
+        lines.push(`${role} picks its holder by triage, which is not built yet`);
+      }
+    }
+    if (lines.length === 0) {
       return;
     }
-    const text = `${picked.join(", ")} ${picked.length === 1 ? "has" : "have"} dispatch pick, but no helper is configured to pick the holder; routed as first-available.`;
+    const text = `${lines.join("; ")}: routed as first-available.`;
     this.#log(text);
     void this.#notice("roles", this.#options.ownerChatId, text);
   }

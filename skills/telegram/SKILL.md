@@ -282,7 +282,8 @@ the owner's own; files follow the same rule.
 - What a route names with `session:` (a watched tag or topic, a command, a GitHub watch, a widget
   type, an app route, `dms:` for other people's DMs) comes to the session of that name; what it
   names with `role:` comes to the sessions holding that role, as the role's dispatch picks (one of
-  them, each in turn, or all). `session:` wins when both are given. The topic the owner writes in
+  them, each in turn, or all). A route names one or the other, never both; a `role` the bot does not define is refused. When
+  the lead of a role you hold moves, you are told (`kind="role-lead-changed"`). The topic the owner writes in
   and what they reply to come first. `tag_watch`, `topic_watch` and `manage_topics` create take
   `role` as well as `session`. A session holding no role gets nothing from outside but its own
   topic, replies to its posts, routes naming it and its own watches and apps. A bot command without `session:` goes to

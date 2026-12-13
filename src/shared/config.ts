@@ -67,6 +67,7 @@ import {
   type RoleDefinition,
   type RoleDispatch,
   type RoleOffline,
+  type RolePick,
   type RolesConfig,
 } from "./roles.js";
 import {
@@ -80,6 +81,7 @@ import {
   ROUTE_SPEC_KEYS,
   ROUTES,
   type Route,
+  type RouteDefinition,
   RouteError,
   type RouteNames,
   type RouteSpec,
@@ -3999,7 +4001,7 @@ function parseRoles(value: unknown, where: string): RolesConfig {
     }
     const builtIn = name === FRONT_DESK_ROLE;
     const fields = entry === null ? {} : expectMap(entry, at);
-    rejectUnknownKeys(fields, ["dispatch", "offline"], at);
+    rejectUnknownKeys(fields, ["dispatch", "offline", "pick"], at);
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : undefined);
     if (dispatch === undefined) {
       throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
@@ -4017,9 +4019,14 @@ function parseRoles(value: unknown, where: string): RolesConfig {
     ) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
+    const pick = fields.pick === undefined ? undefined : parseRolePick(fields.pick, `${at}.pick`);
+    if (pick !== undefined && dispatch !== "pick") {
+      throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
+    }
     defined.set(name, {
       dispatch: dispatch as RoleDispatch,
       ...(offline !== undefined && { offline: offline as RoleOffline }),
+      ...(pick !== undefined && { pick }),
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -4032,6 +4039,41 @@ function parseRoles(value: unknown, where: string): RolesConfig {
     );
   }
   return { default: fallback, defined };
+}
+
+/**
+ * A `pick` role's `pick:`: the route that chooses its holder, in the shared
+ * route vocabulary: `deterministic` (the sidecar, by its rules) or `triage`
+ * (a model, with instructions and an optional model, as a triage route).
+ */
+function parseRolePick(value: unknown, where: string): RolePick {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
+  if (map.route === undefined) {
+    throw new ConfigError(`${where}.route is required: deterministic or triage`);
+  }
+  const spec = asConfigError(() =>
+    parseRouteSpec(map, where, {
+      allowed: ["deterministic", "triage"],
+      default: "deterministic",
+      refused: {
+        agent: "a session would have to be chosen first",
+        delegate: "a pick needs one answer, not an agent's work",
+      },
+      readInstructions: () => {
+        throw new ConfigError(`${where}: give the instructions as text`);
+      },
+    }),
+  );
+  if (spec.route === "deterministic") {
+    return { route: "deterministic" };
+  }
+  const definition = spec.triage as RouteDefinition;
+  return {
+    route: "triage",
+    instructions: definition.instructions,
+    ...(definition.model !== undefined && { model: definition.model }),
+  };
 }
 
 function parseWrapperStall(value: unknown, where: string): WrapperStall | false {
