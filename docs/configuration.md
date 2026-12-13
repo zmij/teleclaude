@@ -161,8 +161,9 @@ telegram:
   inline mode) and the front desk by themselves, like your own sessions. `trusted: [alice]`
   names them, in the same forms as `users:` (`dave@laptop`, `*@lab`; an entry without `*` must be
   let in by `users:` when it is set); `trusted: "*"` (or `["*"]`) trusts
-  everyone the share lets in, and can't be mixed with names. File paths stay refused for every
-  other user, trusted or not: the sidecar runs as you, so their files travel as contents. Without
+  everyone the share lets in, and can't be mixed with names. Files are the same for every
+  other user, trusted or not: the sidecar runs as you, so it opens a path only when that user could
+  read it by its mode bits (see docs/multi-user-and-hosts.md), and downloads come back as contents. Without
   it, other users' sessions never take the front desk by themselves; your `/frontdesk` gives it.
   `teleclaude share my_bot --trusted alice` (or `--trusted='*'`) prints the line.
 

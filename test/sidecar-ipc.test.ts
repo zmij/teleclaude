@@ -1066,7 +1066,7 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     await session("a");
     await ctl({ type: "attach", sessionId: "a", resume: true });
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
-    await vi.waitFor(() => expect(owner.sent.at(-1)).toBe("Attached to project-a (reconnected)."));
+    await vi.waitFor(() => expect(owner.sent.at(-1)).toBe("Attached to session (reconnected)."));
     expect(store.sessions.latest()).toMatchObject({ sessionId: "a" });
     expect(store.sessions.latest()?.ended).toBeUndefined();
   });
@@ -1113,7 +1113,7 @@ describe("sidecar IPC: resuming after a session restarts", () => {
     expect((await ctl({ type: "status", sessionId: "a" })).status?.attached).toBe(true);
     expect((await ctl({ type: "status", sessionId: "b" })).status?.attached).toBe(true);
     expect(owner.sent.at(-1)).toBe(
-      "Attached to project-a (reconnected). project-b stays the front desk.",
+      "Attached to session-2 (reconnected). session stays the front desk.",
     );
   });
 
@@ -1577,7 +1577,7 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     expect(topics.names.get(topics.known(alpha) ?? 0)).toBe("alpha");
     expect(topics.names.get(topics.known(beta) ?? 0)).toBe("beta");
     expect(topics.statusThread).toBeDefined();
-    const notice = owner.all.find((sent) => sent.text.startsWith("Attached to project-b"));
+    const notice = owner.all.find((sent) => sent.text.startsWith("Attached to beta"));
     expect(notice?.threadId).toBe(topics.statusThread);
     await vi.waitFor(() =>
       expect(renames).toEqual(
@@ -1630,7 +1630,7 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     const thread = topics.known(beta);
     await ctl({ type: "detach", sessionId: "b" });
     await vi.waitFor(() => expect(renames).toContainEqual([thread, "beta 🔴"]));
-    const detached = owner.all.find((sent) => sent.text.startsWith("project-b detached"));
+    const detached = owner.all.find((sent) => sent.text.startsWith("beta detached"));
     expect(detached?.threadId).toBe(topics.statusThread);
 
     expect(await server.deliverMessage(inThread("first", thread))).toBe(false);
@@ -2317,7 +2317,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     await attach("b", true);
     expect(server.attachedLabel).toBe("project-b");
     await vi.waitFor(() =>
-      expect(owner.sent).toContain("Front desk is now project-b (project-a was standing in)."),
+      expect(owner.sent).toContain("Front desk is now b (a was standing in)."),
     );
     await vi.waitFor(() => expect(roles(a.events)).toEqual([false]));
     expect(roles(b.events)).toEqual([true]);
@@ -2399,7 +2399,7 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
   it("makes the session of a topic the front desk on the owner's choice, and carries watches on request", async () => {
     const a = await session("a");
     const b = await session("b");
-    await attach("a", true);
+    const aId = await attach("a", true);
     const bId = await attach("b");
     await ctl({
       type: "tags",
@@ -2426,15 +2426,16 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     });
     expect(server.attachedLabel).toBe("project-b");
     await vi.waitFor(() =>
-      expect(owner.sent).toContain("Front desk is now project-b (the owner's /frontdesk)."),
+      expect(owner.sent).toContain("Front desk is now b (the owner's /frontdesk)."),
     );
     // Both sessions are told, once each, who holds the role now and why.
     const moved = {
       type: "front-desk",
-      note: "Front desk is now project-b (the owner's /frontdesk).",
+      note: "Front desk is now b (the owner's /frontdesk).",
       reason: "the owner's /frontdesk",
-      from: { session: "a", name: "a" },
-      to: { session: "b", name: "b" },
+      // Identities, as `sessions` shows them and session_send takes them.
+      from: { session: aId, name: "a" },
+      to: { session: bId, name: "b" },
     };
     await vi.waitFor(() =>
       expect(a.events.filter((event) => event.type === "front-desk")).toEqual([

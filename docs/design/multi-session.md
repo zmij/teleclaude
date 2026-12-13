@@ -620,9 +620,11 @@ connect; `users:` narrows that to named users.
   widget defaults come from the sidecar (`bot-settings`), since the owner's config is not readable.
 - **What other users' sessions may not do:** owner-level requests (`shutdown`, `resume-polling`,
   `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`), unless the user is
-  trusted (`share.trusted`); requests that name files (paths in `send-media`, `download` into a
-  folder, `stickers` and `apps` with paths), trusted or not, because the sidecar runs as the owner
-  and a path would read the owner's files; and anything for a session another user registered. A registered harness session belongs to the
+  trusted (`share.trusted`); trusted or not, paths the user couldn't read by mode bits
+  (`send-media` files, `stickers` sources, the files of an `apps` publish folder: after realpath, a
+  regular file the user may read as owner, group member or anyone, every folder on the way
+  searchable, and readable by the sidecar too), paths from another host, `sticker` create (it
+  writes as the owner), and `download` into a folder; and anything for a session another user registered. A registered harness session belongs to the
   user that registered it; an attach presenting an identity recorded for another user gets a new
   identity instead; `forget` of another user's identity is refused.
 - **Files as contents:** `upload` sends a file in base64 chunks (512 KiB, under the IPC line limit)
@@ -677,10 +679,11 @@ protocol, no tunnel to keep up. A TCP listener with a shared secret stays a "lat
   [user@]host [--command <path>]` writes the remote bot and checks the connection, and `doctor` on
   the remote side runs the whole path.
 
-**Files** travel as contents, never paths, for any session the sidecar does not share a
-filesystem with: other OS users and other hosts. `send_media` sends the file's bytes over the
-connection. `download` returns the bytes, and the session writes them itself. The sidecar never
-opens a path a session named, except for sessions of its own user on its own host, as today. The
+**Files** travel as contents for sessions on other hosts: `send_media` sends the file's bytes
+over the connection. Other OS users on the same host may name a path the OS lets them read (zmij's
+decision: group- or world-readable files, e.g. a static app in a checked-out repo); anything else
+they upload. `download` returns the bytes, and the session writes them itself: the sidecar never
+writes into another user's folders. The
 size limits are Telegram's (50 MB up, 20 MB down), so contents fit the IPC connection, streamed
 in chunks.
 

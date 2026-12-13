@@ -109,6 +109,7 @@ import {
 } from "./attachment.js";
 import { readingOf } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
+import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import {
   describeCandidates,
   resolvePeer,
@@ -408,6 +409,8 @@ export interface SidecarServerOptions {
   ownUser?: string;
   /** This host's name, as local sessions are matched in `share:` (tests); `os.hostname()` by default. */
   ownHost?: string;
+  /** An OS user's group ids (tests); `id -G`, cached, by default. */
+  groupsOf?: (user: string) => Promise<number[]>;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -732,21 +735,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
 ]);
 
-/** Whether a value names a file anywhere (keys `path`, `dir`, `file`): not for other users. */
-function carriesPaths(value: unknown): boolean {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  if (Array.isArray(value)) {
-    return value.some(carriesPaths);
-  }
-  return Object.entries(value).some(
-    ([key, inner]) =>
-      ((key === "path" || key === "dir" || key === "file") && typeof inner === "string") ||
-      carriesPaths(inner),
-  );
-}
-
 export class SidecarServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -760,6 +748,8 @@ export class SidecarServer {
   /** The shared socket, when the bot shares its sidecar. */
   #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
   readonly #transfers: Transfers;
+  /** An OS user's group ids, for the paths their sessions name (cached). */
+  readonly #groupsOf: (user: string) => Promise<number[]>;
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
   readonly #requestContext = new AsyncLocalStorage<{ outcome: string }>();
   /** The harness session whose request is being handled. */
@@ -842,9 +832,11 @@ export class SidecarServer {
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
+      nameOf: (sessionId) => this.#identities.get(sessionId)?.name,
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
+    this.#groupsOf = cachedGroups(options.groupsOf);
   }
 
   /**
@@ -1081,7 +1073,9 @@ export class SidecarServer {
     this.#frontDeskNote = undefined;
     const note =
       owner?.text ??
-      (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
+      (current === undefined
+        ? "No front desk."
+        : `Front desk is now ${this.#sessionName(current.sessionId, current)}.`);
     const reason =
       owner?.why ??
       (current === undefined
@@ -1091,9 +1085,11 @@ export class SidecarServer {
         : previous === undefined
           ? "the first session attached"
           : "the front desk left");
-    // Every change of the role, with why (session ids and labels only).
+    // Every change of the role, with why (identities and names only).
     this.#log(
-      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${
+      `front desk: ${previous === undefined ? "none" : this.#identityOf(previous)} -> ${
+        current === undefined ? "none" : this.#identityOf(current.sessionId)
+      }${
         current !== undefined && this.#attachments.isForeign(current.sessionId)
           ? " (another OS user's session)"
           : ""
@@ -1104,7 +1100,7 @@ export class SidecarServer {
       previous === undefined
         ? undefined
         : {
-            session: previous,
+            session: this.#identityOf(previous),
             name:
               before !== undefined || this.#reportedAttachedName === undefined
                 ? this.#sessionName(previous, before)
@@ -1113,7 +1109,10 @@ export class SidecarServer {
     const to =
       current === undefined
         ? undefined
-        : { session: current.sessionId, name: this.#sessionName(current.sessionId, current) };
+        : {
+            session: this.#identityOf(current.sessionId),
+            name: this.#sessionName(current.sessionId, current),
+          };
     this.#reportedAttachedName = to?.name;
     const moved = {
       note,
@@ -1133,6 +1132,14 @@ export class SidecarServer {
         event: { type: "front-desk", front: true, ...moved },
       });
     }
+  }
+
+  /**
+   * A session's identity, as `sessions` shows it and `session_send` takes it;
+   * the harness's session id only for a session that has none yet.
+   */
+  #identityOf(sessionId: string): string {
+    return this.#identities.get(sessionId)?.id ?? sessionId;
   }
 
   /** A session's name: its identity's, else the label it attached with. */
@@ -2465,20 +2472,18 @@ export class SidecarServer {
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
-    // Trusted or not, files travel as contents: the sidecar runs as the owner,
-    // so a path would read the owner's files.
+    // Trusted or not, the sidecar runs as the owner: it writes nothing into
+    // another user's folders (downloads come back as contents), and opens a
+    // path only when that user could read it themselves; a session on
+    // another host has no files here at all.
     if (request.type === "download" && request.contents !== true) {
       return refuse(
         "files travel as contents for sessions of other OS users: download with contents",
       );
     }
-    if (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) {
-      return refuse("files travel as contents for sessions of other OS users: upload them first");
-    }
-    if ((request.type === "stickers" || request.type === "apps") && carriesPaths(request)) {
-      return refuse(
-        `${request.type} with files is not available to sessions of other OS users yet`,
-      );
+    const pathProblem = await this.#pathProblem(principal, request);
+    if (pathProblem !== undefined) {
+      return refuse(pathProblem);
     }
     if (request.type === "forget" && request.identity !== undefined) {
       if (!this.#identityIsUsers(request.identity, principal.user)) {
@@ -2511,6 +2516,73 @@ export class SidecarServer {
       };
     }
     return request;
+  }
+
+  /**
+   * Why another OS user's request may not name the files it names, or
+   * undefined. On this host a path is taken when that user could read it by
+   * its own mode bits (see peer-paths.ts); from another host never.
+   */
+  async #pathProblem(
+    principal: { uid: number; user: string; host?: string },
+    request: Request,
+  ): Promise<string | undefined> {
+    const remote = principal.host !== undefined;
+    const files: string[] = [];
+    const folders: string[] = [];
+    if (request.type === "send-media") {
+      for (const file of request.files) {
+        if (file.path !== undefined) {
+          files.push(file.path);
+        }
+      }
+    } else if (request.type === "stickers") {
+      const { action } = request;
+      if (action.kind === "create") {
+        return "sticker_create writes its file as the sidecar's user, into a folder of yours: it is for the owner's own sessions";
+      }
+      const sources = [
+        ...("stickers" in action ? action.stickers.map((sticker) => sticker.source) : []),
+        ...("sticker" in action ? [action.sticker.source] : []),
+        ...("source" in action && action.source !== undefined ? [action.source] : []),
+      ];
+      for (const source of sources) {
+        if ("path" in source) {
+          files.push(source.path);
+        }
+      }
+    } else if (request.type === "apps") {
+      if (request.action.kind === "publish") {
+        folders.push(request.action.dir);
+      }
+    }
+    if (files.length === 0 && folders.length === 0) {
+      return undefined;
+    }
+    if (remote) {
+      return "files travel as contents for sessions on other hosts: upload them first (app folders and sticker files from another host are not available)";
+    }
+    const who: PathUser = {
+      uid: principal.uid,
+      user: principal.user,
+      groups: await this.#groupsOf(principal.user).catch((error: unknown) => {
+        this.#log(`groups of ${principal.user}: ${(error as Error).message}`);
+        return [];
+      }),
+    };
+    for (const file of files) {
+      const why = await fileProblem(file, who);
+      if (why !== undefined) {
+        return why;
+      }
+    }
+    for (const folder of folders) {
+      const why = await folderProblem(folder, who);
+      if (why !== undefined) {
+        return why;
+      }
+    }
+    return undefined;
   }
 
   #principalOf(connection: ConnectionId): Principal {
@@ -2855,6 +2927,19 @@ export class SidecarServer {
           request.frontDesk ??
           (known === undefined ? undefined : this.#recordedFrontDesk(known.id)) ??
           false;
+        if (this.#attachments.bySession(sessionId) === undefined) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        // The identity first, so the attach's notices name the session as `sessions` does.
+        const identity = this.#resolveIdentity(
+          sessionId,
+          this.#uniqueClaim(sessionId, request.identity, known, this.#principalOf(connection)),
+        );
+        if (identity !== undefined) {
+          this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
+          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+        }
         const result = this.#attachments.attach(sessionId, {
           ...(!deliberate && { ifUnattached: true }),
           ...(takeover && holder !== undefined && { replacing: holder.sessionId }),
@@ -2864,14 +2949,6 @@ export class SidecarServer {
         if (!result.ok) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
-        }
-        const identity = this.#resolveIdentity(
-          sessionId,
-          this.#uniqueClaim(sessionId, request.identity, known, this.#principalOf(connection)),
-        );
-        if (identity !== undefined) {
-          this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
-          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
         if (holder !== undefined && takeover) {
           // The replaced harness's attachment ended: it was taken over.

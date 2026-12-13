@@ -19,6 +19,22 @@ describe("Attachments", () => {
     expect(registry.status("session-a")).toEqual({ registered: true, attached: false });
   });
 
+  it("names sessions in its notices by their names, falling back to the label", () => {
+    const names: Record<string, string> = { "session-a": "poc" };
+    const named = new Attachments({ nameOf: (sessionId) => names[sessionId] });
+    named.register(A, "session-a", "project (session-a)");
+    named.register(B, "session-b", "project-b");
+    named.attach("session-a");
+    expect(named.attach("session-b").effects).toContainEqual({
+      kind: "owner",
+      notice: "attached",
+      text: "Attached to project-b. poc stays the front desk.",
+    });
+    expect(named.detach("session-a")).toContainEqual(
+      expect.objectContaining({ text: "Front desk is now project-b (poc detached)." }),
+    );
+  });
+
   it("attaches a session and tells it and the owner", () => {
     const result = registry.attach("session-a");
 

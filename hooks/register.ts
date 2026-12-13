@@ -8929,7 +8929,7 @@ function describeStatus(
   } else if (status?.sharedAs !== undefined) {
     lines.push(
       status.sharedTrusted === true
-        ? `This is another OS user's sidecar, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (files still travel as contents).`
+        ? `This is another OS user's sidecar, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (it opens only files this user can read).`
         : `This is another OS user's sidecar, shared with this session as ${status.sharedAs}: only its owner restarts it.`,
     );
   } else if (status?.sharedSocket !== undefined) {
