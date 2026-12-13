@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path22) {
-      const ctrl = callVisitor(key, node, visitor, path22);
+    function visit_(key, node, visitor, path23) {
+      const ctrl = callVisitor(key, node, visitor, path23);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path22, ctrl);
-        return visit_(key, ctrl, visitor, path22);
+        replaceNode(key, path23, ctrl);
+        return visit_(key, ctrl, visitor, path23);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path22 = Object.freeze(path22.concat(node));
+          path23 = Object.freeze(path23.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path22);
+            const ci = visit_(i, node.items[i], visitor, path23);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path22 = Object.freeze(path22.concat(node));
-          const ck = visit_("key", node.key, visitor, path22);
+          path23 = Object.freeze(path23.concat(node));
+          const ck = visit_("key", node.key, visitor, path23);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path22);
+          const cv = visit_("value", node.value, visitor, path23);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path22) {
-      const ctrl = await callVisitor(key, node, visitor, path22);
+    async function visitAsync_(key, node, visitor, path23) {
+      const ctrl = await callVisitor(key, node, visitor, path23);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path22, ctrl);
-        return visitAsync_(key, ctrl, visitor, path22);
+        replaceNode(key, path23, ctrl);
+        return visitAsync_(key, ctrl, visitor, path23);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path22 = Object.freeze(path22.concat(node));
+          path23 = Object.freeze(path23.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path22);
+            const ci = await visitAsync_(i, node.items[i], visitor, path23);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path22 = Object.freeze(path22.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path22);
+          path23 = Object.freeze(path23.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path23);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path22);
+          const cv = await visitAsync_("value", node.value, visitor, path23);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path22) {
+    function callVisitor(key, node, visitor, path23) {
       if (typeof visitor === "function")
-        return visitor(key, node, path22);
+        return visitor(key, node, path23);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path22);
+        return visitor.Map?.(key, node, path23);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path22);
+        return visitor.Seq?.(key, node, path23);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path22);
+        return visitor.Pair?.(key, node, path23);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path22);
+        return visitor.Scalar?.(key, node, path23);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path22);
+        return visitor.Alias?.(key, node, path23);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path22, node) {
-      const parent = path22[path22.length - 1];
+    function replaceNode(key, path23, node) {
+      const parent = path23[path23.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path22, value) {
+    function collectionFromPath(schema, path23, value) {
       let v = value;
-      for (let i = path22.length - 1; i >= 0; --i) {
-        const k = path22[i];
+      for (let i = path23.length - 1; i >= 0; --i) {
+        const k = path23[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path22) => path22 == null || typeof path22 === "object" && !!path22[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path23) => path23 == null || typeof path23 === "object" && !!path23[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path22, value) {
-        if (isEmptyPath(path22))
+      addIn(path23, value) {
+        if (isEmptyPath(path23))
           this.add(value);
         else {
-          const [key, ...rest] = path22;
+          const [key, ...rest] = path23;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path22) {
-        const [key, ...rest] = path22;
+      deleteIn(path23) {
+        const [key, ...rest] = path23;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path22, keepScalar) {
-        const [key, ...rest] = path22;
+      getIn(path23, keepScalar) {
+        const [key, ...rest] = path23;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path22) {
-        const [key, ...rest] = path22;
+      hasIn(path23) {
+        const [key, ...rest] = path23;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path22, value) {
-        const [key, ...rest] = path22;
+      setIn(path23, value) {
+        const [key, ...rest] = path23;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path22, value) {
+      addIn(path23, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path22, value);
+          this.contents.addIn(path23, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path22) {
-        if (Collection.isEmptyPath(path22)) {
+      deleteIn(path23) {
+        if (Collection.isEmptyPath(path23)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path22) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path23) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path22, keepScalar) {
-        if (Collection.isEmptyPath(path22))
+      getIn(path23, keepScalar) {
+        if (Collection.isEmptyPath(path23))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path22, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path23, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path22) {
-        if (Collection.isEmptyPath(path22))
+      hasIn(path23) {
+        if (Collection.isEmptyPath(path23))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path22) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path23) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path22, value) {
-        if (Collection.isEmptyPath(path22)) {
+      setIn(path23, value) {
+        if (Collection.isEmptyPath(path23)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path22), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path23), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path22, value);
+          this.contents.setIn(path23, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path22) => {
+    visit.itemAtPath = (cst, path23) => {
       let item = cst;
-      for (const [field2, index] of path22) {
+      for (const [field2, index] of path23) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path22) => {
-      const parent = visit.itemAtPath(cst, path22.slice(0, -1));
-      const field2 = path22[path22.length - 1][0];
+    visit.parentCollection = (cst, path23) => {
+      const parent = visit.itemAtPath(cst, path23.slice(0, -1));
+      const field2 = path23[path23.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path22, item, visitor) {
-      let ctrl = visitor(item, path22);
+    function _visit(path23, item, visitor) {
+      let ctrl = visitor(item, path23);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path22.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path23.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path22);
+            ctrl = ctrl(item, path23);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path22) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path23) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -10789,7 +10789,7 @@ var require_composer2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.Composer = exports.BotError = void 0;
-    exports.run = run2;
+    exports.run = run3;
     var context_js_1 = require_context();
     var BotError = class extends Error {
       static {
@@ -10852,10 +10852,10 @@ var require_composer2 = __commonJS({
     }
     __name(pass, "pass");
     var leaf = /* @__PURE__ */ __name(() => Promise.resolve(), "leaf");
-    async function run2(middleware, ctx) {
+    async function run3(middleware, ctx) {
       await middleware(ctx, leaf);
     }
-    __name(run2, "run");
+    __name(run3, "run");
     var Composer = class _Composer {
       static {
         __name(this, "Composer");
@@ -11396,7 +11396,7 @@ var require_composer2 = __commonJS({
       fork(...middleware) {
         const composer = new _Composer(...middleware);
         const fork = flatten(composer);
-        this.use((ctx, next) => Promise.all([next(), run2(fork, ctx)]));
+        this.use((ctx, next) => Promise.all([next(), run3(fork, ctx)]));
         return composer;
       }
       /**
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path22 = url.path;
-      if (path22.length === 0) {
+      const path23 = url.path;
+      if (path23.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path22.length === 1 && isNormalizedWindowsDriveLetter(path22[0])) {
+      if (url.scheme === "file" && path23.length === 1 && isNormalizedWindowsDriveLetter(path23[0])) {
         return;
       }
-      path22.pop();
+      path23.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -24426,9 +24426,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path22) {
+        load: /* @__PURE__ */ __name(function load(path23) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path22, true);
+          xhr.open("GET", path23, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -25448,22 +25448,22 @@ function parseAccess(value) {
   return { users, dm: map.dm === true, group: map.group === true, chats };
 }
 __name(parseAccess, "parseAccess");
-function describeAccess(access) {
-  if (typeof access === "string") {
-    return access === "owner" ? "owner only" : "public";
+function describeAccess(access2) {
+  if (typeof access2 === "string") {
+    return access2 === "owner" ? "owner only" : "public";
   }
   const parts = ["owner"];
-  if (access.users.length > 0) {
-    parts.push(`users ${access.users.join(", ")}`);
+  if (access2.users.length > 0) {
+    parts.push(`users ${access2.users.join(", ")}`);
   }
-  if (access.dm) {
+  if (access2.dm) {
     parts.push("everyone with DM access");
   }
-  if (access.group) {
+  if (access2.group) {
     parts.push("everyone with group access");
   }
-  if (access.chats.length > 0) {
-    parts.push(`members of ${access.chats.join(", ")}`);
+  if (access2.chats.length > 0) {
+    parts.push(`members of ${access2.chats.join(", ")}`);
   }
   return parts.join(", ");
 }
@@ -25546,10 +25546,10 @@ function parseAppSpec(manifest, overrides, options) {
   }
   const csp = parseCsp(map.csp, errors);
   const rawAccess = overrides.access ?? map.access;
-  const access = rawAccess === void 0 && options.previous !== void 0 ? options.previous.access : parseAccess(rawAccess);
-  if (typeof access === "object" && "error" in access) {
-    errors.push(access.error);
-  } else if (access === "public" && !options.allowPublic) {
+  const access2 = rawAccess === void 0 && options.previous !== void 0 ? options.previous.access : parseAccess(rawAccess);
+  if (typeof access2 === "object" && "error" in access2) {
+    errors.push(access2.error);
+  } else if (access2 === "public" && !options.allowPublic) {
     errors.push("access public is only for permanent apps declared in the config");
   }
   const isolation = overrides.isolation ?? map.isolation ?? options.previous?.isolation ?? "path";
@@ -25567,7 +25567,7 @@ function parseAppSpec(manifest, overrides, options) {
     }
   }
   const routes = parseRoutes(map.routes, storage, errors);
-  if (access === "public") {
+  if (access2 === "public") {
     const needy = Object.entries(routes).filter(([, route2]) => route2.handler.type !== "static-json" || route2.method !== "GET").map(([name]) => name);
     if (Object.keys(storage).length > 0) {
       errors.push("a public app can't declare storage: visitors are unidentified");
@@ -25588,7 +25588,7 @@ function parseAppSpec(manifest, overrides, options) {
     ...files !== void 0 && { files },
     ...expiresAt !== void 0 && { expiresAt },
     csp,
-    access,
+    access: access2,
     isolation,
     routes,
     storage,
@@ -25876,7 +25876,7 @@ function parseRoutes(value, storage, errors) {
     if (route2.mode !== void 0 && !model) {
       errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
     }
-    const access = parseRouteAccess(route2.access, at, errors);
+    const access2 = parseRouteAccess(route2.access, at, errors);
     const limits = parseLimits(route2.limits, model, at, errors);
     switch (handler.type) {
       case "static-json": {
@@ -25885,7 +25885,7 @@ function parseRoutes(value, storage, errors) {
           errors.push(`${at}.handler.file must be one of the app's .json files`);
           continue;
         }
-        routes[name] = { method, access, limits, handler: { type: "static-json", file } };
+        routes[name] = { method, access: access2, limits, handler: { type: "static-json", file } };
         break;
       }
       case "storage": {
@@ -25908,7 +25908,7 @@ function parseRoutes(value, storage, errors) {
         }
         routes[name] = {
           method,
-          access,
+          access: access2,
           limits,
           handler: { type: "storage", ns, op }
         };
@@ -25930,7 +25930,7 @@ function parseRoutes(value, storage, errors) {
         }
         routes[name] = {
           method,
-          access,
+          access: access2,
           limits,
           handler: { type: "github", repo: repo.toLowerCase() }
         };
@@ -25955,7 +25955,7 @@ function parseRoutes(value, storage, errors) {
         }
         routes[name] = {
           method,
-          access,
+          access: access2,
           limits,
           handler: {
             type: "github-user",
@@ -25970,7 +25970,7 @@ function parseRoutes(value, storage, errors) {
       case "agent": {
         const parsed = parseModelHandler(handler, route2.mode, at, errors);
         if (parsed !== void 0) {
-          routes[name] = { method, access, limits, handler: parsed };
+          routes[name] = { method, access: access2, limits, handler: parsed };
         }
         break;
       }
@@ -26283,13 +26283,13 @@ function parseAppsAction(value) {
       if (channel !== "user" && user !== void 0) {
         throw new Error("user is only for the user channel");
       }
-      let access;
+      let access2;
       if (map.access !== void 0 && map.access !== null) {
         if (channel === "app" || channel === "user") {
           throw new Error(`access is for named channels; ${channel} has its own`);
         }
         const errors = [];
-        access = parseRouteAccess(map.access, "access", errors);
+        access2 = parseRouteAccess(map.access, "access", errors);
         if (errors.length > 0) {
           throw new Error(errors.join("; "));
         }
@@ -26301,7 +26301,7 @@ function parseAppsAction(value) {
         type,
         ...map.data !== void 0 && { data: map.data },
         ...user !== void 0 && { user },
-        ...access !== void 0 && { access }
+        ...access2 !== void 0 && { access: access2 }
       };
     }
     case "answer": {
@@ -28128,8 +28128,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path22 = record.layoutPath;
-      if (typeof path22 !== "string" || !path22.startsWith("/") || path22.length > 4096) {
+      const path23 = record.layoutPath;
+      if (typeof path23 !== "string" || !path23.startsWith("/") || path23.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -28160,7 +28160,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path22,
+        layoutPath: path23,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -29130,7 +29130,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run2, at) {
+function checkHandlerFiles(dir, run3, at) {
   let info2;
   try {
     info2 = statSync(dir);
@@ -29140,10 +29140,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info2.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path2.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run3 !== "string" || run3.trim() === "" || path2.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path2.join(dir, run2.trim());
+  const file = path2.join(dir, run3.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -29153,7 +29153,7 @@ function checkHandlerFiles(dir, run2, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run2.trim();
+  return run3.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -29194,9 +29194,9 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map.access, `${at}.access`);
+  const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
@@ -29229,7 +29229,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes2;
     }
   }
-  return { handler: { type: "code", dir, run: run2, args }, access, limits };
+  return { handler: { type: "code", dir, run: run3, args }, access: access2, limits };
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
@@ -29240,9 +29240,9 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map.access, `${at}.access`);
+  const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
@@ -29250,8 +29250,8 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   return {
-    handler: { type: "code", dir: handler.dir, run: run2, args },
-    access,
+    handler: { type: "code", dir: handler.dir, run: run3, args },
+    access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
@@ -30551,16 +30551,16 @@ function parseApps(value, where, baseDir) {
       if (title2 !== void 0 && (typeof title2 !== "string" || title2.trim() === "" || title2.length > 64)) {
         throw new ConfigError(`${at}.title must be 1-64 characters`);
       }
-      const access = parseAccess(entry.access);
-      if (typeof access === "object" && "error" in access) {
-        throw new ConfigError(`${at}: ${access.error}`);
+      const access2 = parseAccess(entry.access);
+      if (typeof access2 === "object" && "error" in access2) {
+        throw new ConfigError(`${at}: ${access2.error}`);
       }
       permanent.push({
         id,
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title2 === "string" && { title: title2.trim() },
-        access
+        access: access2
       });
     }
   }
@@ -31430,8 +31430,8 @@ function encodeSpanLine(span, resource, scope) {
 __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
-import { stat as stat13 } from "node:fs/promises";
-import path21 from "node:path";
+import { stat as stat14 } from "node:fs/promises";
+import path22 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 
 // src/shared/admin.ts
@@ -31950,11 +31950,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path22 = text4("path", 1, 4096);
-      if (!path22.startsWith("/")) {
+      const path23 = text4("path", 1, 4096);
+      if (!path23.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path22 };
+      return { kind: "set-photo", path: path23 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -32629,11 +32629,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path22 = text3(map, "path", MAX_PATH, true);
-    if (!path22.startsWith("/")) {
+    const path23 = text3(map, "path", MAX_PATH, true);
+    if (!path23.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path22 };
+    return { path: path23 };
   }
   const messageId = optionalInteger(map, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -35130,8 +35130,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path22) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path22)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path23) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path23)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -35196,7 +35196,7 @@ var BOT_COMMANDS = {
   }
 };
 var REFUSAL = "Sorry, this is a private bot; you are not on its list of allowed users.";
-function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
+function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
   const { chat, from } = message;
   if (message.boost_added !== void 0) {
     return { action: "ignore", reason: "boost" };
@@ -35205,20 +35205,20 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
     return { action: "ignore", reason: "unsupported-chat" };
   }
   if (from.is_bot) {
-    return routePeer(message, bot, access);
+    return routePeer(message, bot, access2);
   }
   const text4 = messageText(message);
   if (message.forward_origin !== void 0) {
     if (chat.type !== "private") {
       return { action: "ignore", reason: "forwarded" };
     }
-    return from.id === access.ownerId || access.dmUsers.has(from.id) ? { action: "collect" } : { action: "refuse" };
+    return from.id === access2.ownerId || access2.dmUsers.has(from.id) ? { action: "collect" } : { action: "refuse" };
   }
   const candidate = addressedCommand(message, bot);
   const toBot = isEphemeralToBot(message, bot);
   const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || toBot || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
   if (addressed !== void 0 && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
-    const allowedHere = from.id === access.ownerId || (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
+    const allowedHere = from.id === access2.ownerId || (chat.type === "private" ? access2.dmUsers.has(from.id) : access2.groupUsers.has(from.id));
     if (!allowedHere) {
       return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
     }
@@ -35244,36 +35244,36 @@ function route(message, bot, access, responses = /* @__PURE__ */ new Map()) {
   }
   const command = botCommand(message, bot);
   if (command !== void 0) {
-    const allowed = from.id === access.ownerId || access.dmUsers.has(from.id) || access.groupUsers.has(from.id);
+    const allowed = from.id === access2.ownerId || access2.dmUsers.has(from.id) || access2.groupUsers.has(from.id);
     if (allowed) {
       return { action: "command", command: command.name, args: command.args };
     }
     return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
   }
   if (chat.type === "private") {
-    if (from.id !== access.ownerId && !access.dmUsers.has(from.id)) {
+    if (from.id !== access2.ownerId && !access2.dmUsers.has(from.id)) {
       return { action: "refuse" };
     }
     return deliverable(message, text4);
   }
-  if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access)) {
+  if (!toBot && !mentionsBot(message, bot) && !repliesToAddressed(message, bot, access2)) {
     return { action: "ignore", reason: "not-addressed" };
   }
-  if (from.id !== access.ownerId && !access.groupUsers.has(from.id)) {
+  if (from.id !== access2.ownerId && !access2.groupUsers.has(from.id)) {
     return { action: "ignore", reason: "not-allowed" };
   }
   return deliverable(message, text4);
 }
 __name(route, "route");
-function routePeer(message, bot, access) {
+function routePeer(message, bot, access2) {
   const { chat, from } = message;
-  if (from === void 0 || from.id === bot.id || access.peerBots?.has(from.id) !== true || chat.type !== "group" && chat.type !== "supergroup") {
+  if (from === void 0 || from.id === bot.id || access2.peerBots?.has(from.id) !== true || chat.type !== "group" && chat.type !== "supergroup") {
     return { action: "ignore", reason: "from-bot" };
   }
   if (message.forward_origin !== void 0) {
     return { action: "ignore", reason: "forwarded" };
   }
-  const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToAddressed(message, bot, access) || addressedCommand(message, bot)?.explicit === true;
+  const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToAddressed(message, bot, access2) || addressedCommand(message, bot)?.explicit === true;
   if (!addressed) {
     return { action: "ignore", reason: "peer-not-addressed" };
   }
@@ -35317,12 +35317,12 @@ function isEphemeralToBot(message, bot) {
   return isEphemeral(message) && message.receiver_user?.id === bot.id;
 }
 __name(isEphemeralToBot, "isEphemeralToBot");
-function repliesToAddressed(message, bot, access) {
+function repliesToAddressed(message, bot, access2) {
   const target = replyTarget(message);
   if (target === void 0) {
     return false;
   }
-  return target.from?.id === bot.id || mentionsBot(target, bot) || access.wasAddressed?.(message.chat.id, target.message_id) === true;
+  return target.from?.id === bot.id || mentionsBot(target, bot) || access2.wasAddressed?.(message.chat.id, target.message_id) === true;
 }
 __name(repliesToAddressed, "repliesToAddressed");
 function replyTarget(message) {
@@ -35627,8 +35627,8 @@ var WelcomeService = class {
     if (userId === this.#deps.ownerId) {
       return "owner";
     }
-    const access = this.#deps.access();
-    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
+    const access2 = this.#deps.access();
+    return access2.dmUsers.has(userId) || access2.groupUsers.has(userId) ? "allowed" : "stranger";
   }
   #underRate(chatId, max, now) {
     const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
@@ -37948,7 +37948,7 @@ async function selectFiles(dir, spec, limits) {
     return { files: [], skipped: [], errors: [walked] };
   }
   const errors = [];
-  const skipped = [];
+  const skipped2 = [];
   const chosen = /* @__PURE__ */ new Map();
   if (spec.files === void 0) {
     for (const entry of walked) {
@@ -37956,12 +37956,12 @@ async function selectFiles(dir, spec, limits) {
         continue;
       }
       if (entry.kind !== "file") {
-        skipped.push(`${entry.rel} (${entry.kind === "symlink" ? "symlink" : "not a file"})`);
+        skipped2.push(`${entry.rel} (${entry.kind === "symlink" ? "symlink" : "not a file"})`);
         continue;
       }
       const why = checkFilePath(entry.rel);
       if (why !== void 0) {
-        skipped.push(`${entry.rel} (${why.includes("extension") ? "extension" : "name"})`);
+        skipped2.push(`${entry.rel} (${why.includes("extension") ? "extension" : "name"})`);
         continue;
       }
       chosen.set(entry.rel, entry.size);
@@ -38012,7 +38012,7 @@ async function selectFiles(dir, spec, limits) {
   }
   return {
     files: [...chosen].map(([rel, size]) => ({ rel, size })).sort((a, b) => a.rel < b.rel ? -1 : 1),
-    skipped,
+    skipped: skipped2,
     errors
   };
 }
@@ -38459,16 +38459,16 @@ var AppsService = class {
       }
       audience = { userId };
     } else if (action.channel !== "app") {
-      const access = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
-      if (access === void 0) {
+      const access2 = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
+      if (access2 === void 0) {
         throw new AppsError(
           `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`
         );
       }
       if (action.access !== void 0) {
-        this.#deps.store.setChannelAccess(app.id, action.channel, access, this.#now());
+        this.#deps.store.setChannelAccess(app.id, action.channel, access2, this.#now());
       }
-      audience = { access };
+      audience = { access: access2 };
     }
     const { id, streams } = this.channels.push(app.id, {
       channel: action.channel,
@@ -38603,9 +38603,9 @@ var AppsService = class {
     return `${live.length} app(s)`;
   }
   #serial(task) {
-    const run2 = this.#queue.then(task, task);
-    this.#queue = run2.catch(() => void 0);
-    return run2;
+    const run3 = this.#queue.then(task, task);
+    this.#queue = run3.catch(() => void 0);
+    return run3;
   }
   async #publish(action, by) {
     const { config } = this.#deps;
@@ -39038,27 +39038,27 @@ var AppsService = class {
     }
   }
   /** Whether (and how) a person may open an app; undefined: they may not. */
-  async openerAccess(access, userId) {
+  async openerAccess(access2, userId) {
     const bot = this.#deps.accessOf(userId);
     if (bot === "owner") {
       return "owner";
     }
-    if (bot === "none" || access === "owner") {
+    if (bot === "none" || access2 === "owner") {
       return void 0;
     }
-    if (access === "public") {
+    if (access2 === "public") {
       return bot;
     }
-    if (access.users.includes(userId)) {
+    if (access2.users.includes(userId)) {
       return "user";
     }
-    if (access.dm && (bot === "dm" || bot === "both")) {
+    if (access2.dm && (bot === "dm" || bot === "both")) {
       return "dm";
     }
-    if (access.group && (bot === "group" || bot === "both")) {
+    if (access2.group && (bot === "group" || bot === "both")) {
       return "group";
     }
-    for (const chatId of access.chats) {
+    for (const chatId of access2.chats) {
       if (await this.#isMember(chatId, userId)) {
         return "chat";
       }
@@ -39629,8 +39629,8 @@ ${lines.join("\n")}`,
       this.#deps.store.endSession(hash);
       return void 0;
     }
-    const access = await this.openerAccess(app.spec.access, session.userId);
-    if (access === void 0) {
+    const access2 = await this.openerAccess(app.spec.access, session.userId);
+    if (access2 === void 0) {
       this.#deps.store.endSession(hash);
       return void 0;
     }
@@ -39639,7 +39639,7 @@ ${lines.join("\n")}`,
       this.#touched.set(key, now);
       this.#deps.store.slideSession(hash, now);
     }
-    return { session, access, hash };
+    return { session, access: access2, hash };
   }
   /** A sandboxed app's bearer token for a session, for the app's current version. */
   bearer(app, hash) {
@@ -41010,14 +41010,14 @@ function clientAddress(req) {
   return loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
 }
 __name(clientAddress, "clientAddress");
-function routeAllows(access, person2) {
-  if (access === "app") {
+function routeAllows(access2, person2) {
+  if (access2 === "app") {
     return true;
   }
   if (person2.access === "owner") {
     return true;
   }
-  return access !== "owner" && person2.userId !== void 0 && access.includes(person2.userId);
+  return access2 !== "owner" && person2.userId !== void 0 && access2.includes(person2.userId);
 }
 __name(routeAllows, "routeAllows");
 function rightAllows(right, person2) {
@@ -41520,9 +41520,9 @@ var CodeCommands = class {
     }
   }
   #spawn(spec, env) {
-    const { dir, run: run2, args } = spec.handler;
-    const file = path11.join(dir, run2);
-    const node = /\.(mjs|cjs|js)$/.test(run2);
+    const { dir, run: run3, args } = spec.handler;
+    const file = path11.join(dir, run3);
+    const node = /\.(mjs|cjs|js)$/.test(run3);
     const command = node ? process.execPath : file;
     const argv = node ? [file, ...args] : args;
     if (this.#deps.spawn !== void 0) {
@@ -44316,8 +44316,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId, path22) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path22));
+  async setChatPhoto(chatId, path23) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path23));
   }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -45340,8 +45340,8 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text4, repo, path22, status) {
-    this.#deps.log?.(event, text4, { repo, path: path22, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path23, status) {
+    this.#deps.log?.(event, text4, { repo, path: path23, ...status !== void 0 && { status } });
   }
 };
 function fail(status, code, message, headers = {}) {
@@ -45610,14 +45610,14 @@ var GithubUsers = class {
     if (current === void 0 || current.state !== "active") {
       return void 0;
     }
-    const access = this.#open(key, userId, current.accessToken);
-    if (access === void 0) {
+    const access2 = this.#open(key, userId, current.accessToken);
+    if (access2 === void 0) {
       return void 0;
     }
     const now = this.#now();
     if (current.accessExpiresAt === void 0 || current.accessExpiresAt - now > REFRESH_AHEAD_MS) {
       this.#deps.store.touch(userId, now);
-      return access;
+      return access2;
     }
     const refresh = this.#refresh(key, current).finally(() => {
       this.#refreshing.delete(userId);
@@ -45636,12 +45636,12 @@ var GithubUsers = class {
       return false;
     }
     const key = await this.#keyBuffer();
-    const access = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
+    const access2 = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
     this.#deps.store.delete(userId);
     this.#forgetCanWrite(userId);
     const secret = await this.#clientSecret();
     let revoked = false;
-    if (access !== void 0 && secret !== void 0) {
+    if (access2 !== void 0 && secret !== void 0) {
       try {
         const response = await this.#fetch(
           new URL(
@@ -45657,7 +45657,7 @@ var GithubUsers = class {
               authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
               "content-type": "application/json"
             },
-            body: JSON.stringify({ access_token: access.reveal() })
+            body: JSON.stringify({ access_token: access2.reveal() })
           }
         );
         await response.body?.cancel().catch(() => void 0);
@@ -45925,8 +45925,8 @@ var GithubUsers = class {
       body = void 0;
     }
     const now = this.#now();
-    const access = body?.access_token;
-    if (response.status !== 200 || typeof access !== "string" || access === "" || /\s/.test(access)) {
+    const access2 = body?.access_token;
+    if (response.status !== 200 || typeof access2 !== "string" || access2 === "" || /\s/.test(access2)) {
       const code = typeof body?.error === "string" ? body.error : `status ${response.status}`;
       this.#log("warn", "github.token.refused", `GitHub refused the ${kind} exchange`, {
         error: code.slice(0, 64)
@@ -45943,7 +45943,7 @@ var GithubUsers = class {
     return {
       ok: true,
       value: {
-        accessToken: new Secret(access),
+        accessToken: new Secret(access2),
         ...accessIn !== void 0 && { accessExpiresAt: now + accessIn },
         ...typeof refresh === "string" && refresh !== "" && { refreshToken: new Secret(refresh) },
         ...refreshIn !== void 0 && { refreshExpiresAt: now + refreshIn }
@@ -46535,8 +46535,8 @@ var GuardService = class {
     if (userId === this.#deps.ownerId) {
       return "owner";
     }
-    const access = this.#deps.access();
-    return access.dmUsers.has(userId) || access.groupUsers.has(userId) ? "allowed" : "stranger";
+    const access2 = this.#deps.access();
+    return access2.dmUsers.has(userId) || access2.groupUsers.has(userId) ? "allowed" : "stranger";
   }
   #underRate(chatId, max, now) {
     const times = (this.#rate.get(chatId) ?? []).filter((t) => now - t < 6e4);
@@ -46854,11 +46854,11 @@ var InlineService = class {
   async #run(handler, userId, argument, offset, cacheTime, context) {
     switch (handler.type) {
       case "command": {
-        const run2 = this.#d.command;
-        if (run2 === void 0) {
+        const run3 = this.#d.command;
+        if (run3 === void 0) {
           throw new Error("this sidecar runs no code commands for inline queries");
         }
-        const answer2 = await run2(handler, {
+        const answer2 = await run3(handler, {
           from: context.from,
           argument,
           offset,
@@ -48265,7 +48265,7 @@ var PollManager = class {
       ...answer2.voter_chat?.title !== void 0 && { name: answer2.voter_chat.title }
     };
     const allowed = answer2.user !== void 0 && this.#deps.isAllowed(answer2.user.id);
-    const access = answer2.user !== void 0 ? this.#deps.accessOf?.(answer2.user.id) : void 0;
+    const access2 = answer2.user !== void 0 ? this.#deps.accessOf?.(answer2.user.id) : void 0;
     this.#deps.store.recordVote(poll.id, voter, allowed, answer2.option_ids, this.#now());
     const voters = this.#deps.store.currentVoters(poll.id);
     if (poll.notifyVotes) {
@@ -48279,7 +48279,7 @@ var PollManager = class {
           ...poll.threadId !== void 0 && { threadId: poll.threadId },
           ...topic !== void 0 && { topic }
         },
-        voter: access === void 0 ? voter : { ...voter, access },
+        voter: access2 === void 0 ? voter : { ...voter, access: access2 },
         allowed,
         options: answer2.option_ids.map(
           (index) => poll.options[index]?.text ?? `option ${index + 1}`
@@ -48385,7 +48385,7 @@ import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { chmod as chmod3, chown, rm as rm7 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, userInfo } from "node:os";
-import path16 from "node:path";
+import path17 from "node:path";
 
 // src/shared/clock.ts
 function clockText(at, now, timeZone) {
@@ -48945,6 +48945,157 @@ var Attachments = class {
   }
 };
 
+// src/sidecar/peer-paths.ts
+import { execFile as execFile3 } from "node:child_process";
+import { constants as constants2 } from "node:fs";
+import { access, lstat as lstat5, readdir as readdir3, realpath, stat as stat5 } from "node:fs/promises";
+import path15 from "node:path";
+import { promisify as promisify2 } from "node:util";
+function permits(facts, who2, bits) {
+  if (facts.uid === who2.uid) {
+    return (facts.mode >> 6 & bits) === bits;
+  }
+  if (who2.groups.includes(facts.gid)) {
+    return (facts.mode >> 3 & bits) === bits;
+  }
+  return (facts.mode & bits) === bits;
+}
+__name(permits, "permits");
+async function ancestorsProblem(target, who2) {
+  let dir = path15.dirname(target);
+  const seen = [];
+  for (; ; ) {
+    seen.push(dir);
+    const parent = path15.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  for (const folder of seen.reverse()) {
+    const info2 = await stat5(folder);
+    if (!permits(info2, who2, 1)) {
+      return `${who2.user} can't pass through ${folder}`;
+    }
+  }
+  return void 0;
+}
+__name(ancestorsProblem, "ancestorsProblem");
+async function sidecarProblem(target, mode) {
+  try {
+    await access(target, mode);
+    return void 0;
+  } catch {
+    return `the sidecar's user can't read ${target}`;
+  }
+}
+__name(sidecarProblem, "sidecarProblem");
+async function fileProblem(file, who2) {
+  if (!path15.isAbsolute(file)) {
+    return `${file}: paths must be absolute`;
+  }
+  let real;
+  try {
+    real = await realpath(file);
+  } catch {
+    return `${file} does not exist`;
+  }
+  const info2 = await stat5(real);
+  if (!info2.isFile()) {
+    return `${file} is not a regular file`;
+  }
+  const through = await ancestorsProblem(real, who2);
+  if (through !== void 0) {
+    return through;
+  }
+  if (!permits(info2, who2, 4)) {
+    return `${who2.user} can't read ${file} (its mode bits don't let them)`;
+  }
+  return sidecarProblem(real, constants2.R_OK);
+}
+__name(fileProblem, "fileProblem");
+function skipped(name) {
+  return name.startsWith(".") || name === "node_modules";
+}
+__name(skipped, "skipped");
+var MAX_ENTRIES = 5e3;
+async function folderProblem(dir, who2) {
+  if (!path15.isAbsolute(dir)) {
+    return `${dir}: paths must be absolute`;
+  }
+  let real;
+  try {
+    real = await realpath(dir);
+  } catch {
+    return `${dir} does not exist`;
+  }
+  const info2 = await stat5(real);
+  if (!info2.isDirectory()) {
+    return `${dir} is not a folder`;
+  }
+  const through = await ancestorsProblem(real, who2);
+  if (through !== void 0) {
+    return through;
+  }
+  let count = 0;
+  const visit = /* @__PURE__ */ __name(async (folder) => {
+    const facts = await stat5(folder);
+    if (!permits(facts, who2, 5)) {
+      return `${who2.user} can't read the folder ${folder}`;
+    }
+    const sidecar = await sidecarProblem(folder, constants2.R_OK | constants2.X_OK);
+    if (sidecar !== void 0) {
+      return sidecar;
+    }
+    for (const item of await readdir3(folder, { withFileTypes: true })) {
+      if (++count > MAX_ENTRIES) {
+        return void 0;
+      }
+      const child = path15.join(folder, item.name);
+      if (item.isDirectory()) {
+        if (!skipped(item.name)) {
+          const why = await visit(child);
+          if (why !== void 0) {
+            return why;
+          }
+        }
+      } else if (item.isFile()) {
+        const file = await lstat5(child);
+        if (!permits(file, who2, 4)) {
+          return `${who2.user} can't read ${child} (its mode bits don't let them)`;
+        }
+        const sidecarFile = await sidecarProblem(child, constants2.R_OK);
+        if (sidecarFile !== void 0) {
+          return sidecarFile;
+        }
+      }
+    }
+    return void 0;
+  }, "visit");
+  return visit(real);
+}
+__name(folderProblem, "folderProblem");
+var run2 = promisify2(execFile3);
+async function groupsOf(user) {
+  const { stdout } = await run2("id", ["-G", "--", user]);
+  return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isInteger(gid) && gid >= 0);
+}
+__name(groupsOf, "groupsOf");
+var GROUPS_TTL_MS = 6e4;
+function cachedGroups(lookup = groupsOf, now = Date.now) {
+  const cache = /* @__PURE__ */ new Map();
+  return async (user) => {
+    const hit = cache.get(user);
+    if (hit !== void 0 && now() - hit.at < GROUPS_TTL_MS) {
+      return hit.groups;
+    }
+    const groups = await lookup(user);
+    cache.set(user, { at: now(), groups });
+    return groups;
+  };
+}
+__name(cachedGroups, "cachedGroups");
+
 // src/sidecar/session-messages.ts
 var SESSION_MESSAGE_LIMIT = 20;
 var SESSION_MESSAGE_WINDOW_MS = 10 * 6e4;
@@ -49093,9 +49244,9 @@ __name(frontDeskSetting, "frontDeskSetting");
 
 // src/sidecar/transfers.ts
 import { randomBytes as randomBytes14 } from "node:crypto";
-import { appendFile, mkdir as mkdir5, mkdtemp, open as open5, rm as rm6, stat as stat5 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir5, mkdtemp, open as open5, rm as rm6, stat as stat6 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path15 from "node:path";
+import path16 from "node:path";
 var TRANSFER_TTL_MS = 10 * 60 * 1e3;
 var Transfers = class {
   static {
@@ -49110,7 +49261,7 @@ var Transfers = class {
   }
   /** The private folder, made on first use. */
   dir() {
-    this.#dir ??= mkdtemp(path15.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
+    this.#dir ??= mkdtemp(path16.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
       await mkdir5(dir, { recursive: true, mode: 448 });
       return dir;
     });
@@ -49126,9 +49277,9 @@ var Transfers = class {
     let transfer;
     if (id === void 0) {
       id = randomBytes14(16).toString("hex");
-      const extension = path15.extname(chunk2.name ?? "").slice(0, 16);
+      const extension = path16.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-      transfer = this.#add(id, connection, path15.join(await this.dir(), `${id}${safe}`), true);
+      transfer = this.#add(id, connection, path16.join(await this.dir(), `${id}${safe}`), true);
     } else {
       transfer = this.#transfers.get(id);
       if (transfer === void 0 || transfer.connection !== connection || !transfer.upload) {
@@ -49154,7 +49305,7 @@ var Transfers = class {
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
     const id = randomBytes14(16).toString("hex");
-    const { size } = await stat5(file);
+    const { size } = await stat6(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm6(file, { force: true });
       throw new Error("the file is larger than 20 MB");
@@ -49307,18 +49458,6 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "welcome-post",
   "inline"
 ]);
-function carriesPaths(value) {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  if (Array.isArray(value)) {
-    return value.some(carriesPaths);
-  }
-  return Object.entries(value).some(
-    ([key, inner]) => (key === "path" || key === "dir" || key === "file") && typeof inner === "string" || carriesPaths(inner)
-  );
-}
-__name(carriesPaths, "carriesPaths");
 var SidecarServer = class {
   static {
     __name(this, "SidecarServer");
@@ -49335,6 +49474,8 @@ var SidecarServer = class {
   /** The shared socket, when the bot shares its sidecar. */
   #shared;
   #transfers;
+  /** An OS user's group ids, for the paths their sessions name (cached). */
+  #groupsOf;
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
   #requestContext = new AsyncLocalStorage2();
   /** The harness session whose request is being handled. */
@@ -49411,6 +49552,7 @@ var SidecarServer = class {
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
+    this.#groupsOf = cachedGroups(options.groupsOf);
   }
   /**
    * Also listens on a shared socket (#225, step 12), for sessions of other OS
@@ -49419,7 +49561,7 @@ var SidecarServer = class {
    * socket is made the group's, `0660`. Throws, without listening, otherwise.
    */
   async listenShared(config, deps = {}) {
-    const dir = path16.dirname(config.socket);
+    const dir = path17.dirname(config.socket);
     const gid = await (deps.groupId ?? groupId)(config.group);
     if (gid === void 0) {
       throw new Error(`share: there is no group ${config.group}`);
@@ -50631,13 +50773,9 @@ var SidecarServer = class {
         "files travel as contents for sessions of other OS users: download with contents"
       );
     }
-    if (request.type === "send-media" && request.files.some((file) => file.path !== void 0)) {
-      return refuse2("files travel as contents for sessions of other OS users: upload them first");
-    }
-    if ((request.type === "stickers" || request.type === "apps") && carriesPaths(request)) {
-      return refuse2(
-        `${request.type} with files is not available to sessions of other OS users yet`
-      );
+    const pathProblem = await this.#pathProblem(principal, request);
+    if (pathProblem !== void 0) {
+      return refuse2(pathProblem);
     }
     if (request.type === "forget" && request.identity !== void 0) {
       if (!this.#identityIsUsers(request.identity, principal.user)) {
@@ -50666,6 +50804,69 @@ var SidecarServer = class {
       };
     }
     return request;
+  }
+  /**
+   * Why another OS user's request may not name the files it names, or
+   * undefined. On this host a path is taken when that user could read it by
+   * its own mode bits (see peer-paths.ts); from another host never.
+   */
+  async #pathProblem(principal, request) {
+    const remote = principal.host !== void 0;
+    const files = [];
+    const folders = [];
+    if (request.type === "send-media") {
+      for (const file of request.files) {
+        if (file.path !== void 0) {
+          files.push(file.path);
+        }
+      }
+    } else if (request.type === "stickers") {
+      const { action } = request;
+      if (action.kind === "create") {
+        return "sticker_create writes its file as the sidecar's user, into a folder of yours: it is for the owner's own sessions";
+      }
+      const sources = [
+        ..."stickers" in action ? action.stickers.map((sticker) => sticker.source) : [],
+        ..."sticker" in action ? [action.sticker.source] : [],
+        ..."source" in action && action.source !== void 0 ? [action.source] : []
+      ];
+      for (const source of sources) {
+        if ("path" in source) {
+          files.push(source.path);
+        }
+      }
+    } else if (request.type === "apps") {
+      if (request.action.kind === "publish") {
+        folders.push(request.action.dir);
+      }
+    }
+    if (files.length === 0 && folders.length === 0) {
+      return void 0;
+    }
+    if (remote) {
+      return "files travel as contents for sessions on other hosts: upload them first (app folders and sticker files from another host are not available)";
+    }
+    const who2 = {
+      uid: principal.uid,
+      user: principal.user,
+      groups: await this.#groupsOf(principal.user).catch((error2) => {
+        this.#log(`groups of ${principal.user}: ${error2.message}`);
+        return [];
+      })
+    };
+    for (const file of files) {
+      const why = await fileProblem(file, who2);
+      if (why !== void 0) {
+        return why;
+      }
+    }
+    for (const folder of folders) {
+      const why = await folderProblem(folder, who2);
+      if (why !== void 0) {
+        return why;
+      }
+    }
+    return void 0;
   }
   #principalOf(connection) {
     return this.#principals.get(connection) ?? { kind: "local" };
@@ -51702,7 +51903,7 @@ var SidecarServer = class {
                 dir: await this.#transfers.dir()
               });
               const transfer = await this.#transfers.downloaded(connection, kept.path);
-              const download2 = { ...kept, path: path16.basename(kept.path), transfer };
+              const download2 = { ...kept, path: path17.basename(kept.path), transfer };
               this.#write(connection, { type: "response", id, ok: true, download: download2 });
               return;
             }
@@ -51750,13 +51951,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.admin;
-        if (run2 === void 0) {
+        const run3 = this.#options.admin;
+        if (run3 === void 0) {
           this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
           return;
         }
         try {
-          const admin = await run2(request.chatId, request.action);
+          const admin = await run3(request.chatId, request.action);
           if (request.action.kind === "topic-create" && request.action.watch !== void 0) {
             const watched = this.#watchCreatedTopic(sessionId, admin, request.action.watch);
             this.#write(connection, { type: "response", id, ok: true, admin: watched });
@@ -51773,19 +51974,19 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.access;
-        if (run2 === void 0) {
+        const run3 = this.#options.access;
+        if (run3 === void 0) {
           this.#respond(connection, id, "access-failed", "this sidecar cannot manage access");
           return;
         }
         try {
-          const access = await run2({
+          const access2 = await run3({
             action: request.action,
             ...request.target !== void 0 && { target: request.target },
             ...request.who !== void 0 && { who: request.who },
             ...request.scope !== void 0 && { scope: request.scope }
           });
-          this.#write(connection, { type: "response", id, ok: true, access });
+          this.#write(connection, { type: "response", id, ok: true, access: access2 });
         } catch (error2) {
           this.#respond(connection, id, "access-failed", error2);
         }
@@ -51796,13 +51997,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.welcomePost;
-        if (run2 === void 0) {
+        const run3 = this.#options.welcomePost;
+        if (run3 === void 0) {
           this.#respond(connection, id, "welcome-failed", "this sidecar posts no welcomes");
           return;
         }
         try {
-          const welcome = await run2({
+          const welcome = await run3({
             welcomeId: request.welcomeId,
             text: request.text,
             by: request.by,
@@ -51819,8 +52020,8 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.apps;
-        if (run2 === void 0) {
+        const run3 = this.#options.apps;
+        if (run3 === void 0) {
           this.#respond(
             connection,
             id,
@@ -51830,7 +52031,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const apps = await run2(request.action);
+          const apps = await run3(request.action);
           if (request.action.kind === "publish" && apps.app !== void 0) {
             this.#noteCreated(sessionId, [appKey(apps.app.id)]);
           }
@@ -51845,8 +52046,8 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.stickers;
-        if (run2 === void 0) {
+        const run3 = this.#options.stickers;
+        if (run3 === void 0) {
           this.#respond(connection, id, "stickers-failed", "this sidecar does not handle stickers");
           return;
         }
@@ -51861,7 +52062,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const stickers = await run2(action);
+          const stickers = await run3(action);
           this.#write(connection, { type: "response", id, ok: true, stickers });
         } catch (error2) {
           this.#respond(connection, id, "stickers-failed", error2);
@@ -51873,13 +52074,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.commandAnswer;
-        if (run2 === void 0) {
+        const run3 = this.#options.commandAnswer;
+        if (run3 === void 0) {
           this.#respond(connection, id, "command-failed", "this sidecar runs no code commands");
           return;
         }
         try {
-          const summary = run2(request.answer, request.by);
+          const summary = run3(request.answer, request.by);
           this.#write(connection, { type: "response", id, ok: true, commandAnswer: { summary } });
         } catch (error2) {
           this.#respond(connection, id, "command-failed", error2);
@@ -51891,13 +52092,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.guardDecide;
-        if (run2 === void 0) {
+        const run3 = this.#options.guardDecide;
+        if (run3 === void 0) {
           this.#respond(connection, id, "guard-failed", "this sidecar answers no join requests");
           return;
         }
         try {
-          const guard = await run2({
+          const guard = await run3({
             requestId: request.requestId,
             decision: request.decision,
             ...request.reason !== void 0 && { reason: request.reason }
@@ -51913,13 +52114,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.inline;
-        if (run2 === void 0) {
+        const run3 = this.#options.inline;
+        if (run3 === void 0) {
           this.#respond(connection, id, "inline-failed", "this sidecar cannot change inline mode");
           return;
         }
         try {
-          const inline2 = await run2(request.action, request.placeholder);
+          const inline2 = await run3(request.action, request.placeholder);
           this.#write(connection, { type: "response", id, ok: true, inline: inline2 });
         } catch (error2) {
           this.#respond(connection, id, "inline-failed", error2);
@@ -51931,14 +52132,14 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.bots;
-        if (run2 === void 0) {
+        const run3 = this.#options.bots;
+        if (run3 === void 0) {
           this.#respond(connection, id, "bots-failed", "this sidecar cannot manage bots");
           return;
         }
         try {
           const { id: _id, type: _type, sessionId: _session, ...ask } = request;
-          const bots = await run2(ask);
+          const bots = await run3(ask);
           this.#write(connection, { type: "response", id, ok: true, bots });
         } catch (error2) {
           this.#respond(connection, id, "bots-failed", error2);
@@ -51950,13 +52151,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run2 = this.#options.widgets;
-        if (run2 === void 0) {
+        const run3 = this.#options.widgets;
+        if (run3 === void 0) {
           this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
           return;
         }
         try {
-          const widget = await run2(request.chatId ?? this.#options.ownerChatId, request.action);
+          const widget = await run3(request.chatId ?? this.#options.ownerChatId, request.action);
           if (request.action.kind === "create" && widget.widget !== void 0) {
             this.#noteCreated(sessionId, [
               createdKey(widget.widget.chatId, widget.widget.messageId)
@@ -51974,8 +52175,8 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only an attached session can do this");
           return;
         }
-        const run2 = this.#options.permission;
-        if (run2 === void 0) {
+        const run3 = this.#options.permission;
+        if (run3 === void 0) {
           this.#respond(
             connection,
             id,
@@ -51985,7 +52186,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const permission = await run2(sessionId, attached.label, request.action);
+          const permission = await run3(sessionId, attached.label, request.action);
           this.#write(connection, { type: "response", id, ok: true, permission });
         } catch (error2) {
           this.#respond(connection, id, "permission-failed", error2);
@@ -53230,9 +53431,9 @@ var StatusBoard = class {
 
 // src/sidecar/stickers.ts
 import { createHash as createHash6, randomBytes as randomBytes15 } from "node:crypto";
-import { lstat as lstat5, mkdtemp as mkdtemp2, readFile as readFile8, rm as rm8, stat as stat7, writeFile as writeFile2 } from "node:fs/promises";
+import { lstat as lstat6, mkdtemp as mkdtemp2, readFile as readFile8, rm as rm8, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
-import path17 from "node:path";
+import path18 from "node:path";
 
 // src/sidecar/image.ts
 var import_jpeg_js = __toESM(require_jpeg_js(), 1);
@@ -53865,8 +54066,8 @@ function posterize(image, bits) {
 __name(posterize, "posterize");
 
 // src/sidecar/video-sticker.ts
-import { execFile as execFile3 } from "node:child_process";
-import { stat as stat6 } from "node:fs/promises";
+import { execFile as execFile4 } from "node:child_process";
+import { stat as stat7 } from "node:fs/promises";
 var MAX_VIDEO_STICKER_BYTES = 256 * 1024;
 var MAX_VIDEO_STICKER_SECONDS = 3;
 function sniffVideo(bytes2) {
@@ -53913,7 +54114,7 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       "good",
       output
     ];
-    execFile3(
+    execFile4(
       binary,
       args,
       { timeout: 12e4, maxBuffer: 1024 * 1024 },
@@ -53942,7 +54143,7 @@ __name(ffmpegEncoder, "ffmpegEncoder");
 async function encodeVideoSticker(encoder, input, output) {
   for (const bitrate of [600, 400, 250, 150, 90]) {
     await encoder(input, output, bitrate);
-    const size = (await stat6(output)).size;
+    const size = (await stat7(output)).size;
     if (size <= MAX_VIDEO_STICKER_BYTES) {
       return size;
     }
@@ -54212,13 +54413,13 @@ var StickerService = class {
   }
   /** A photo's Telegram file id, posted to the stash chat as for stickers. */
   async #photoFileIdOf(file, via) {
-    if (!path17.isAbsolute(file)) {
+    if (!path18.isAbsolute(file)) {
       throw new Error("a stashed photo's source must be an absolute path");
     }
-    if (!STASH_PHOTO_TYPES.includes(path17.extname(file).toLowerCase())) {
+    if (!STASH_PHOTO_TYPES.includes(path18.extname(file).toLowerCase())) {
       throw new Error(`a stashed photo must be a ${STASH_PHOTO_TYPES.join(", ")} file`);
     }
-    const info2 = await lstat5(file).catch(() => void 0);
+    const info2 = await lstat6(file).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error("a stashed photo's source must be a file");
     }
@@ -54253,10 +54454,10 @@ var StickerService = class {
    * video sticker from a GIF or short video (needs ffmpeg). Throws with the reason.
    */
   async makeFile(source, dir, cleanup) {
-    if (!path17.isAbsolute(dir)) {
+    if (!path18.isAbsolute(dir)) {
       throw new Error("dir must be an absolute path");
     }
-    const info2 = await stat7(dir).catch(() => void 0);
+    const info2 = await stat8(dir).catch(() => void 0);
     if (info2 === void 0 || !info2.isDirectory()) {
       throw new Error(`${dir} is not a directory`);
     }
@@ -54279,8 +54480,8 @@ var StickerService = class {
         extension = "png";
       }
       const name = `sticker-${createHash6("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
-      const destination = path17.join(dir, name);
-      if ((await lstat5(destination).catch(() => void 0))?.isSymbolicLink()) {
+      const destination = path18.join(dir, name);
+      if ((await lstat6(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
       await writeFile2(destination, data, { mode: 420 });
@@ -54294,8 +54495,8 @@ var StickerService = class {
   }
   /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
   async #video(bytes2, format, temp) {
-    const input = path17.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
-    const output = path17.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
+    const input = path18.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
+    const output = path18.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
     await writeFile2(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
@@ -54331,7 +54532,7 @@ var StickerService = class {
       }
     }
     const bytes2 = await this.#read(source, temp);
-    const file = path17.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    const file = path18.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
       await writeFile2(`${file}.webm`, bytes2);
@@ -54361,10 +54562,10 @@ var StickerService = class {
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
   async #read(source, temp) {
     if ("path" in source) {
-      if (!path17.isAbsolute(source.path)) {
+      if (!path18.isAbsolute(source.path)) {
         throw new Error(`${source.path}: paths must be absolute`);
       }
-      const info2 = await stat7(source.path).catch(() => void 0);
+      const info2 = await stat8(source.path).catch(() => void 0);
       if (info2 === void 0 || !info2.isFile()) {
         throw new Error(`${source.path} is not a readable file`);
       }
@@ -54380,7 +54581,7 @@ var StickerService = class {
     if (media.size !== void 0 && media.size > MAX_INPUT_BYTES) {
       throw new Error("the picture is larger than 20 MB");
     }
-    const file = path17.join(temp, `download-${source.messageId}`);
+    const file = path18.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
     return readFile8(file);
   }
@@ -54437,7 +54638,7 @@ var StickerService = class {
     }
   }
   async #withTemp(work) {
-    const dir = await mkdtemp2(path17.join(tmpdir3(), "teleclaude-sticker-"));
+    const dir = await mkdtemp2(path18.join(tmpdir3(), "teleclaude-sticker-"));
     try {
       return await work(dir);
     } finally {
@@ -54505,7 +54706,7 @@ __name(encodeUnder, "encodeUnder");
 // src/sidecar/store.ts
 import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import path18 from "node:path";
+import path19 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
@@ -54918,11 +55119,11 @@ var AppStore = class {
     return row === void 0 ? void 0 : JSON.parse(row.access);
   }
   /** Sets a named event channel's access. */
-  setChannelAccess(app, channel, access, at) {
+  setChannelAccess(app, channel, access2, at) {
     this.#db.prepare(
       `INSERT INTO app_channels (app, channel, access, updated_at) VALUES (?, ?, ?, ?)
          ON CONFLICT (app, channel) DO UPDATE SET access = excluded.access, updated_at = excluded.updated_at`
-    ).run(app, channel, JSON.stringify(access), at);
+    ).run(app, channel, JSON.stringify(access2), at);
   }
   /** The named event channels of an app and their access. */
   channels(app) {
@@ -56641,12 +56842,12 @@ function replyId(message) {
 }
 __name(replyId, "replyId");
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path18.join(homedir4(), ".local", "share");
-  return path18.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path19.join(homedir4(), ".local", "share");
+  return path19.join(base, "teleclaude");
 }
 __name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
-  return path18.join(dir, `${bot}.sqlite`);
+  return path19.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
 var SCHEMA_VERSION = 45;
@@ -57002,7 +57203,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path18.dirname(file);
+    const dir = path19.dirname(file);
     mkdirSync3(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
@@ -59123,20 +59324,20 @@ var TopicQueue = class {
 };
 
 // src/sidecar/transcriber.ts
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 import { mkdtemp as mkdtemp3, rm as rm10 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import path20 from "node:path";
+import path21 from "node:path";
 
 // src/shared/transcription-env.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir6, readdir as readdir3, readFile as readFile10, realpath, rm as rm9, stat as stat9, writeFile as writeFile3 } from "node:fs/promises";
-import path19 from "node:path";
+import { mkdir as mkdir6, readdir as readdir4, readFile as readFile10, realpath as realpath2, rm as rm9, stat as stat10, writeFile as writeFile3 } from "node:fs/promises";
+import path20 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
-import { open as open6, readFile as readFile9, stat as stat8, unlink } from "node:fs/promises";
+import { open as open6, readFile as readFile9, stat as stat9, unlink } from "node:fs/promises";
 import { connect as connect2 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -59147,8 +59348,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path22, pid) {
-    this.#path = path22;
+  constructor(path23, pid) {
+    this.#path = path23;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -59165,7 +59366,7 @@ async function acquireLock(lockPath, options = {}) {
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = /* @__PURE__ */ __name(async () => {
-    const info2 = await stat8(lockPath).catch(() => void 0);
+    const info2 = await stat9(lockPath).catch(() => void 0);
     if (info2 === void 0) {
       return false;
     }
@@ -59236,7 +59437,7 @@ __name(tryCreate, "tryCreate");
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
-    const info2 = await stat8(breakPath).catch(() => void 0);
+    const info2 = await stat9(breakPath).catch(() => void 0);
     if (info2 !== void 0 && Date.now() - info2.mtimeMs > BREAK_STALE_MS) {
       await unlink(breakPath).catch(() => {
       });
@@ -59271,7 +59472,7 @@ var MARKER = ".teleclaude-whisper";
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
 var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2) => {
-  execFile4(
+  execFile5(
     program,
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
@@ -59294,7 +59495,7 @@ var TranscriptionEnvError = class extends Error {
 async function envState(dir) {
   let entries;
   try {
-    entries = await readdir3(dir);
+    entries = await readdir4(dir);
   } catch (error2) {
     const code = error2.code;
     if (code === "ENOENT") {
@@ -59312,7 +59513,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile10(path19.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile10(path20.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -59329,7 +59530,7 @@ async function envState(dir) {
 }
 __name(envState, "envState");
 async function installEnv(config, deps = {}) {
-  const run2 = deps.run ?? runProgram;
+  const run3 = deps.run ?? runProgram;
   const progress = deps.progress ?? (() => {
   });
   const python = deps.python ?? "python3";
@@ -59341,7 +59542,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir6(path19.dirname(dir), { recursive: true });
+  await mkdir6(path20.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -59355,7 +59556,7 @@ async function installEnv(config, deps = {}) {
   };
   const step = /* @__PURE__ */ __name(async (label, program, args) => {
     progress(label);
-    const result = await run2(program, args);
+    const result = await run3(program, args);
     if (result.code !== 0) {
       throw new TranscriptionEnvError(
         `${label} failed: ${lastLines(result.stderr || result.stdout)}`
@@ -59365,7 +59566,7 @@ async function installEnv(config, deps = {}) {
   }, "step");
   try {
     if (before.state !== "managed") {
-      const check = await run2(python, ["-c", "import venv, ensurepip"]);
+      const check = await run3(python, ["-c", "import venv, ensurepip"]);
       if (check.code !== 0) {
         throw new TranscriptionEnvError(
           `${python} cannot create virtual environments; install python3-venv (Debian/Ubuntu: sudo apt install python3-venv)`
@@ -59374,28 +59575,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path19.join(dir, "bin");
-    await step("installing faster-whisper", path19.join(bin, "pip"), [
+    const bin = path20.join(dir, "bin");
+    await step("installing faster-whisper", path20.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path19.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path20.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path19.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path20.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path19.join(dir, "models")
+      path20.join(dir, "models")
     ]);
-    const version = await run2(path19.join(bin, "python"), [
+    const version = await run3(path20.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -59422,12 +59623,12 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path19.join(config.venv, "bin", "python"),
+    path20.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path19.join(config.venv, "models"),
+    path20.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
@@ -59435,21 +59636,21 @@ function transcribeCommand(config, script = transcriberScript()) {
 }
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
-  const here = path19.dirname(fileURLToPath2(from));
+  const here = path20.dirname(fileURLToPath2(from));
   const candidates2 = [
-    path19.resolve(here, "..", "scripts", "transcribe.py"),
-    path19.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path20.resolve(here, "..", "scripts", "transcribe.py"),
+    path20.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates2.find((file) => existsSync3(file)) ?? candidates2[0];
 }
 __name(transcriberScript, "transcriberScript");
-async function hasNvidiaGpu(run2 = runProgram) {
-  const result = await run2("nvidia-smi", ["-L"]);
+async function hasNvidiaGpu(run3 = runProgram) {
+  const result = await run3("nvidia-smi", ["-L"]);
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile3(path19.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile3(path20.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -59460,7 +59661,7 @@ __name(lastLines, "lastLines");
 
 // src/sidecar/transcriber.ts
 var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promise((resolve2) => {
-  execFile5(
+  execFile6(
     program,
     [...args],
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
@@ -59558,9 +59759,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp3(path20.join(tmpdir4(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp3(path21.join(tmpdir4(), "teleclaude-transcribe-"));
     try {
-      const input = path20.join(dir, `note.${extensionFor(media)}`);
+      const input = path21.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -59594,7 +59795,7 @@ var Transcriber = class {
 };
 
 // src/sidecar/transcription.ts
-import { stat as stat10 } from "node:fs/promises";
+import { stat as stat11 } from "node:fs/promises";
 var Transcription = class {
   static {
     __name(this, "Transcription");
@@ -59671,7 +59872,7 @@ var Transcription = class {
         if (marker.status === "failed") {
           return `failed: ${marker.error ?? "unknown error"}`;
         }
-        const locked = await stat10(`${dir}.lock`).catch(() => void 0);
+        const locked = await stat11(`${dir}.lock`).catch(() => void 0);
         return locked !== void 0 ? "installing" : "failed: an install was interrupted";
       }
     }
@@ -60110,15 +60311,15 @@ var WatchService = class {
       if (now < this.#pausedUntil) {
         return;
       }
-      const run2 = this.#runs.get(watch.repo) ?? { nextAt: now, failures: 0 };
-      this.#runs.set(watch.repo, run2);
-      if (!force && run2.nextAt > now) {
+      const run3 = this.#runs.get(watch.repo) ?? { nextAt: now, failures: 0 };
+      this.#runs.set(watch.repo, run3);
+      if (!force && run3.nextAt > now) {
         continue;
       }
-      await this.#pollRepo(watch, github.intervalMs, run2);
+      await this.#pollRepo(watch, github.intervalMs, run3);
     }
   }
-  async #pollRepo(watch, intervalMs, run2) {
+  async #pollRepo(watch, intervalMs, run3) {
     const store = this.#deps.store;
     const repo = watch.repo;
     const outcome = await pollGithubRepo(
@@ -60137,10 +60338,10 @@ var WatchService = class {
     const log2 = this.#deps.events;
     switch (outcome.kind) {
       case "ok": {
-        run2.failures = 0;
-        run2.lastPolledAt = now;
-        run2.nextAt = now + intervalMs;
-        delete run2.note;
+        run3.failures = 0;
+        run3.lastPolledAt = now;
+        run3.nextAt = now + intervalMs;
+        delete run3.note;
         if (outcome.baseline === true) {
           log2.info("watch.baseline", "first look at a repository: earlier changes are not news", {
             repo
@@ -60153,24 +60354,24 @@ var WatchService = class {
       }
       case "limited":
         this.#pausedUntil = outcome.retryAt;
-        run2.nextAt = outcome.retryAt;
-        run2.note = `rate-limited by GitHub until ${new Date(outcome.retryAt).toISOString()}`;
+        run3.nextAt = outcome.retryAt;
+        run3.note = `rate-limited by GitHub until ${new Date(outcome.retryAt).toISOString()}`;
         log2.warn("watch.rate_limited", "GitHub refused for the rate limit; polls wait", {
           repo,
           retry_at: outcome.retryAt
         });
         return;
       case "not-found":
-        run2.failures += 1;
-        run2.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
-        run2.note = "not found (only public repositories can be watched without a token)";
+        run3.failures += 1;
+        run3.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
+        run3.note = "not found (only public repositories can be watched without a token)";
         log2.warn("watch.not_found", "a watched repository is missing or private", { repo });
         return;
       case "error": {
-        run2.failures += 1;
-        const wait = Math.min(intervalMs * 2 ** run2.failures, MAX_WATCH_BACKOFF_MS);
-        run2.nextAt = now + wait;
-        run2.note = `failing: ${outcome.message}`;
+        run3.failures += 1;
+        const wait = Math.min(intervalMs * 2 ** run3.failures, MAX_WATCH_BACKOFF_MS);
+        run3.nextAt = now + wait;
+        run3.note = `failing: ${outcome.message}`;
         log2.warn("watch.poll_failed", "polling a repository failed; trying again later", {
           repo,
           error: outcome.message,
@@ -60331,7 +60532,7 @@ var WatchService = class {
       return;
     }
     clearTimeout(this.#timer);
-    const due = Math.min(...[...this.#runs.values()].map((run2) => run2.nextAt));
+    const due = Math.min(...[...this.#runs.values()].map((run3) => run3.nextAt));
     if (!Number.isFinite(due)) {
       return;
     }
@@ -60358,11 +60559,11 @@ var WatchService = class {
     const now = this.#now();
     const counts = this.#deps.store.queueCounts("github");
     const lines = github.repos.map((watch) => {
-      const run2 = this.#runs.get(watch.repo);
+      const run3 = this.#runs.get(watch.repo);
       const delivered = this.#delivered.get(watch.repo);
-      const polled = !isPolled(watch) ? delivered !== void 0 ? `last delivery ${Math.max(0, Math.round((now - delivered) / 6e4))} min ago` : "no delivery yet" : run2?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run2.lastPolledAt) / 6e4))} min ago` : "not polled yet";
+      const polled = !isPolled(watch) ? delivered !== void 0 ? `last delivery ${Math.max(0, Math.round((now - delivered) / 6e4))} min ago` : "no delivery yet" : run3?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run3.lastPolledAt) / 6e4))} min ago` : "not polled yet";
       const count = counts.get(watch.repo);
-      const parts = [describeRepoWatch(watch, github.intervalMs), run2?.note ?? polled];
+      const parts = [describeRepoWatch(watch, github.intervalMs), run3?.note ?? polled];
       if (count !== void 0 && count.queued > 0) {
         parts.push(`${count.queued} queued for the next session`);
       }
@@ -60377,7 +60578,7 @@ var WatchService = class {
 
 // src/sidecar/webhook-server.ts
 import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { readFile as readFile11, stat as stat11 } from "node:fs/promises";
+import { readFile as readFile11, stat as stat12 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
 var REMEMBERED_DELIVERIES = 1e3;
 var WebhookServer = class {
@@ -60453,7 +60654,7 @@ var WebhookServer = class {
     }
     const file = github.secretFile;
     try {
-      const info2 = await stat11(file);
+      const info2 = await stat12(file);
       if (!info2.isFile()) {
         throw new Error("it is not a file");
       }
@@ -60515,15 +60716,15 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path22 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path22 === `${base}${HEALTH_PATH}`) {
+    const path23 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path23 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
-    if (path22 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
+    if (path23 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
       const apps = this.#deps.apps;
-      const sub = path22.slice(base.length);
-      if (apps !== void 0 && path22.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
+      const sub = path23.slice(base.length);
+      if (apps !== void 0 && path23.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
         return;
       }
       answer(res, 404, "not found");
@@ -60649,7 +60850,7 @@ function signatureMatches(secret, body, signature) {
 __name(signatureMatches, "signatureMatches");
 
 // src/sidecar/widgets.ts
-import { readFile as readFile12, stat as stat12 } from "node:fs/promises";
+import { readFile as readFile12, stat as stat13 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -60796,8 +60997,8 @@ var WidgetService = class {
   /** A request from a widget: to the session when it listens, else answered empty at once. */
   async onQuery(query) {
     const widget = query.chat !== void 0 && query.message_id !== void 0 ? this.#deps.store.byMessage(query.chat.id, query.message_id) : void 0;
-    const access = this.#deps.accessOf(query.from.id);
-    const allowed = query.from.id === access.ownerId || access.dmUsers.has(query.from.id) || access.groupUsers.has(query.from.id);
+    const access2 = this.#deps.accessOf(query.from.id);
+    const allowed = query.from.id === access2.ownerId || access2.dmUsers.has(query.from.id) || access2.groupUsers.has(query.from.id);
     const now = this.#now();
     if (widget !== void 0) {
       this.#deps.store.touchQuery(widget.id, now);
@@ -61226,22 +61427,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path22) {
+async function readLayout(path23) {
   let info2;
   try {
-    info2 = await stat12(path22);
+    info2 = await stat13(path23);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path22}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path23}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path22} is not a file`);
+    throw new WidgetError(`${path23} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile12(path22);
+  const bytes2 = await readFile12(path23);
   const text4 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text4;
 }
@@ -61374,8 +61575,8 @@ async function startSidecar(deps) {
     disabled: bot.dmTopics === false,
     topicsEnabled: /* @__PURE__ */ __name(async () => (await deps.telegram.describeBot()).topicsEnabled, "topicsEnabled"),
     hasDmAccess: /* @__PURE__ */ __name((userId) => {
-      const access = store.accessOf(userId, bot.ownerId);
-      return access === "owner" || access === "dm" || access === "both";
+      const access2 = store.accessOf(userId, bot.ownerId);
+      return access2 === "owner" || access2 === "dm" || access2 === "both";
     }, "hasDmAccess"),
     create: /* @__PURE__ */ __name(async (chatId, name) => {
       const topic = await deps.telegram.callApi("createForumTopic", {
@@ -61712,12 +61913,12 @@ async function startSidecar(deps) {
       throw error2;
     }
   }, "formatFor");
-  const withEntities = /* @__PURE__ */ __name(async (entities, run2, onFallback) => {
+  const withEntities = /* @__PURE__ */ __name(async (entities, run3, onFallback) => {
     if (entities.length === 0) {
-      return run2(void 0);
+      return run3(void 0);
     }
     try {
-      return await run2([...entities]);
+      return await run3([...entities]);
     } catch (error2) {
       if (!isEntityError(error2)) {
         throw error2;
@@ -61725,7 +61926,7 @@ async function startSidecar(deps) {
       onFallback(
         `Telegram refused the formatting (${error2.message}): sent as plain text`
       );
-      return run2(void 0);
+      return run3(void 0);
     }
   }, "withEntities");
   const sendStyled = /* @__PURE__ */ __name(async (chatId, text4, threadId, by, extras, target) => {
@@ -62015,7 +62216,7 @@ async function startSidecar(deps) {
     }
     let key;
     try {
-      const info2 = await stat13(photo);
+      const info2 = await stat14(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -62046,7 +62247,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path21.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path22.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -62537,8 +62738,8 @@ async function startSidecar(deps) {
   }, "incoming");
   const tagWatches = /* @__PURE__ */ __name(() => server.tagWatches, "tagWatches");
   const allowedIn = /* @__PURE__ */ __name((chatType, userId) => {
-    const access = store.access(bot.ownerId);
-    return userId === bot.ownerId || (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId);
+    const access2 = store.access(bot.ownerId);
+    return userId === bot.ownerId || (chatType === "private" ? access2.dmUsers : access2.groupUsers).has(userId);
   }, "allowedIn");
   const keepTagged = /* @__PURE__ */ __name((row, message, tagged) => {
     if (tagged.matched.length === 0) {
@@ -62858,18 +63059,18 @@ async function startSidecar(deps) {
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
     }
-    const access = store.access(bot.ownerId);
+    const access2 = store.access(bot.ownerId);
     const routed = route(
       message,
       identity,
       {
-        ...access,
+        ...access2,
         // A reply to a message that reached the session continues the conversation.
         wasAddressed: /* @__PURE__ */ __name((chatId, messageId) => store.wasAddressed(chatId, messageId), "wasAddressed")
       },
       commands()
     );
-    const stranger = message.from !== void 0 && message.from.is_bot !== true && message.from.id !== bot.ownerId && !access.dmUsers.has(message.from.id) && !access.groupUsers.has(message.from.id);
+    const stranger = message.from !== void 0 && message.from.is_bot !== true && message.from.id !== bot.ownerId && !access2.dmUsers.has(message.from.id) && !access2.groupUsers.has(message.from.id);
     const lateBy = Date.now() - message.date * 1e3;
     const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
     const tags = hashtagsOf(message);
@@ -63008,8 +63209,8 @@ async function startSidecar(deps) {
   }, "handle");
   const accessOf = /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf");
   const isAllowed = /* @__PURE__ */ __name((userId) => {
-    const access = store.access(bot.ownerId);
-    return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+    const access2 = store.access(bot.ownerId);
+    return userId === bot.ownerId || access2.dmUsers.has(userId) || access2.groupUsers.has(userId);
   }, "isAllowed");
   const onReaction = /* @__PURE__ */ __name(async (update) => {
     membership.observe(update.chatId);
@@ -63784,7 +63985,7 @@ async function startSidecar(deps) {
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
-      dir: deps.appsDir ?? path21.join(dataDir(), "apps", bot.fileKey),
+      dir: deps.appsDir ?? path22.join(dataDir(), "apps", bot.fileKey),
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf"),
@@ -64007,7 +64208,7 @@ async function startSidecar(deps) {
   const codeCommands = new CodeCommands({
     storage: store.apps,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path21.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path22.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
     now,

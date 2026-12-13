@@ -29111,6 +29111,11 @@ var SidecarConnection = class _SidecarConnection {
 import { open as open2, stat as stat2 } from "node:fs/promises";
 import path5 from "node:path";
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+async function othersMayRead(file) {
+  const info = await stat2(file).catch(() => void 0);
+  return info?.isFile() === true && (info.mode & 36) !== 0;
+}
+__name(othersMayRead, "othersMayRead");
 async function uploadFile(connection, sessionId, file) {
   if (!path5.isAbsolute(file)) {
     throw new Error(`${file}: paths must be absolute`);
@@ -32371,10 +32376,21 @@ async function main() {
   }
   try {
     const downloadDir = body.type === "download" ? body.dir : void 0;
+    const original = body;
+    const sameHost = target.bot.remote !== void 0 && target.bot.remote.ssh === void 0;
     if (target.bot.remote !== void 0) {
-      body = await asContents(connection, body);
+      body = await asContents(connection, body, sameHost);
     }
-    const reply = await connection.request(body);
+    let reply;
+    try {
+      reply = await connection.request(body);
+    } catch (error) {
+      if (!sameHost || body.type !== "send-media" || !(error instanceof SidecarError) || error.code !== "not-shared") {
+        throw error;
+      }
+      body = await asContents(connection, original, false);
+      reply = await connection.request(body);
+    }
     if (target.bot.remote !== void 0 && reply.download?.transfer !== void 0 && downloadDir !== void 0) {
       const { transfer, ...download } = reply.download;
       reply.download = {
@@ -32428,7 +32444,7 @@ async function main() {
   }
 }
 __name(main, "main");
-async function asContents(connection, body) {
+async function asContents(connection, body, sameHost = false) {
   if (body.type === "download") {
     if (body.dir === void 0) {
       throw new Error("--dir is required: the directory to write the file to");
@@ -32440,7 +32456,7 @@ async function asContents(connection, body) {
   if (body.type === "send-media" && Array.isArray(body.files)) {
     const files = [];
     for (const file of body.files) {
-      if (file.path === void 0) {
+      if (file.path === void 0 || sameHost && await othersMayRead(file.path)) {
         files.push(file);
         continue;
       }
