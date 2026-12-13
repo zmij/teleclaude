@@ -59,6 +59,7 @@ import {
   SESSION_SETTINGS_SCHEMA,
   SESSIONS_SCHEMA,
   SessionStore,
+  upgradeIdentityNames,
   upgradeSessionSettings,
   upgradeToIdentities,
 } from "./session-store.js";
@@ -100,7 +101,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 44;
+const SCHEMA_VERSION = 45;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -919,6 +920,7 @@ export class MessageStore {
     }
     db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for creator and reply routing
     db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
+    upgradeIdentityNames(db); // 44 → 45: identities named on purpose
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

@@ -140,9 +140,22 @@ export const SESSION_IDENTITIES_SCHEMA = `
     os_user      TEXT,
     role         TEXT,
     created_at   INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL
+    last_seen_at INTEGER NOT NULL,
+    named_at     INTEGER              -- set when the session was named on purpose (schema 45)
   );
 `;
+
+/**
+ * 44 → 45: identities named on purpose (#231). A name set with
+ * `/teleclaude name`, the session_name tool, or by the owner in Telegram is
+ * kept: what the harness says about itself on attach no longer replaces it.
+ */
+export function upgradeIdentityNames(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "named_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
+  }
+}
 
 /**
  * A session's runtime settings (schema 42; `session_settings` by harness
@@ -258,6 +271,8 @@ export interface SessionIdentity {
   host?: string;
   user?: string;
   role?: string;
+  /** Named on purpose (#231): the harness's own name no longer replaces it. */
+  named?: true;
   createdAt: number;
   lastSeenAt: number;
 }
@@ -307,6 +322,7 @@ interface IdentityRow {
   role: string | null;
   created_at: number;
   last_seen_at: number;
+  named_at?: number | null;
 }
 
 function toIdentity(row: IdentityRow): SessionIdentity {
@@ -317,6 +333,7 @@ function toIdentity(row: IdentityRow): SessionIdentity {
     ...(row.host !== null && { host: row.host }),
     ...(row.os_user !== null && { user: row.os_user }),
     ...(row.role !== null && { role: row.role }),
+    ...(typeof row.named_at === "number" && { named: true as const }),
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
   };
@@ -367,6 +384,7 @@ export class SessionStore {
   readonly #identity;
   readonly #insertIdentity;
   readonly #touchIdentity;
+  readonly #renameIdentity;
   readonly #deleteIdentity;
   readonly #unlinkIdentity;
   readonly #noteMade;
@@ -414,10 +432,14 @@ export class SessionStore {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     this.#touchIdentity = db.prepare(`
-      UPDATE session_identities SET name = ?, project = COALESCE(?, project),
+      UPDATE session_identities
+        SET name = CASE WHEN named_at IS NULL THEN ? ELSE name END, project = COALESCE(?, project),
         host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
       WHERE id = ?
     `);
+    this.#renameIdentity = db.prepare(
+      "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?",
+    );
     this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
     this.#noteMade = db.prepare(`
@@ -517,6 +539,14 @@ export class SessionStore {
     return (
       (presented !== undefined ? this.identity(presented) : undefined) ?? this.#ofSession(sessionId)
     );
+  }
+
+  /**
+   * Names an identity on purpose (#231): kept from then on, whatever name its
+   * harness says on attach. False when the identity is unknown.
+   */
+  renameIdentity(id: string, name: string, at = Date.now()): boolean {
+    return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
   }
 
   /** A stored identity, by id. */

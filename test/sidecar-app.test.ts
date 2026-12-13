@@ -1249,6 +1249,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "usage",
           "inline",
           "frontdesk",
+          "rename",
         ],
       },
     ]);

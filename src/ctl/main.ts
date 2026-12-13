@@ -11,6 +11,8 @@
 //       --front-desk=on|off declares whether the session may be the front desk (#225, step 5)
 //   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
 //       to the bot, front desk first; read-only)
+//   node ctl.mjs rename --session <id> --new-name=<name> [--bot <name>]   (names the attached
+//       session on purpose; its own topic follows; #231)
 //   node ctl.mjs forget --session <id> [--project <dir>] [--name <name>] [--bot <name>]
 //       (drops this session's identity on the bot and what it holds, detaching it)
 //   node ctl.mjs limits --session <id> [--bot <name>]
@@ -257,6 +259,8 @@ const options = {
   placeholder: { type: "string" },
   // attach: the session's name (its identity file is per bot, project and name; #225).
   name: { type: "string" },
+  // rename: the name the session goes by from now on (#231).
+  "new-name": { type: "string" },
   takeover: { type: "boolean" },
   "front-desk": { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
@@ -444,6 +448,11 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       };
     case "forget":
       return { type: "forget", sessionId };
+    case "rename":
+      if (values["new-name"] === undefined) {
+        throw new Error("--new-name is required");
+      }
+      return { type: "rename", sessionId, name: values["new-name"] };
     case "detach":
     case "status":
     case "sessions":

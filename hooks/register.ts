@@ -194,6 +194,8 @@ type SessionEvent =
   | { type: "detached"; reason: string; by?: string }
   /** This session became the front desk, or stopped being it (#225, step 5). */
   | { type: "front-desk"; front: boolean; note: string }
+  /** The owner renamed this session in Telegram (#231). */
+  | { type: "renamed"; name: string }
   /** The owner carried watches over between sessions: this session's watches now. */
   | { type: "watches"; tagOverrides: PersistedTagOverride[]; topicWatches: TopicWatchInfo[] }
   | {
@@ -1021,7 +1023,7 @@ const DEFAULT_PROJECT_FILE = ".claude/teleclaude.md";
 const MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 const USAGE =
-  "Usage: /teleclaude connect [bot] [takeover], /teleclaude disconnect|forget|status|resume|restart|info|logs|doctor [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
+  "Usage: /teleclaude connect [bot] [takeover], /teleclaude disconnect|forget|status|resume|restart|info|logs|doctor [bot], /teleclaude delegate [bot] [mode], /teleclaude undelegate [bot], /teleclaude name [name] [bot], /teleclaude group <chat id or title> [bot], /teleclaude transcription status|install|uninstall|models [bot], /teleclaude transcription download|remove-model <model> [bot], /teleclaude bots, /teleclaude install-cli [remove], or /teleclaude help";
 
 const TRANSCRIPTION_USAGE =
   "Usage: /teleclaude transcription status|install|uninstall|models [bot], or /teleclaude transcription download|remove-model <model> [bot]";
@@ -1041,6 +1043,7 @@ const HELP = [
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
   "  /teleclaude frontdesk [bot] [on|off]   whether this session may be the bot's front desk (picked when the role is free)",
+  "  /teleclaude name [name] [bot]   the name this session goes by with the bots (its topic follows); no name: show it",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
   "  /teleclaude doctor [bot]        check the setup (config, Node, build, folders, sidecars, Telegram) with fixes",
@@ -1464,6 +1467,8 @@ const SESSIONS_TOOL = "sessions";
 const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL = "session_send";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
+const SESSION_NAME_TOOL = "session_name";
+const SESSION_NAME_TOOL_NAME = "mcp__teleclaude__session_name";
 const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 const POLL_TOOL_NAME = "mcp__teleclaude__poll";
@@ -3543,6 +3548,30 @@ export const register: Register = (on, options) => {
         isDeferred: false,
       });
       await $.tool.register({
+        name: SESSION_NAME_TOOL,
+        description:
+          "Name this session with a teleclaude bot (the same as /teleclaude name): the name it " +
+          "goes by in the sessions list, in the owner's chat and in the title of its own topic " +
+          "there. Kept with the session's identity across restarts and /clear. Only this " +
+          "session; a name another attached session goes by is refused. Use it when the owner " +
+          "asks you to name or rename the session.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+              description: "The new name: one line, 1-64 characters.",
+            },
+            bot: {
+              type: "string",
+              description: "The bot; default: every bot this session is attached to.",
+            },
+          },
+          required: ["name"],
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: SESSIONS_TOOL,
         description:
           "Read-only: the sessions attached to a teleclaude bot, front desk first (the session " +
@@ -3817,6 +3846,9 @@ export const register: Register = (on, options) => {
           }
           return { text: await setFrontDesk($, bot, choice) };
         }
+        if (verb === "name") {
+          return { text: await nameCommand($, e.args.trim().split(/\s+/).slice(1)) };
+        }
         if (verb === "group") {
           return { text: await describeGroupCommand($, e.args.trim().split(/\s+/).slice(1)) };
         }
@@ -4009,6 +4041,18 @@ export const register: Register = (on, options) => {
           : `Delivered to ${named} via ${bot}.`,
     };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: session_send failed" }));
+  on("tool.run", { tool: SESSION_NAME_TOOL_NAME }, async ($, e) => {
+    if (startupProblem !== undefined) {
+      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
+    }
+    const input = e as unknown as { name?: unknown; bot?: unknown };
+    if (typeof input.name !== "string" || input.name.trim() === "") {
+      return { deny: "teleclaude: name the session (1-64 characters)" };
+    }
+    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
+    const text = await nameSession($, input.name, bot);
+    return text.startsWith("teleclaude:") ? { deny: text } : { result: text };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: naming failed" }));
   on("tool.run", { tool: DOCTOR_TOOL_NAME }, async ($, e) => {
     if (startupProblem !== undefined) {
       return { deny: `teleclaude could not start in this session: ${startupProblem}` };
@@ -6105,6 +6149,15 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "watches":
       void applyMovedWatches($, bot, event.tagOverrides, event.topicWatches);
       return;
+    case "renamed": {
+      const known = botIdentities.get(bot);
+      if (known !== undefined) {
+        botIdentities.set(bot, { ...known, name: event.name });
+        $.ui.invalidate("prompt.context");
+      }
+      $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
+      return;
+    }
     case "polling-stopped":
       state.polling = false;
       updateStatus($);
@@ -7301,6 +7354,60 @@ async function setFrontDesk(
   return value
     ? `teleclaude: this session may be ${bot}'s front desk now. It takes the role when the role is free, or held by a session that cannot have it; the owner moves it with /frontdesk in a session's topic.`
     : `teleclaude: this session is no longer front-desk capable on ${bot}; if it had the role, a capable session takes it.`;
+}
+
+/**
+ * `/teleclaude name [name] [bot]` (#231): with no name, the names this
+ * session goes by; else names it on the bot given last (when it is one this
+ * session is attached to), or on every bot it is attached to.
+ */
+async function nameCommand($: EngineInterface, words: string[]): Promise<string> {
+  const attached = [...bots].filter(([, state]) => state.attached).map(([bot]) => bot);
+  if (words.length === 0) {
+    if (botIdentities.size === 0) {
+      return "teleclaude: this session is not attached to a bot; connect first";
+    }
+    return [...botIdentities]
+      .map(([bot, identity]) => `This session goes by ${identity.name} on ${bot}.`)
+      .join("\n");
+  }
+  const last = words[words.length - 1];
+  const bot = words.length > 1 && last !== undefined && attached.includes(last) ? last : undefined;
+  const name = (bot === undefined ? words : words.slice(0, -1)).join(" ");
+  return nameSession($, name, bot);
+}
+
+/** Names this session on a bot, or on every bot it is attached to (#231). */
+async function nameSession(
+  $: EngineInterface,
+  name: string,
+  bot: string | undefined,
+): Promise<string> {
+  const targets =
+    bot !== undefined
+      ? [bot]
+      : [...bots].filter(([, state]) => state.attached).map(([attachedBot]) => attachedBot);
+  if (targets.length === 0) {
+    return "teleclaude: this session is not attached to a bot; connect first";
+  }
+  const lines: string[] = [];
+  let failed = 0;
+  for (const target of targets) {
+    const result = await ctl($, ["rename", `--new-name=${name}`], target);
+    if (!result.ok || result.identity === undefined) {
+      failed++;
+      const why = result.ok
+        ? "the sidecar did not say the new name"
+        : (result.message ?? result.error ?? "request failed");
+      lines.push(`${target}: ${why}`);
+      continue;
+    }
+    botIdentities.set(target, { id: result.identity.id, name: result.identity.name });
+    lines.push(`This session goes by ${result.identity.name} on ${target} now.`);
+  }
+  $.ui.invalidate("prompt.context");
+  const text = lines.join("\n");
+  return failed === targets.length ? `teleclaude: ${text}` : text;
 }
 
 /** After a plugin reload: attaches again to every bot this session was attached to. */

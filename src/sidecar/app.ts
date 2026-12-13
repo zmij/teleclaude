@@ -1528,6 +1528,57 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
   };
 
+  /**
+   * `/rename [name]` (#231), the owner's, in a session's own topic of their
+   * private chat: names that session (its topic follows); with no name, says
+   * the current one. Handled here, it never reaches a session.
+   */
+  const renameCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      await answerIn(
+        message,
+        "Send /rename <name> in a session's own topic to rename that session.",
+      );
+      return;
+    }
+    const current = server.sessionName(identity);
+    if (args.trim() === "") {
+      await answerIn(
+        message,
+        `This session goes by ${current ?? "no name yet"}. Rename it: /rename <name>`,
+      );
+      return;
+    }
+    const result = server.renameSession(identity, args, { by: "owner" });
+    await answerIn(
+      message,
+      result.ok
+        ? result.previous === undefined || result.previous === result.name
+          ? `This session goes by ${result.name}.`
+          : `${result.previous} goes by ${result.name} now.`
+        : `Not renamed: ${result.reason}.`,
+    );
+  };
+
+  /**
+   * The owner renamed a session's own topic in Telegram (#231): the session
+   * takes the new name (without the status mark); a name that can't be taken
+   * is answered in the topic, and the topic gets its name back.
+   */
+  const onSessionTopicRenamed = async (message: TgMessage, threadId: number): Promise<void> => {
+    const title = message.forum_topic_edited?.name;
+    const identity = sessionTopics.identityOf(threadId);
+    if (title === undefined || identity === undefined) {
+      return;
+    }
+    const result = server.renameSession(identity, title, { by: "owner", topicTitle: title });
+    if (!result.ok) {
+      await answerIn(message, `The session keeps its name: ${result.reason}.`);
+    }
+  };
+
   /** A press on `/frontdesk`'s button; returns whether it was one. Owner only. */
   const onFrontDeskPress = async (press: CallbackPress): Promise<boolean> => {
     const match = /^fd:(\d+)$/.exec(press.data ?? "");
@@ -1649,6 +1700,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await frontDeskCommand(message);
+      return;
+    }
+    if (
+      decision.command === "rename" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await renameCommand(message, decision.args);
       return;
     }
     const recent =
@@ -2472,6 +2531,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     if (message.chat.type === "supergroup" && threadId !== undefined && isTopicService(message)) {
       onTopicService(message, threadId);
+    }
+    if (
+      message.chat.type === "private" &&
+      message.chat.id === bot.ownerId &&
+      message.from?.id === bot.ownerId &&
+      message.forum_topic_edited?.name !== undefined &&
+      threadId !== undefined
+    ) {
+      // Only the owner's renames: the sidecar's own (status marks) come from the bot.
+      await onSessionTopicRenamed(message, threadId);
     }
     telemetry.routed(recorded.action);
     keepTagged(row, message, tagged);
