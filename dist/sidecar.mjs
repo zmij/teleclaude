@@ -48459,8 +48459,11 @@ var Attachments = class {
   #readings = /* @__PURE__ */ new Map();
   #now;
   #timeZone;
+  /** A session's name as `sessions` shows it, when known; else its label is used. */
+  #nameOf;
   constructor(options = {}) {
     this.#pick = options.pick ?? ((candidates2) => candidates2[0]?.sessionId);
+    this.#nameOf = options.nameOf ?? (() => void 0);
     this.#now = options.now ?? Date.now;
     this.#timeZone = options.timeZone;
   }
@@ -48940,8 +48943,13 @@ var Attachments = class {
       event: { type: "detached", reason, ...by !== void 0 && { by } }
     };
   }
+  /** How notices name a session: its name, else the label it registered with. */
   #label(connection) {
-    return this.#byConnection.get(connection)?.label ?? "unknown session";
+    const registration = this.#byConnection.get(connection);
+    if (registration === void 0) {
+      return "unknown session";
+    }
+    return this.#nameOf(registration.sessionId) ?? registration.label;
   }
 };
 
@@ -49548,7 +49556,8 @@ var SidecarServer = class {
     this.#options = options;
     this.#attachments = new Attachments({
       ...options.pickFrontDesk !== void 0 && { pick: options.pickFrontDesk },
-      ...options.timeZone !== void 0 && { timeZone: options.timeZone }
+      ...options.timeZone !== void 0 && { timeZone: options.timeZone },
+      nameOf: /* @__PURE__ */ __name((sessionId) => this.#identities.get(sessionId)?.name, "nameOf")
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -49754,17 +49763,20 @@ var SidecarServer = class {
   #frontDeskMoved(previous, current) {
     const owner = this.#frontDeskNote;
     this.#frontDeskNote = void 0;
-    const note = owner?.text ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
+    const note = owner?.text ?? (current === void 0 ? "No front desk." : `Front desk is now ${this.#sessionName(current.sessionId, current)}.`);
     const reason = owner?.why ?? (current === void 0 ? this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached" : previous === void 0 ? "the first session attached" : "the front desk left");
     this.#log(
-      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason}`
+      `front desk: ${previous === void 0 ? "none" : this.#identityOf(previous)} -> ${current === void 0 ? "none" : this.#identityOf(current.sessionId)}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason}`
     );
     const before = previous === void 0 ? void 0 : this.#attachments.attachedSession(previous);
     const from = previous === void 0 ? void 0 : {
-      session: previous,
+      session: this.#identityOf(previous),
       name: before !== void 0 || this.#reportedAttachedName === void 0 ? this.#sessionName(previous, before) : this.#reportedAttachedName
     };
-    const to = current === void 0 ? void 0 : { session: current.sessionId, name: this.#sessionName(current.sessionId, current) };
+    const to = current === void 0 ? void 0 : {
+      session: this.#identityOf(current.sessionId),
+      name: this.#sessionName(current.sessionId, current)
+    };
     this.#reportedAttachedName = to?.name;
     const moved = {
       note,
@@ -49784,6 +49796,13 @@ var SidecarServer = class {
         event: { type: "front-desk", front: true, ...moved }
       });
     }
+  }
+  /**
+   * A session's identity, as `sessions` shows it and `session_send` takes it;
+   * the harness's session id only for a session that has none yet.
+   */
+  #identityOf(sessionId) {
+    return this.#identities.get(sessionId)?.id ?? sessionId;
   }
   /** A session's name: its identity's, else the label it attached with. */
   #sessionName(sessionId, registration) {
@@ -51162,13 +51181,7 @@ var SidecarServer = class {
         }
         const takeover = deliberate && request.takeover === true;
         const capable = request.frontDesk ?? (known === void 0 ? void 0 : this.#recordedFrontDesk(known.id)) ?? false;
-        const result = this.#attachments.attach(sessionId, {
-          ...!deliberate && { ifUnattached: true },
-          ...takeover && holder !== void 0 && { replacing: holder.sessionId },
-          ...takeover && holder === void 0 && { front: true },
-          capable
-        });
-        if (!result.ok) {
+        if (this.#attachments.bySession(sessionId) === void 0) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
@@ -51179,6 +51192,16 @@ var SidecarServer = class {
         if (identity !== void 0) {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+        }
+        const result = this.#attachments.attach(sessionId, {
+          ...!deliberate && { ifUnattached: true },
+          ...takeover && holder !== void 0 && { replacing: holder.sessionId },
+          ...takeover && holder === void 0 && { front: true },
+          capable
+        });
+        if (!result.ok) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
         }
         if (holder !== void 0 && takeover) {
           this.#identities.delete(holder.sessionId);
