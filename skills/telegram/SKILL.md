@@ -275,12 +275,17 @@ the owner's own; files follow the same rule.
   many in a short time (`rate-limited`: stop and tell the owner).
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
-  that session is away and the bot passes its messages on). Handle it yourself or tell the person
-  that session is away; never act for that project. `/teleclaude offline hold|front-desk` sets what
+  that session is away and the bot passes its messages on). `meant_for_role` instead names a role
+  none of whose holders is attached. Handle it yourself or tell the person that session is away;
+  never act for that project. `/teleclaude offline hold|front-desk` sets what
   happens to this session's messages while it is away; that is the person's call.
 - What a route names with `session:` (a watched tag or topic, a command, a GitHub watch, a widget
-  type, an app route, `dms:` for other people's DMs) comes to the session of that name; the topic
-  the owner writes in and what they reply to come first. A bot command without `session:` goes to
+  type, an app route, `dms:` for other people's DMs) comes to the session of that name; what it
+  names with `role:` comes to the sessions holding that role, as the role's dispatch picks (one of
+  them, each in turn, or all). `session:` wins when both are given. The topic the owner writes in
+  and what they reply to come first. `tag_watch`, `topic_watch` and `manage_topics` create take
+  `role` as well as `session`. A session holding no role gets nothing from outside but its own
+  topic, replies to its posts, routes naming it and its own watches and apps. A bot command without `session:` goes to
   the front desk unless the owner types it in this session's topic, also when this session's
   project file declared it.
 

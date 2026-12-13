@@ -2690,6 +2690,14 @@ export const register: Register = (on, options) => {
                 "Send its messages to another session, by name (see sessions), instead of you. " +
                 "If that session is away, the bot's offline rule applies (held, or the front desk).",
             },
+            role: {
+              type: "string",
+              description:
+                "Send its messages to the sessions holding this role (one the bot config " +
+                "defines), as the role's dispatch picks, instead of you; session wins when both " +
+                "are given. With no holder attached, the role's offline rule applies. An empty " +
+                "text clears it.",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
         },
@@ -2746,6 +2754,14 @@ export const register: Register = (on, options) => {
               description:
                 "Send its messages to another session, by name (see sessions), instead of you. " +
                 "If that session is away, the bot's offline rule applies (held, or the front desk).",
+            },
+            role: {
+              type: "string",
+              description:
+                "Send its messages to the sessions holding this role (one the bot config " +
+                "defines), as the role's dispatch picks, instead of you; session wins when both " +
+                "are given. With no holder attached, the role's offline rule applies. An empty " +
+                "text clears it.",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -3343,6 +3359,12 @@ export const register: Register = (on, options) => {
               description:
                 "create with route: send the new topic's messages to another session, by name " +
                 "(see sessions), instead of you; while it is away, the bot's offline rule applies.",
+            },
+            role: {
+              type: "string",
+              description:
+                "create with route: send the new topic's messages to the sessions holding this " +
+                "role, as its dispatch picks, instead of you; session wins when both are given.",
             },
           },
           required: ["action"],
@@ -9335,6 +9357,7 @@ interface TagWatchInfo {
   retention?: number | "forever";
   priority?: number;
   session?: string;
+  role?: string;
 }
 
 interface TagsReport {
@@ -9592,6 +9615,7 @@ function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["wat
     }),
     ...(watch.priority !== undefined && { priority: watch.priority }),
     ...(watch.session !== undefined && { session: watch.session }),
+    ...(watch.role !== undefined && { role: watch.role }),
   };
 }
 
@@ -9602,6 +9626,7 @@ function describeWatch(watch: TagWatchInfo): string {
       ? `#${watch.tag}: kept only`
       : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
+    ...(watch.role !== undefined ? [`to role ${watch.role}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(watch.chats !== undefined ? [`chats ${watch.chats.join(", ")}`] : []),
     ...(watch.retention !== undefined
@@ -9716,6 +9741,8 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
             (input.session.trim() === ""
               ? { session: undefined }
               : { session: input.session.trim() })),
+          ...(typeof input.role === "string" &&
+            (input.role.trim() === "" ? { role: undefined } : { role: input.role.trim() })),
         }) as NonNullable<PersistedTagOverride["watch"]>,
       };
     } else {
@@ -9750,6 +9777,7 @@ interface TopicWatchInfo {
   events: string[];
   stranger?: { route?: "triage" };
   session?: string;
+  role?: string;
 }
 
 interface TopicWatchesReport {
@@ -9773,6 +9801,7 @@ function persistedTopicWatch(watch: TopicWatchInfo): PersistedTopicWatch {
     ...(watch.model !== undefined && { model: watch.model }),
     from: watch.from,
     ...(watch.session !== undefined && { session: watch.session }),
+    ...(watch.role !== undefined && { role: watch.role }),
     ...(!ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event)) && {
       events: watch.events,
     }),
@@ -9850,6 +9879,7 @@ function describeTopicWatchInfo(watch: TopicWatchInfo): string {
   return [
     `topic ${watch.threadId} of ${watch.chatId} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
+    ...(watch.role !== undefined ? [`to role ${watch.role}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event))
       ? []
@@ -9963,6 +9993,10 @@ async function topicWatch($: EngineInterface, input: Record<string, unknown>): P
           session:
             typeof input.session === "string" && input.session.trim() !== ""
               ? input.session.trim()
+              : undefined,
+          role:
+            typeof input.role === "string" && input.role.trim() !== ""
+              ? input.role.trim()
               : undefined,
         }) as unknown as PersistedTopicWatch,
       ];
@@ -10947,6 +10981,10 @@ function topicsAction(input: Record<string, unknown>): Record<string, unknown> |
             session:
               typeof input.session === "string" && input.session.trim() !== ""
                 ? input.session.trim()
+                : undefined,
+            role:
+              typeof input.role === "string" && input.role.trim() !== ""
+                ? input.role.trim()
                 : undefined,
           }),
   });

@@ -187,6 +187,8 @@ export interface EnvelopeReplyToOption {
  */
 export interface EnvelopeMeantFor {
   session: string;
+  /** Meant for a role's holders, none attached (`session` is the role's name). */
+  role?: string;
   reason: "not-owner" | "offline" | "handoff";
 }
 
@@ -194,6 +196,12 @@ export interface EnvelopeMeantFor {
 function meantForGuidance(meant: EnvelopeMeantFor, what: string): string {
   if (meant.reason === "handoff") {
     return `The owner handed this ${what} to you: it was held for another session (meant_for), which was away. Handle it.`;
+  }
+  if (meant.reason === "offline" && meant.role !== undefined) {
+    return (
+      `You are the front desk: this ${what} was meant for the sessions holding a role (meant_for_role), ` +
+      "none of which is attached; handle it or tell the person they are away."
+    );
   }
   return meant.reason === "offline"
     ? `You are the front desk: this ${what} was meant for another session (meant_for), which is away; ` +
@@ -410,7 +418,8 @@ export function messageEvent(
     unread_forwards:
       message.unread !== undefined && message.unread > 0 ? message.unread : undefined,
     sent_min_ago: message.age === undefined ? undefined : Math.round(message.age / 60),
-    meant_for: message.meantFor?.session,
+    meant_for: message.meantFor?.role === undefined ? message.meantFor?.session : undefined,
+    meant_for_role: message.meantFor?.role,
     watched_topic:
       message.tag?.topic === undefined
         ? undefined

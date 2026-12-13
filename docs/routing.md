@@ -67,8 +67,24 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
 - **Which wins:** a person's command beats `--role`, and the latest command wins. The session's
   plugin keeps what a command set and sends it on every attach; the sidecar keeps a copy with the
   session's identity.
-- **What they do so far:** holding `front-desk` makes a session eligible for the front desk.
-  Routing by role (`role:` on routes, each role's dispatch and offline settings) comes next.
+- **What they do:** holding `front-desk` makes a session eligible for the front desk, and a
+  route can name a role instead of a session (`role:`, see [Targets](#targets-which-session-answers)):
+  its work goes to the sessions holding the role, as the role's `dispatch` picks:
+  - `one-active`: one holder takes it all, and keeps it while it is attached and has usage left;
+    then your `/role lead` choice (which lasts across restarts), else the first holder with usage
+    left. Moves are logged.
+  - `all`: every holder gets a copy (messages and watch events; a request that needs one answer,
+    such as a widget request, an app request, a welcome or a guard request, goes to the first).
+  - `first-available`: the first holder (in the order they attached) with usage left.
+  - `round-robin`: the holders with usage left take turns.
+  - `pick`: a helper would choose the holder, but none can be configured yet: you are told when
+    the sidecar starts, and it is routed as `first-available`.
+- **No holder attached:** the role's `offline:` says what happens (else the bot's `offline:`):
+  `hold` keeps the work for the role and gives it, together, to the first session that attaches
+  holding it or is given it; `front-desk` gives it to the front desk, marked as meant for the role.
+- **Generic sessions** get nothing from outside by default: only what reaches them through their
+  own topic, the harness, other sessions, and explicit routes (a route naming them, a reply to
+  their post, their apps' and watches' events). The front desk stays the catch-all.
 - **A role removed from the config** is dropped from the sessions holding it; they and you are
   told when they attach.
 
@@ -100,15 +116,21 @@ Where a setting says how an update is handled, it uses one vocabulary
 
 ### Targets: which session answers
 
-A route's optional `session:` names the session that answers, by its name. Every routable entry
-takes it: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
-routes, welcome messages, guard answers and other people's private chats (`dms:`). Without
-`session:` the front desk answers, except for a watch a session set itself, which stays with that
-session. A deterministic route, and a command the sidecar answers itself, run on the sidecar, so
-`session:` means nothing there.
+A route's optional `session:` names the session that answers, by its name; `role:` names a
+[role](#roles) instead, whose holders answer as its dispatch picks. Every routable entry takes
+them: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
+routes, welcome messages, guard answers and other people's private chats (`dms:`). Without either
+the front desk answers, except for a watch a session set itself, which stays with that session.
+A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
+nothing there.
 
-`session:` alone is enough: the entry keeps its kind's default route. The reference is in
-[Configuration: target sessions](configuration.md#target-sessions).
+With both, `session:` wins: it pins one session. A `session:` no session goes by falls back to
+the `role:`. A `role:` must be one the bot's `roles:` defines (or `front-desk`, the front desk
+itself); otherwise the bot's config is invalid. On a bot with one session, roles change nothing:
+the lone session gets what a `role:` names.
+
+`session:` or `role:` alone is enough: the entry keeps its kind's default route. The reference is
+in [Configuration: target sessions](configuration.md#target-sessions).
 
 ## How an update is routed
 
@@ -128,7 +150,8 @@ From an update arriving to a session or helper getting it:
    1. **Topic:** your message in a session's own topic goes to that session (General and Status:
       the front desk).
    2. **Reply:** a reply to a message a session sent goes to that session.
-   3. **Target:** what a route names a session for with `session:` goes to that session.
+   3. **Target:** what a route names a session for with `session:` goes to that session; what it
+      names a role for with `role:`, to the role's holder as its dispatch picks.
    4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
       that made the buttons, poll, widget or app.
    5. **Watch:** a message delivered for a tag or topic watch goes to the session that set the
@@ -307,6 +330,6 @@ Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
-- **Roles:** owner-defined roles per session, routes that name a role instead of a session, and
-  dispatch strategies among a role's holders ([design](design/roles.md),
-  [#255](https://github.com/zmij/teleclaude/issues/255)).
+- **Roles in the wrapper config:** a wrapped session's roles from its config file
+  ([design](design/roles.md), [#255](https://github.com/zmij/teleclaude/issues/255)); and a
+  helper to choose the holder of a `pick` role.
