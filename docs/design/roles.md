@@ -177,9 +177,8 @@ teleclaude: # for starters the bots to attach to and the roles on each; more to 
     other_bot: {} # no roles: the bot's default role
 ```
 
-**Precedence:** `teleclaude run`'s options win over the wrapper config, as decided for roles
-(`--role` over the config's roles), and a person's command wins over both for roles. That options
-beat the file for every key, not only roles, is a generalization of that decision; confirm.
+**Precedence:** `teleclaude run`'s options win over the wrapper config for every key, as a rule of
+thumb (the owner's decision), and a person's command wins over both for roles.
 
 ### Peer sessions
 
