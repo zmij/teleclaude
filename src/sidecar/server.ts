@@ -1821,6 +1821,24 @@ export class SidecarServer {
     }
   }
 
+  /**
+   * Why roles a session's watch names (tag_watch, topic_watch, manage_topics
+   * create) can't be routed to: the bot config does not define them, as a
+   * config route naming them is refused. Undefined when all are defined.
+   */
+  #undefinedRole(roles: readonly (string | undefined)[] | undefined): string | undefined {
+    const defined = this.#rolesConfig.defined;
+    const missing = [...new Set(roles ?? [])].filter(
+      (role): role is string => role !== undefined && !defined.has(role),
+    );
+    if (missing.length === 0) {
+      return undefined;
+    }
+    return `the bot config does not define ${missing.join(", ")}; it defines ${[
+      ...defined.keys(),
+    ].join(", ")}`;
+  }
+
   /** What happens to a role's work with no holder attached: its `offline:`, else the bot's, else hold. */
   #roleOfflineRule(role: string): OfflineRule {
     return this.roleDefinition(role)?.offline ?? this.#options.offlineRule ?? "hold";
@@ -4116,6 +4134,11 @@ export class SidecarServer {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        const badTagRole = this.#undefinedRole(request.overrides?.map((o) => o.watch?.role));
+        if (badTagRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badTagRole);
+          return;
+        }
         if (request.overrides !== undefined) {
           if (request.overrides.length === 0) {
             this.#tagOverrides.delete(sessionId);
@@ -4136,6 +4159,11 @@ export class SidecarServer {
       case "topic-watches": {
         if (!this.#attachments.status(sessionId).registered) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        const badTopicRole = this.#undefinedRole(request.watches?.map((watch) => watch.role));
+        if (badTopicRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badTopicRole);
           return;
         }
         if (request.watches !== undefined) {
@@ -4722,6 +4750,14 @@ export class SidecarServer {
         const run = this.#options.admin;
         if (run === undefined) {
           this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
+          return;
+        }
+        const badCreateRole =
+          request.action.kind === "topic-create"
+            ? this.#undefinedRole([request.action.watch?.role])
+            : undefined;
+        if (badCreateRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badCreateRole);
           return;
         }
         try {

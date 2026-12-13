@@ -2616,9 +2616,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     // Both leads were told of the move, as the front desk's are.
     const leads = (events: SessionEvent[]) =>
       events.flatMap((event) => (event.type === "role-lead" ? [[event.lead, event.reason]] : []));
-    await vi.waitFor(() =>
-      expect(leads(b.events)).toEqual([[true, "the owner's /role lead"]]),
-    );
+    await vi.waitFor(() => expect(leads(b.events)).toEqual([[true, "the owner's /role lead"]]));
     expect(leads(a.events)).toEqual([
       [true, "the first session holding the role"],
       [false, "the owner's /role lead"],
@@ -2649,6 +2647,31 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
         }),
       ]),
     );
+  });
+
+  it("refuses a session's watch naming a role the bot config does not define (roles, step 2)", async () => {
+    await start(undefined, { roles: ROLES });
+    await two();
+    await expect(
+      ctl({
+        type: "tags",
+        sessionId: "a",
+        overrides: [{ tag: "x", watch: { from: "all", route: "agent", role: "nope" } }],
+      } as never),
+    ).rejects.toThrow(/does not define nope/);
+    await expect(
+      ctl({
+        type: "topic-watches",
+        sessionId: "a",
+        watches: [{ chat: GROUP_CHAT, topic: 5, route: "agent", role: "nope" }],
+      } as never),
+    ).rejects.toThrow(/does not define nope/);
+    const fine = await ctl({
+      type: "tags",
+      sessionId: "a",
+      overrides: [{ tag: "x", watch: { from: "all", route: "agent", role: "turns" } }],
+    } as never);
+    expect(fine.tags?.overrides[0]?.watch?.role).toBe("turns");
   });
 
   it("ignores roles on a bot with one session", async () => {
