@@ -22,9 +22,14 @@
  * identity). Unset, it goes where it went before: the front desk, or the
  * session a watch or a made thing belongs to. `deterministic` runs on the
  * sidecar, so a session there is ignored.
+ *
+ * `role:` names a role instead (docs/design/roles.md): the route's work goes
+ * to the sessions holding it, as the role's dispatch picks. `session:` pins
+ * one session, so with both given `session:` wins.
  */
 
 import { cleanSessionName } from "./identity.js";
+import { GENERIC_ROLE, ROLE_NAME } from "./roles.js";
 import { checkUnknownKeys } from "./unknown-keys.js";
 
 export type Route = "agent" | "delegate" | "triage" | "deterministic";
@@ -47,6 +52,8 @@ export interface RouteSpec<R extends Route = Route> {
   triage?: RouteDefinition;
   /** The session the route's work goes to, by name; unset: where it goes by default. */
   session?: string;
+  /** The role whose holders the route's work goes to (when no `session:` pins one). */
+  role?: string;
 }
 
 /** The keys a route spec takes in a config map. */
@@ -58,6 +65,7 @@ export const ROUTE_SPEC_KEYS = [
   "instructions-file",
   "model",
   "session",
+  "role",
 ] as const;
 
 /**
@@ -76,6 +84,42 @@ export function parseRouteSession(value: unknown, where: string): string | undef
   } catch (error) {
     throw new RouteError(`${where}.session: ${(error as Error).message}`);
   }
+}
+
+/**
+ * A route's `role:`: a role's name (docs/design/roles.md). Whether the bot
+ * defines it is checked once the bot's `roles:` is read. Undefined when not
+ * given; `generic` is no role, so no route can name it.
+ */
+export function parseRouteRole(value: unknown, where: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string" || !ROLE_NAME.test(value)) {
+    throw new RouteError(
+      `${where}.role must be a role's name (lowercase letters, digits and dashes, starting with a letter)`,
+    );
+  }
+  if (value === GENERIC_ROLE) {
+    throw new RouteError(
+      `${where}.role: generic means no role, so no route can name it; name a session instead`,
+    );
+  }
+  return value;
+}
+
+/** Where a route's work goes by name: a session (`session:`), or a role's holders (`role:`). */
+export interface RouteNames {
+  session?: string;
+  role?: string;
+}
+
+/** The `session:` and `role:` of something that has them, only those given (for spreading). */
+export function routeNames(from: RouteNames | undefined): RouteNames {
+  return {
+    ...(from?.session !== undefined && { session: from.session }),
+    ...(from?.role !== undefined && { role: from.role }),
+  };
 }
 
 /** Thrown for an invalid route spec; the caller turns it into its own config error. */
@@ -119,6 +163,10 @@ export function parseRouteSpec<R extends Route>(
   const session = parseRouteSession(map.session, where);
   if (session !== undefined) {
     spec.session = session;
+  }
+  const role = parseRouteRole(map.role, where);
+  if (role !== undefined) {
+    spec.role = role;
   }
   for (const helper of HELPER_ROUTES) {
     if (map[helper] === undefined) {
@@ -235,6 +283,8 @@ export interface LooseRouteSpec<R extends Route = Route> {
   triage?: PartialRouteDefinition;
   /** The session the route's work goes to, by name (see {@link RouteSpec}). */
   session?: string;
+  /** The role whose holders the route's work goes to (see {@link RouteSpec}). */
+  role?: string;
 }
 
 /**

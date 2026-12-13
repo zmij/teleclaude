@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import type { SenderRef } from "../shared/protocol.js";
+import { type RouteNames, routeNames } from "../shared/routes.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import {
   checkLayout,
@@ -45,7 +46,7 @@ export interface WidgetServiceDeps {
   /** Delivers an event to the attached session (false when none is attached). */
   notify: (event: WidgetQueryEvent | WidgetsReportEvent) => boolean;
   /** The session a widget type's requests go to, by name (the config's `widgets:` `session:`). */
-  sessionOf?: (widget: { type: string; chatId: number; messageId: number }) => string | undefined;
+  sessionOf?: (widget: { type: string; chatId: number; messageId: number }) => RouteNames;
   log: (line: string) => void;
   /** Structured events (ids, kinds, sizes and timings; never the data itself). */
   events?: Logger;
@@ -351,7 +352,7 @@ export class WidgetService {
       data: query.data,
       user,
       deadline: now + autoAnswerMs,
-      ...(session !== undefined && { session }),
+      ...routeNames(session),
     });
     routed(delivered ? "session" : "undelivered");
     if (!delivered) {

@@ -32,6 +32,13 @@ export interface RouteTarget<S> {
   name: string;
   /** The attached session; undefined while it is away. */
   session?: S;
+  /**
+   * A role's route (`role:`): the role. With no holder attached (no
+   * `session`, no `identity`), it follows the role's offline rule.
+   */
+  role?: string;
+  /** `all`: the other holders that get a copy. */
+  also?: S[];
 }
 
 export interface RoutingFacts<S> {
@@ -57,15 +64,19 @@ export interface RoutingFacts<S> {
    * Events (presses, votes, app events) for an absent creator are always held.
    */
   offline?: OfflineRule | ((identity: string) => OfflineRule);
+  /** What happens to a role's work when no holder is attached (its `offline:`, else the bot's). */
+  roleOffline?: (role: string) => OfflineRule;
   /** Whether this is an event (a press, vote, app event), not a message. */
   event?: boolean;
 }
 
 export type RouteDecision<S> =
   /** To this session (the front desk when `rule` is `front-desk`), noted when meant for another. */
-  | { action: "deliver"; rule: RoutingRule; session?: S; meantFor?: MeantFor }
+  | { action: "deliver"; rule: RoutingRule; session?: S; meantFor?: MeantFor; also?: S[] }
   /** Kept for the absent session under this identity until it attaches again. */
-  | { action: "hold"; rule: RoutingRule; identity: string; name: string };
+  | { action: "hold"; rule: RoutingRule; identity: string; name: string }
+  /** Kept for the role until a session holding it attaches. */
+  | { action: "hold-role"; rule: RoutingRule; role: string };
 
 const ORDER: readonly Exclude<RoutingRule, "front-desk">[] = [
   "topic",
@@ -92,7 +103,23 @@ export function decideRoute<S>(facts: RoutingFacts<S>): RouteDecision<S> {
       continue;
     }
     if (target.session !== undefined) {
-      return { action: "deliver", rule, session: target.session };
+      return {
+        action: "deliver",
+        rule,
+        session: target.session,
+        ...(target.also !== undefined && target.also.length > 0 && { also: target.also }),
+      };
+    }
+    if (target.role !== undefined && target.identity === undefined) {
+      // No session holding the role is attached: the role's offline rule.
+      if ((facts.roleOffline?.(target.role) ?? "hold") === "hold") {
+        return { action: "hold-role", rule, role: target.role };
+      }
+      return {
+        action: "deliver",
+        rule: "front-desk",
+        meantFor: { session: target.name, role: target.role, reason: "offline" },
+      };
     }
     if (target.identity === undefined) {
       // Away and unknown to the store: nobody to hold it for.

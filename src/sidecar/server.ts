@@ -79,6 +79,7 @@ import {
   type RolesConfig,
   rolesText,
 } from "../shared/roles.js";
+import { type RouteNames, routeNames } from "../shared/routes.js";
 import {
   groupId,
   groupName,
@@ -123,6 +124,7 @@ import {
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
+import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
 import {
   describeCandidates,
   resolvePeer,
@@ -410,7 +412,7 @@ export interface SidecarServerOptions {
    * The session a private chat of someone with access (not the owner) goes
    * to, by name (`dms:`, #225); undefined: the front desk.
    */
-  dmSession?: (userId: number) => string | undefined;
+  dmSession?: (userId: number) => RouteNames;
   /**
    * The session names the config's routes give (`session:`), for status and
    * doctor to say which no session goes by (#225).
@@ -572,6 +574,12 @@ export interface SessionRecorder {
   setRoles?(identity: string, roles: readonly string[] | undefined, byCommand: boolean): void;
   /** Every identity with roles stored. */
   everyRoles?(): { id: string; stored: StoredRoles }[];
+  /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
+  roleLead?(role: string): string | undefined;
+  /** Records the owner's lead choice for a role. */
+  setRoleLead?(role: string, identity: string): void;
+  /** Forgets the lead choice for a role if it is this identity. */
+  clearRoleLead?(role: string, identity: string): void;
 }
 
 /**
@@ -910,6 +918,10 @@ export class SidecarServer {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   readonly #roles = new Map<string, string[]>();
+  /** Routing by role: what each role's dispatch keeps (its active holder, its last turn). */
+  readonly #roleStates = new Map<string, RoleState>();
+  /** The owner's lead choices per role when there is no store. */
+  readonly #roleLeadsInMemory = new Map<string, string>();
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote: { text?: string; why?: string } | undefined;
   /** A topic sync runs; another is wanted after it. */
@@ -948,6 +960,7 @@ export class SidecarServer {
     this.#transfers = new Transfers(options.transfersDir);
     this.#groupsOf = cachedGroups(options.groupsOf);
     this.#sweepRoles();
+    this.#reportPickRoles();
   }
 
   /**
@@ -1105,46 +1118,58 @@ export class SidecarServer {
    * rule says. Someone else's private chat goes to the front desk, or to the
    * session its command (`session:`) or the `dms:` config names for them.
    */
-  async deliverMessage(
-    message: IncomingMessage,
-    route: { session?: string } = {},
-  ): Promise<boolean> {
+  async deliverMessage(message: IncomingMessage, route: RouteNames = {}): Promise<boolean> {
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const wrapper = notOwner ? undefined : this.#topicWrapper(message);
     if (wrapper !== undefined) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
       return true;
     }
-    // Someone else's private chat: the command's own `session:` over the
-    // user's `dms.users` entry over `dms:` itself.
+    // Someone else's private chat: the command's own `session:` or `role:`
+    // over the user's `dms.users` entry over `dms:` itself.
     const dmTarget =
       notOwner && message.chat.type === "private"
-        ? this.#namedTarget(route.session ?? this.#options.dmSession?.(message.from.id))
+        ? this.#routeTarget(named(route) ? route : this.#options.dmSession?.(message.from.id), true)
         : undefined;
+    const offline = (identity: string): OfflineRule => this.#offlineRule(identity);
+    const roleOffline = (role: string): OfflineRule => this.#roleOfflineRule(role);
     const decision =
       dmTarget !== undefined
-        ? // Someone else's private chat a session is named for: only that rule.
-          decideRoute({ target: dmTarget, offline: (identity) => this.#offlineRule(identity) })
+        ? // Someone else's private chat a session or role is named for: only that rule.
+          decideRoute({ target: dmTarget, offline, roleOffline })
         : decideRoute({
             topic: notOwner ? undefined : this.#topicTarget(message),
             reply: this.#replyTarget(message),
-            target: this.#namedTarget(route.session ?? message.tag?.session),
+            target: this.#routeTarget(named(route) ? route : message.tag, true),
             watch: this.#watchTarget(message),
             notOwner,
-            offline: (identity) => this.#offlineRule(identity),
+            offline,
+            roleOffline,
           });
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
       return false;
     }
+    if (decision.action === "hold-role") {
+      this.#hold(roleHeldKey(decision.role), message);
+      await this.#tellOffline(
+        roleHeldKey(decision.role),
+        decision.role,
+        message.chat,
+        roleOfflineReply(decision.role),
+      );
+      return false;
+    }
     const routed: IncomingMessage =
       decision.meantFor === undefined ? message : { ...message, meantFor: decision.meantFor };
     if (decision.session !== undefined) {
-      this.#write(this.#connectionFor(decision.session, routed), {
-        type: "event",
-        event: { type: "message", ...routed },
-      });
+      for (const session of [decision.session, ...(decision.also ?? [])]) {
+        this.#write(this.#connectionFor(session, routed), {
+          type: "event",
+          event: { type: "message", ...routed },
+        });
+      }
       return true;
     }
     const attached = this.#attachments.attached;
@@ -1527,8 +1552,7 @@ export class SidecarServer {
 
   /**
    * Why a role can't be led (`/role lead`, `/teleclaude role lead`), or
-   * undefined when it can: only `one-active` roles have a lead, and so far
-   * only the front desk's is built (the others come with routing by role).
+   * undefined when it can: only `one-active` roles have a lead.
    */
   leadProblem(role: string): string | undefined {
     const definition = this.roleDefinition(role);
@@ -1538,10 +1562,212 @@ export class SidecarServer {
     if (definition.dispatch !== "one-active") {
       return `${role} has no lead: its dispatch is ${definition.dispatch}, not one-active.`;
     }
-    if (role !== FRONT_DESK_ROLE) {
-      return `${role} gets its lead with routing by role, which is not built yet; only the front desk has one so far.`;
-    }
     return undefined;
+  }
+
+  /**
+   * The owner's `/role lead <role>` (or the session's `/teleclaude role lead`)
+   * for a `one-active` role other than the front desk: the session attached
+   * under that identity takes the role's work now, and is the owner's choice
+   * when the one taking it goes (it outlives a sidecar restart). A session
+   * that does not hold the role gets it, as `/frontdesk` gives the front desk.
+   */
+  async makeRoleLead(identity: string, role: string): Promise<FrontDeskChoice> {
+    const target = this.#identityTarget(identity);
+    if (target.session === undefined) {
+      return { status: "not-attached", name: target.name };
+    }
+    const sessionId = target.session.sessionId;
+    const held = this.#heldBy(sessionId);
+    const added = !held.includes(role);
+    if (added) {
+      await this.#setRoles(sessionId, [...held, role]);
+    }
+    this.#setRoleLead(role, this.#identityOf(sessionId));
+    const state = this.#roleStates.get(role) ?? {};
+    const before = state.active;
+    this.#roleStates.set(role, { ...state, active: sessionId });
+    const limited = this.#limitOf(sessionId);
+    const previous =
+      before === undefined || before === sessionId
+        ? undefined
+        : this.#attachments.attachedSession(before);
+    if (before !== sessionId) {
+      this.#log(
+        `role ${role}: ${before === undefined ? "none" : this.#identityOf(before)} -> ${this.#identityOf(sessionId)}: the owner chose it`,
+      );
+    }
+    if (before === sessionId) {
+      return {
+        status: "already",
+        name: target.name,
+        ...(limited !== undefined && { limited }),
+        ...(added && { roleAdded: true }),
+      };
+    }
+    return {
+      status: "moved",
+      name: target.name,
+      sessionId,
+      ...(added && { roleAdded: true }),
+      ...(previous !== undefined && {
+        previous: {
+          sessionId: previous.sessionId,
+          name: this.#sessionName(previous.sessionId, previous),
+          // Watches go with the front desk only.
+          watches: 0,
+        },
+      }),
+      ...(limited !== undefined && { limited }),
+    };
+  }
+
+  /** The identity the owner chose to lead a role, while that choice stands. */
+  #roleLead(role: string): string | undefined {
+    try {
+      const stored = this.#options.sessions?.roleLead?.(role);
+      if (stored !== undefined) {
+        return stored;
+      }
+    } catch (error) {
+      this.#log(`reading the lead of ${role} failed: ${(error as Error).message}`);
+    }
+    return this.#roleLeadsInMemory.get(role);
+  }
+
+  /** Records the owner's lead choice for a role; a store that fails is logged. */
+  #setRoleLead(role: string, identity: string): void {
+    this.#roleLeadsInMemory.set(role, identity);
+    try {
+      this.#options.sessions?.setRoleLead?.(role, identity);
+    } catch (error) {
+      this.#log(`recording the lead of ${role} failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Forgets the lead choice for the roles a session no longer holds. */
+  #forgetRoleLeads(identity: string, held: readonly string[]): void {
+    for (const role of this.#rolesConfig.defined.keys()) {
+      if (role === FRONT_DESK_ROLE || held.includes(role)) {
+        continue;
+      }
+      if (this.#roleLeadsInMemory.get(role) === identity) {
+        this.#roleLeadsInMemory.delete(role);
+      }
+      try {
+        this.#options.sessions?.clearRoleLead?.(role, identity);
+      } catch (error) {
+        this.#log(`forgetting the lead of ${role} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /**
+   * The bot config's `pick` roles: a helper should choose their holder, and
+   * none can be configured yet, so they are routed as `first-available`; the
+   * owner is told once, when the sidecar starts.
+   */
+  #reportPickRoles(): void {
+    const picked = [...this.#rolesConfig.defined]
+      .filter(([, definition]) => definition.dispatch === "pick")
+      .map(([role]) => role);
+    if (picked.length === 0) {
+      return;
+    }
+    const text = `${picked.join(", ")} ${picked.length === 1 ? "has" : "have"} dispatch pick, but no helper is configured to pick the holder; routed as first-available.`;
+    this.#log(text);
+    void this.#notice("roles", this.#options.ownerChatId, text);
+  }
+
+  /**
+   * Where a route's names (`session:`, `role:`) send its work: the session it
+   * names (it wins over the role), else the role's holder as its dispatch
+   * picks. A session name no session goes by falls back to the role, if any.
+   * `fanOut`: `all` gives every holder a copy (messages and watch events; a
+   * request that needs one answer goes to the first holder only).
+   */
+  #routeTarget(
+    names: RouteNames | undefined,
+    fanOut: boolean,
+  ): RouteTarget<Registration> | undefined {
+    const session = this.#namedTarget(names?.session);
+    if (session !== undefined || names?.role === undefined) {
+      return session;
+    }
+    return this.#roleTarget(names.role, fanOut);
+  }
+
+  /**
+   * A role's holder as its dispatch picks (with the others for `all`), or,
+   * with none attached, the role alone (its offline rule applies). The front
+   * desk role is the front desk. A bot with one session ignores roles: the
+   * lone session takes it.
+   */
+  #roleTarget(role: string, fanOut: boolean): RouteTarget<Registration> | undefined {
+    const all = this.#attachments.attachedAll();
+    const [lone] = all;
+    if (all.length === 1 && lone !== undefined && !this.#roleMatters(lone)) {
+      return this.#sessionTarget(lone);
+    }
+    if (role === FRONT_DESK_ROLE) {
+      const front = this.#attachments.attached;
+      return front === undefined ? undefined : this.#sessionTarget(front);
+    }
+    const holders: RoleHolder<Registration>[] = all
+      .filter((session) => this.#heldBy(session.sessionId).includes(role))
+      .map((session) => {
+        const identity = this.#identities.get(session.sessionId)?.id;
+        return {
+          id: session.sessionId,
+          ...(identity !== undefined && { identity }),
+          session,
+          headroom: this.#attachments.hasHeadroom(session.sessionId),
+        };
+      });
+    const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
+    const before = this.#roleStates.get(role) ?? {};
+    const lead = dispatch === "one-active" ? this.#roleLead(role) : undefined;
+    const result = dispatchRole(dispatch, holders, before, lead);
+    this.#roleStates.set(role, result.state);
+    if (dispatch === "one-active" && result.state.active !== before.active) {
+      this.#log(
+        `role ${role}: ${before.active === undefined ? "none" : this.#identityOf(before.active)} -> ${
+          result.state.active === undefined ? "none" : this.#identityOf(result.state.active)
+        }`,
+      );
+    }
+    const [first, ...rest] = result.to;
+    if (first === undefined) {
+      return { name: role, role };
+    }
+    return {
+      ...this.#sessionTarget(first.session),
+      role,
+      ...(fanOut && rest.length > 0 && { also: rest.map((holder) => holder.session) }),
+    };
+  }
+
+  /** What happens to a role's work with no holder attached: its `offline:`, else the bot's, else hold. */
+  #roleOfflineRule(role: string): OfflineRule {
+    return this.roleDefinition(role)?.offline ?? this.#options.offlineRule ?? "hold";
+  }
+
+  /**
+   * What was held for the roles a session holds (none of their holders was
+   * attached) goes to it now, together, as a session's own held messages do.
+   */
+  #deliverRoleHeld(session: Registration): void {
+    for (const role of this.#heldBy(session.sessionId)) {
+      const held = this.#takeHeld(roleHeldKey(role));
+      if (held.length === 0) {
+        continue;
+      }
+      this.#offlineTold.delete(roleHeldKey(role));
+      this.#deliverHeldItems(held, session, `role ${role}`);
+      this.#log(
+        `role ${role}: ${held.length} held message(s) delivered to ${this.#identityOf(session.sessionId)}`,
+      );
+    }
   }
 
   /**
@@ -1604,6 +1830,12 @@ export class SidecarServer {
     }
     await this.#apply(this.#attachments.setCapable(sessionId, this.#frontDeskCapable(roles)));
     this.#checkCommands();
+    if (identity !== undefined) {
+      this.#forgetRoleLeads(identity, effectiveRoles(roles, this.#rolesConfig));
+    }
+    if (session !== undefined) {
+      this.#deliverRoleHeld(session);
+    }
   }
 
   /**
@@ -1866,7 +2098,7 @@ export class SidecarServer {
   widgetTarget(
     widget: { type: string; chatId: number; messageId: number },
     config: WidgetsConfig | undefined,
-  ): string | undefined {
+  ): RouteNames {
     let identity: string | undefined;
     try {
       identity = this.#options.sessions?.madeBy?.(createdKey(widget.chatId, widget.messageId));
@@ -1885,9 +2117,17 @@ export class SidecarServer {
         own = {};
       }
     }
-    return (
-      own.type ?? config?.types[widget.type]?.session ?? own.default ?? config?.default.session
-    );
+    const forType = config?.types[widget.type];
+    if (own.type !== undefined) {
+      return { session: own.type };
+    }
+    if (named(forType)) {
+      return routeNames(forType);
+    }
+    if (own.default !== undefined) {
+      return { session: own.default };
+    }
+    return routeNames(config?.default);
   }
 
   /** The offline rule for a session: its own setting, else the bot's, else hold. */
@@ -1905,13 +2145,18 @@ export class SidecarServer {
    * The first message held for an away session gets one short reply, in the
    * owner's chat only (the topic or thread it was written in).
    */
-  async #tellOffline(identity: string, name: string, chat: ChatRef): Promise<void> {
+  async #tellOffline(identity: string, name: string, chat: ChatRef, text?: string): Promise<void> {
     if (chat.id !== this.#options.ownerChatId || this.#offlineTold.has(identity)) {
       return;
     }
     this.#offlineTold.add(identity);
     try {
-      await this.#options.messenger.send(chat.id, offlineReply(name), chat.threadId, "sidecar");
+      await this.#options.messenger.send(
+        chat.id,
+        text ?? offlineReply(name),
+        chat.threadId,
+        "sidecar",
+      );
     } catch (error) {
       this.#log(
         `telling the owner session ${identity} is away failed: ${(error as Error).message}`,
@@ -2383,7 +2628,7 @@ export class SidecarServer {
     }
     const key = this.#creatorOf(event);
     let creator = key === undefined ? undefined : this.#madeByTarget(key);
-    let target = this.#namedTarget(routedSessionOf(event));
+    let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
     if (event.type === "widget-query" && creator?.session === undefined) {
       // A widget's request waits only moments: with its creator away, the
       // front desk answers it rather than nobody.
@@ -2404,11 +2649,19 @@ export class SidecarServer {
       notOwner:
         event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
       offline: (identity) => this.#offlineRule(identity),
+      roleOffline: (role) => this.#roleOfflineRule(role),
       event: true,
     });
     if (decision.action === "hold") {
       this.#hold(decision.identity, { heldEvent: event });
       return;
+    }
+    if (decision.action === "hold-role") {
+      this.#hold(roleHeldKey(decision.role), { heldEvent: event });
+      return;
+    }
+    for (const also of decision.also ?? []) {
+      this.#write(also.connection, { type: "event", event });
     }
     const attached = decision.session ?? this.#attachments.attached;
     if (attached === undefined) {
@@ -3528,6 +3781,13 @@ export class SidecarServer {
             this.#deliverHeld(identity.id, session);
           }
         }
+        {
+          // What was held for its roles (no holder was attached) comes to it now.
+          const session = this.#attachments.attachedSession(sessionId);
+          if (session !== undefined) {
+            this.#deliverRoleHeld(session);
+          }
+        }
         return;
       }
       case "wrap": {
@@ -3870,7 +4130,10 @@ export class SidecarServer {
           );
           return;
         }
-        const choice = await this.makeFrontDesk(identity);
+        const choice =
+          request.role === FRONT_DESK_ROLE
+            ? await this.makeFrontDesk(identity)
+            : await this.makeRoleLead(identity, request.role);
         if (choice.status === "not-attached") {
           this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
           return;
@@ -5750,10 +6013,6 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
 }
 
 /**
- * The session an event's route names (`session:`, #225), if it names one:
- * GitHub watch events, watched topics' events, app and widget requests, and
- * welcome and guard requests carry the name their route set.
- */
 /** Events that wait only moments: never held for an away target (#225). */
 const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "widget-query",
@@ -5761,17 +6020,38 @@ const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "welcome-request",
 ]);
 
-function routedSessionOf(event: SessionEvent): string | undefined {
+/** Events a role's `all` dispatch gives every holder a copy of (they need no single answer). */
+const FAN_OUT_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
+  "watch-event",
+  "topic-watch-event",
+]);
+
+function routedNamesOf(event: SessionEvent): RouteNames | undefined {
   switch (event.type) {
     case "watch-event":
-      return event.watch.session;
+      return routeNames(event.watch);
     case "topic-watch-event":
     case "app-request":
     case "widget-query":
     case "welcome-request":
     case "guard-request":
-      return event.session;
+      return routeNames(event);
     default:
       return undefined;
   }
+}
+
+/** Whether something names a session or a role to route to. */
+function named(names: RouteNames | undefined): names is RouteNames {
+  return names?.session !== undefined || names?.role !== undefined;
+}
+
+/** What is held for a role with no holder attached is kept under this key (never an identity). */
+function roleHeldKey(role: string): string {
+  return `role:${role}`;
+}
+
+/** The reply to the owner when a message for a role is held: no holder is attached. */
+export function roleOfflineReply(role: string): string {
+  return `No session holding ${role} is attached. Your message is held and reaches one when it attaches.`;
 }

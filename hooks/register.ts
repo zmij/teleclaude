@@ -216,7 +216,7 @@ interface MessagePayload {
   /** Set for someone else's private chat whose `dms:` config gives it a route. */
   dm?: DmDelivery;
   /** Set when it reached this session though meant for another (#225). */
-  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
+  meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
 }
 
 type SessionEvent =
@@ -10068,7 +10068,7 @@ interface IncomingMessage {
   /** Set for someone else's private chat whose `dms:` config gives it a route. */
   dm?: DmDelivery;
   /** Set when it reached this session, the front desk, though meant for another (#225). */
-  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
+  meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
 }
 
 /**

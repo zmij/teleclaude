@@ -25,6 +25,8 @@ export interface TagWatch {
    * set the watch, or the front desk for the config's.
    */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
   /** Whose messages are dispatched (default `all`: everyone's, as data unless they have access). */
   from: TagFrom;
   /** Only messages in these chats (default: every chat the bot is in). */
@@ -49,6 +51,8 @@ export interface TagStrangerRoute {
   model?: string;
   /** The session whose triage helper answers them, by name; unset: the front desk. */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** How the sender of a moved message is told where it went. */

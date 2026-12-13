@@ -53,7 +53,8 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
-import { rolesText } from "../shared/roles.js";
+import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
+import { routeNames } from "../shared/routes.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -1595,7 +1596,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         await answerIn(message, problem);
         return;
       }
-      await frontDeskCommand(message);
+      if (name === FRONT_DESK_ROLE) {
+        await frontDeskCommand(message);
+        return;
+      }
+      const choice = await server.makeRoleLead(identity, name);
+      if (choice.status === "not-attached") {
+        await answerIn(message, `${choice.name} is not attached; ${name} stays where it is.`);
+        return;
+      }
+      const given = choice.roleAdded === true ? ` It was given ${name}.` : "";
+      const limit =
+        choice.limited === undefined
+          ? ""
+          : ` ⚠️ ${choice.name} is out of its usage limits${choice.limited.until}: another holder takes the role's work until it has headroom again.`;
+      if (choice.status === "already") {
+        await answerIn(message, `${choice.name} leads ${name} already.${given}${limit}`);
+        return;
+      }
+      await answerIn(
+        message,
+        `${choice.name} leads ${name} now: it takes the role's work.${given}${
+          choice.previous === undefined ? "" : ` ${choice.previous.name} holds the role still.`
+        }${limit}`,
+      );
       return;
     }
     const change = await server.changeRoles(identity, op, name);
@@ -2798,11 +2822,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       };
     }
     const ephemeral = delivery.ephemeral?.id;
-    const commandSession =
-      decision.command === undefined ? undefined : commands().get(decision.command.name)?.session;
+    // The command's own `session:` or `role:` (#225, docs/design/roles.md).
     const delivered = await server.deliverMessage(
       delivery,
-      commandSession === undefined ? {} : { session: commandSession },
+      routeNames(
+        decision.command === undefined ? undefined : commands().get(decision.command.name),
+      ),
     );
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, delivery.chat.threadId);
@@ -3626,7 +3651,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       event,
       ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
       at: message.date * 1000,
-      ...(watch.session !== undefined && { session: watch.session }),
+      ...routeNames(watch),
     };
     events.info("topic_watch.event", "a watched topic changed", {
       chat_id: chatId,

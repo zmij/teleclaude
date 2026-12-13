@@ -6,6 +6,7 @@ import {
   parseLooseRouteSpec,
   ROUTE_SPEC_KEYS,
   RouteError,
+  routeNames,
 } from "./routes.js";
 import { checkUnknownKeys } from "./unknown-keys.js";
 
@@ -150,6 +151,8 @@ export interface WidgetQueryEvent {
   deadline: number;
   /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** A widget the attaching session owns or takes over, as the attach report lists it. */
@@ -201,6 +204,8 @@ export interface WidgetHandlerConfig {
   delegate?: PartialRouteDefinition;
   /** The session its requests go to, by name (`session:`); unset: the widget's maker, or the front desk. */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /**
@@ -502,7 +507,7 @@ function parseHandlerConfig(
     route: spec.route,
     ...(spec.triage !== undefined && { triage: spec.triage }),
     ...(spec.delegate !== undefined && { delegate: spec.delegate }),
-    ...(spec.session !== undefined && { session: spec.session }),
+    ...routeNames(spec),
   };
 }
 

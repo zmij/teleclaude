@@ -1,4 +1,5 @@
 import type { SessionEvent, TagDelivery } from "../shared/protocol.js";
+import { routeNames } from "../shared/routes.js";
 import type { TagWatch } from "../shared/tags.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import {
@@ -36,7 +37,7 @@ export function matchTopic(watch: TopicWatch, allowed: boolean, stranger: boolea
     from: watch.from,
     ...(watch.instructions !== undefined && { instructions: watch.instructions }),
     ...(watch.model !== undefined && { model: watch.model }),
-    ...(watch.session !== undefined && { session: watch.session }),
+    ...routeNames(watch),
   };
   const match: TagMatch = { matched: [asTag], others: [], ...(stranger && { stranger: true }) };
   if (!watch.events.includes("message") || (watch.from === "allowed" && !allowed)) {
@@ -57,9 +58,8 @@ export function matchTopic(watch: TopicWatch, allowed: boolean, stranger: boolea
       route: route.route,
       ...(route.instructions !== undefined && { instructions: route.instructions }),
       ...(route.model !== undefined && { model: route.model }),
-      ...((route.session ?? watch.session) !== undefined && {
-        session: route.session ?? watch.session,
-      }),
+      // The strangers' route keeps the watch's session or role unless it names its own.
+      ...routeNames(route.session !== undefined || route.role !== undefined ? route : watch),
     },
   };
 }

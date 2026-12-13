@@ -1040,10 +1040,10 @@ describe("commands", () => {
       "config.yaml",
     );
     const bot = config.bots.get("a");
-    expect(dmSession(bot?.dms, 42)).toBe("alice");
-    expect(dmSession(bot?.dms, 43)).toBe("support");
-    expect(dmSession(bot?.dms, 44)).toBe("support");
-    expect(dmSession(undefined, 44)).toBeUndefined();
+    expect(dmSession(bot?.dms, 42)).toEqual({ session: "alice" });
+    expect(dmSession(bot?.dms, 43)).toEqual({ session: "support" });
+    expect(dmSession(bot?.dms, 44)).toEqual({ session: "support" });
+    expect(dmSession(undefined, 44)).toEqual({});
     expect(() =>
       parseConfig(
         `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      users:\n        bob: { session: x }\n`,
@@ -1071,8 +1071,8 @@ describe("commands", () => {
     });
     // A user entry with only a session keeps everyone's route, and vice versa.
     expect(dmRoute(dms, 43)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });
-    expect(dmSession(dms, 43)).toBe("bob");
-    expect(dmSession(dms, 42)).toBe("support");
+    expect(dmSession(dms, 43)).toEqual({ session: "bob" });
+    expect(dmSession(dms, 42)).toEqual({ session: "support" });
     expect(dmRoute(dms, 44)).toEqual({ route: "deterministic", response: "Not now.", key: "44" });
     expect(dmRoute(dms, 45)).toEqual({ route: "agent", key: "45" });
     expect(dmRoute(dms, 46)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });

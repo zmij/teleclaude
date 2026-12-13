@@ -2465,7 +2465,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
 
   it("routes other people's private chats by dms:, per user over everyone's (#225)", async () => {
     await start(undefined, {
-      dmSession: (userId) => (userId === STRANGER ? "beta" : "alpha"),
+      dmSession: (userId) => ({ session: userId === STRANGER ? "beta" : "alpha" }),
     });
     const { a, b } = await two();
     const fromStranger: IncomingMessage = {
@@ -2483,7 +2483,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
   });
 
   it("gives a command's session: precedence over dms: in other people's private chats", async () => {
-    await start(undefined, { dmSession: () => "beta" });
+    await start(undefined, { dmSession: () => ({ session: "beta" }) });
     const { a, b } = await two();
     const command: IncomingMessage = {
       text: "/plan x",
@@ -2569,7 +2569,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       settings: { widgetHandlers: { board: { route: "agent", session: "alpha" } } },
     });
     const widget = { type: "board", chatId: OWNER_CHAT, messageId: id };
-    expect(server.widgetTarget(widget, undefined)).toBe("alpha");
+    expect(server.widgetTarget(widget, undefined)).toEqual({ session: "alpha" });
     expect(
       server.widgetTarget(
         { ...widget, type: "clock" },
@@ -2578,7 +2578,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
           types: {},
         },
       ),
-    ).toBe("gamma");
+    ).toEqual({ session: "gamma" });
   });
 
   it("keeps each session's delegation to itself; the sidecar reports the front desk's", async () => {

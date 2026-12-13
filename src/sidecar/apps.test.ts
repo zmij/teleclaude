@@ -3037,7 +3037,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 
@@ -3053,7 +3053,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 
@@ -3069,7 +3069,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 
@@ -3096,7 +3096,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 
@@ -3113,7 +3113,7 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 
@@ -3138,7 +3138,7 @@ describe("the store", () => {
     expect(store.githubUsers.get(42)).toMatchObject({ login: "octo", state: "active" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 47 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 48 });
     check.close();
   });
 

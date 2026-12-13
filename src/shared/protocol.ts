@@ -172,6 +172,8 @@ export interface TagDelivery {
   model?: string;
   /** The session the watch names for it (`session:`), by name; unset: the default. */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
   /** The other watched tags on the message. */
   others?: string[];
   addressed: boolean;
@@ -199,6 +201,8 @@ export interface TagDelivery {
  */
 export interface MeantFor {
   session: string;
+  /** Meant for a role's holders (`role:`), none of which was attached; `session` is its name. */
+  role?: string;
   /** `handoff`: the owner handed what was held for that session to this one. */
   reason: "not-owner" | "offline" | "handoff";
 }

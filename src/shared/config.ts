@@ -57,6 +57,7 @@ import { INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.j
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { isReactionEmoji } from "./reactions.js";
 import {
+  DEFAULT_ROLES,
   FRONT_DESK_DEFINITION,
   FRONT_DESK_ROLE,
   GENERIC_ROLE,
@@ -73,14 +74,17 @@ import {
   looseRouteDefinition,
   type PartialRouteDefinition,
   parseLooseRouteSpec,
+  parseRouteRole,
   parseRouteSession,
   parseRouteSpec,
   ROUTE_SPEC_KEYS,
   ROUTES,
   type Route,
   RouteError,
+  type RouteNames,
   type RouteSpec,
   type RouteSpecOptions,
+  routeNames,
 } from "./routes.js";
 import {
   coveredByUsers,
@@ -487,6 +491,8 @@ export interface DmRoute {
 export interface DmsLevel {
   /** The session they go to, by name; unset: the front desk (or the level below). */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
   /** How they are handled; unset: as any message (the bot's delegation). */
   route?: DmRoute;
 }
@@ -497,13 +503,16 @@ export interface DmsConfig extends DmsLevel {
   users: ReadonlyMap<number, DmsLevel>;
 }
 
-/** The session a user's private chat goes to by the `dms:` config, if it names one. */
-export function dmSession(config: DmsConfig | undefined, userId: number): string | undefined {
+/**
+ * The session or role a user's private chat goes to by the `dms:` config: the
+ * user's own entry's, else the section's; empty when neither names one.
+ */
+export function dmSession(config: DmsConfig | undefined, userId: number): RouteNames {
   if (config === undefined) {
-    return undefined;
+    return {};
   }
-  const own = config.users.get(userId);
-  return own?.session ?? config.session;
+  const own = routeNames(config.users.get(userId));
+  return own.session !== undefined || own.role !== undefined ? own : routeNames(config);
 }
 
 /**
@@ -872,6 +881,8 @@ export interface CommandConfig {
    * sidecar does not answer; unset: the front desk (#225).
    */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -1460,7 +1471,7 @@ function parseConfigBody(
             : bot.transcribe === undefined
               ? defaultTranscribe
               : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
-        bots.set(canonical, {
+        const parsedBot: BotConfig = {
           name: canonical,
           environment,
           configName: name,
@@ -1521,7 +1532,9 @@ function parseConfigBody(
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
-        });
+        };
+        checkRouteRoles(parsedBot, where);
+        bots.set(canonical, parsedBot);
       } catch (error) {
         if (!(error instanceof ConfigError)) {
           throw error;
@@ -1668,6 +1681,7 @@ export function parseCommandEntries(
         "photo",
         "ephemeral",
         "session",
+        "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
         ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
         ...(options.apps === true ? ["app"] : []),
@@ -1733,6 +1747,7 @@ export function parseCommandEntries(
     const photo =
       map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     const session = asConfigError(() => parseRouteSession(map.session, at));
+    const role = asConfigError(() => parseRouteRole(map.role, at));
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
@@ -1742,6 +1757,7 @@ export function parseCommandEntries(
       ...(code !== undefined && { code }),
       ...(typeof inlineKeyword === "string" && { inline: inlineKeyword }),
       ...(session !== undefined && { session }),
+      ...(role !== undefined && { role }),
     });
   }
   return commands;
@@ -2219,6 +2235,7 @@ const TAG_KEYS = [
   "instructions",
   "model",
   "session",
+  "role",
   "from",
   "chats",
   "retention",
@@ -2304,7 +2321,7 @@ export function parseTagWatch(
   };
   const watch: TagWatch = { tag, from: "all" };
   // `session:` alone routes the tag too, by the default route (agent).
-  if (map.route !== undefined || map.session !== undefined) {
+  if (map.route !== undefined || map.session !== undefined || map.role !== undefined) {
     const spec = looseRouteSpecOf(map, where, {
       allowed: TAG_ROUTES,
       default: "agent",
@@ -2321,9 +2338,7 @@ export function parseTagWatch(
     if (definition?.model !== undefined) {
       watch.model = definition.model;
     }
-    if (spec.session !== undefined) {
-      watch.session = spec.session;
-    }
+    Object.assign(watch, routeNames(spec));
   } else {
     const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
       (key) => map[key] !== undefined,
@@ -2434,7 +2449,7 @@ function parseTagStranger(
     route: "triage",
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
-    ...(spec.session !== undefined && { session: spec.session }),
+    ...routeNames(spec),
   };
 }
 
@@ -2550,7 +2565,11 @@ function parseDmsLevel(
   baseDir: string | undefined,
 ): DmsLevel {
   const session = asConfigError(() => parseRouteSession(map.session, where));
-  const level: DmsLevel = session === undefined ? {} : { session };
+  const role = asConfigError(() => parseRouteRole(map.role, where));
+  const level: DmsLevel = routeNames({
+    ...(session !== undefined && { session }),
+    ...(role !== undefined && { role }),
+  });
   if (map.route === undefined) {
     const given = [
       "instructions",
@@ -3250,7 +3269,7 @@ function parseTopicWatches(
   return watches;
 }
 
-const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "from", "events"];
+const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "role", "from", "events"];
 /** Keys only the owner's files may set: never a session's topic_watch request. */
 const TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 
@@ -3295,7 +3314,7 @@ export function parseTopicWatch(
     events: [...TOPIC_EVENTS],
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
-    ...(spec.session !== undefined && { session: spec.session }),
+    ...routeNames(spec),
   };
   if (map.from !== undefined) {
     if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
@@ -4128,6 +4147,53 @@ function normaliseDir(dir: string, where: string): string {
 
 function botList(config: Config): string {
   return [...config.bots.keys()].join(", ");
+}
+
+/**
+ * The role names a bot's config routes to (`role:` on any routable entry,
+ * `dms:`), in order, each once.
+ */
+export function configuredRoles(bot: BotConfig): string[] {
+  const names: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): void => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (value instanceof Secret) {
+      return;
+    }
+    if (value instanceof Map || Array.isArray(value)) {
+      for (const entry of value.values()) {
+        visit(entry);
+      }
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.role === "string" && !names.includes(record.role)) {
+      names.push(record.role);
+    }
+    for (const [key, entry] of Object.entries(record)) {
+      // `roles:` itself defines the roles; it names none to route to.
+      if (key !== "roles") {
+        visit(entry);
+      }
+    }
+  };
+  visit(bot);
+  return names;
+}
+
+/** Every role the bot's routes name (`role:`) must be one its `roles:` defines. */
+function checkRouteRoles(bot: BotConfig, where: string): void {
+  const defined = bot.roles?.defined ?? DEFAULT_ROLES.defined;
+  const missing = configuredRoles(bot).filter((role) => !defined.has(role));
+  if (missing.length > 0) {
+    throw new ConfigError(
+      `${where}: routes name ${missing.length === 1 ? "role" : "roles"} ${missing.join(", ")}, which roles: does not define`,
+    );
+  }
 }
 
 /**

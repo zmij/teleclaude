@@ -236,6 +236,8 @@ export interface WelcomeRequestEvent {
   deadline: number;
   /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** What a posted welcome looked like, for the poster. */

@@ -30,6 +30,8 @@ export interface TopicWatch {
    * session that set the watch, or the front desk for the config's.
    */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
   /** Whose messages are routed (default `all`: everyone's, as data unless they have access). */
   from: TagFrom;
   /** What is routed; all of TOPIC_EVENTS by default. */
@@ -128,6 +130,8 @@ export interface TopicWatchSessionEvent {
   at: number;
   /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** A session's topic watch ended on its own: the topic was closed. */
