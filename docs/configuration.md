@@ -141,6 +141,15 @@ telegram:
     share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
 ```
 
+- `share.trusted` (optional): OS users whose sessions get your rights: owner-level requests
+  (restart, logs, access, bots, group and topic administration, welcome posts, guard decisions,
+  inline mode) and the front desk by themselves, like your own sessions. `trusted: [alice]`
+  names them (they must be among `users:` when it is set); `trusted: "*"` (or `["*"]`) trusts
+  everyone the share lets in, and can't be mixed with names. File paths stay refused for every
+  other user, trusted or not: the sidecar runs as you, so their files travel as contents. Without
+  it, other users' sessions never take the front desk by themselves; your `/frontdesk` gives it.
+  `teleclaude share my_bot --trusted alice` (or `--trusted='*'`) prints the line.
+
 ```yaml
 sidecar: # optional: how the sidecar process starts, see docs/troubleshooting.md
   scope: true # Linux with systemd: its own transient scope, so service restarts don't stop it; false: start it directly

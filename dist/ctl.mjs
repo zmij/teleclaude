@@ -25823,7 +25823,7 @@ function parseSocketPath(value, where) {
 __name(parseSocketPath, "parseSocketPath");
 function parseShare(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  rejectUnknownKeys(map, ["socket", "group", "users", "trusted"], where);
   const socket = parseSocketPath(map.socket, where);
   if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
     throw new ConfigError(`${where}: group must name an OS group`);
@@ -25835,7 +25835,30 @@ function parseShare(value, where) {
     }
     users = map.users;
   }
-  return { socket, group: map.group, ...users !== void 0 && { users } };
+  let trusted;
+  if (map.trusted === "*" || Array.isArray(map.trusted) && map.trusted.includes("*")) {
+    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+      throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
+    }
+    trusted = "*";
+  } else if (map.trusted !== void 0) {
+    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))) {
+      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    }
+    trusted = map.trusted;
+    const outside = users === void 0 ? [] : trusted.filter((user) => !users?.includes(user));
+    if (outside.length > 0) {
+      throw new ConfigError(
+        `${where}: trusted users must be among users (${outside.join(", ")} is not)`
+      );
+    }
+  }
+  return {
+    socket,
+    group: map.group,
+    ...users !== void 0 && { users },
+    ...trusted !== void 0 && trusted.length > 0 && { trusted }
+  };
 }
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
@@ -29031,6 +29054,10 @@ import { lstat, open as open2, rm as rm3 } from "node:fs/promises";
 import path6 from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile);
+function describeTrusted(trusted) {
+  return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
+}
+__name(describeTrusted, "describeTrusted");
 function proofPath(socket, nonce) {
   return path6.join(path6.dirname(socket), `.proof-${nonce}`);
 }
@@ -29712,7 +29739,7 @@ async function checkShare(bot, deps) {
       name,
       status: "pass",
       bot: bot.name,
-      detail: `shared with ${share.group}${share.users === void 0 ? "" : ` (only ${share.users.join(", ")})`} on ${share.socket}`
+      detail: `shared with ${share.group}${share.users === void 0 ? "" : ` (only ${share.users.join(", ")})`}${share.trusted === void 0 ? "" : `, trusted: ${describeTrusted(share.trusted)}`} on ${share.socket}`
     });
   }
   return checks;
@@ -29772,7 +29799,7 @@ async function checkRemote(bot, deps) {
       name,
       status: "pass",
       bot: bot.name,
-      detail: `connected on ${socket}${as === void 0 ? "" : ` as ${as}`}${running}`
+      detail: `connected on ${socket}${as === void 0 ? "" : ` as ${as}`}${answers.status.sharedTrusted === true ? " (trusted: the owner's rights)" : ""}${running}`
     }
   ];
 }

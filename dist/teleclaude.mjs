@@ -10087,7 +10087,7 @@ function parseSocketPath(value, where) {
 __name(parseSocketPath, "parseSocketPath");
 function parseShare(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  rejectUnknownKeys(map, ["socket", "group", "users", "trusted"], where);
   const socket = parseSocketPath(map.socket, where);
   if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
     throw new ConfigError(`${where}: group must name an OS group`);
@@ -10099,7 +10099,30 @@ function parseShare(value, where) {
     }
     users = map.users;
   }
-  return { socket, group: map.group, ...users !== void 0 && { users } };
+  let trusted;
+  if (map.trusted === "*" || Array.isArray(map.trusted) && map.trusted.includes("*")) {
+    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+      throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
+    }
+    trusted = "*";
+  } else if (map.trusted !== void 0) {
+    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))) {
+      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    }
+    trusted = map.trusted;
+    const outside = users === void 0 ? [] : trusted.filter((user) => !users?.includes(user));
+    if (outside.length > 0) {
+      throw new ConfigError(
+        `${where}: trusted users must be among users (${outside.join(", ")} is not)`
+      );
+    }
+  }
+  return {
+    socket,
+    group: map.group,
+    ...users !== void 0 && { users },
+    ...trusted !== void 0 && trusted.length > 0 && { trusted }
+  };
 }
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
@@ -12243,7 +12266,7 @@ var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
-  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>]
+  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
       Share the bot's sidecar with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
   teleclaude join <bot> --socket <path>
@@ -12412,7 +12435,7 @@ __name(parseArgs, "parseArgs");
 function parseShareArgs(command, rest) {
   let bot;
   const options = /* @__PURE__ */ new Map();
-  const allowed = command === "share" ? ["--socket", "--group", "--users"] : ["--socket"];
+  const allowed = command === "share" ? ["--socket", "--group", "--users", "--trusted"] : ["--socket"];
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--help" || arg === "-h") {
@@ -12447,14 +12470,17 @@ function parseShareArgs(command, rest) {
     return { kind: "join", join: { bot, socket } };
   }
   const group = options.get("--group");
-  const users = options.get("--users")?.split(",").map((user) => user.trim()).filter(Boolean);
+  const list = /* @__PURE__ */ __name((name) => options.get(name)?.split(",").map((user) => user.trim()).filter(Boolean), "list");
+  const users = list("--users");
+  const trusted = list("--trusted");
   return {
     kind: "share",
     share: {
       bot,
       ...socket !== void 0 && { socket },
       ...group !== void 0 && { group },
-      ...users !== void 0 && users.length > 0 && { users }
+      ...users !== void 0 && users.length > 0 && { users },
+      ...trusted !== void 0 && trusted.length > 0 && { trusted }
     }
   };
 }
@@ -15340,6 +15366,7 @@ async function share(args, deps) {
   }
   const dir = path6.dirname(socket);
   const users = args.users ?? bot.share?.users;
+  const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
   out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
   const gid = await deps.groupId(group);
@@ -15409,8 +15436,13 @@ async function share(args, deps) {
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
   }
-  const wanted = { socket, group, ...users !== void 0 && { users } };
-  const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",");
+  const wanted = {
+    socket,
+    group,
+    ...users !== void 0 && { users },
+    ...trusted !== void 0 && { trusted }
+  };
+  const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",") && String(bot.share.trusted ?? "") === String(trusted ?? "");
   if (!configured) {
     todo++;
     out(`

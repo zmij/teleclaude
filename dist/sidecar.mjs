@@ -29207,7 +29207,7 @@ function parseSocketPath(value, where) {
 __name(parseSocketPath, "parseSocketPath");
 function parseShare(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket", "group", "users"], where);
+  rejectUnknownKeys(map, ["socket", "group", "users", "trusted"], where);
   const socket = parseSocketPath(map.socket, where);
   if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
     throw new ConfigError(`${where}: group must name an OS group`);
@@ -29219,7 +29219,30 @@ function parseShare(value, where) {
     }
     users = map.users;
   }
-  return { socket, group: map.group, ...users !== void 0 && { users } };
+  let trusted;
+  if (map.trusted === "*" || Array.isArray(map.trusted) && map.trusted.includes("*")) {
+    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+      throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
+    }
+    trusted = "*";
+  } else if (map.trusted !== void 0) {
+    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))) {
+      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    }
+    trusted = map.trusted;
+    const outside = users === void 0 ? [] : trusted.filter((user) => !users?.includes(user));
+    if (outside.length > 0) {
+      throw new ConfigError(
+        `${where}: trusted users must be among users (${outside.join(", ")} is not)`
+      );
+    }
+  }
+  return {
+    socket,
+    group: map.group,
+    ...users !== void 0 && { users },
+    ...trusted !== void 0 && trusted.length > 0 && { trusted }
+  };
 }
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
@@ -48155,6 +48178,10 @@ import { lstat as lstat4, open as open4, rm as rm5 } from "node:fs/promises";
 import path14 from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile2);
+function isTrustedUser(trusted, user) {
+  return trusted === "*" || trusted?.includes(user) === true;
+}
+__name(isTrustedUser, "isTrustedUser");
 var PROOF_TTL_MS = 3e4;
 function proofPath(socket, nonce) {
   return path14.join(path14.dirname(socket), `.proof-${nonce}`);
@@ -48318,6 +48345,10 @@ var Attachments = class {
   #attached = [];
   /** Connections that declared themselves front-desk capable. */
   #capable = /* @__PURE__ */ new Set();
+  /** Connections of other OS users' sessions (the shared socket). */
+  #foreign = /* @__PURE__ */ new Set();
+  /** Other users' sessions the owner made the front desk (`/frontdesk`), while they hold it. */
+  #chosen = /* @__PURE__ */ new Set();
   #pick;
   /** The latest usage reading of each connection that reported one (#225, step 6). */
   #readings = /* @__PURE__ */ new Map();
@@ -48333,7 +48364,7 @@ var Attachments = class {
    * same session replaces the older one; if the older one was attached, the
    * attachment is cleared, not inherited.
    */
-  register(connection, sessionId, label) {
+  register(connection, sessionId, label, options = {}) {
     if (this.#byConnection.has(connection)) {
       throw new Error(`connection ${connection} is already registered`);
     }
@@ -48344,6 +48375,9 @@ var Attachments = class {
     }
     this.#byConnection.set(connection, { connection, sessionId, label });
     this.#bySession.set(sessionId, connection);
+    if (options.foreign === true) {
+      this.#foreign.add(connection);
+    }
     return effects;
   }
   /** Forgets a connection that closed. Clears its attachment if it had one. */
@@ -48366,7 +48400,7 @@ var Attachments = class {
     const label = this.#label(connection);
     const index = this.#index(connection);
     if (index >= 0) {
-      if (options.front !== true || index === 0) {
+      if (options.front !== true || index === 0 || !this.#eligible(connection)) {
         return { ok: true, effects: [] };
       }
       this.#toHead(index);
@@ -48376,18 +48410,25 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now() };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const front = this.#attached[0]?.connection;
+    const head = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
+    const eligible = this.#eligible(connection);
     let standIn;
     let limitedFront;
     if (replaced !== void 0 && replacedIndex >= 0) {
       this.#attached.splice(replacedIndex, 1, entry);
+      if (this.#chosen.delete(replaced)) {
+        this.#chosen.add(connection);
+      }
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
-    } else if (options.front === true) {
+    } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-    } else if (front !== void 0 && !this.#capable.has(front) && this.#capable.has(connection)) {
+    } else if (head !== void 0 && front === void 0 && eligible) {
+      this.#attached.unshift(entry);
+    } else if (front !== void 0 && eligible && !this.#capable.has(front) && this.#capable.has(connection)) {
       this.#attached.unshift(entry);
       standIn = front;
-    } else if (front !== void 0 && this.#capable.has(connection) && !this.#headroom(front) && this.#headroom(connection)) {
+    } else if (front !== void 0 && eligible && this.#capable.has(connection) && !this.#headroom(front) && this.#headroom(connection)) {
       this.#attached.unshift(entry);
       limitedFront = front;
     } else {
@@ -48423,14 +48464,17 @@ var Attachments = class {
     if (index === 0) {
       return { ok: true, changed: false, effects: [] };
     }
-    const first = this.#attached[0]?.connection;
+    const first = this.#frontConnection();
     const previous = first === void 0 ? void 0 : this.#byConnection.get(first);
+    if (this.#foreign.has(connection)) {
+      this.#chosen.add(connection);
+    }
     this.#toHead(index);
     return {
       ok: true,
       changed: true,
       ...previous !== void 0 && { previous },
-      effects: [this.#switched(connection, "chosen by the owner")]
+      effects: [this.#switched(connection, "the owner's /frontdesk")]
     };
   }
   /**
@@ -48445,17 +48489,17 @@ var Attachments = class {
     }
     this.#setCapableFlag(connection, capable);
     const index = this.#index(connection);
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (index < 0 || front === void 0) {
       return [];
     }
-    if (capable && index > 0 && !this.#capable.has(front)) {
+    if (capable && index > 0 && !this.#capable.has(front) && this.#eligible(connection)) {
       this.#toHead(index);
       return [this.#switched(connection, `${this.#label(front)} was standing in`)];
     }
     if (!capable && index === 0) {
       const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection));
-      const next = this.#pickFrom(rest);
+      const next = this.#pickFrom(rest, true);
       if (next !== void 0) {
         this.#toHead(this.#index(next));
         return [this.#switched(next, `${this.#label(connection)} is no longer capable`)];
@@ -48476,7 +48520,7 @@ var Attachments = class {
     }
     const before = this.#readings.get(connection);
     this.#readings.set(connection, reading);
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (front === void 0 || this.#index(connection) < 0 || this.#headroom(front)) {
       return [];
     }
@@ -48495,12 +48539,12 @@ var Attachments = class {
    * a limit lifts, so a session whose limit lifted first takes over.
    */
   failOver() {
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     if (front === void 0 || this.#headroom(front)) {
       return [];
     }
     const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection) && this.#headroom(entry.connection));
-    const next = this.#pickFrom(rest);
+    const next = this.#pickFrom(rest, true);
     if (next !== void 0) {
       this.#toHead(this.#index(next));
       return [this.#switched(next, this.#outOfLimits(front))];
@@ -48525,7 +48569,7 @@ var Attachments = class {
   }
   /** Whether the front desk is out of limits now (messages to it are held). */
   frontLimited() {
-    const front = this.#attached[0]?.connection;
+    const front = this.#frontConnection();
     return front !== void 0 && !this.#headroom(front);
   }
   /** The earliest time an attached session's limit lifts, for a timer. */
@@ -48564,10 +48608,22 @@ var Attachments = class {
     const connection = this.#bySession.get(sessionId);
     return connection !== void 0 && this.#index(connection) >= 0;
   }
-  /** The front desk: the oldest attached session, which gets every unrouted update. */
+  /**
+   * The front desk, which gets every unrouted update; none while only other
+   * users' sessions (that the owner did not choose) are attached.
+   */
   get attached() {
-    const first = this.#attached[0];
-    return first === void 0 ? void 0 : this.#byConnection.get(first.connection);
+    const front = this.#frontConnection();
+    return front === void 0 ? void 0 : this.#byConnection.get(front);
+  }
+  /** Whether sessions are attached but none may be the front desk (only other users'). */
+  get noFrontDesk() {
+    return this.#attached.length > 0 && this.#frontConnection() === void 0;
+  }
+  /** Whether a session is another OS user's (registered from the shared socket). */
+  isForeign(sessionId) {
+    const connection = this.#bySession.get(sessionId);
+    return connection !== void 0 && this.#foreign.has(connection);
   }
   /** Every attached session, oldest first (the first is the front desk). */
   attachedAll() {
@@ -48615,11 +48671,14 @@ var Attachments = class {
   /** What the owner is told about the front desk when a session attached (none when alone). */
   #frontDeskNote(connection) {
     const others = this.#attached.length - 1;
-    const first = this.#attached[0];
-    if (others === 0 || first === void 0) {
+    const first = this.#frontConnection();
+    if (first === void 0) {
+      return this.#foreign.has(connection) ? " Sessions of other OS users don't take the front desk by themselves: messages are held." : "";
+    }
+    if (others === 0) {
       return "";
     }
-    return first.connection === connection ? ` It is the front desk; ${others} other session(s) attached.` : ` ${this.#label(first.connection)} stays the front desk.`;
+    return first === connection ? ` It is the front desk; ${others} other session(s) attached.` : ` ${this.#label(first)} stays the front desk.`;
   }
   /**
    * The owner's notice about a session that left from `index` (already
@@ -48630,8 +48689,16 @@ var Attachments = class {
     if (index !== 0) {
       return { kind: "owner", notice, text: `${label} ${notice}.` };
     }
+    this.#chosen.delete(connection);
     const next = this.#pickFrom(this.#attached);
     if (next === void 0) {
+      if (this.#attached.length > 0) {
+        return {
+          kind: "owner",
+          notice,
+          text: `${label} ${notice}. No front desk: only sessions of other OS users are attached, and they don't take it by themselves; messages are held.`
+        };
+      }
       const none = this.#capable.has(connection) ? " No front desk: no session is attached." : "";
       return { kind: "owner", notice, text: `${label} ${notice}.${none}` };
     }
@@ -48642,10 +48709,15 @@ var Attachments = class {
       text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`
     };
   }
-  /** The next front desk among `entries`: a capable one the picker chooses, else the oldest. */
-  #pickFrom(entries) {
+  /**
+   * The next front desk among `entries`: a capable one the picker chooses,
+   * else (unless `capableOnly`) the oldest. Other users' sessions are never
+   * picked: only the owner gives them the role.
+   */
+  #pickFrom(entries, capableOnly = false) {
+    const owned = entries.filter((entry) => !this.#foreign.has(entry.connection));
     const candidates2 = [];
-    for (const { connection, at } of entries) {
+    for (const { connection, at } of owned) {
       const registration = this.#byConnection.get(connection);
       if (registration !== void 0 && this.#capable.has(connection)) {
         candidates2.push({ ...registration, attachedAt: at });
@@ -48658,8 +48730,11 @@ var Attachments = class {
       const chosen = candidates2.find((candidate) => candidate.sessionId === picked) ?? candidates2[0];
       return chosen?.connection;
     }
+    if (capableOnly) {
+      return void 0;
+    }
     let oldest;
-    for (const entry of entries) {
+    for (const entry of owned) {
       if (oldest === void 0 || entry.at < oldest.at) {
         oldest = entry;
       }
@@ -48673,8 +48748,21 @@ var Attachments = class {
     }
     const [entry] = this.#attached.splice(index, 1);
     if (entry !== void 0) {
+      const before = this.#attached[0]?.connection;
+      if (before !== void 0) {
+        this.#chosen.delete(before);
+      }
       this.#attached.unshift(entry);
     }
+  }
+  /** The front desk's connection: the head, unless it is another user's the owner did not choose. */
+  #frontConnection() {
+    const head = this.#attached[0]?.connection;
+    return head !== void 0 && this.#eligible(head) ? head : void 0;
+  }
+  /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
+  #eligible(connection) {
+    return !this.#foreign.has(connection) || this.#chosen.has(connection);
   }
   /** Whether a connection can take messages: not out of usage limits. */
   #headroom(connection) {
@@ -48715,6 +48803,8 @@ var Attachments = class {
       effects.push(this.#leftNotice(connection, index, "disconnected"));
     }
     this.#capable.delete(connection);
+    this.#foreign.delete(connection);
+    this.#chosen.delete(connection);
     this.#readings.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {
@@ -49312,6 +49402,12 @@ var SidecarServer = class {
       return true;
     }
     const attached = this.#attachments.attached;
+    if (attached === void 0 && this.#attachments.noFrontDesk) {
+      this.#limitHeld.push(routed);
+      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
+      this.#log("a message for the front desk is held: only other OS users' sessions are attached");
+      return false;
+    }
     if (attached === void 0) {
       this.#options.telemetry?.sessionEvent("message", false);
       if (message.tag !== void 0 && !message.tag.addressed || message.from.peer === true) {
@@ -49378,8 +49474,12 @@ var SidecarServer = class {
   }
   /** After the front desk moved (#225, step 5): the sessions are told who holds the role. */
   #frontDeskMoved(previous, current) {
-    const note = this.#frontDeskNote ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
+    const reason = this.#frontDeskNote;
+    const note = reason ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
     this.#frontDeskNote = void 0;
+    this.#log(
+      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason ?? (current === void 0 ? this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached" : previous === void 0 ? "the first session attached" : "the front desk left")}`
+    );
     const before = previous === void 0 ? void 0 : this.#attachments.attachedSession(previous);
     if (before !== void 0 && before.sessionId !== current?.sessionId) {
       this.#write(before.connection, {
@@ -50357,7 +50457,7 @@ var SidecarServer = class {
     if (holder !== void 0 && holder !== owner) {
       return refuse2("that session belongs to another user", "unauthorized");
     }
-    if (OWNER_ONLY_REQUESTS.has(request.type)) {
+    if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal.user)) {
       return refuse2(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
     if (request.type === "download" && request.contents !== true) {
@@ -50401,6 +50501,18 @@ var SidecarServer = class {
   }
   #principalOf(connection) {
     return this.#principals.get(connection) ?? { kind: "local" };
+  }
+  /** Whether an OS user's sessions have the owner's rights (`share.trusted`). */
+  #isTrusted(user) {
+    return isTrustedUser(this.#shared?.config.trusted, user);
+  }
+  /** How another OS user's session stands, from whose it is; undefined for the owner's own. */
+  #otherUser(sessionId) {
+    const owner = this.#sessionOwners.get(sessionId);
+    if (owner === void 0 || !owner.startsWith("user:")) {
+      return void 0;
+    }
+    return this.#isTrusted(owner.slice("user:".length)) ? "trusted" : "limited";
   }
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
   #identityIsUsers(identity, user) {
@@ -50531,7 +50643,13 @@ var SidecarServer = class {
         let effects;
         try {
           const wasAttached = this.#attachments.canSend(sessionId);
-          effects = this.#attachments.register(connection, sessionId, request.label);
+          effects = this.#attachments.register(connection, sessionId, request.label, {
+            // Other users' sessions don't take the front desk by themselves, unless trusted.
+            foreign: (() => {
+              const principal = this.#principalOf(connection);
+              return principal.kind === "shared" && !this.#isTrusted(principal.user);
+            })()
+          });
           if (wasAttached) {
             this.#recordEnd(sessionId, "dropped");
           }
@@ -50781,7 +50899,13 @@ var SidecarServer = class {
             pid: process.pid,
             ...this.#shared !== void 0 && { sharedSocket: this.#shared.config.socket },
             ...this.#principalOf(connection).kind === "shared" && {
-              sharedAs: this.#principalOf(connection).user
+              sharedAs: this.#principalOf(connection).user,
+              ...this.#isTrusted(this.#principalOf(connection).user) && {
+                sharedTrusted: true
+              }
+            },
+            ...this.#principalOf(connection).kind === "local" && this.#shared?.config.trusted !== void 0 && {
+              sharedTrustedUsers: this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted]
             },
             ...polling !== void 0 && { polling: polling.active },
             ...this.attachedDelegation !== void 0 && { delegation: this.attachedDelegation },
@@ -52075,7 +52199,9 @@ var SidecarServer = class {
    */
   attachedSessions(asking) {
     const all = this.#attachments.attachedAll();
-    return all.map((attached, index) => {
+    const front = this.#attachments.attached?.sessionId;
+    return all.map((attached) => {
+      const otherUser = this.#otherUser(attached.sessionId);
       const known = this.#identities.get(attached.sessionId);
       let details;
       if (known !== void 0) {
@@ -52094,7 +52220,8 @@ var SidecarServer = class {
         ...details?.user !== void 0 && { user: details.user },
         ...details?.role !== void 0 && { role: details.role },
         attachedAt: attached.attachedAt,
-        frontDesk: index === 0,
+        frontDesk: attached.sessionId === front,
+        ...otherUser !== void 0 && { otherUser },
         ...this.#wrappers.has(attached.sessionId) && { wrapped: true },
         ...asking !== void 0 && attached.sessionId === asking && { self: true }
       };
