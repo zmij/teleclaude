@@ -44,6 +44,8 @@ export interface WidgetServiceDeps {
   senderAccess?: (userId: number) => SenderRef["access"];
   /** Delivers an event to the attached session (false when none is attached). */
   notify: (event: WidgetQueryEvent | WidgetsReportEvent) => boolean;
+  /** The session a widget type's requests go to, by name (the config's `widgets:` `session:`). */
+  sessionOf?: (widget: { type: string; chatId: number; messageId: number }) => string | undefined;
   log: (line: string) => void;
   /** Structured events (ids, kinds, sizes and timings; never the data itself). */
   events?: Logger;
@@ -334,6 +336,11 @@ export class WidgetService {
       ...(query.from.username !== undefined && { username: query.from.username }),
       ...(tag !== undefined && { access: tag }),
     };
+    const session = this.#deps.sessionOf?.({
+      type: widget.type,
+      chatId: widget.chatId,
+      messageId: widget.messageId,
+    });
     const delivered = this.#deps.notify({
       type: "widget-query",
       widgetId: widget.id,
@@ -344,6 +351,7 @@ export class WidgetService {
       data: query.data,
       user,
       deadline: now + autoAnswerMs,
+      ...(session !== undefined && { session }),
     });
     routed(delivered ? "session" : "undelivered");
     if (!delivered) {

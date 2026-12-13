@@ -171,6 +171,21 @@ describe("shareDirProblems", () => {
       "is not a folder",
     ]);
   });
+
+  it("names what it found and what it expected for the owner and the group", () => {
+    expect(
+      shareDirProblems({ ...facts, uid: 11, gid: 21 }, 10, 20, {
+        group: "teleclaude",
+        foundGroup: "zmij",
+      }),
+    ).toEqual([
+      "belongs to another user (uid 11, not the sidecar's uid 10; the sidecar's user must own it)",
+      "belongs to another group (zmij (21), not teleclaude (20))",
+    ]);
+    expect(shareDirProblems({ ...facts, gid: 21 }, 10, 20)).toEqual([
+      "belongs to another group (gid 21, not gid 20)",
+    ]);
+  });
 });
 
 describe("folderGivesGroup", () => {

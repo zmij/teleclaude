@@ -80,18 +80,19 @@ telegram:
 
 Per standing:
 
-| Key                                  | Meaning                                                                                                                                       | Default         |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `route`                              | `deterministic` (from these settings, no model), `triage` (a small model writes it) or `delegate` (a helper sub-agent); see [routes](#routes) | `deterministic` |
-| `text`                               | The welcome, with [placeholders](#placeholders). For triage and delegate: posted instead when no helper wrote one.                            | none            |
-| `format`                             | How `text` is written: `plain`, `markdown` or `html`.                                                                                         | `plain`         |
-| `photo` / `photos`                   | One picture, or a list.                                                                                                                       | none            |
-| `mode`                               | With several pictures: `alternate` (one per welcome, in turn) or `album` (all at once).                                                       | `alternate`     |
-| `triage` / `delegate`                | That route's own definition: `instructions` or `instructions-file`, and `model`. The chosen route needs one.                                  | none            |
-| `instructions` / `instructions-file` | Shorthand for the chosen route's instructions (instead of a `triage:` / `delegate:` block).                                                   | none            |
-| `model`                              | Shorthand for the chosen route's model.                                                                                                       | `haiku`         |
-| `visibility`                         | Overrides the group's visibility for this standing.                                                                                           | the group's     |
-| `sources`                            | Per source: `off`, or keys that replace the standing's; see [per source](#per-source).                                                        | none            |
+| Key                                  | Meaning                                                                                                                                                                        | Default         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------- |
+| `route`                              | `deterministic` (from these settings, no model), `triage` (a small model writes it), `delegate` (a helper sub-agent) or `agent` (the session itself); see [routes](#routes)    | `deterministic` |
+| `session`                            | The session that writes it (or runs its helpers), by name; see [target sessions](configuration.md#target-sessions). Alone it keeps the route as is (deterministic by default). | the front desk  |
+| `text`                               | The welcome, with [placeholders](#placeholders). For triage, delegate and agent: posted instead when nobody wrote one.                                                         | none            |
+| `format`                             | How `text` is written: `plain`, `markdown` or `html`.                                                                                                                          | `plain`         |
+| `photo` / `photos`                   | One picture, or a list.                                                                                                                                                        | none            |
+| `mode`                               | With several pictures: `alternate` (one per welcome, in turn) or `album` (all at once).                                                                                        | `alternate`     |
+| `triage` / `delegate`                | That route's own definition: `instructions` or `instructions-file`, and `model`. The chosen route needs one.                                                                   | none            |
+| `instructions` / `instructions-file` | Shorthand for the chosen route's instructions (instead of a `triage:` / `delegate:` block).                                                                                    | none            |
+| `model`                              | Shorthand for the chosen route's model.                                                                                                                                        | `haiku`         |
+| `visibility`                         | Overrides the group's visibility for this standing.                                                                                                                            | the group's     |
+| `sources`                            | Per source: `off`, or keys that replace the standing's; see [per source](#per-source).                                                                                         | none            |
 
 Per group (or as the default):
 
@@ -144,7 +145,8 @@ Welcomes use teleclaude's shared routing words:
 - `deterministic`: no model; the settings' text and pictures as written.
 - `triage`: a small, cheap model writes it.
 - `delegate`: a helper sub-agent writes it.
-- `agent` (the main session) is refused here: a join never reaches the main session.
+- `agent`: the session itself writes it (the one `session:` names, or the front desk), with the
+  `welcome_post` tool. It takes no instructions or model.
 
 Triage and delegate each have their own definition, under `triage:` and `delegate:`, so one
 standing can define both and switch with `route` alone. The flat `instructions`,
@@ -162,8 +164,8 @@ is applied: a name can never add bold, links or other markup to the welcome.
 
 ## Written by a helper
 
-With `route: triage` or `route: delegate`, the sidecar hands the join to the attached session's
-helpers, never to the main session. The helper gets:
+With `route: triage` or `route: delegate`, the sidecar hands the join to the target session's
+helpers; with `route: agent`, to that session itself. The writer gets:
 
 - the group (title and chat id);
 - the newcomer's standing (owner, allowed or stranger), user id, first and last name and username,
@@ -176,8 +178,9 @@ helpers, never to the main session. The helper gets:
 
 How it welcomes is the project's choice, in its instructions: recognise people it knows, speak in
 a given voice, say "welcome back", pick a picture, or skip someone. A triage model answers with the
-text (or a skip); a delegate posts with the `welcome_post` tool, which only teleclaude's welcome
-helpers may use, once per join, where the settings say.
+text (or a skip); a delegate, or the session on `route: agent`, posts with the `welcome_post`
+tool, which only teleclaude's welcome helpers and the session a welcome request came to may use,
+once per join, where the settings say.
 
 When no session is attached, or the helper writes nothing within two minutes, the sidecar posts
 the standing's `text` instead (filled in like a deterministic welcome); without a `text`, nothing

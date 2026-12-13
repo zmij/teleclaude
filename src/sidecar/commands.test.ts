@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerCommand, type CommandContext } from "./commands.js";
+import { answerCommand, type CommandContext, parseHandoffArgs } from "./commands.js";
 import type { TgMessage, TgUser } from "./routing.js";
 import { MessageStore } from "./store.js";
 
@@ -287,5 +287,20 @@ describe("answerCommand", () => {
     expect(forOthers).not.toMatch(/\/allow/);
     const inGroup: TgMessage = { ...ownerDm(), chat: { id: -100, type: "supergroup" }, from: BEA };
     expect(await run("help", "", inGroup)).toBe(forOthers);
+  });
+});
+
+describe("parseHandoffArgs (#225)", () => {
+  it("reads <to>, <from> <to>, and <from> -> <to> for names with spaces", () => {
+    expect(parseHandoffArgs("coder")).toEqual({ to: "coder" });
+    expect(parseHandoffArgs(" design  coder ")).toEqual({ from: "design", to: "coder" });
+    expect(parseHandoffArgs("my design -> the coder")).toEqual({
+      from: "my design",
+      to: "the coder",
+    });
+    expect(parseHandoffArgs("a → b")).toEqual({ from: "a", to: "b" });
+    expect(parseHandoffArgs("")).toBeUndefined();
+    expect(parseHandoffArgs("a b c")).toBeUndefined();
+    expect(parseHandoffArgs("-> b")).toBeUndefined();
   });
 });

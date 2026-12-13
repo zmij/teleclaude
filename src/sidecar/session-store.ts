@@ -395,6 +395,7 @@ export class SessionStore {
   readonly #label;
   readonly #identityOf;
   readonly #identity;
+  readonly #identitiesNamed;
   readonly #insertIdentity;
   readonly #touchIdentity;
   readonly #renameIdentity;
@@ -443,6 +444,9 @@ export class SessionStore {
     this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
     this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
     this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
+    this.#identitiesNamed = db.prepare(
+      "SELECT * FROM session_identities ORDER BY last_seen_at DESC, rowid DESC",
+    );
     this.#insertIdentity = db.prepare(`
       INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -597,6 +601,18 @@ export class SessionStore {
   identity(id: string): SessionIdentity | undefined {
     const row = this.#identity.get(id) as IdentityRow | undefined;
     return row === undefined ? undefined : toIdentity(row);
+  }
+
+  /**
+   * The stored identities going by a name, case-insensitively, the most
+   * recently seen first (a route names its session by name, #225).
+   */
+  identitiesNamed(name: string): SessionIdentity[] {
+    // Compared here, not in SQL: SQLite's lower() folds ASCII only.
+    const key = name.toLowerCase();
+    return (this.#identitiesNamed.all() as unknown as IdentityRow[])
+      .filter((row) => row.name.toLowerCase() === key)
+      .map(toIdentity);
   }
 
   #ofSession(sessionId: string): SessionIdentity | undefined {

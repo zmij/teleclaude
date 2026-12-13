@@ -253,6 +253,31 @@ export async function groupId(name: string): Promise<number | undefined> {
   }
 }
 
+/** A group's name by id (`getent` on Linux, `dscl` on macOS); undefined when unknown. */
+export async function groupName(gid: number): Promise<string | undefined> {
+  if (!Number.isSafeInteger(gid) || gid < 0) {
+    return undefined;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", String(gid)], { timeout: 5000 });
+    const name = stdout.split(":")[0]?.trim();
+    return name !== undefined && name !== "" ? name : undefined;
+  } catch {
+    // Not Linux, or no such group: try macOS's directory service.
+  }
+  try {
+    const { stdout } = await run(
+      "dscl",
+      [".", "-search", "/Groups", "PrimaryGroupID", String(gid)],
+      { timeout: 5000 },
+    );
+    const name = stdout.split(/\s+/)[0]?.trim();
+    return name !== undefined && name !== "" ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The groups the current user is in, by id (`id -G`). */
 export async function ownGroups(): Promise<number[]> {
   try {
@@ -276,17 +301,39 @@ export interface ShareDirFacts {
   mode: number;
 }
 
-/** The problems of a shared folder for a sidecar run by `uid` sharing with group `gid`. */
-export function shareDirProblems(facts: ShareDirFacts, uid: number, gid: number): string[] {
+/** Names for {@link shareDirProblems}' messages, when known. */
+export interface ShareDirNames {
+  /** The configured group's name. */
+  group?: string;
+  /** The name of the group the folder has. */
+  foundGroup?: string;
+}
+
+/**
+ * The problems of a shared folder for a sidecar run by `uid` sharing with
+ * group `gid`. A wrong owner or group names both sides, found and expected,
+ * so a log line says what the sidecar saw.
+ */
+export function shareDirProblems(
+  facts: ShareDirFacts,
+  uid: number,
+  gid: number,
+  names: ShareDirNames = {},
+): string[] {
   if (facts.isSymbolicLink || !facts.isDirectory) {
     return ["is not a folder"];
   }
   const problems: string[] = [];
   if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
+    problems.push(
+      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`,
+    );
   }
   if (facts.gid !== gid) {
-    problems.push("belongs to another group");
+    const found =
+      names.foundGroup !== undefined ? `${names.foundGroup} (${facts.gid})` : `gid ${facts.gid}`;
+    const expected = names.group !== undefined ? `${names.group} (${gid})` : `gid ${gid}`;
+    problems.push(`belongs to another group (${found}, not ${expected})`);
   }
   if ((facts.mode & 0o070) !== 0o070) {
     problems.push("does not let the group enter it and create files (g+rwx)");

@@ -249,6 +249,7 @@ export class GuardService {
       instructions: definition?.instructions ?? "",
       ...(definition?.model !== undefined && { model: definition.model }),
       deadline: now + timeout,
+      ...(answer.session !== undefined && { session: answer.session }),
     };
     const timer = setTimeout(() => {
       void this.#fallback(requestId, "the model gave no decision in time");

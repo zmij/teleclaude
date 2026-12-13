@@ -22,6 +22,8 @@ export interface PersistedWidgetHandler {
   route: "agent" | "triage" | "delegate";
   model?: string;
   instructions?: string;
+  /** The session the requests go to, by name (#225); absent: the widget's maker. */
+  session?: string;
 }
 
 /**
@@ -38,6 +40,8 @@ export interface PersistedTagOverride {
     chats?: number[];
     retention?: string;
     priority?: number;
+    /** The session its messages go to, by name (#225); absent: this session. */
+    session?: string;
   };
 }
 
@@ -53,6 +57,8 @@ export interface PersistedTopicWatch {
   model?: string;
   from?: "allowed" | "all";
   events?: string[];
+  /** The session its messages go to, by name (#225); absent: this session. */
+  session?: string;
 }
 
 export interface PersistedBot {
@@ -164,6 +170,7 @@ function readWidgetHandlers(value: unknown): Record<string, PersistedWidgetHandl
       ...(typeof h.model === "string" && h.model !== "" && { model: h.model }),
       ...(typeof h.instructions === "string" &&
         h.instructions !== "" && { instructions: h.instructions }),
+      ...(typeof h.session === "string" && h.session !== "" && { session: h.session }),
     };
   }
   return Object.keys(handlers).length === 0 ? undefined : handlers;

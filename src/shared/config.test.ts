@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type Config,
   ConfigError,
+  configuredTargets,
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
+  dmRoute,
+  dmSession,
   formatDuration,
   loadConfig,
   parseConfig,
@@ -503,6 +506,30 @@ ${text}`).bots.get("a");
     });
   });
 
+  it("lets a target session write welcomes (route agent), and keeps deterministic by default", () => {
+    const welcome = bot(
+      [
+        "    welcome:",
+        "      stranger:",
+        "        route: agent",
+        "        session: greeter",
+        "        text: Hi {name}",
+        "      allowed:",
+        "        session: greeter",
+        "        text: Hello {name}",
+      ].join("\n"),
+    )?.welcome;
+    expect(welcome?.default?.levels.get("stranger")).toMatchObject({
+      route: "agent",
+      session: "greeter",
+      text: "Hi {name}",
+    });
+    expect(welcome?.default?.levels.get("allowed")).toMatchObject({
+      route: "deterministic",
+      text: "Hello {name}",
+    });
+  });
+
   it("reads per-source welcome settings over the level's", () => {
     const welcome = bot(
       [
@@ -556,7 +583,7 @@ ${text}`).bots.get("a");
     ).toThrow(/needs instructions/);
     expect(() =>
       bot("    welcome:\n      stranger:\n        route: agent\n        instructions: x"),
-    ).toThrow(/agent is not allowed here \(welcomes never reach the main session/);
+    ).toThrow(/instructions and model apply only to route/);
     expect(() => bot("    welcome:\n      stranger:\n        text: Hi {nick}")).toThrow(
       /unknown placeholder \{nick\}/,
     );
@@ -736,6 +763,25 @@ ${text}`).bots.get("a");
     ignores("    tags:\n      bug:\n        where: here", /ignored unknown key "where"/);
     expect(() => bot("    tags:\n      bad-tag: {}")).toThrow(/letters, digits and _/);
     expect(() => bot("    tags:\n      bug: {}\n      BUG: {}")).toThrow(/configured twice/);
+  });
+
+  it("sends a tag's or topic's messages to the session it names (#225)", () => {
+    expect(parseTagWatch("idea", { route: "agent", session: "design" }, "#idea")).toMatchObject({
+      tag: "idea",
+      route: "agent",
+      session: "design",
+    });
+    // session: alone routes the tag by the default route (agent).
+    expect(parseTagWatch("idea", { session: "design" }, "#idea")).toMatchObject({
+      route: "agent",
+      session: "design",
+    });
+    const topics = bot(`    watch:
+      topics:
+        "-100123":
+          7:
+            session: coder`)?.watch?.topics;
+    expect(topics).toEqual([expect.objectContaining({ threadId: 7, session: "coder" })]);
   });
 
   it("watches forum topics under watch: topics:, by chat and thread id", () => {
@@ -925,6 +971,89 @@ describe("delegation", () => {
 describe("commands", () => {
   const withCommands = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
+
+  it("sends a command the sidecar doesn't answer to the session it names (#225)", () => {
+    const commands = parseConfig(
+      withCommands("      plan: { description: Plan it, session: design }\n"),
+      "config.yaml",
+    ).bots.get("a")?.commands;
+    expect(commands?.get("plan")).toEqual({ description: "Plan it", session: "design" });
+    // Ignored where the sidecar answers itself, not refused.
+    expect(
+      parseConfig(
+        withCommands("      hi: { description: Hi, response: Hello, session: design }\n"),
+        "config.yaml",
+      )
+        .bots.get("a")
+        ?.commands.get("hi")?.response,
+    ).toBe("Hello");
+  });
+
+  it("routes other people's private chats by dms: (#225)", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      session: support\n      users:\n        42: { session: alice }\n        43: {}\n`,
+      "config.yaml",
+    );
+    const bot = config.bots.get("a");
+    expect(dmSession(bot?.dms, 42)).toBe("alice");
+    expect(dmSession(bot?.dms, 43)).toBe("support");
+    expect(dmSession(bot?.dms, 44)).toBe("support");
+    expect(dmSession(undefined, 44)).toBeUndefined();
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      users:\n        bob: { session: x }\n`,
+        "config.yaml",
+      ),
+    ).toThrow(/numeric Telegram id/);
+  });
+
+  it("gives other people's private chats a route by dms:, per user over everyone's", () => {
+    const head = `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n`;
+    const config = parseConfig(
+      `${head}      route: triage\n      instructions: Be brief.\n      session: support\n      users:\n` +
+        "        42: { route: delegate, instructions: Help Alice., model: sonnet }\n" +
+        "        43: { session: bob }\n" +
+        "        44: { route: deterministic, response: Not now. }\n" +
+        "        45: { route: agent }\n",
+      "config.yaml",
+    );
+    const dms = config.bots.get("a")?.dms;
+    expect(dmRoute(dms, 42)).toEqual({
+      route: "delegate",
+      instructions: "Help Alice.",
+      model: "sonnet",
+      key: "42",
+    });
+    // A user entry with only a session keeps everyone's route, and vice versa.
+    expect(dmRoute(dms, 43)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });
+    expect(dmSession(dms, 43)).toBe("bob");
+    expect(dmSession(dms, 42)).toBe("support");
+    expect(dmRoute(dms, 44)).toEqual({ route: "deterministic", response: "Not now.", key: "44" });
+    expect(dmRoute(dms, 45)).toEqual({ route: "agent", key: "45" });
+    expect(dmRoute(dms, 46)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });
+    expect(dmRoute(undefined, 46)).toBeUndefined();
+    expect(
+      dmRoute(parseConfig(`${head}      session: support\n`, "config.yaml").bots.get("a")?.dms, 1),
+    ).toBeUndefined();
+    const refuses = (body: string, error: RegExp) =>
+      expect(() => parseConfig(`${head}${body}`, "config.yaml")).toThrow(error);
+    refuses("      instructions: x\n", /dms.instructions needs a route/);
+    refuses("      route: triage\n", /needs instructions/);
+    refuses("      route: deterministic\n", /needs a response or a photo/);
+    refuses("      route: agent\n      response: Hi\n", /apply only to route deterministic/);
+    refuses("      users:\n        42: { response: Hi }\n", /users.42.response needs a route/);
+  });
+
+  it("lists the session names the config routes to, deterministic ones left out", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms: { session: support }\n    tags:\n      idea: { session: Design }\n      bug: { route: agent, session: design }\n    commands:\n      plan: { description: Plan, session: coder }\n`,
+      "config.yaml",
+    );
+    const bot = config.bots.get("a");
+    expect(bot === undefined ? [] : configuredTargets(bot).sort()).toEqual(
+      ["Design", "coder", "support"].sort(),
+    );
+  });
 
   describe("photo", () => {
     let dir: string;

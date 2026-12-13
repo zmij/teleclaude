@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BUNDLES,
+  checkTargets,
   type DoctorDeps,
   type DoctorReport,
   doctorExitCode,
@@ -370,5 +371,19 @@ describe("doctor", () => {
   it("requires the Node major in .nvmrc", async () => {
     const nvmrc = await readFile(path.join(import.meta.dirname, "..", "..", ".nvmrc"), "utf8");
     expect(Number.parseInt(nvmrc, 10)).toBe(REQUIRED_NODE_MAJOR);
+  });
+});
+
+describe("checkTargets (#225)", () => {
+  const bot = { name: "a" } as Parameters<typeof checkTargets>[0];
+  it("warns about session names routes give that no session goes by", () => {
+    expect(checkTargets(bot, { registered: false, attached: false }).status).toBe("pass");
+    const check = checkTargets(bot, {
+      registered: false,
+      attached: false,
+      unknownTargets: ["design"],
+    });
+    expect(check).toMatchObject({ status: "warn", bot: "a" });
+    expect(check.detail).toContain('"design"');
   });
 });

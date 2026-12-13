@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { decideRoute, offlineSetting, type RouteTarget } from "./session-routing.js";
+import {
+  decideRoute,
+  offlineSetting,
+  type RouteTarget,
+  widgetTargetSetting,
+} from "./session-routing.js";
 
 const here = (name: string): RouteTarget<string> => ({
   identity: `id-${name}`,
@@ -84,6 +89,45 @@ describe("decideRoute (#225, step 4)", () => {
     });
   });
 
+  it("puts a route's target session after topic and reply, before creator and watch", () => {
+    const all = {
+      topic: here("t"),
+      reply: here("r"),
+      target: here("g"),
+      creator: here("c"),
+      watch: here("w"),
+    };
+    expect(decideRoute({ target: here("g") })).toEqual({
+      action: "deliver",
+      rule: "target",
+      session: "g",
+    });
+    expect(decideRoute(all)).toMatchObject({ rule: "topic" });
+    expect(decideRoute({ ...all, topic: undefined })).toMatchObject({ rule: "reply" });
+    expect(decideRoute({ ...all, topic: undefined, reply: undefined })).toMatchObject({
+      rule: "target",
+      session: "g",
+    });
+  });
+
+  it("applies the offline rule to an away target, for events too", () => {
+    expect(decideRoute({ target: away("g"), event: true })).toEqual({
+      action: "hold",
+      rule: "target",
+      identity: "id-g",
+      name: "g",
+    });
+    expect(decideRoute({ target: away("g"), offline: "front-desk", event: true })).toEqual({
+      action: "deliver",
+      rule: "front-desk",
+      meantFor: { session: "g", reason: "offline" },
+    });
+    expect(decideRoute({ target: away("g"), notOwner: true })).toMatchObject({
+      rule: "front-desk",
+      meantFor: { reason: "not-owner" },
+    });
+  });
+
   it("skips a rule whose session is away and unknown", () => {
     expect(decideRoute({ reply: { name: "gone" }, watch: here("w") })).toMatchObject({
       rule: "watch",
@@ -100,5 +144,21 @@ describe("offlineSetting", () => {
     expect(offlineSetting('{"offline":"hold"}')).toBe("hold");
     expect(offlineSetting('{"offline":"drop"}')).toBeUndefined();
     expect(offlineSetting("not json")).toBeUndefined();
+  });
+});
+
+describe("widgetTargetSetting", () => {
+  it("reads the sessions a session's widget handlers name, for a type and by default", () => {
+    const settings = JSON.stringify({
+      widgetHandlers: {
+        board: { route: "agent", session: "design" },
+        "*": { route: "triage", instructions: "x", session: "coder" },
+        clock: { route: "agent" },
+      },
+    });
+    expect(widgetTargetSetting(settings, "board")).toEqual({ type: "design", default: "coder" });
+    expect(widgetTargetSetting(settings, "clock")).toEqual({ default: "coder" });
+    expect(widgetTargetSetting(undefined, "board")).toEqual({});
+    expect(widgetTargetSetting("not json", "board")).toEqual({});
   });
 });

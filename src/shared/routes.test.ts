@@ -83,6 +83,22 @@ describe("parseRouteSpec", () => {
     }
   });
 
+  it("reads the target session by name (#225)", () => {
+    expect(parseRouteSpec({ route: "agent", session: " design " }, "x", options(ALL))).toEqual({
+      route: "agent",
+      session: "design",
+    });
+    expect(() => parseRouteSpec({ route: "agent", session: 3 }, "x", options(ALL))).toThrow(
+      /x\.session must be a session's name/,
+    );
+    expect(() => parseRouteSpec({ route: "agent", session: "" }, "x", options(ALL))).toThrow(
+      /x\.session/,
+    );
+    expect(() => parseRouteSpec({ route: "agent", session: "a\nb" }, "x", options(ALL))).toThrow(
+      /x\.session/,
+    );
+  });
+
   it("refuses a route the setting doesn't allow, with the reason", () => {
     const welcome = options(["deterministic", "triage", "delegate"] as const, {
       refused: { agent: "never the main session" },

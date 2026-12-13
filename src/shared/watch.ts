@@ -78,6 +78,8 @@ export interface WatchSessionEvent {
     /** Where helpers may post. */
     chatId?: number;
     threadId?: number;
+    /** The session the watch names (`session:`), by name; the sidecar routes it there (#225). */
+    session?: string;
   };
   event: WatchItemEvent;
 }
@@ -242,5 +244,9 @@ export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string 
   const events =
     watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
   const how = isPolled(watch) ? `every ${Math.round(intervalMs / 60_000)} min` : "by webhook";
-  return `github ${watch.repo} → ${watch.route}${where}, ${events}, ${how}`;
+  const target =
+    watch.session !== undefined && watch.route !== "deterministic"
+      ? ` (session ${watch.session})`
+      : "";
+  return `github ${watch.repo} → ${watch.route}${target}${where}, ${events}, ${how}`;
 }

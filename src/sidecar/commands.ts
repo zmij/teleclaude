@@ -119,7 +119,40 @@ export async function answerCommand(
     case "rename":
       // The sidecar's app answers it in a session's own topic (#231); anywhere else, this.
       return "Send /rename <name> in a session's own topic to rename that session.";
+    case "handoff":
+      // The sidecar's app answers it in the owner's private chat (#225); anywhere else, this.
+      return HANDOFF_USAGE;
   }
+}
+
+export const HANDOFF_USAGE =
+  "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> " +
+  "for names with spaces) in your private chat with the bot, to hand what is held for a session " +
+  "to another.";
+
+/**
+ * Who /handoff names (#225): `<to>` alone (the topic's session is `from`),
+ * or `<from> <to>`, or `<from> -> <to>` when a name has spaces.
+ */
+export function parseHandoffArgs(args: string): { from?: string; to: string } | undefined {
+  const text = args.trim();
+  if (text === "") {
+    return undefined;
+  }
+  const arrow = /\s*(?:->|→)\s*/.exec(text);
+  if (arrow !== null) {
+    const from = text.slice(0, arrow.index).trim();
+    const to = text.slice(arrow.index + arrow[0].length).trim();
+    return from === "" || to === "" ? undefined : { from, to };
+  }
+  const words = text.split(/\s+/);
+  if (words.length === 1) {
+    return { to: text };
+  }
+  if (words.length === 2) {
+    return { from: words[0] as string, to: words[1] as string };
+  }
+  return undefined;
 }
 
 const INLINE_USAGE = "Usage: /inline [status | on [placeholder] | off]";

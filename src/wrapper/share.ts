@@ -210,6 +210,12 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
       "\n→ The sidecar is not running. Start a session on the bot (or run it as a service): " +
         "other users can't start it, and a shared sidecar stays up once started.",
     );
+  } else if (status.sharedSocket !== socket && status.sharedSocketError !== undefined) {
+    todo++;
+    out(
+      `\n→ Shared socket not open: ${status.sharedSocketError}. The sidecar tries again every` +
+        " minute; fix that and it opens by itself.",
+    );
   } else if (status.sharedSocket !== socket) {
     todo++;
     out(

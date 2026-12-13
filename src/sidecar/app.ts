@@ -7,9 +7,12 @@ import {
   type BotConfig,
   botFileKey,
   type CommandConfig,
+  configuredTargets,
   DEFAULT_PEER_LIMITS,
   DEFAULT_STRANGERS,
   defaultConfigPath,
+  dmRoute,
+  dmSession,
   managedBotsPath,
   RESERVED_COMMANDS,
   type Secret,
@@ -75,7 +78,7 @@ import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
-import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { answerCommand, HANDOFF_USAGE, parseHandoffArgs, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
@@ -1567,6 +1570,33 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * /handoff (#225): the owner hands what is held for one session to
+   * another. In a session's own topic `<to>` alone names the target; else
+   * both are named.
+   */
+  const handoffCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseHandoffArgs(args);
+    const threadId = threadOf(message);
+    const here = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const from = parsed?.from ?? here;
+    if (parsed === undefined || from === undefined) {
+      await answerIn(message, HANDOFF_USAGE);
+      return;
+    }
+    const result = server.handOffHeld(from, parsed.to);
+    await answerIn(
+      message,
+      !result.ok
+        ? `Not handed off: ${result.reason}.`
+        : result.count === 0
+          ? `Nothing is held for ${result.from}.`
+          : result.delivered
+            ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.`
+            : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`,
+    );
+  };
+
+  /**
    * The owner renamed a session's own topic in Telegram (#231): the session
    * takes the new name (without the status mark); a name that can't be taken
    * is answered in the topic, and the topic gets its name back.
@@ -1712,6 +1742,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await renameCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "handoff" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await handoffCommand(message, decision.args);
       return;
     }
     const recent =
@@ -2622,12 +2660,38 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (decision.action !== "forward" || chat.type === "channel") {
       return;
     }
+    // Someone else's private chat (not a command: commands keep their own
+    // handling) takes the `dms:` route: the sidecar's own answer, or a handler.
+    const dm =
+      chat.type === "private" &&
+      message.from !== undefined &&
+      message.from.id !== bot.ownerId &&
+      decision.command === undefined
+        ? dmRoute(bot.dms, message.from.id)
+        : undefined;
+    if (dm?.route === "deterministic") {
+      await answerResponse(message, { text: dm.response, photo: dm.photo });
+      return;
+    }
     const delivery = await incoming(message, decision.text, {
       ...(decision.command !== undefined && { command: decision.command }),
       ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
     });
+    if (dm !== undefined) {
+      delivery.dm = {
+        route: dm.route,
+        ...(dm.instructions !== undefined && { instructions: dm.instructions }),
+        ...(dm.model !== undefined && { model: dm.model }),
+        key: dm.key,
+      };
+    }
     const ephemeral = delivery.ephemeral?.id;
-    const delivered = await server.deliverMessage(delivery);
+    const commandSession =
+      decision.command === undefined ? undefined : commands().get(decision.command.name)?.session;
+    const delivered = await server.deliverMessage(
+      delivery,
+      commandSession === undefined ? {} : { session: commandSession },
+    );
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
@@ -3214,6 +3278,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       server.notifyAttached(event);
       return true;
     },
+    sessionOf: (widget) => server.widgetTarget(widget, bot.widgets),
     log,
     events: events.child("widgets"),
     metrics: {
@@ -3449,6 +3514,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       event,
       ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
       at: message.date * 1000,
+      ...(watch.session !== undefined && { session: watch.session }),
     };
     events.info("topic_watch.event", "a watched topic changed", {
       chat_id: chatId,
@@ -4407,6 +4473,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
+    ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
+    configuredTargets: () => configuredTargets(bot),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: () => ({
       ...(bot.delegate !== undefined && { delegate: bot.delegate }),
@@ -4746,18 +4814,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   });
   await server.listen(deps.socketPath);
   if (bot.share !== undefined) {
-    try {
-      await server.listenShared(bot.share, deps.shareDeps);
-      events.info("share.listening", "sessions of other OS users may connect", {
-        socket: bot.share.socket,
-        group: bot.share.group,
-      });
-    } catch (error) {
-      // The owner's own sessions are unaffected; teleclaude doctor says what to fix.
-      events.warn("share.failed", "the shared socket is not open", {
-        error: (error as Error).message,
-      });
-    }
+    const share = bot.share;
+    // The owner's own sessions are unaffected by a failure; status and doctor
+    // say why, and the sidecar keeps trying every minute.
+    await server.startShared(share, deps.shareDeps ?? {}, {
+      onListening: () =>
+        events.info("share.listening", "sessions of other OS users may connect", {
+          socket: share.socket,
+          group: share.group,
+        }),
+      onFailure: (error) =>
+        events.warn("share.failed", "the shared socket is not open; trying again every minute", {
+          error,
+        }),
+    });
   }
   updateMenus();
   await menus;

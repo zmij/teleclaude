@@ -265,6 +265,8 @@ const options = {
   "front-desk": { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // handoff: the session whose held messages go (#225); --target names where.
+  "from-session": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -862,6 +864,13 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.hold === false && { hold: false }),
       };
     }
+    case "handoff": {
+      // The owner hands what is held for one session to another (#225).
+      if (values["from-session"] === undefined || values.target === undefined) {
+        throw new Error("--from-session and --target are required: the sessions' names");
+      }
+      return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
+    }
     case "welcome-post": {
       // A helper's welcome for a join the sidecar handed over; the text on stdin.
       const text = await readStdin();
@@ -869,8 +878,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (welcomeId === undefined) {
         throw new Error("--welcome is required: the welcome request's id");
       }
-      if (values.by !== "triage" && values.by !== "delegate") {
-        throw new Error("--by must be triage or delegate");
+      if (values.by !== "triage" && values.by !== "delegate" && values.by !== "agent") {
+        throw new Error("--by must be triage, delegate or agent");
       }
       return {
         type: "welcome-post",
@@ -1189,18 +1198,29 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
 /**
  * The configured bots this session may attach to again by itself: their
  * stores, read without starting a sidecar, say its attachment dropped and is
- * still the latest (no deliberate detach, no takeover since).
+ * still the latest (no deliberate detach, no takeover since). Other OS
+ * users' bots, whose stores are not readable here, are listed when this
+ * session has an identity on them: their sidecars decide on attach.
  */
 async function resumableBots(sessionId: string): Promise<ResumableBot[]> {
   const config = await loadClientConfig();
   const found: ResumableBot[] = [];
   for (const bot of config.bots.values()) {
-    // A remote bot's store is its sidecar's user's, not readable here.
-    if (bot.setupMode || bot.remote !== undefined) {
+    if (bot.setupMode) {
       continue;
     }
     // A session that restarted under a new harness id is still the same one by its identity.
     const identity = await readIdentity(identityFile(bot.name));
+    if (bot.remote !== undefined) {
+      if (identity !== undefined) {
+        found.push({
+          bot: bot.name,
+          label: sessionName(values.name, sessionProject()),
+          remote: true,
+        });
+      }
+      continue;
+    }
     const record = readResumable(storePath(bot.fileKey), sessionId, identity);
     if (record !== undefined) {
       found.push({

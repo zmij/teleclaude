@@ -27,6 +27,7 @@ import {
   type ContactsResult,
   type Delegation,
   type DeliveryOption,
+  type DmDelivery,
   type DownloadRequest,
   type DownloadResult,
   type ErrorCode,
@@ -69,6 +70,7 @@ import {
 import { customReaction } from "../shared/reactions.js";
 import {
   groupId,
+  groupName,
   isTrustedUser,
   matchesShareList,
   newNonce,
@@ -99,7 +101,7 @@ import {
   topicKey,
 } from "../shared/topic-watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
-import type { WidgetAction, WidgetOutcome } from "../shared/widgets.js";
+import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
 import {
   Attachments,
   type ConnectionId,
@@ -122,6 +124,7 @@ import {
   frontDeskSetting,
   offlineSetting,
   type RouteTarget,
+  widgetTargetSetting,
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
@@ -265,6 +268,8 @@ export interface IncomingMessage {
   age?: number;
   /** Set when it carries a watched hashtag. */
   tag?: TagDelivery;
+  /** Set for someone else's private chat whose `dms:` config gives it a route. */
+  dm?: DmDelivery;
   /** Set when it reached the front desk though it was meant for another session (#225). */
   meantFor?: MeantFor;
 }
@@ -318,7 +323,7 @@ export interface SidecarServerOptions {
   welcomePost?: (post: {
     welcomeId: number;
     text: string;
-    by: "triage" | "delegate";
+    by: "triage" | "delegate" | "agent";
     photo?: string;
   }) => Promise<WelcomeOutcome>;
   /** Carries out the triage model's decision on a pending join request. Throws to refuse. */
@@ -386,6 +391,16 @@ export interface SidecarServerOptions {
    * default) or `front-desk`; a session's own setting (`offline`) wins.
    */
   offlineRule?: OfflineRule;
+  /**
+   * The session a private chat of someone with access (not the owner) goes
+   * to, by name (`dms:`, #225); undefined: the front desk.
+   */
+  dmSession?: (userId: number) => string | undefined;
+  /**
+   * The session names the config's routes give (`session:`), for status and
+   * doctor to say which no session goes by (#225).
+   */
+  configuredTargets?: () => string[];
   /**
    * Picks the front desk among the attached, capable sessions (#225, step 5);
    * the default takes the oldest. The candidates come least used first, those
@@ -509,6 +524,8 @@ export interface SessionRecorder {
   identity?(id: string): (IdentityDetails & { name?: string; named?: true }) | undefined;
   /** Names an identity on purpose (#231); false when it is unknown. */
   renameIdentity?(id: string, name: string): boolean;
+  /** The stored identities going by a name (case-insensitive), most recently seen first. */
+  identitiesNamed?(name: string): { id: string; name: string }[];
   /** Holds a message (JSON) for the detached session under an identity (#225). */
   hold?(identity: string, message: string): void;
   /** The messages held for an identity, oldest first; they are no longer held. */
@@ -720,12 +737,26 @@ export type RenameResult =
 /** How a shared socket checks its folder and its peers (tests replace them). */
 export interface ShareDeps {
   groupId?: (name: string) => Promise<number | undefined>;
+  /** A group's name by id, for naming the folder's group in a refusal. */
+  groupName?: (gid: number) => Promise<string | undefined>;
   dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
   readProof?: (socket: string, nonce: string) => Promise<number>;
   userName?: (uid: number) => Promise<string | undefined>;
   /** The sidecar's own uid (default process.getuid()). */
   uid?: number;
   now?: () => number;
+}
+
+/** How often the sidecar tries again to open a shared socket it couldn't open. */
+export const SHARE_RETRY_MS = 60_000;
+
+/** A configured shared socket that is not open yet (see {@link SidecarServer.startShared}). */
+interface ShareWanted {
+  config: ShareConfig;
+  /** Why the last try failed. */
+  error?: string | undefined;
+  /** The next try. */
+  timer?: NodeJS.Timeout | undefined;
 }
 
 /** The OS user the sidecar runs as, by name; undefined when it can't be told. */
@@ -752,6 +783,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "guard-decide",
   "welcome-post",
   "inline",
+  "handoff",
 ]);
 
 export class SidecarServer {
@@ -766,6 +798,11 @@ export class SidecarServer {
   readonly #sessionOwners = new Map<string, string>();
   /** The shared socket, when the bot shares its sidecar. */
   #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
+  /**
+   * The configured shared socket while it is not open: why the last try
+   * failed, and the retry timer (see {@link startShared}).
+   */
+  #shareWanted: ShareWanted | undefined;
   readonly #transfers: Transfers;
   /** An OS user's group ids, for the paths their sessions name (cached). */
   readonly #groupsOf: (user: string) => Promise<number[]>;
@@ -783,6 +820,12 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   readonly #identities = new Map<string, { id: string; name: string }>();
+  /**
+   * The identities of sessions whose attachment just ended: kept until the
+   * notices about it are made (the front-desk move names the old front desk
+   * by identity and name, not by its harness id), then dropped.
+   */
+  readonly #leftIdentities = new Map<string, { id: string; name: string }>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
@@ -803,6 +846,8 @@ export class SidecarServer {
   readonly #topicStatus = new Map<number, TopicStatusState>();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   readonly #ownTopics = new Map<string, { threadId: number; name: string; online: boolean }>();
+  /** Session names routes named that no session went by, each logged once: by lower case. */
+  readonly #unknownTargets = new Map<string, string>();
   /** Identities whose topic got the "offline, held" reply since they went away. */
   readonly #offlineTold = new Set<string>();
   /** How many messages each session sent others lately (#225, step 11), by identity. */
@@ -857,7 +902,7 @@ export class SidecarServer {
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
-      nameOf: (sessionId) => this.#identities.get(sessionId)?.name,
+      nameOf: (sessionId) => this.#noticeIdentity(sessionId)?.name,
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -881,7 +926,14 @@ export class SidecarServer {
     if (facts === undefined) {
       throw new Error(`share: ${dir} does not exist; run teleclaude share to make it`);
     }
-    const problems = shareDirProblems(facts, uid, gid);
+    const foundGroup =
+      facts.gid !== gid
+        ? await (deps.groupName ?? groupName)(facts.gid).catch(() => undefined)
+        : undefined;
+    const problems = shareDirProblems(facts, uid, gid, {
+      group: config.group,
+      ...(foundGroup !== undefined && { foundGroup }),
+    });
     if (problems.length > 0) {
       throw new Error(`share: ${dir} ${problems.join("; ")}`);
     }
@@ -910,6 +962,50 @@ export class SidecarServer {
   /** The shared socket, while the sidecar listens on one. */
   get sharedSocket(): string | undefined {
     return this.#shared?.config.socket;
+  }
+
+  /** Why the configured shared socket is not open, while it isn't. */
+  get sharedSocketError(): string | undefined {
+    return this.#shared === undefined ? this.#shareWanted?.error : undefined;
+  }
+
+  /**
+   * Opens the configured shared socket, and keeps trying every `retryMs`
+   * while it can't: a folder or group that is wrong at start (or fixed
+   * later) no longer leaves the bot unshared until a restart. `onFailure`
+   * hears each distinct reason once, `onListening` the success.
+   */
+  async startShared(
+    config: ShareConfig,
+    deps: ShareDeps,
+    report: { onListening: () => void; onFailure: (error: string) => void },
+    retryMs = SHARE_RETRY_MS,
+  ): Promise<void> {
+    const wanted: ShareWanted = { config };
+    this.#shareWanted = wanted;
+    const attempt = async (): Promise<void> => {
+      wanted.timer = undefined;
+      if (this.#closing || this.#shareWanted !== wanted) {
+        return;
+      }
+      try {
+        await this.listenShared(config, deps);
+      } catch (error) {
+        const message = (error as Error).message;
+        if (message !== wanted.error) {
+          report.onFailure(message);
+        }
+        wanted.error = message;
+        if (!this.#closing && this.#shareWanted === wanted) {
+          wanted.timer = setTimeout(() => void attempt(), retryMs);
+          wanted.timer.unref?.();
+        }
+        return;
+      }
+      wanted.error = undefined;
+      report.onListening();
+    };
+    await attempt();
   }
 
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -945,6 +1041,8 @@ export class SidecarServer {
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    clearTimeout(this.#shareWanted?.timer);
+    this.#shareWanted = undefined;
     const shared = this.#shared;
     this.#shared = undefined;
     if (shared !== undefined) {
@@ -963,22 +1061,37 @@ export class SidecarServer {
    * delivered for a watch goes to the session that set it; everything else to
    * the front desk, the oldest attached session. A message for a session that
    * is away is held for it, or given to the front desk marked, as the offline
-   * rule says. Someone else's private chat always goes to the front desk.
+   * rule says. Someone else's private chat goes to the front desk, or to the
+   * session its command (`session:`) or the `dms:` config names for them.
    */
-  async deliverMessage(message: IncomingMessage): Promise<boolean> {
+  async deliverMessage(
+    message: IncomingMessage,
+    route: { session?: string } = {},
+  ): Promise<boolean> {
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const wrapper = notOwner ? undefined : this.#topicWrapper(message);
     if (wrapper !== undefined) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
       return true;
     }
-    const decision = decideRoute({
-      topic: notOwner ? undefined : this.#topicTarget(message),
-      reply: this.#replyTarget(message),
-      watch: this.#watchTarget(message),
-      notOwner,
-      offline: (identity) => this.#offlineRule(identity),
-    });
+    // Someone else's private chat: the command's own `session:` over the
+    // user's `dms.users` entry over `dms:` itself.
+    const dmTarget =
+      notOwner && message.chat.type === "private"
+        ? this.#namedTarget(route.session ?? this.#options.dmSession?.(message.from.id))
+        : undefined;
+    const decision =
+      dmTarget !== undefined
+        ? // Someone else's private chat a session is named for: only that rule.
+          decideRoute({ target: dmTarget, offline: (identity) => this.#offlineRule(identity) })
+        : decideRoute({
+            topic: notOwner ? undefined : this.#topicTarget(message),
+            reply: this.#replyTarget(message),
+            target: this.#namedTarget(route.session ?? message.tag?.session),
+            watch: this.#watchTarget(message),
+            notOwner,
+            offline: (identity) => this.#offlineRule(identity),
+          });
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
@@ -1151,13 +1264,18 @@ export class SidecarServer {
    * the harness's session id only for a session that has none yet.
    */
   #identityOf(sessionId: string): string {
-    return this.#identities.get(sessionId)?.id ?? sessionId;
+    return this.#noticeIdentity(sessionId)?.id ?? sessionId;
+  }
+
+  /** A session's identity, also while the notices about its leaving are made. */
+  #noticeIdentity(sessionId: string): { id: string; name: string } | undefined {
+    return this.#identities.get(sessionId) ?? this.#leftIdentities.get(sessionId);
   }
 
   /** A session's name: its identity's, else the label it attached with. */
   #sessionName(sessionId: string, registration?: Registration): string {
     return (
-      this.#identities.get(sessionId)?.name ??
+      this.#noticeIdentity(sessionId)?.name ??
       registration?.label ??
       this.#attachments.bySession(sessionId)?.label ??
       sessionId
@@ -1215,11 +1333,13 @@ export class SidecarServer {
     }
     const held = this.#limitHeld;
     this.#limitHeld = [];
+    // Together, as any held messages (#225).
+    this.#deliverHeldItems(
+      held.map((message) => JSON.stringify(message)),
+      front,
+      "the front desk",
+    );
     for (const message of held) {
-      this.#write(this.#connectionFor(front, message), {
-        type: "event",
-        event: { type: "message", ...message },
-      });
       this.#queueForRole(front.sessionId, message);
     }
     this.#log(`${held.length} message(s) held for want of usage limits delivered`);
@@ -1281,6 +1401,83 @@ export class SidecarServer {
     return { identity, name, ...(session !== undefined && { session }) };
   }
 
+  /**
+   * The session a route names (`session:`, #225), by its name: an attached
+   * session going by it, else one away that does (its own topic's name, then
+   * the store's identities, the most recently seen first). Undefined when no
+   * session goes by it: the route then goes where it would without a name.
+   */
+  #namedTarget(name: string | undefined): RouteTarget<Registration> | undefined {
+    if (name === undefined) {
+      return undefined;
+    }
+    const found = this.#findNamed(name);
+    const key = name.toLowerCase();
+    if (found !== undefined) {
+      this.#unknownTargets.delete(key);
+      return found;
+    }
+    if (!this.#unknownTargets.has(key)) {
+      this.#unknownTargets.set(key, name);
+      this.#log(
+        `a route names session ${JSON.stringify(name)}, but no session goes by that name: it goes where it would without one`,
+      );
+    }
+    return undefined;
+  }
+
+  /**
+   * The session names routes give (the config's, the watches', and those
+   * met while routing) that no session goes by now (#225), for status and
+   * doctor.
+   */
+  unknownTargets(): string[] {
+    const names = new Map<string, string>();
+    const add = (name: string | undefined): void => {
+      if (name !== undefined && !names.has(name.toLowerCase())) {
+        names.set(name.toLowerCase(), name);
+      }
+    };
+    for (const name of this.#options.configuredTargets?.() ?? []) {
+      add(name);
+    }
+    for (const watch of this.tagWatches) {
+      add(watch.session);
+      add(watch.stranger?.session);
+    }
+    for (const watch of this.topicWatches) {
+      add(watch.session);
+      add(watch.stranger?.session);
+    }
+    for (const name of this.#unknownTargets.values()) {
+      add(name);
+    }
+    return [...names.values()].filter((name) => this.#findNamed(name) === undefined);
+  }
+
+  /** The session going by a name, attached or away; no log. */
+  #findNamed(name: string): RouteTarget<Registration> | undefined {
+    const key = name.toLowerCase();
+    for (const session of this.#attachments.attachedAll()) {
+      const own = this.#identities.get(session.sessionId)?.name ?? session.label;
+      if (own.toLowerCase() === key) {
+        return this.#sessionTarget(session);
+      }
+    }
+    for (const [identity, topic] of this.#ownTopics) {
+      if ((this.#identityName(identity) ?? topic.name).toLowerCase() === key) {
+        return this.#identityTarget(identity);
+      }
+    }
+    let stored: { id: string; name: string } | undefined;
+    try {
+      stored = this.#options.sessions?.identitiesNamed?.(name)[0];
+    } catch (error) {
+      this.#log(`looking up session ${JSON.stringify(name)} failed: ${(error as Error).message}`);
+    }
+    return stored === undefined ? undefined : this.#identityTarget(stored.id);
+  }
+
   /** An attached session as a routing target. */
   #sessionTarget(session: Registration): RouteTarget<Registration> {
     const identity = this.#identities.get(session.sessionId);
@@ -1311,6 +1508,39 @@ export class SidecarServer {
     const session =
       sessionId === undefined ? undefined : this.#attachments.attachedSession(sessionId);
     return session === undefined ? undefined : this.#sessionTarget(session);
+  }
+
+  /**
+   * The session a widget's requests go to (`session:`, #225), as its maker
+   * and the config name it: the maker's widget_handler choice for the type,
+   * else the config's for the type, else the maker's default choice, else the
+   * config's default; the same order as the handler itself is picked in.
+   */
+  widgetTarget(
+    widget: { type: string; chatId: number; messageId: number },
+    config: WidgetsConfig | undefined,
+  ): string | undefined {
+    let identity: string | undefined;
+    try {
+      identity = this.#options.sessions?.madeBy?.(createdKey(widget.chatId, widget.messageId));
+    } catch {
+      identity = undefined;
+    }
+    if (identity === undefined) {
+      const sessionId = this.#created.get(createdKey(widget.chatId, widget.messageId));
+      identity = sessionId === undefined ? undefined : this.#identities.get(sessionId)?.id;
+    }
+    let own: { type?: string; default?: string } = {};
+    if (identity !== undefined) {
+      try {
+        own = widgetTargetSetting(this.#options.sessions?.settings(identity), widget.type);
+      } catch {
+        own = {};
+      }
+    }
+    return (
+      own.type ?? config?.types[widget.type]?.session ?? own.default ?? config?.default.session
+    );
   }
 
   /** The offline rule for a session: its own setting, else the bot's, else hold. */
@@ -1366,7 +1596,11 @@ export class SidecarServer {
    * session under an identity, in the store when there is one.
    */
   #hold(identity: string, item: IncomingMessage | { heldEvent: SessionEvent }): void {
-    const text = JSON.stringify(item);
+    this.#holdText(identity, JSON.stringify(item));
+  }
+
+  /** Holds an item already in its stored form (JSON). */
+  #holdText(identity: string, text: string): void {
     const hold = this.#options.sessions?.hold;
     if (hold !== undefined) {
       try {
@@ -1382,8 +1616,8 @@ export class SidecarServer {
     this.#heldInMemory.set(identity, held);
   }
 
-  /** Delivers what was held for an identity to the session now attached under it. */
-  #deliverHeld(identity: string, session: Registration): void {
+  /** Takes what was held for an identity (the store's, then memory's), oldest first. */
+  #takeHeld(identity: string): string[] {
     let held: string[] = [];
     try {
       held = this.#options.sessions?.takeHeld?.(identity) ?? [];
@@ -1394,27 +1628,133 @@ export class SidecarServer {
     }
     held.push(...(this.#heldInMemory.get(identity) ?? []));
     this.#heldInMemory.delete(identity);
+    return held;
+  }
+
+  /** Delivers what was held for an identity to the session now attached under it. */
+  #deliverHeld(identity: string, session: Registration): void {
+    const held = this.#takeHeld(identity);
+    this.#deliverHeldItems(held, session, identity);
+    if (held.length > 0) {
+      this.#log(`session ${identity}: ${held.length} held message(s) delivered`);
+    }
+  }
+
+  /**
+   * Delivers held items to a session (#225): events one by one, as they
+   * came; messages for its wrapper one by one too (the owner's own turns);
+   * the rest together, as one `held-messages` event when there are several,
+   * so the session reads them as a whole (they may contradict or cancel each
+   * other). `meantFor` marks messages handed over from another session.
+   */
+  #deliverHeldItems(
+    held: string[],
+    session: Registration,
+    from: string,
+    meantFor?: MeantFor,
+  ): void {
+    const batch: IncomingMessage[] = [];
     for (const text of held) {
       let parsed: IncomingMessage | { heldEvent: SessionEvent };
       try {
         parsed = JSON.parse(text) as IncomingMessage | { heldEvent: SessionEvent };
       } catch {
-        this.#log(`a message held for session ${identity} is unreadable; dropped`);
+        this.#log(`a message held for session ${from} is unreadable; dropped`);
         continue;
       }
       if ("heldEvent" in parsed) {
         this.#write(session.connection, { type: "event", event: parsed.heldEvent });
         continue;
       }
-      const message = parsed;
-      this.#write(this.#connectionFor(session, message), {
+      const message: IncomingMessage = meantFor === undefined ? parsed : { ...parsed, meantFor };
+      const connection = this.#connectionFor(session, message);
+      if (connection !== session.connection) {
+        this.#write(connection, { type: "event", event: { type: "message", ...message } });
+        continue;
+      }
+      batch.push(message);
+    }
+    const [only] = batch;
+    if (batch.length === 1 && only !== undefined) {
+      this.#write(session.connection, { type: "event", event: { type: "message", ...only } });
+    } else if (batch.length > 1) {
+      this.#write(session.connection, {
         type: "event",
-        event: { type: "message", ...message },
+        event: { type: "held-messages", messages: batch },
       });
     }
-    if (held.length > 0) {
-      this.#log(`session ${identity}: ${held.length} held message(s) delivered`);
+  }
+
+  /**
+   * The owner hands what is held for one session to another (#225): both
+   * named by name (or identity). An attached target gets it now, as one
+   * batch; one that is away has it held for it instead. Returns how many.
+   */
+  handOffHeld(
+    from: string,
+    to: string,
+  ):
+    | { ok: true; count: number; from: string; to: string; delivered: boolean }
+    | {
+        ok: false;
+        reason: string;
+      } {
+    const source = this.#findNamed(from) ?? this.#identityByIdOrUndefined(from);
+    if (source?.identity === undefined) {
+      return { ok: false, reason: `no session goes by ${JSON.stringify(from)}` };
     }
+    const target = this.#findNamed(to) ?? this.#identityByIdOrUndefined(to);
+    if (target === undefined) {
+      return { ok: false, reason: `no session goes by ${JSON.stringify(to)}` };
+    }
+    if (target.identity === source.identity) {
+      return { ok: false, reason: "that is the same session" };
+    }
+    const held = this.#takeHeld(source.identity);
+    const meantFor: MeantFor = { session: source.name, reason: "handoff" };
+    const counted = { count: held.length, from: source.name, to: target.name };
+    if (held.length === 0) {
+      return { ok: true, ...counted, delivered: false };
+    }
+    if (target.session !== undefined) {
+      this.#deliverHeldItems(held, target.session, source.identity, meantFor);
+      this.#log(`${held.length} held message(s) of ${source.name} handed to ${target.name}`);
+      return { ok: true, ...counted, delivered: true };
+    }
+    if (target.identity === undefined) {
+      // Not attached and no identity to hold for: they stay with the source.
+      for (const text of held) {
+        this.#holdText(source.identity, text);
+      }
+      return {
+        ok: false,
+        reason: `${target.name} is not attached and has no identity to hold for`,
+      };
+    }
+    for (const text of held) {
+      let item: unknown;
+      try {
+        item = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      const marked =
+        item !== null && typeof item === "object" && !("heldEvent" in item)
+          ? { ...(item as IncomingMessage), meantFor }
+          : item;
+      this.#holdText(target.identity, JSON.stringify(marked));
+    }
+    this.#log(`${held.length} held message(s) of ${source.name} now held for ${target.name}`);
+    return { ok: true, ...counted, delivered: false };
+  }
+
+  /** An identity by its id, as a target, when the store or a topic knows it. */
+  #identityByIdOrUndefined(id: string): RouteTarget<Registration> | undefined {
+    const known =
+      this.#ownTopics.has(id) ||
+      [...this.#identities.values()].some((identity) => identity.id === id) ||
+      this.#identityName(id) !== undefined;
+    return known ? this.#identityTarget(id) : undefined;
   }
 
   /** Brings the sessions' own topics up to date; runs one at a time, again when asked meanwhile. */
@@ -1706,15 +2046,27 @@ export class SidecarServer {
     }
     const key = this.#creatorOf(event);
     let creator = key === undefined ? undefined : this.#madeByTarget(key);
+    let target = this.#namedTarget(routedSessionOf(event));
     if (event.type === "widget-query" && creator?.session === undefined) {
       // A widget's request waits only moments: with its creator away, the
       // front desk answers it rather than nobody.
       creator = undefined;
     }
+    if (
+      SHORT_LIVED_EVENTS.has(event.type) &&
+      target !== undefined &&
+      target.session === undefined
+    ) {
+      // A widget's request, a join request or a welcome waits only moments:
+      // with the session its route names away, the front desk takes it at once.
+      target = undefined;
+    }
     const decision = decideRoute({
+      target,
       creator,
       notOwner:
         event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
+      offline: (identity) => this.#offlineRule(identity),
       event: true,
     });
     if (decision.action === "hold") {
@@ -2099,6 +2451,8 @@ export class SidecarServer {
       this.#reportedCommands = key;
       this.#options.onCommandsChange?.(commands);
     }
+    // The notices about sessions that left are made: forget their identities.
+    this.#leftIdentities.clear();
   }
 
   /** Number of registered sessions. */
@@ -2868,6 +3222,20 @@ export class SidecarServer {
       case "session-send":
         this.#sessionSend(connection, request);
         return;
+      case "handoff": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const result = this.handOffHeld(request.from, request.to);
+        if (!result.ok) {
+          this.#respond(connection, id, "handoff-failed", result.reason);
+          return;
+        }
+        const { ok: _ok, ...handoff } = result;
+        this.#write(connection, { type: "response", id, ok: true, handoff });
+        return;
+      }
       case "rename": {
         // A session names only itself (#231), whoever runs it: not an owner-level action.
         const identity = this.#identities.get(sessionId);
@@ -2941,6 +3309,7 @@ export class SidecarServer {
       }
       case "status": {
         const polling = this.#options.polling;
+        const unknownTargets = this.unknownTargets();
         const transcription = await this.#options.transcription?.();
         const extras = (await this.#options.statusExtras?.()) ?? {};
         this.#write(connection, {
@@ -2956,6 +3325,10 @@ export class SidecarServer {
             }),
             pid: process.pid,
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
+            ...(this.sharedSocketError !== undefined &&
+              this.#principalOf(connection).kind === "local" && {
+                sharedSocketError: this.sharedSocketError,
+              }),
             ...(() => {
               const principal = this.#principalOf(connection);
               if (principal.kind !== "shared") {
@@ -2973,6 +3346,7 @@ export class SidecarServer {
                   this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted],
               }),
             ...(polling !== undefined && { polling: polling.active }),
+            ...(unknownTargets.length > 0 && { unknownTargets }),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(this.tagWatches.length > 0 && {
               tags: {
@@ -4720,6 +5094,11 @@ export class SidecarServer {
       // Ended on purpose: it no longer holds the owner's /frontdesk.
       this.#forgetFrontDeskChoice(this.#identityOf(sessionId));
     }
+    const identity = this.#identities.get(sessionId);
+    if (identity !== undefined) {
+      // Named by it until the notices about the end are made (#checkCommands).
+      this.#leftIdentities.set(sessionId, identity);
+    }
     this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
@@ -4924,5 +5303,32 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
       return { ...action, chatId: action.chatId ?? chatId };
     default:
       return action;
+  }
+}
+
+/**
+ * The session an event's route names (`session:`, #225), if it names one:
+ * GitHub watch events, watched topics' events, app and widget requests, and
+ * welcome and guard requests carry the name their route set.
+ */
+/** Events that wait only moments: never held for an away target (#225). */
+const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
+  "widget-query",
+  "guard-request",
+  "welcome-request",
+]);
+
+function routedSessionOf(event: SessionEvent): string | undefined {
+  switch (event.type) {
+    case "watch-event":
+      return event.watch.session;
+    case "topic-watch-event":
+    case "app-request":
+    case "widget-query":
+    case "welcome-request":
+    case "guard-request":
+      return event.session;
+    default:
+      return undefined;
   }
 }

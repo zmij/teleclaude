@@ -158,6 +158,8 @@ export interface GuardRequestEvent {
   model?: string;
   /** Until when (ms since epoch) the sidecar waits for the decision. */
   deadline: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** What a helper's decision did. */

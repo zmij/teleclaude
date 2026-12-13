@@ -60,8 +60,10 @@ import {
   looseRouteDefinition,
   type PartialRouteDefinition,
   parseLooseRouteSpec,
+  parseRouteSession,
   parseRouteSpec,
   ROUTE_SPEC_KEYS,
+  ROUTES,
   type Route,
   RouteError,
   type RouteSpec,
@@ -369,6 +371,11 @@ export interface BotConfig {
    */
   strangers?: StrangersConfig;
   /**
+   * Where private chats of people with access (not the owner's) go (`dms:`,
+   * #225): a session by name for everyone, and per user; unset, the front desk.
+   */
+  dms?: DmsConfig;
+  /**
    * Welcome messages when someone joins a group (`welcome:`). They take
    * effect only where Telegram lets the bot send welcome messages (an
    * administrator with `can_send_welcome_messages`).
@@ -441,6 +448,62 @@ export interface StrangersConfig extends StrangerRules {
   askOwner: boolean;
   /** Per-group overrides (`groups:`), by chat id. */
   groups: ReadonlyMap<number, StrangerRules>;
+}
+
+/**
+ * How other people's private chats are handled (`dms:` `route:`): by the
+ * session (`agent`), a triage model or a delegate with their instructions, or
+ * by the sidecar alone (`deterministic`: `response` and/or `photo`, as a
+ * command's).
+ */
+export interface DmRoute {
+  route: Route;
+  instructions?: string;
+  model?: string;
+  response?: string;
+  photo?: string;
+}
+
+/** One level of `dms:`: everyone's private chats, or one user's. */
+export interface DmsLevel {
+  /** The session they go to, by name; unset: the front desk (or the level below). */
+  session?: string;
+  /** How they are handled; unset: as any message (the bot's delegation). */
+  route?: DmRoute;
+}
+
+/** The `dms:` section: the session and route other people's private chats get. */
+export interface DmsConfig extends DmsLevel {
+  /** Per user id, over the section's own `session` and `route` (each on its own). */
+  users: ReadonlyMap<number, DmsLevel>;
+}
+
+/** The session a user's private chat goes to by the `dms:` config, if it names one. */
+export function dmSession(config: DmsConfig | undefined, userId: number): string | undefined {
+  if (config === undefined) {
+    return undefined;
+  }
+  const own = config.users.get(userId);
+  return own?.session ?? config.session;
+}
+
+/**
+ * The route a user's private chat takes by the `dms:` config, if it sets one,
+ * with `key`: whose setting it is (`all`, or the user id), so helpers with
+ * different instructions stay apart.
+ */
+export function dmRoute(
+  config: DmsConfig | undefined,
+  userId: number,
+): (DmRoute & { key: string }) | undefined {
+  if (config === undefined) {
+    return undefined;
+  }
+  const own = config.users.get(userId)?.route;
+  if (own !== undefined) {
+    return { ...own, key: String(userId) };
+  }
+  return config.route === undefined ? undefined : { ...config.route, key: "all" };
 }
 
 export const DEFAULT_STRANGERS: StrangersConfig = {
@@ -785,6 +848,11 @@ export interface CommandConfig {
    * (docs/inline.md). Bot config commands with a handler only.
    */
   inline?: string;
+  /**
+   * The session the command goes to, by name (`session:`), for one the
+   * sidecar does not answer; unset: the front desk (#225).
+   */
+  session?: string;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -1123,6 +1191,7 @@ function parseConfigBody(
           "peers",
           "status-message",
           "strangers",
+          "dms",
           "welcome",
           "boosts",
           "guard",
@@ -1141,6 +1210,10 @@ function parseConfigBody(
           ? undefined
           : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const dms =
+        bot.dms === undefined || bot.dms === null
+          ? undefined
+          : parseDms(bot.dms, `${where}.dms`, baseOf("dms"));
       const welcome =
         bot.welcome === undefined || bot.welcome === null
           ? undefined
@@ -1391,6 +1464,7 @@ function parseConfigBody(
         peers,
         statusMessage,
         strangers,
+        ...(dms !== undefined && { dms }),
         ...(welcome !== undefined && { welcome }),
         ...(boosts !== undefined && { boosts }),
         ...(guard !== undefined && { guard }),
@@ -1519,6 +1593,7 @@ export function parseCommandEntries(
         "response",
         "photo",
         "ephemeral",
+        "session",
         // A session's commands arrive parsed already (the project file was read by ctl).
         ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
         ...(options.apps === true ? ["app"] : []),
@@ -1583,6 +1658,7 @@ export function parseCommandEntries(
     }
     const photo =
       map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
+    const session = asConfigError(() => parseRouteSession(map.session, at));
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
@@ -1591,6 +1667,7 @@ export function parseCommandEntries(
       ...(typeof map.app === "string" && { app: map.app }),
       ...(code !== undefined && { code }),
       ...(typeof inlineKeyword === "string" && { inline: inlineKeyword }),
+      ...(session !== undefined && { session }),
     });
   }
   return commands;
@@ -2063,7 +2140,16 @@ export function parseShortDuration(value: unknown, where: string): number {
   return amount * unit;
 }
 
-const TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+const TAG_KEYS = [
+  "route",
+  "instructions",
+  "model",
+  "session",
+  "from",
+  "chats",
+  "retention",
+  "priority",
+];
 /** Keys only the owner's files may set: never a session's tag_watch request. */
 const TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
 
@@ -2143,7 +2229,8 @@ export function parseTagWatch(
     }
   };
   const watch: TagWatch = { tag, from: "all" };
-  if (map.route !== undefined) {
+  // `session:` alone routes the tag too, by the default route (agent).
+  if (map.route !== undefined || map.session !== undefined) {
     const spec = looseRouteSpecOf(map, where, {
       allowed: TAG_ROUTES,
       default: "agent",
@@ -2159,6 +2246,9 @@ export function parseTagWatch(
     }
     if (definition?.model !== undefined) {
       watch.model = definition.model;
+    }
+    if (spec.session !== undefined) {
+      watch.session = spec.session;
     }
   } else {
     const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
@@ -2270,6 +2360,7 @@ function parseTagStranger(
     route: "triage",
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
+    ...(spec.session !== undefined && { session: spec.session }),
   };
 }
 
@@ -2351,6 +2442,95 @@ function parsePeerLimits(value: unknown, where: string): PeerLimits {
  * `strangers:`: route (refuse | ignore), refusal, rate-per-hour and ask-owner,
  * and `groups:` overriding route, refusal and rate-per-hour per chat id.
  */
+const DMS_LEVEL_KEYS = [...ROUTE_SPEC_KEYS, "response", "photo"] as const;
+
+/**
+ * `dms:`: `session:` and `route:` (with its instructions, model, or a
+ * deterministic `response` and `photo`) for everyone's private chats, and
+ * `users: { <id>: { session, route, ... } }` over them.
+ */
+function parseDms(value: unknown, where: string, baseDir: string | undefined): DmsConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, [...DMS_LEVEL_KEYS, "users"], where);
+  const base = parseDmsLevel(map, where, baseDir);
+  const users = new Map<number, DmsLevel>();
+  if (map.users !== undefined && map.users !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.users, `${where}.users`))) {
+      const at = `${where}.users.${key}`;
+      const id = Number(key);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new ConfigError(`${at}: users are named by their numeric Telegram id`);
+      }
+      const spec = expectMap(entry, at);
+      rejectUnknownKeys(spec, [...DMS_LEVEL_KEYS], at);
+      users.set(id, parseDmsLevel(spec, at, baseDir));
+    }
+  }
+  return { ...base, users };
+}
+
+/** One level of `dms:`: its `session:`, and its route when `route:` is given. */
+function parseDmsLevel(
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): DmsLevel {
+  const session = asConfigError(() => parseRouteSession(map.session, where));
+  const level: DmsLevel = session === undefined ? {} : { session };
+  if (map.route === undefined) {
+    const given = [
+      "instructions",
+      "instructions-file",
+      "model",
+      "triage",
+      "delegate",
+      "response",
+      "photo",
+    ].find((key) => map[key] !== undefined);
+    if (given !== undefined) {
+      throw new ConfigError(`${where}.${given} needs a route`);
+    }
+    return level;
+  }
+  const spec = asConfigError(() =>
+    parseRouteSpec(map, where, {
+      allowed: ROUTES,
+      default: "agent",
+      readInstructions: (file, at) => readInstructionsFile(file, at, baseDir),
+    }),
+  );
+  const route: DmRoute = { route: spec.route };
+  const definition =
+    spec.route === "triage" || spec.route === "delegate" ? spec[spec.route] : undefined;
+  if (definition?.instructions !== undefined) {
+    route.instructions = definition.instructions;
+  }
+  if (definition?.model !== undefined) {
+    route.model = definition.model;
+  }
+  if (spec.route === "deterministic") {
+    if (
+      map.response !== undefined &&
+      (typeof map.response !== "string" || map.response.trim() === "")
+    ) {
+      throw new ConfigError(`${where}.response must be a non-empty text`);
+    }
+    if (typeof map.response === "string") {
+      route.response = map.response;
+    }
+    if (map.photo !== undefined) {
+      route.photo = checkPhoto(map.photo, `${where}.photo`, baseDir);
+    }
+    if (route.response === undefined && route.photo === undefined) {
+      throw new ConfigError(`${where}: a deterministic route needs a response or a photo`);
+    }
+  } else if (map.response !== undefined || map.photo !== undefined) {
+    throw new ConfigError(`${where}: response and photo apply only to route deterministic`);
+  }
+  level.route = route;
+  return level;
+}
+
 function parseStrangers(value: unknown, where: string): StrangersConfig {
   if (value === undefined || value === null) {
     return DEFAULT_STRANGERS;
@@ -2669,7 +2849,7 @@ function parseWelcomePhotos(
   });
 }
 
-/** A welcome level's route: deterministic, triage or delegate, never the main session. */
+/** A welcome level's route: deterministic, triage, delegate or agent. */
 function parseWelcomeRoute(
   map: Record<string, unknown>,
   where: string,
@@ -2679,7 +2859,6 @@ function parseWelcomeRoute(
     return parseRouteSpec(map, where, {
       allowed: WELCOME_ROUTES,
       default: "deterministic",
-      refused: { agent: "welcomes never reach the main session; use delegate for a helper agent" },
       readInstructions: (value, at) => readInstructionsFile(value, at, baseDir),
     });
   } catch (error) {
@@ -2997,7 +3176,7 @@ function parseTopicWatches(
   return watches;
 }
 
-const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "from", "events"];
 /** Keys only the owner's files may set: never a session's topic_watch request. */
 const TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 
@@ -3042,6 +3221,7 @@ export function parseTopicWatch(
     events: [...TOPIC_EVENTS],
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
+    ...(spec.session !== undefined && { session: spec.session }),
   };
   if (map.from !== undefined) {
     if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {
@@ -3758,4 +3938,51 @@ function normaliseDir(dir: string, where: string): string {
 
 function botList(config: Config): string {
   return [...config.bots.keys()].join(", ");
+}
+
+/**
+ * The session names a bot's config routes to (`session:` on any routable
+ * entry, `dms:`), in order, each once; deterministic routes left out (they
+ * run on the sidecar). For status and doctor to name the ones no session
+ * goes by (#225).
+ */
+export function configuredTargets(bot: BotConfig): string[] {
+  const names = new Map<string, string>();
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): void => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (value instanceof Secret) {
+      return;
+    }
+    if (value instanceof Map) {
+      for (const entry of value.values()) {
+        visit(entry);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        visit(entry);
+      }
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (
+      typeof record.session === "string" &&
+      record.route !== "deterministic" &&
+      // A `dms:` level whose route the sidecar answers.
+      (record.route as { route?: unknown } | undefined)?.route !== "deterministic" &&
+      !names.has(record.session.toLowerCase())
+    ) {
+      names.set(record.session.toLowerCase(), record.session);
+    }
+    for (const entry of Object.values(record)) {
+      visit(entry);
+    }
+  };
+  visit(bot);
+  return [...names.values()];
 }

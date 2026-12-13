@@ -102,6 +102,35 @@ describe("ctl command line", () => {
     });
   });
 
+  it("lists another OS user's bot to resume when the session has an identity on it", async () => {
+    const config = path.join(dir, "remote.yaml");
+    await writeFile(
+      config,
+      "telegram:\n  tcl:\n    remote: { socket: /srv/teleclaude/tcl.sock }\n",
+    );
+    await chmod(config, 0o600);
+    const project = path.join(dir, "remote-proj");
+    const env = {
+      TELECLAUDE_CONFIG: config,
+      XDG_DATA_HOME: path.join(dir, "remote-data"),
+      XDG_STATE_HOME: path.join(dir, "remote-state"),
+    };
+    const args = ["resumable", "--session=s9", `--project=${project}`, "--name=poc"];
+    // No identity yet: nothing to try.
+    expect(run(args, "", env).out).toEqual({ ok: true, resumable: [] });
+    await writeIdentity(identityPath(identityDir(env), "tcl", project, "poc"), {
+      id: "01a26b10-53db-79db-8c44-db06b557eb3a",
+      bot: "tcl",
+      project,
+      name: "poc",
+    });
+    // Its store is the other user's: the sidecar decides when the session attaches.
+    expect(run(args, "", env).out).toEqual({
+      ok: true,
+      resumable: [{ bot: "tcl", label: "poc", remote: true }],
+    });
+  });
+
   it("accepts a negative group chat id and a bot name starting with a dash", () => {
     const info = run(["info", "--session=s", "--bot=-dash_bot", "--chat=-1001894224892"]);
     expect(info.out).toMatchObject({ ok: false, error: "not-running" });

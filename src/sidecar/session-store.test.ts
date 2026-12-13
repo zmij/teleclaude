@@ -291,6 +291,14 @@ describe("SessionStore", () => {
     expect(store.sessions.renameIdentity("01234567-0000-7000-8000-000000000000", "x")).toBe(false);
   });
 
+  it("finds identities by name, any case, the latest seen first (#225)", () => {
+    const a = attach("s1", "a", 1000, undefined, { name: "design" });
+    const b = attach("s2", "b", 2000, undefined, { name: "Дизайн" });
+    expect(store.sessions.identitiesNamed("DESIGN").map((i) => i.id)).toEqual([a]);
+    expect(store.sessions.identitiesNamed("дизайн").map((i) => i.id)).toEqual([b]);
+    expect(store.sessions.identitiesNamed("coder")).toEqual([]);
+  });
+
   it("upgrades a schema 44 store: identities keep their names, none named on purpose", () => {
     const id = attach("s1", "proj (s1)", 1000, undefined, { name: "proj" });
     store.close();

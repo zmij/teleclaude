@@ -16,8 +16,15 @@
  *
  * Every routing setting uses it: tags, widget handlers, delegation modes,
  * welcomes, and the strangers' routes (which never allow `agent`).
+ *
+ * `session:` names the session the route's work goes to (#225): its name
+ * with the bot (names are unique among a bot's sessions and stay with an
+ * identity). Unset, it goes where it went before: the front desk, or the
+ * session a watch or a made thing belongs to. `deterministic` runs on the
+ * sidecar, so a session there is ignored.
  */
 
+import { cleanSessionName } from "./identity.js";
 import { checkUnknownKeys } from "./unknown-keys.js";
 
 export type Route = "agent" | "delegate" | "triage" | "deterministic";
@@ -38,6 +45,8 @@ export interface RouteSpec<R extends Route = Route> {
   route: R;
   delegate?: RouteDefinition;
   triage?: RouteDefinition;
+  /** The session the route's work goes to, by name; unset: where it goes by default. */
+  session?: string;
 }
 
 /** The keys a route spec takes in a config map. */
@@ -48,7 +57,26 @@ export const ROUTE_SPEC_KEYS = [
   "instructions",
   "instructions-file",
   "model",
+  "session",
 ] as const;
+
+/**
+ * A route's `session:`: a session's name, checked as a name given on purpose
+ * is (one line, 1 to 64 characters). Undefined when not given.
+ */
+export function parseRouteSession(value: unknown, where: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new RouteError(`${where}.session must be a session's name`);
+  }
+  try {
+    return cleanSessionName(value);
+  } catch (error) {
+    throw new RouteError(`${where}.session: ${(error as Error).message}`);
+  }
+}
 
 /** Thrown for an invalid route spec; the caller turns it into its own config error. */
 export class RouteError extends Error {
@@ -88,6 +116,10 @@ export function parseRouteSpec<R extends Route>(
     );
   }
   const spec: RouteSpec<R> = { route: route as R };
+  const session = parseRouteSession(map.session, where);
+  if (session !== undefined) {
+    spec.session = session;
+  }
   for (const helper of HELPER_ROUTES) {
     if (map[helper] === undefined) {
       continue;
@@ -201,6 +233,8 @@ export interface LooseRouteSpec<R extends Route = Route> {
   route: R;
   delegate?: PartialRouteDefinition;
   triage?: PartialRouteDefinition;
+  /** The session the route's work goes to, by name (see {@link RouteSpec}). */
+  session?: string;
 }
 
 /**
