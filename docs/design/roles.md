@@ -19,11 +19,13 @@ among several holders is the role's own setting.
   and `designer`.
 - **Defined in the bot config,** with its dispatch and offline settings. A role that isn't defined
   there can't be given. That is also where its instructions and tools will attach later.
-- **`generic` is the default.** It means that no role is set. It never coexists with other roles:
-  a session that is given a role stops being generic. An interactive session starts as generic
-  unless its plugin has roles stored for it from an earlier command of the owner's; a wrapped
-  session starts with its roles for each bot from its wrapper config or `--role` (see
+- **A default role per bot.** The bot config's `roles.default` names the role a session on that
+  bot holds when none is set; it is `generic` unless the bot config says otherwise. "None set"
+  means an interactive session whose plugin has no roles stored for it from an earlier command of
+  the owner's, or a wrapped session whose wrapper config and `--role` give none for this bot (see
   [assigning roles](#assigning-roles)).
+- **`generic` means no role.** It never coexists with other roles: a session that is given a role
+  stops being generic.
 - **One session, no roles.** On a bot with a single session the role system doesn't apply: that
   session does everything, as today.
 
@@ -96,6 +98,7 @@ messages are delivered together.
 
 ```yaml
 roles:
+  default: generic # the role a session holds when none is set; generic unless set here
   designer:
     dispatch: first-available
     offline: front-desk # or hold
@@ -124,14 +127,13 @@ The owner sets them:
     `one-active` role. `/frontdesk` is the shortcut for `/role lead front-desk`;
   - in the session: `/teleclaude role …`.
 - **In advance, for wrapped sessions only:** a repeatable `--role <role>` on `teleclaude run`, and
-  roles per bot in the wrapper config. Interactive sessions have no role config: they start as
-  generic unless their plugin has roles stored for them from an earlier command.
+  roles per bot in the [wrapper config](#wrapper-config). Interactive sessions have no role
+  config: they hold the bot's default role unless their plugin has roles stored for them from an
+  earlier command.
 
-The bot config defines roles; it doesn't give them to sessions. The wrapper config is orthogonal
-to it: it holds the settings of the session it wraps, both the harness's (model, effort, allowed
-folders and tools) and teleclaude's (its roles per bot, among others). Today the wrapper has no
-config of its own, only `teleclaude run`'s options, so roles in a wrapper config are planned with a
-wrapper config file; `--role` is the first way in.
+The bot config defines roles and the default one; it gives no session a role by name. The wrapper
+config is orthogonal to it: it holds the settings of the session it wraps, the harness's and
+teleclaude's, roles per bot among them.
 
 **Precedence:** for a wrapped session, `--role` wins over the wrapper config, and a person's
 command wins over both. Between commands, the latest one wins, whether it was typed in
@@ -146,6 +148,38 @@ plugin keeps them too. When the two disagree, the plugin's copy wins. A command 
 pushed to the plugin, which stores it, so its copy stays the latest.
 
 **Visible:** `/teleclaude status` and the `sessions` tool list each session's roles.
+
+### Wrapper config
+
+Planned. Today the wrapper has no config of its own, only `teleclaude run`'s options and the
+arguments after `--` that go to `claude`.
+
+The wrapper config is a file that lives wherever the user wants: under `~/.config/`, or committed
+to a repository of their own. Its path is passed with `--config <path>`, named like
+`teleclaude run`'s other options (`--bot`, `--claude`, `--shell`); without it the wrapper reads
+`.teleclaude.yaml` in the folder it was launched from, if there is one.
+
+```yaml
+# .teleclaude.yaml, or the file named by --config
+dir: ~/src/project # the session's working folder; default: the current one
+add-dirs: [~/src/shared-lib] # more folders the session may access
+claude: ~/.local/bin/claude # the harness, when not the one on PATH (today's --claude)
+harness: # TBD: the harness's own settings: plugins, tools, more to come
+  plugins: []
+  tools: { allow: [], deny: [] }
+model: # the model and its settings
+  name: opus
+  effort: high
+spawn: {} # TBD: settings for spawning sibling sessions
+teleclaude: # for starters the bots to attach to and the roles on each; more to follow
+  bots:
+    my_bot: { roles: [designer] }
+    other_bot: {} # no roles: the bot's default role
+```
+
+**Precedence:** `teleclaude run`'s options win over the wrapper config, as decided for roles
+(`--role` over the config's roles), and a person's command wins over both for roles. That options
+beat the file for every key, not only roles, is a generalization of that decision; confirm.
 
 ### Peer sessions
 
@@ -190,18 +224,14 @@ A sketch, not a plan:
 - **Commands:** `/role` in the owner's private chat on the sidecar, with `/frontdesk` as its
   shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` on
   `teleclaude run`, replacing `--front-desk`.
-- **Wrapper config** (planned): a file of the wrapper's own for a wrapped session's harness and
-  teleclaude settings, roles per bot among them.
+- **Wrapper config** (planned, `src/wrapper/`): `--config` and `.teleclaude.yaml` read into the
+  same settings `teleclaude run`'s options fill today, options applied over them; the bots and
+  roles under `teleclaude:` passed on to each attach.
 - **Misconfiguration:** a role with `pick` and no helper is reported to the owner when the bot
   config loads, and routed as `first-available`.
 
 ## Open points
 
 - **Instructions and tools per role:** later, on #255.
-- **A bot-wide default role:** an earlier answer said the default role is `generic` "unless set in
-  the bot config". With roles given only by the owner's commands and the wrapper config, that
-  setting has no clear home left: the bot config defines roles but gives them to no session. If it
-  is still wanted, it would be a role for sessions that have none stored or assigned, which is what
-  `generic` covers now. Flagged, not decided.
-- **The wrapper config's file:** where it lives (per project, per wrapped session name, or named on
-  the command line) and its keys beyond roles.
+- **The wrapper config's TBD keys:** the harness's settings beyond plugins and tools, and spawn
+  settings for sibling sessions.

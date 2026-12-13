@@ -108,7 +108,10 @@ the **bot config**: it describes the session, not the bot. Today it exists only 
 options and the arguments after `--` that go to `claude`; the bot config's `wrapper:` key
 (`progress`, `drafts`, `updates`, `stall`) sets how the bot shows and watches wrapped sessions, and
 `--progress`, `--no-drafts`, `--no-updates` and the stall options override it for one run. A
-wrapper config file of its own is planned ([Roles](design/roles.md)).
+wrapper config file of its own is planned: a file wherever the user keeps it, passed with
+`--config`, `.teleclaude.yaml` in the launch folder by default, with the working folder, extra
+folders, the harness and its settings, the model, and the bots and roles to attach with
+([Roles: wrapper config](design/roles.md#wrapper-config)).
 
 Two more places hold settings, neither of the three above: the **project file**
 (`.claude/teleclaude.md`, a project's commands and the instructions for its helpers;
