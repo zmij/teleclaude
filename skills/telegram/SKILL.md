@@ -538,6 +538,12 @@ the file in parts, then delete it.
   session sent come back to this session, and so do replies to its messages (the owner's in their
   DM, anyone's in a group); other people's DMs always go to the front desk. The read-only `sessions` tool lists who is attached
   (this session marked); `status` lists them too.
+- Each attached session has a name, unique among those attached: the folder's (or the wrapper's
+  `--name`), with `-2` (or `@user` for another OS user's session) when it is taken. When the
+  person asks to name or rename this session, use `session_name` (`/teleclaude name <name>` does
+  the same); the name stays with the session's identity, and its own topic in the owner's DM
+  follows it. You name only this session. The owner may rename it from Telegram (`/rename <name>`
+  in its topic, or renaming the topic); you are told.
   With two or more attached, each session has its own topic in the owner's DM: the owner's
   messages there come to this session (including ones held while it was away, delivered when it
   attaches again), and a `send` to the owner without `thread_id` goes there. Give a `thread_id`
