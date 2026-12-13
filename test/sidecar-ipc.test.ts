@@ -2264,6 +2264,35 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     expect(server.carryWatches("a", "b")).toBe(0);
   });
 
+  it("names a front desk that disconnected or detached by its identity and name", async () => {
+    const a = await session("a");
+    const b = await session("b");
+    const c = await session("c");
+    const aId = await attach("a", true);
+    const bId = await attach("b", true);
+    await attach("c", true);
+    expect(server.attachedLabel).toBe("project-a");
+
+    // a's bridge goes away: b is told, with a's identity and name, not its harness id or label.
+    a.bridge.close();
+    await vi.waitFor(() => expect(roles(b.events)).toEqual([true]));
+    expect(b.events.find((event) => event.type === "front-desk")).toMatchObject({
+      reason: "a disconnected",
+      from: { session: aId, name: "a" },
+      to: { session: bId, name: "b" },
+    });
+    expect(owner.sent).toContain("Front desk is now b (a disconnected).");
+
+    // b detaches on purpose: the same for c.
+    await ctl({ type: "detach", sessionId: "b" });
+    await vi.waitFor(() => expect(roles(c.events)).toEqual([true]));
+    expect(c.events.find((event) => event.type === "front-desk")).toMatchObject({
+      reason: "b detached",
+      from: { session: bId, name: "b" },
+      to: { name: "c" },
+    });
+  });
+
   it("does nothing when the chosen session is not attached", async () => {
     await session("a");
     await attach("a", true);

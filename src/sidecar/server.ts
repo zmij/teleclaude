@@ -770,6 +770,12 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   readonly #identities = new Map<string, { id: string; name: string }>();
+  /**
+   * The identities of sessions whose attachment just ended: kept until the
+   * notices about it are made (the front-desk move names the old front desk
+   * by identity and name, not by its harness id), then dropped.
+   */
+  readonly #leftIdentities = new Map<string, { id: string; name: string }>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
@@ -836,7 +842,7 @@ export class SidecarServer {
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
-      nameOf: (sessionId) => this.#identities.get(sessionId)?.name,
+      nameOf: (sessionId) => this.#noticeIdentity(sessionId)?.name,
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -1183,13 +1189,18 @@ export class SidecarServer {
    * the harness's session id only for a session that has none yet.
    */
   #identityOf(sessionId: string): string {
-    return this.#identities.get(sessionId)?.id ?? sessionId;
+    return this.#noticeIdentity(sessionId)?.id ?? sessionId;
+  }
+
+  /** A session's identity, also while the notices about its leaving are made. */
+  #noticeIdentity(sessionId: string): { id: string; name: string } | undefined {
+    return this.#identities.get(sessionId) ?? this.#leftIdentities.get(sessionId);
   }
 
   /** A session's name: its identity's, else the label it attached with. */
   #sessionName(sessionId: string, registration?: Registration): string {
     return (
-      this.#identities.get(sessionId)?.name ??
+      this.#noticeIdentity(sessionId)?.name ??
       registration?.label ??
       this.#attachments.bySession(sessionId)?.label ??
       sessionId
@@ -2111,6 +2122,8 @@ export class SidecarServer {
       this.#reportedCommands = key;
       this.#options.onCommandsChange?.(commands);
     }
+    // The notices about sessions that left are made: forget their identities.
+    this.#leftIdentities.clear();
   }
 
   /** Number of registered sessions. */
@@ -4649,6 +4662,11 @@ export class SidecarServer {
 
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId: string, end: SessionEnd): void {
+    const identity = this.#identities.get(sessionId);
+    if (identity !== undefined) {
+      // Named by it until the notices about the end are made (#checkCommands).
+      this.#leftIdentities.set(sessionId, identity);
+    }
     this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
