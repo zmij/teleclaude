@@ -11,6 +11,12 @@ import type { SessionEvent } from "../shared/protocol.js";
 
 /** Lines the bridge writes for the mod, one JSON value each. */
 export type BridgeOutput =
+  /**
+   * The bot this bridge serves, first: `remote` for another OS user's sidecar
+   * (on this host or over ssh), which this session never starts, so it waits
+   * for it however long it is away.
+   */
+  | { type: "target"; bot: string; remote: boolean }
   /** Registered with the sidecar; `reconnect` is true after a lost connection. */
   | { type: "ready"; bot: string; reconnect: boolean }
   | { type: "event"; event: SessionEvent }
@@ -31,6 +37,13 @@ export interface BridgeOptions {
 }
 
 const DEFAULT_RETRY_DELAYS_MS = [250, 1000, 2000, 5000, 10_000];
+
+/**
+ * For another OS user's sidecar, which may be down for maintenance or
+ * restarted on its owner's cadence: retried for good, backing off to a
+ * minute (each try over ssh is a login).
+ */
+export const REMOTE_RETRY_DELAYS_MS = [250, 1000, 2000, 5000, 10_000, 30_000, 60_000];
 
 export async function runBridge(options: BridgeOptions): Promise<void> {
   const { bot, sessionId, label, emit, signal } = options;

@@ -70,6 +70,7 @@ import {
 import { customReaction } from "../shared/reactions.js";
 import {
   groupId,
+  groupName,
   isTrustedUser,
   matchesShareList,
   newNonce,
@@ -703,12 +704,26 @@ export type RenameResult =
 /** How a shared socket checks its folder and its peers (tests replace them). */
 export interface ShareDeps {
   groupId?: (name: string) => Promise<number | undefined>;
+  /** A group's name by id, for naming the folder's group in a refusal. */
+  groupName?: (gid: number) => Promise<string | undefined>;
   dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
   readProof?: (socket: string, nonce: string) => Promise<number>;
   userName?: (uid: number) => Promise<string | undefined>;
   /** The sidecar's own uid (default process.getuid()). */
   uid?: number;
   now?: () => number;
+}
+
+/** How often the sidecar tries again to open a shared socket it couldn't open. */
+export const SHARE_RETRY_MS = 60_000;
+
+/** A configured shared socket that is not open yet (see {@link SidecarServer.startShared}). */
+interface ShareWanted {
+  config: ShareConfig;
+  /** Why the last try failed. */
+  error?: string | undefined;
+  /** The next try. */
+  timer?: NodeJS.Timeout | undefined;
 }
 
 /** The OS user the sidecar runs as, by name; undefined when it can't be told. */
@@ -750,6 +765,11 @@ export class SidecarServer {
   readonly #sessionOwners = new Map<string, string>();
   /** The shared socket, when the bot shares its sidecar. */
   #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
+  /**
+   * The configured shared socket while it is not open: why the last try
+   * failed, and the retry timer (see {@link startShared}).
+   */
+  #shareWanted: ShareWanted | undefined;
   readonly #transfers: Transfers;
   /** An OS user's group ids, for the paths their sessions name (cached). */
   readonly #groupsOf: (user: string) => Promise<number[]>;
@@ -767,6 +787,12 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   readonly #identities = new Map<string, { id: string; name: string }>();
+  /**
+   * The identities of sessions whose attachment just ended: kept until the
+   * notices about it are made (the front-desk move names the old front desk
+   * by identity and name, not by its harness id), then dropped.
+   */
+  readonly #leftIdentities = new Map<string, { id: string; name: string }>();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
@@ -835,7 +861,7 @@ export class SidecarServer {
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
-      nameOf: (sessionId) => this.#identities.get(sessionId)?.name,
+      nameOf: (sessionId) => this.#noticeIdentity(sessionId)?.name,
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -859,7 +885,14 @@ export class SidecarServer {
     if (facts === undefined) {
       throw new Error(`share: ${dir} does not exist; run teleclaude share to make it`);
     }
-    const problems = shareDirProblems(facts, uid, gid);
+    const foundGroup =
+      facts.gid !== gid
+        ? await (deps.groupName ?? groupName)(facts.gid).catch(() => undefined)
+        : undefined;
+    const problems = shareDirProblems(facts, uid, gid, {
+      group: config.group,
+      ...(foundGroup !== undefined && { foundGroup }),
+    });
     if (problems.length > 0) {
       throw new Error(`share: ${dir} ${problems.join("; ")}`);
     }
@@ -888,6 +921,50 @@ export class SidecarServer {
   /** The shared socket, while the sidecar listens on one. */
   get sharedSocket(): string | undefined {
     return this.#shared?.config.socket;
+  }
+
+  /** Why the configured shared socket is not open, while it isn't. */
+  get sharedSocketError(): string | undefined {
+    return this.#shared === undefined ? this.#shareWanted?.error : undefined;
+  }
+
+  /**
+   * Opens the configured shared socket, and keeps trying every `retryMs`
+   * while it can't: a folder or group that is wrong at start (or fixed
+   * later) no longer leaves the bot unshared until a restart. `onFailure`
+   * hears each distinct reason once, `onListening` the success.
+   */
+  async startShared(
+    config: ShareConfig,
+    deps: ShareDeps,
+    report: { onListening: () => void; onFailure: (error: string) => void },
+    retryMs = SHARE_RETRY_MS,
+  ): Promise<void> {
+    const wanted: ShareWanted = { config };
+    this.#shareWanted = wanted;
+    const attempt = async (): Promise<void> => {
+      wanted.timer = undefined;
+      if (this.#closing || this.#shareWanted !== wanted) {
+        return;
+      }
+      try {
+        await this.listenShared(config, deps);
+      } catch (error) {
+        const message = (error as Error).message;
+        if (message !== wanted.error) {
+          report.onFailure(message);
+        }
+        wanted.error = message;
+        if (!this.#closing && this.#shareWanted === wanted) {
+          wanted.timer = setTimeout(() => void attempt(), retryMs);
+          wanted.timer.unref?.();
+        }
+        return;
+      }
+      wanted.error = undefined;
+      report.onListening();
+    };
+    await attempt();
   }
 
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -923,6 +1000,8 @@ export class SidecarServer {
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    clearTimeout(this.#shareWanted?.timer);
+    this.#shareWanted = undefined;
     const shared = this.#shared;
     this.#shared = undefined;
     if (shared !== undefined) {
@@ -1144,13 +1223,18 @@ export class SidecarServer {
    * the harness's session id only for a session that has none yet.
    */
   #identityOf(sessionId: string): string {
-    return this.#identities.get(sessionId)?.id ?? sessionId;
+    return this.#noticeIdentity(sessionId)?.id ?? sessionId;
+  }
+
+  /** A session's identity, also while the notices about its leaving are made. */
+  #noticeIdentity(sessionId: string): { id: string; name: string } | undefined {
+    return this.#identities.get(sessionId) ?? this.#leftIdentities.get(sessionId);
   }
 
   /** A session's name: its identity's, else the label it attached with. */
   #sessionName(sessionId: string, registration?: Registration): string {
     return (
-      this.#identities.get(sessionId)?.name ??
+      this.#noticeIdentity(sessionId)?.name ??
       registration?.label ??
       this.#attachments.bySession(sessionId)?.label ??
       sessionId
@@ -2306,6 +2390,8 @@ export class SidecarServer {
       this.#reportedCommands = key;
       this.#options.onCommandsChange?.(commands);
     }
+    // The notices about sessions that left are made: forget their identities.
+    this.#leftIdentities.clear();
   }
 
   /** Number of registered sessions. */
@@ -3165,6 +3251,10 @@ export class SidecarServer {
             }),
             pid: process.pid,
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
+            ...(this.sharedSocketError !== undefined &&
+              this.#principalOf(connection).kind === "local" && {
+                sharedSocketError: this.sharedSocketError,
+              }),
             ...(() => {
               const principal = this.#principalOf(connection);
               if (principal.kind !== "shared") {
@@ -4856,6 +4946,11 @@ export class SidecarServer {
 
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId: string, end: SessionEnd): void {
+    const identity = this.#identities.get(sessionId);
+    if (identity !== undefined) {
+      // Named by it until the notices about the end are made (#checkCommands).
+      this.#leftIdentities.set(sessionId, identity);
+    }
     this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
