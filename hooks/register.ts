@@ -2694,9 +2694,8 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "Send its messages to the sessions holding this role (one the bot config " +
-                "defines), as the role's dispatch picks, instead of you; session wins when both " +
-                "are given. With no holder attached, the role's offline rule applies. An empty " +
-                "text clears it.",
+                "defines), as the role's dispatch picks, instead of you; not with session. With " +
+                "no holder attached, the role's offline rule applies. An empty text clears it.",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -2759,9 +2758,8 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "Send its messages to the sessions holding this role (one the bot config " +
-                "defines), as the role's dispatch picks, instead of you; session wins when both " +
-                "are given. With no holder attached, the role's offline rule applies. An empty " +
-                "text clears it.",
+                "defines), as the role's dispatch picks, instead of you; not with session. With " +
+                "no holder attached, the role's offline rule applies. An empty text clears it.",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -3364,7 +3362,7 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "create with route: send the new topic's messages to the sessions holding this " +
-                "role, as its dispatch picks, instead of you; session wins when both are given.",
+                "role, as its dispatch picks, instead of you; not with session.",
             },
           },
           required: ["action"],
@@ -9670,7 +9668,19 @@ async function restoreTagOverrides($: EngineInterface, bot: string): Promise<str
 }
 
 /** The tag_watch tool: list, add, remove, redirect or reset the watched hashtags. */
+/** A tool input names a session or a role to route to, never both (roles, step 2). */
+function bothTargets(input: Record<string, unknown>): string | undefined {
+  const given = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  return given(input.session) && given(input.role)
+    ? "teleclaude: give session or role, not both (session pins one session; role lets the role's dispatch pick)"
+    : undefined;
+}
+
 async function tagWatch($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  const both = bothTargets(input);
+  if (both !== undefined) {
+    return both;
+  }
   const bot =
     typeof input.bot === "string" && input.bot !== ""
       ? input.bot
@@ -9737,12 +9747,15 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
           ...(Array.isArray(input.chats) && { chats: input.chats }),
           ...(retention !== undefined && { retention }),
           ...(input.priority !== undefined && { priority: input.priority }),
+          // A new session replaces the role the watch named, and a new role its session.
           ...(typeof input.session === "string" &&
             (input.session.trim() === ""
               ? { session: undefined }
-              : { session: input.session.trim() })),
+              : { session: input.session.trim(), role: undefined })),
           ...(typeof input.role === "string" &&
-            (input.role.trim() === "" ? { role: undefined } : { role: input.role.trim() })),
+            (input.role.trim() === ""
+              ? { role: undefined }
+              : { role: input.role.trim(), session: undefined })),
         }) as NonNullable<PersistedTagOverride["watch"]>,
       };
     } else {
@@ -9927,6 +9940,10 @@ async function restoreTopicWatches($: EngineInterface, bot: string): Promise<str
 
 /** The topic_watch tool: list, add, remove or reset the watched forum topics. */
 async function topicWatch($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  const both = bothTargets(input);
+  if (both !== undefined) {
+    return both;
+  }
   const bot =
     typeof input.bot === "string" && input.bot !== ""
       ? input.bot
@@ -10953,6 +10970,9 @@ const TOPIC_KINDS: Record<string, string> = {
 
 /** manage_topics input as an admin action, or why it cannot be one. */
 function topicsAction(input: Record<string, unknown>): Record<string, unknown> | string {
+  if (bothTargets(input) !== undefined) {
+    return "give session or role, not both";
+  }
   const kind = TOPIC_KINDS[String(input.action)];
   if (kind === undefined) {
     return `action must be one of ${Object.keys(TOPIC_KINDS).join(", ")}`;

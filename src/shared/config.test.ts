@@ -358,6 +358,12 @@ ${extra}`);
       /routes name role reviewer, which roles: does not define/,
     );
     expect(() => bot("    tags:\n      bug: { role: generic }\n")).toThrow(/generic means no role/);
+    expect(() => bot(`${roles}    tags:\n      bug: { role: reviewer, session: x }\n`)).toThrow(
+      /give session or role, not both/,
+    );
+    expect(() =>
+      bot(`${roles}    commands:\n      r: { description: R, role: reviewer, session: x }\n`),
+    ).toThrow(/give session or role, not both/);
     expect(() => bot("    tags:\n      bug: { role: Reviewer }\n")).toThrow(
       /role must be a role's name/,
     );

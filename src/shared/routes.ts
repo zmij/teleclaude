@@ -24,8 +24,8 @@
  * sidecar, so a session there is ignored.
  *
  * `role:` names a role instead (docs/design/roles.md): the route's work goes
- * to the sessions holding it, as the role's dispatch picks. `session:` pins
- * one session, so with both given `session:` wins.
+ * to the sessions holding it, as the role's dispatch picks. A route names one
+ * or the other, never both.
  */
 
 import { cleanSessionName } from "./identity.js";
@@ -89,11 +89,21 @@ export function parseRouteSession(value: unknown, where: string): string | undef
 /**
  * A route's `role:`: a role's name (docs/design/roles.md). Whether the bot
  * defines it is checked once the bot's `roles:` is read. Undefined when not
- * given; `generic` is no role, so no route can name it.
+ * given; `generic` is no role, so no route can name it. `session` is the
+ * route's `session:`: a route names a session or a role, never both.
  */
-export function parseRouteRole(value: unknown, where: string): string | undefined {
+export function parseRouteRole(
+  value: unknown,
+  where: string,
+  session?: unknown,
+): string | undefined {
   if (value === undefined || value === null) {
     return undefined;
+  }
+  if (session !== undefined && session !== null) {
+    throw new RouteError(
+      `${where}: give session or role, not both (session pins one session; role lets the role's dispatch pick)`,
+    );
   }
   if (typeof value !== "string" || !ROLE_NAME.test(value)) {
     throw new RouteError(
@@ -164,7 +174,7 @@ export function parseRouteSpec<R extends Route>(
   if (session !== undefined) {
     spec.session = session;
   }
-  const role = parseRouteRole(map.role, where);
+  const role = parseRouteRole(map.role, where, map.session);
   if (role !== undefined) {
     spec.role = role;
   }

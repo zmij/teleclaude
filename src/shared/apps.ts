@@ -1261,7 +1261,7 @@ function parseModelHandler(
   let role: string | undefined;
   try {
     session = parseRouteSession(handler.session, `${at}.handler`);
-    role = parseRouteRole(handler.role, `${at}.handler`);
+    role = parseRouteRole(handler.role, `${at}.handler`, handler.session);
   } catch (error) {
     errors.push((error as Error).message);
   }

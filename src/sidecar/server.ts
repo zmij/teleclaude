@@ -1680,9 +1680,8 @@ export class SidecarServer {
   }
 
   /**
-   * Where a route's names (`session:`, `role:`) send its work: the session it
-   * names (it wins over the role), else the role's holder as its dispatch
-   * picks. A session name no session goes by falls back to the role, if any.
+   * Where a route's names (`session:` or `role:`, never both) send its work:
+   * the session it names, or the role's holder as its dispatch picks.
    * `fanOut`: `all` gives every holder a copy (messages and watch events; a
    * request that needs one answer goes to the first holder only).
    */
@@ -1690,11 +1689,10 @@ export class SidecarServer {
     names: RouteNames | undefined,
     fanOut: boolean,
   ): RouteTarget<Registration> | undefined {
-    const session = this.#namedTarget(names?.session);
-    if (session !== undefined || names?.role === undefined) {
-      return session;
+    if (names?.role !== undefined && names.session === undefined) {
+      return this.#roleTarget(names.role, fanOut);
     }
-    return this.#roleTarget(names.role, fanOut);
+    return this.#namedTarget(names?.session);
   }
 
   /**

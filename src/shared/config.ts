@@ -1747,7 +1747,7 @@ export function parseCommandEntries(
     const photo =
       map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     const session = asConfigError(() => parseRouteSession(map.session, at));
-    const role = asConfigError(() => parseRouteRole(map.role, at));
+    const role = asConfigError(() => parseRouteRole(map.role, at, map.session));
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
@@ -2565,7 +2565,7 @@ function parseDmsLevel(
   baseDir: string | undefined,
 ): DmsLevel {
   const session = asConfigError(() => parseRouteSession(map.session, where));
-  const role = asConfigError(() => parseRouteRole(map.role, where));
+  const role = asConfigError(() => parseRouteRole(map.role, where, map.session));
   const level: DmsLevel = routeNames({
     ...(session !== undefined && { session }),
     ...(role !== undefined && { role }),

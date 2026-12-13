@@ -2587,14 +2587,14 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     expect(texts(a.events)).toEqual(["one", "three", "all of you"]);
   });
 
-  it("gives session: precedence over role:, and role: to a route whose session is unknown", async () => {
+  it("routes role: to the role's holder and session: to the session (roles, step 2)", async () => {
     await start(undefined, { roles: ROLES });
     const { a, b } = await two();
     await ctl({ type: "roles", sessionId: "b", roles: ["turns"] });
-    await server.deliverMessage(inThread("pinned"), { session: "alpha", role: "turns" });
-    await server.deliverMessage(inThread("nobody"), { session: "nobody", role: "turns" });
-    await vi.waitFor(() => expect(texts(b.events)).toEqual(["nobody"]));
-    expect(texts(a.events)).toEqual(["pinned"]);
+    await server.deliverMessage(inThread("for the role"), { role: "turns" });
+    await server.deliverMessage(inThread("pinned"), { session: "alpha" });
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["for the role"]));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["pinned"]));
   });
 
   it("keeps a one-active role with its holder; /role lead moves it, and lasts (roles, step 2)", async () => {

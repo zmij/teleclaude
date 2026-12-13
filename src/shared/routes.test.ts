@@ -119,9 +119,9 @@ describe("role:", () => {
       route: "agent",
       role: "reviewer",
     });
-    expect(
+    expect(() =>
       parseRouteSpec({ session: "design", role: "reviewer" }, "x", options(ALL)),
-    ).toMatchObject({ session: "design", role: "reviewer" });
+    ).toThrow(/x: give session or role, not both/);
     expect(() => parseRouteSpec({ role: "generic" }, "x", options(ALL))).toThrow(
       /x\.role: generic means no role/,
     );
