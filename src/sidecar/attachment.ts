@@ -121,9 +121,19 @@ export class Attachments {
   readonly #readings = new Map<ConnectionId, UsageReading>();
   readonly #now: () => number;
   readonly #timeZone: string | undefined;
+  /** A session's name as `sessions` shows it, when known; else its label is used. */
+  readonly #nameOf: (sessionId: string) => string | undefined;
 
-  constructor(options: { pick?: FrontDeskPicker; now?: () => number; timeZone?: string } = {}) {
+  constructor(
+    options: {
+      pick?: FrontDeskPicker;
+      now?: () => number;
+      timeZone?: string;
+      nameOf?: (sessionId: string) => string | undefined;
+    } = {},
+  ) {
     this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+    this.#nameOf = options.nameOf ?? (() => undefined);
     this.#now = options.now ?? Date.now;
     this.#timeZone = options.timeZone;
   }
@@ -688,7 +698,12 @@ export class Attachments {
     };
   }
 
+  /** How notices name a session: its name, else the label it registered with. */
   #label(connection: ConnectionId): string {
-    return this.#byConnection.get(connection)?.label ?? "unknown session";
+    const registration = this.#byConnection.get(connection);
+    if (registration === undefined) {
+      return "unknown session";
+    }
+    return this.#nameOf(registration.sessionId) ?? registration.label;
   }
 }

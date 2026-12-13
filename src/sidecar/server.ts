@@ -816,6 +816,7 @@ export class SidecarServer {
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
+      nameOf: (sessionId) => this.#identities.get(sessionId)?.name,
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
@@ -1043,7 +1044,9 @@ export class SidecarServer {
     this.#frontDeskNote = undefined;
     const note =
       owner?.text ??
-      (current === undefined ? "No front desk." : `Front desk is now ${current.label}.`);
+      (current === undefined
+        ? "No front desk."
+        : `Front desk is now ${this.#sessionName(current.sessionId, current)}.`);
     const reason =
       owner?.why ??
       (current === undefined
@@ -1053,9 +1056,11 @@ export class SidecarServer {
         : previous === undefined
           ? "the first session attached"
           : "the front desk left");
-    // Every change of the role, with why (session ids and labels only).
+    // Every change of the role, with why (identities and names only).
     this.#log(
-      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${
+      `front desk: ${previous === undefined ? "none" : this.#identityOf(previous)} -> ${
+        current === undefined ? "none" : this.#identityOf(current.sessionId)
+      }${
         current !== undefined && this.#attachments.isForeign(current.sessionId)
           ? " (another OS user's session)"
           : ""
@@ -1066,7 +1071,7 @@ export class SidecarServer {
       previous === undefined
         ? undefined
         : {
-            session: previous,
+            session: this.#identityOf(previous),
             name:
               before !== undefined || this.#reportedAttachedName === undefined
                 ? this.#sessionName(previous, before)
@@ -1075,7 +1080,10 @@ export class SidecarServer {
     const to =
       current === undefined
         ? undefined
-        : { session: current.sessionId, name: this.#sessionName(current.sessionId, current) };
+        : {
+            session: this.#identityOf(current.sessionId),
+            name: this.#sessionName(current.sessionId, current),
+          };
     this.#reportedAttachedName = to?.name;
     const moved = {
       note,
@@ -1095,6 +1103,14 @@ export class SidecarServer {
         event: { type: "front-desk", front: true, ...moved },
       });
     }
+  }
+
+  /**
+   * A session's identity, as `sessions` shows it and `session_send` takes it;
+   * the harness's session id only for a session that has none yet.
+   */
+  #identityOf(sessionId: string): string {
+    return this.#identities.get(sessionId)?.id ?? sessionId;
   }
 
   /** A session's name: its identity's, else the label it attached with. */
@@ -2648,6 +2664,19 @@ export class SidecarServer {
           request.frontDesk ??
           (known === undefined ? undefined : this.#recordedFrontDesk(known.id)) ??
           false;
+        if (this.#attachments.bySession(sessionId) === undefined) {
+          this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        // The identity first, so the attach's notices name the session as `sessions` does.
+        const identity = this.#resolveIdentity(
+          sessionId,
+          this.#uniqueClaim(sessionId, request.identity, known, this.#principalOf(connection)),
+        );
+        if (identity !== undefined) {
+          this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
+          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+        }
         const result = this.#attachments.attach(sessionId, {
           ...(!deliberate && { ifUnattached: true }),
           ...(takeover && holder !== undefined && { replacing: holder.sessionId }),
@@ -2657,14 +2686,6 @@ export class SidecarServer {
         if (!result.ok) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
-        }
-        const identity = this.#resolveIdentity(
-          sessionId,
-          this.#uniqueClaim(sessionId, request.identity, known, this.#principalOf(connection)),
-        );
-        if (identity !== undefined) {
-          this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
-          this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
         if (holder !== undefined && takeover) {
           // The replaced harness's attachment ended: it was taken over.
