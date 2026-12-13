@@ -91,6 +91,12 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
   `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
   `TELECLAUDE_BOT` name one. See [Sharing a sidecar](multi-user-and-hosts.md).
+- **A bot whose sidecar runs on another host** names it for ssh instead of a socket:
+  `my_bot: { remote: { ssh: you@your-host } }`. `ssh` is ssh's destination (`[user@]host`, or a
+  `Host` alias from `~/.ssh/config`); `command` is how to run teleclaude there (default
+  `~/.local/bin/teleclaude`, what `/teleclaude install-cli` writes), to which `relay <bot>` is
+  added. `socket` and `ssh` don't go together. `teleclaude join my_bot --ssh you@your-host
+  [--command <path>]` writes it. See [Other hosts](multi-user-and-hosts.md#other-hosts).
 
 ## Messages and storage
 
@@ -142,10 +148,18 @@ telegram:
     share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
 ```
 
+- `share.users` (optional): only these users' sessions get in, besides yours. Each entry is
+  `user` (that user from any host, here or via ssh), `user@host` (from that host only), or a
+  pattern with `*` in either part: `alice@*` (alice from anywhere), `*@laptop` (anyone on
+  laptop), `*` (anyone). Host names ignore case. A local session is matched as `user@<this
+  host>`; a session on another host as the user and host it names when it dials in. For those,
+  only the name it gives is checked: the account its ssh logs into here (the relay's) needs no
+  entry of its own.
 - `share.trusted` (optional): OS users whose sessions get your rights: owner-level requests
   (restart, logs, access, bots, group and topic administration, welcome posts, guard decisions,
   inline mode) and the front desk by themselves, like your own sessions. `trusted: [alice]`
-  names them (they must be among `users:` when it is set); `trusted: "*"` (or `["*"]`) trusts
+  names them, in the same forms as `users:` (`dave@laptop`, `*@lab`; an entry without `*` must be
+  let in by `users:` when it is set); `trusted: "*"` (or `["*"]`) trusts
   everyone the share lets in, and can't be mixed with names. File paths stay refused for every
   other user, trusted or not: the sidecar runs as you, so their files travel as contents. Without
   it, other users' sessions never take the front desk by themselves; your `/frontdesk` gives it.

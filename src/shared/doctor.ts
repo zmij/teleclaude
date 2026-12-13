@@ -9,7 +9,9 @@ import {
   folderGivesGroup,
   groupId,
   ownGroups,
+  relayCommand,
   type ShareDirFacts,
+  type SshRemote,
   shareDirFacts,
   shareDirProblems,
 } from "./share.js";
@@ -644,6 +646,9 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
 
 /** A session user's side of a shared sidecar: the socket is there, reachable, and answers. */
 async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
+  if (bot.remote?.ssh !== undefined) {
+    return [await checkSsh(bot, bot.remote.ssh, deps)];
+  }
   const socket = bot.remote?.socket;
   if (socket === undefined) {
     return [];
@@ -708,6 +713,51 @@ async function checkRemote(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChec
       detail: `connected on ${socket}${as === undefined ? "" : ` as ${as}`}${answers.status.sharedTrusted === true ? " (trusted: the owner's rights)" : ""}${running}`,
     },
   ];
+}
+
+/**
+ * A session on another host (#225, step 13): ssh logs in, the relay there
+ * reaches the sidecar, and the sidecar answers, taking this session for its
+ * own user and host.
+ */
+async function checkSsh(bot: BotConfig, ssh: SshRemote, deps: DoctorDeps): Promise<DoctorCheck> {
+  const name = "remote sidecar";
+  const hint =
+    `check that \`ssh ${ssh.destination}\` logs in without a prompt (a key, or ssh-agent) and ` +
+    `that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the sidecar's host says how)`;
+  let answers: SidecarAnswers | undefined;
+  try {
+    answers = await deps.ask(bot);
+  } catch (error) {
+    return {
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `over ssh to ${ssh.destination}: ${redact((error as Error).message)}`,
+      hint,
+    };
+  }
+  if (answers?.status === undefined) {
+    return {
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `nothing answers over ssh to ${ssh.destination}`,
+      hint,
+    };
+  }
+  const { status } = answers;
+  const as =
+    status.sharedAs === undefined
+      ? ""
+      : ` as ${status.sharedAs}${status.sharedVia === undefined ? "" : `@${status.sharedVia.host}`}`;
+  const running = status.version === undefined ? "" : `, teleclaude ${status.version}`;
+  return {
+    name,
+    status: "pass",
+    bot: bot.name,
+    detail: `connected over ssh to ${ssh.destination}${as}${status.sharedTrusted === true ? " (the owner's rights)" : ""}${running}`,
+  };
 }
 
 async function checkTranscription(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck> {

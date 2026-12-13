@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,6 +29,7 @@ import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.j
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { SidecarLink } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
+import { relay } from "./relay.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
   type ClaudeProcess,
@@ -477,11 +478,35 @@ async function main(): Promise<number> {
       return runWrapper(parsed.run);
     case "share":
       return share(parsed.share, await shareDeps());
+    case "relay":
+      return relay(parsed.bot, {
+        resolve: (bot) => resolveTarget(undefined, bot),
+        // Another user's sidecar: proven as a relay, so share.users applies to
+        // the user the session names, not to this account.
+        connect: (target) =>
+          target.bot.remote !== undefined
+            ? connectToBot(target.bot, { relay: true })
+            : connectOrStartSidecar(target),
+        stdin: process.stdin,
+        stdout: process.stdout,
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
         ...deps,
         whoAmI: async (bot) => {
+          if (bot.remote?.ssh !== undefined) {
+            // Errors (ssh's, the relay's, the sidecar's refusal) are join's to tell.
+            const connection = await connectToBot(bot);
+            try {
+              const { status } = await connection.request({ type: "status", sessionId: "ctl" });
+              const host = status?.sharedVia?.host;
+              return `${status?.sharedAs ?? "?"}${host === undefined ? "" : `@${host}`} via ssh`;
+            } finally {
+              connection.close();
+            }
+          }
           let connection: SidecarConnection;
           try {
             connection = await SidecarConnection.connect(bot.remote?.socket ?? "");
@@ -514,6 +539,7 @@ async function shareDeps(): Promise<ShareDeps> {
     },
     uid: process.getuid?.() ?? 0,
     userName: userInfo().username,
+    hostName: hostname(),
     groupId,
     ownGroups,
     status: async (bot) => {

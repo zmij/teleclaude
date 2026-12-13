@@ -1,4 +1,5 @@
-import { connect, type Socket } from "node:net";
+import { connect } from "node:net";
+import type { Duplex } from "node:stream";
 import type { AdminOutcome } from "./admin.js";
 import type { AppsOutcome } from "./apps.js";
 import type { ButtonPress } from "./buttons.js";
@@ -103,32 +104,59 @@ export interface Reply {
   botSettings?: BotDefaults;
 }
 
-/** A connection to a sidecar's IPC socket. */
+/**
+ * A connection to a sidecar's IPC socket, or to a stream that reaches one
+ * (an SSH relay's stdio, #225 step 13).
+ */
 export class SidecarConnection {
-  readonly #socket: Socket;
+  readonly #socket: Duplex;
   readonly #pending = new Map<number, { resolve(reply: Reply): void; reject(e: Error): void }>();
   readonly #eventListeners: ((event: SessionEvent) => void)[] = [];
   readonly #closeListeners: (() => void)[] = [];
+  readonly #decoder = new NdjsonDecoder();
+  readonly #onData = (chunk: string): void => {
+    try {
+      for (const value of this.#decoder.push(chunk)) {
+        this.#dispatch(value);
+      }
+    } catch {
+      this.#socket.destroy();
+    }
+  };
+  readonly #onError = (): void => {
+    // Surfaced through "close", which always follows.
+  };
+  readonly #onSocketClose = (): void => this.#onClose();
   #nextId = 1;
   #closed = false;
 
-  private constructor(socket: Socket) {
+  private constructor(socket: Duplex) {
     this.#socket = socket;
     socket.setEncoding("utf8");
-    const decoder = new NdjsonDecoder();
-    socket.on("data", (chunk: string) => {
-      try {
-        for (const value of decoder.push(chunk)) {
-          this.#dispatch(value);
-        }
-      } catch {
-        socket.destroy();
-      }
-    });
-    socket.on("error", () => {
-      // Surfaced through "close", which always follows.
-    });
-    socket.on("close", () => this.#onClose());
+    socket.on("data", this.#onData);
+    socket.on("error", this.#onError);
+    socket.on("close", this.#onSocketClose);
+  }
+
+  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  static fromStream(stream: Duplex): SidecarConnection {
+    return new SidecarConnection(stream);
+  }
+
+  /**
+   * Hands the underlying stream over (to relay it, #225 step 13): this
+   * connection stops reading it and is closed. Refused while a request is
+   * waiting or a message is half read, which would be lost.
+   */
+  release(): Duplex {
+    if (this.#pending.size > 0 || this.#decoder.hasPartialLine) {
+      throw new Error("the connection is in the middle of a message");
+    }
+    this.#socket.off("data", this.#onData);
+    this.#socket.off("error", this.#onError);
+    this.#socket.off("close", this.#onSocketClose);
+    this.#closed = true;
+    return this.#socket;
   }
 
   /** Connects to a sidecar socket; rejects if nothing is listening there. */

@@ -169,6 +169,56 @@ describe("teleclaude join", () => {
     ).toBe(1);
     expect(lines.join("\n")).toMatch(/refused/);
   });
+
+  it("writes a bot reached over ssh, with the relay's command when given", async () => {
+    const file = path.join(dir, "conf", "config.yaml");
+    const code = await join(
+      { bot: "tcl", ssh: "alice@box", command: "/opt/tc/teleclaude" },
+      {
+        ...deps(undefined, { configFile: file }),
+        whoAmI: async () => "carol@laptop via ssh",
+      },
+    );
+    expect(code).toBe(0);
+    const config = await loadConfig(file);
+    expect(config.bots.get("tcl")?.remote).toEqual({
+      ssh: { destination: "alice@box", command: "/opt/tc/teleclaude" },
+    });
+    expect(lines.join("\n")).toMatch(/connected as carol@laptop via ssh/);
+  });
+
+  it("refuses an ssh destination that is not [user@]host", async () => {
+    const code = await join(
+      { bot: "tcl", ssh: "-oProxyCommand=x" },
+      { ...deps(undefined), whoAmI: async () => "x" },
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/\[user@\]host/);
+  });
+});
+
+describe("teleclaude share with users on other hosts", () => {
+  it("adds to the group only the logins of this host among users:", async () => {
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    const socket = path.join(dir, "shared", "tcl.sock");
+    await share(
+      { bot: "tcl", socket, users: ["alice", "bob@laptop", "carol@box", "*@lab", "dave@*"] },
+      deps(config, { hostName: "box" }),
+    );
+    expect(lines.join("\n")).toMatch(/for u in alice carol; do sudo usermod/);
+  });
+});
+
+describe("teleclaude share's steps for other hosts", () => {
+  it("prints the join --ssh line for this account and host", async () => {
+    // Its own socket under the temp folder: the default /srv/teleclaude may not exist here.
+    const socket = path.join(dir, "shared", "tcl.sock");
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
+    await share({ bot: "tcl", socket }, deps(config, { hostName: "box" }));
+    const text = lines.join("\n");
+    expect(text).toMatch(/dial in over SSH/);
+    expect(text).toMatch("teleclaude join tcl --ssh owner@box");
+  });
 });
 
 describe("parseArgs for share and join", () => {

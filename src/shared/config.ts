@@ -68,7 +68,15 @@ import {
   type RouteSpec,
   type RouteSpecOptions,
 } from "./routes.js";
-import type { RemoteConfig, ShareConfig } from "./share.js";
+import {
+  coveredByUsers,
+  DEFAULT_RELAY_COMMAND,
+  type RemoteConfig,
+  SHARE_ENTRY,
+  type ShareConfig,
+  SSH_DESTINATION,
+  type SshRemote,
+} from "./share.js";
 import {
   MOVED_NOTES,
   type MovedNote,
@@ -1895,9 +1903,11 @@ function parseShare(value: unknown, where: string): ShareConfig {
     if (
       !Array.isArray(map.users) ||
       map.users.length === 0 ||
-      !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))
+      !map.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))
     ) {
-      throw new ConfigError(`${where}: users must list OS user names`);
+      throw new ConfigError(
+        `${where}: users must list OS users: user, user@host, with * for any part (alice@*, *@laptop)`,
+      );
     }
     users = map.users as string[];
   }
@@ -1911,12 +1921,17 @@ function parseShare(value: unknown, where: string): ShareConfig {
   } else if (map.trusted !== undefined) {
     if (
       !Array.isArray(map.trusted) ||
-      !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))
+      !map.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))
     ) {
-      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+      throw new ConfigError(
+        `${where}: trusted must list OS users (user, user@host, with * for any part), or be "*"`,
+      );
     }
     trusted = map.trusted as string[];
-    const outside = users === undefined ? [] : trusted.filter((user) => !users?.includes(user));
+    const outside =
+      users === undefined
+        ? []
+        : trusted.filter((user) => !user.includes("*") && !coveredByUsers(user, users ?? []));
     if (outside.length > 0) {
       throw new ConfigError(
         `${where}: trusted users must be among users (${outside.join(", ")} is not)`,
@@ -1931,11 +1946,40 @@ function parseShare(value: unknown, where: string): ShareConfig {
   };
 }
 
-/** `remote: { socket }`: another OS user's sidecar, reached on its shared socket. */
+/**
+ * `remote: { socket }`: another OS user's sidecar, reached on its shared
+ * socket; `remote: { ssh, command }`: a sidecar on another host, reached over
+ * SSH through `teleclaude relay` (#225, step 13).
+ */
 function parseRemote(value: unknown, where: string): RemoteConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["socket"], where);
+  rejectUnknownKeys(map, ["socket", "ssh", "command"], where);
+  if (map.ssh !== undefined) {
+    if (map.socket !== undefined) {
+      throw new ConfigError(`${where}: give socket (this host) or ssh (another host), not both`);
+    }
+    return { ssh: parseSshRemote(map.ssh, map.command, where) };
+  }
+  if (map.command !== undefined) {
+    throw new ConfigError(`${where}: command goes with ssh`);
+  }
   return { socket: parseSocketPath(map.socket, where) };
+}
+
+function parseSshRemote(destination: unknown, command: unknown, where: string): SshRemote {
+  if (typeof destination !== "string" || !SSH_DESTINATION.test(destination.trim())) {
+    throw new ConfigError(`${where}.ssh: give ssh's destination, [user@]host`);
+  }
+  if (
+    command !== undefined &&
+    (typeof command !== "string" || command.trim() === "" || /[\n\r\0]/.test(command))
+  ) {
+    throw new ConfigError(`${where}.command: give how to run teleclaude there, on one line`);
+  }
+  return {
+    destination: destination.trim(),
+    command: typeof command === "string" ? command.trim() : DEFAULT_RELAY_COMMAND,
+  };
 }
 
 /**
