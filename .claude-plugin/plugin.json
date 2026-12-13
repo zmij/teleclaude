@@ -25,8 +25,8 @@
     "promptFormat": {
       "type": "string",
       "title": "Prompt format",
-      "description": "How Telegram messages and button presses reach the session: prose (default), or envelope, an experimental structured <teleclaude-event> with ids in attributes and what people wrote in a JSON payload (issue #145).",
-      "default": "prose",
+      "description": "How everything teleclaude hands a model (the session, a helper agent, a triage model) reaches it: envelope (default), a structured <teleclaude-event> with ids in attributes and what people wrote in a JSON payload, or prose, the older plain-text form (issue #145).",
+      "default": "envelope",
       "required": false
     }
   },
