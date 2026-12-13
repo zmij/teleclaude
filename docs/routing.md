@@ -1,0 +1,286 @@
+# Where messages go: routing
+
+One bot can have several Claude Code sessions attached: a front desk for general questions, a
+design session, a coder, a session per project. This document explains how the sidecar decides
+which session, or which helper, gets each Telegram update, and how you steer it, in the config
+and at runtime. The words used here are defined in the [glossary](glossary.md).
+
+With a single attached session, most of this collapses to "everything allowed goes to that
+session". The rules still apply, so adding a second session later changes nothing you configured.
+
+The design and its reasons are in [design/multi-session.md](design/multi-session.md).
+
+## Concepts
+
+### Sessions, identities and names
+
+A **session** is a Claude Code session attached to the bot, through the plugin or the
+[headless wrapper](running-as-a-service.md#the-teleclaude-wrapper). The sidecar gives each one an
+**identity** the first time it attaches. The harness keeps it per project and name and presents it
+again on every reattach, so a restart, a crash or `/clear` comes back as the same session, with
+everything it set.
+
+Each session has a **name**, unique among the attached ones: the project folder's (or the
+wrapper's `--name`). When it is taken, the name says where the session runs: `name@host` for your
+own OS user on another host, `name@user` for another OS user, then `name@user@host`; else `-2`,
+`-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
+renames it, and the name stays with the identity. Routes name sessions by this name.
+
+### The front desk
+
+The **front desk** is the one session that gets everything not routed to a particular session:
+the General topic of your private chat, groups and topics nobody claimed, commands without a
+target, and other people's private chats.
+
+- **Who may hold it:** sessions declare themselves front-desk capable (`/teleclaude frontdesk on`,
+  or the wrapper's `--front-desk`). The sidecar picks among the capable ones, those with usage
+  left first and the least used of them; with none capable, the oldest attached session stands
+  in. Sessions of other OS users don't take the role by themselves unless that user is trusted
+  ([sharing](multi-user-and-hosts.md)).
+- **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
+  limits. The role never switches back by itself.
+- **By hand:** `/frontdesk` in a session's own topic moves the role there. Your choice outlives a
+  reconnect: when that session comes back by itself (a sidecar restart, its own restart), it gets
+  the role back. The choice is forgotten when you choose another session, when the chosen one
+  disconnects or forgets its identity, and when the role moves away from it while it is attached
+  (its limits ran out, or it stopped being capable). Choosing a session that is out of its limits
+  works, with a warning until when: messages for the front desk wait until then. A deliberate
+  `/teleclaude connect` neither restores nor forgets the choice.
+- **Who is told:** every move is noted in your Status topic, and the old and new front desk are
+  each told once (`front-desk-changed`).
+
+### Topics in your private chat
+
+With two or more sessions attached, the sidecar turns on topics in the bot's private chats (unless
+`dm-topics: false`) and your private chat gets:
+
+- **General:** belongs to the front-desk role, whoever holds it.
+- **Status:** the sidecar's own topic: the status board, and notices about sessions and the
+  front desk. What you write there goes to the front desk.
+- **A topic per session,** named after it: what you write there goes to that session, and its
+  messages to you land there. A detached session's topic shows 🔴, and 🟢 again when it
+  reattaches.
+
+The topic you write in is the strongest routing signal you have: it beats everything else.
+
+### Routes: how something is answered
+
+Where a setting says how an update is handled, it uses one vocabulary
+([Delegation: routes](delegation.md#routes)):
+
+| Route           | Who answers                                                               |
+| --------------- | ------------------------------------------------------------------------- |
+| `agent`         | the session itself                                                        |
+| `delegate`      | a helper agent of that session, with its own instructions and model       |
+| `triage`        | a small model of that session, with its own instructions and model        |
+| `deterministic` | nobody: the sidecar sends the configured answer as written, with no model |
+
+### Targets: which session answers
+
+A route's optional `session:` names the session that answers, by its name. Every routable entry
+takes it: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
+routes, welcome messages, guard answers and other people's private chats (`dms:`). Without
+`session:` the front desk answers, except for a watch a session set itself, which stays with that
+session. A deterministic route, and a command the sidecar answers itself, run on the sidecar, so
+`session:` means nothing there.
+
+`session:` alone is enough: the entry keeps its kind's default route. The reference is in
+[Configuration: target sessions](configuration.md#target-sessions).
+
+## How an update is routed
+
+From an update arriving to a session or helper getting it:
+
+1. **Who may reach a session.** Your messages, and those of people you granted access, go on.
+   In groups, only what addresses the bot (a mention, a reply, a command for it) goes on, plus
+   messages carrying a [watched hashtag](tags.md) or posted in a [watched topic](watch.md#topics).
+   Forwarded messages are kept as data and never delivered. People without access get the
+   sidecar's answer ([People without access](messages.md#people-without-access)) and never reach a
+   session. Bots are ignored unless they are [peers](peers.md).
+2. **What the sidecar answers itself.** [Its own commands](command-reference.md#in-telegram-the-bots-own-commands),
+   and your commands that have a `response`, `photo`, `app` or `handler`, are answered without a
+   session. So is another person's private message when `dms:` gives it the `deterministic`
+   route. [Inline queries](inline.md) never reach a session either.
+3. **Which session.** The first rule that applies wins:
+   1. **Topic:** your message in a session's own topic goes to that session (General and Status:
+      the front desk).
+   2. **Reply:** a reply to a message a session sent goes to that session.
+   3. **Target:** what a route names a session for with `session:` goes to that session.
+   4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
+      that made the buttons, poll, widget or app.
+   5. **Watch:** a message delivered for a tag or topic watch goes to the session that set the
+      watch.
+   6. **Front desk:** everything else.
+
+   So a message in a session's topic that replies to another session's message goes to the topic's
+   session. For a session under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper),
+   your messages in its own topic (or in your private chat, when it has no topics) reach it as
+   typed input, its terminal; everything else, General included when it is the front desk, reaches
+   it as teleclaude events.
+4. **Someone else's private chat** skips those rules: it goes to the session the `dms:` config or
+   the command's own `session:` names (see [Private chats](#other-peoples-private-chats)), else to
+   the front desk, whatever it replies to or presses. When it concerned another session (a reply
+   to its message, a press of its button), the front desk is told which, as data (`meant_for`).
+5. **An away session** gets the offline rule (see [Offline and limited sessions](#offline-and-limited-sessions)).
+6. **Inside the session,** the route decides who answers: the session (`agent`), or one of its
+   helpers (`triage`, `delegate`). A plain message with no route of its own follows the session's
+   [delegation](delegation.md) mode (`off`, `triage`, `delegate`, `delegate+triage`). Each session
+   has its own helpers, with its own instructions, and they see only what was routed to it.
+
+When no session is attached at all, the bot says so in the chat (but not for a message that only
+carries a watched tag, nor to a peer bot). Watches' messages wait for the next session
+([Watches](watch.md#with-no-session-attached)).
+
+### Other people's private chats
+
+A private chat is a one-to-one line into the bot, and the least vetted input it gets, so only your
+own private chat has session topics and the rules above. Anyone else's goes to the front desk,
+unless the config names a session for it:
+
+```yaml
+telegram:
+  my_bot:
+    dms:
+      session: support # everyone's private chats
+      route: triage # optional: agent, triage, delegate or deterministic
+      instructions: "Answer questions about the project; pass the rest on."
+      users:
+        123456789: { session: alice-helper, route: agent } # one person's
+        987654321: { route: deterministic, response: "I'm away until Monday." }
+```
+
+For a command in someone else's private chat, the command's own `session:` wins over the person's
+`users:` entry, which wins over `dms:`. The `dms:` route applies to plain messages: a command keeps
+its own handling.
+
+## Commands
+
+A Telegram command is one of three kinds ([Command reference](command-reference.md)):
+
+- **The sidecar's own** (`/help`, `/status`, `/frontdesk`, ...): the sidecar answers.
+- **Yours, answered without a session** (`response`, `photo`, `app`, `handler`): the sidecar
+  answers.
+- **Yours, answered by a session:** the command reaches a session marked as a Telegram command
+  (never a Claude Code command). The session is:
+  1. the one you write in, if you type it in a session's own topic in your private chat;
+  2. else the session whose message it replies to;
+  3. else the one its `session:` names;
+  4. else the front desk.
+
+  In someone else's private chat only the last two apply (and `dms:`; see
+  [Other people's private chats](#other-peoples-private-chats)).
+
+The commands a session's [project file](delegation.md#the-project-file) declares join the bot's
+menu while that session is attached, and leave it when it detaches. They are routed like any
+other command: **without `session:`, a project command goes to the front desk**, not to the
+session whose project declared it, unless you type it in that session's own topic. Give a project
+command `session: <the session's name>` to send it there from anywhere. When two attached
+sessions declare the same name, the front desk's wins; a project command replaces a configured
+one of the same name.
+
+### What a session knows about a command
+
+A session gets the command's name and what followed it, marked as a command of the Telegram bot.
+It does not get the command's `description`, and the text of the project file goes to the
+session's helpers only. What a command means comes from the session's own instructions: its
+project's `CLAUDE.md` (or `AGENTS.md`), or whatever it was told. Without them, the session says the
+command is not supported.
+
+So for a `/deploy` that a project's session should run:
+
+```text
+.claude/teleclaude.md
+---
+commands:
+  deploy: { description: "Deploy the staging build", session: myproject }
+---
+```
+
+```markdown
+<!-- CLAUDE.md -->
+When a Telegram bot command /deploy arrives, run `make deploy-staging`, then answer in the chat with
+the build number and the URL.
+```
+
+## Configured and dynamic routing
+
+Routing comes from three places. The config is the baseline; sessions change their own part of it
+at runtime; you steer from Telegram.
+
+| Where                                          | What                                                                                                                                                                                                                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The config** (`config.yaml`, settings files) | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, `apps:` model routes, `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change.         |
+| **A session, at runtime**                      | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude frontdesk on\|off`, `/teleclaude name`. |
+| **You, from Telegram**                         | `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                   |
+
+How they combine:
+
+- A session's `tag_watch` change overrides the config for that tag while the session is attached;
+  `reset` goes back to the config. When two sessions change the same tag, the later change wins.
+- A topic the config watches keeps the config's watch; a session's `topic_watch` on it doesn't
+  replace it.
+- A widget type's handler: the widget maker's `widget_handler` choice for the type, else the
+  config's for the type, else the maker's default, else the config's default.
+- A project command replaces a configured command of the same name.
+- What a session sets belongs to its identity: it survives a restart, a reattach and `/clear`, and
+  the session is told what it still holds. `/teleclaude disconnect` drops it; `forget` drops the
+  identity too.
+
+## Offline and limited sessions
+
+A session can be away: restarting, crashed, a wrapper that is down. What happens to what is
+routed to it is the bot's `offline:` setting, which a session can override for itself with
+`/teleclaude offline`:
+
+- `hold` (the default): kept, and delivered when the session attaches again.
+- `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
+  front desk may acknowledge or queue it; it does not act for that project.
+
+Button presses, poll votes and app events for an away creator are always held: the front desk
+can't answer for what it doesn't own. What waits only moments (widget requests, join requests for
+the guard, welcomes) goes to the front desk at once.
+
+Held messages reach the session together when it comes back: those whose route is triage one by
+one, the rest in one go, so the session can read them as a whole. They may contradict or cancel
+each other. You can hand what is held for an away session to another with `/handoff`.
+
+**Limits.** When the front desk runs out of its usage limits, the role moves to a capable session
+with usage left, and its unanswered messages move with it. With no such session, messages for the
+front desk are held until one has room again.
+
+**No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
+desk: messages for it are held until one of yours attaches.
+
+## Examples
+
+A front desk, a design session and a coder:
+
+```yaml
+telegram:
+  my_bot:
+    tags:
+      design: { session: design } # #design goes to the design session
+      bug: { route: triage, instructions: "Thank the reporter.", session: coder } # the coder's triage answers
+    watch:
+      topics:
+        -1001234567890: # a group
+          42: { session: coder } # its "Bugs" topic: every message there goes to the coder
+    commands:
+      plan: { description: "Plan a feature", session: design }
+      hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # the sidecar answers
+```
+
+- `#design` anywhere the bot watches goes to `design`; a reply to `design`'s answer stays there.
+- In your private chat, General goes to the front desk; the `coder` topic goes to `coder`.
+- `/plan` from anyone with access goes to `design`; `/hours` never reaches a session.
+- If `coder` is away, `#bug` reports are held for it (or go to the front desk with
+  `offline: front-desk`), and the triage answer comes when it is back.
+
+## Planned
+
+Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
+
+- **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
+  and later messages in it follow; a session may refuse what was passed to it.
+- **`/bind`:** bind a group's forum topic to a session from a keyboard.
+- **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.

@@ -139,15 +139,17 @@ which the move always is.
 
 ## Changing the watched tags from a session
 
-The main session can change the watched tags with the `tag_watch` tool: `list` shows them, `add`
+A session can change the watched tags with the `tag_watch` tool: `list` shows them, `add`
 watches a tag (or replaces its settings), `remove` stops watching one, `redirect` sends a watched
 tag to another `route` (with new instructions or model), and `reset` goes back to the config. A
 session cannot set `stranger`, `actions` or an `instructions-file`: those keep the config's.
-Changes override the config, tag by tag, while the session is connected; the plugin remembers them
-across reloads and sends them again after a sidecar restart, and the bot's store keeps a copy, so
-a session that resumes its attachment after it restarted gets them back. A disconnect, another
-session taking the bot over, or `reset` drops them. `/teleclaude status` lists the watched
-tags in force and says when the connected session changed them.
+Changes override the config, tag by tag, while the session is attached, and the tag's messages
+go to that session (or the one its `session` names). They belong to the session's identity: the
+plugin sends them again after a sidecar restart, and the bot's store keeps a copy, so the session
+gets them back when it attaches again, also after its own restart. When two sessions change the
+same tag, the later change wins. `/teleclaude disconnect`, `forget` or `reset` drops them.
+`/teleclaude status` lists the watched tags in force and says which session changed them. See
+[Routing](routing.md#configured-and-dynamic-routing).
 
 ## What counts as a hashtag
 

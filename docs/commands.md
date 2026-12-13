@@ -126,7 +126,9 @@ Everything a run does stays in the chat (and thread) it was run in.
   (`send`, `media` or a sticker), or until the run ends. `chatAction(null)` stops it.
 - `owner.send(text, {format, silent, topic})`: the same, to the bot owner's private chat, e.g. to
   report an error (see below).
-- `log(text)`: a line in the sidecar's log.
+- `log(text)`: a line in the sidecar's log (event `commands.log`, up to 2000 characters), which
+  the owner reads with `/teleclaude logs`; it is not sent to Telegram. To tell the owner there,
+  use `owner.send`.
 - `call(name, args)`: any call by name, for the wire protocol below.
 
 A failed call rejects with `CallFailed` and the sidecar's reason; the run goes on.
@@ -330,7 +332,9 @@ In one run, `handleCat` makes these calls:
 - **When the pack is full:** `{ kind: "pack", op: "send", name, position }` sends an older
   sticker, with a joke sent by `tc.reply` first.
 - **Talk to people:** `tc.reply(text)`, for the jokes.
-- **Tell the owner:** `tc.log(text)`, for everything that went wrong.
+- **Record what went wrong:** `tc.log(text)`, a line in the sidecar's log, where the owner reads it
+  (`/teleclaude logs`, event `commands.log`); `tc.owner.send(text)` when the owner should be told
+  in Telegram.
 
 ### Files or storage
 
@@ -392,7 +396,8 @@ Anything else is a real error:
 
 - The person gets a joke, from the same list as the deliberate failures, so a broken run looks
   like any other joke.
-- The owner gets the full error, stack included, through `tc.log`.
+- The full error, stack included, goes to the sidecar's log through `tc.log`, for the owner to
+  read with `/teleclaude logs`.
 - Optionally (`notifyOwner`, off by default), the owner also gets a short notice in their chat
   with the bot: one `tc.owner.send(text, {topic: "Errors"})`, which lands in an Errors topic when
   that chat has topics and in the chat itself when it doesn't. /cat tells each distinct error at

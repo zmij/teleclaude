@@ -1,7 +1,7 @@
 # Building a Mini App
 
 A step-by-step guide for a session building an app the bot serves, and getting it to people. The
-reference is `docs/apps.md` in the teleclaude repository; the short version is the "Mini Apps"
+reference is [docs/apps.md](../../docs/apps.md) in the teleclaude repository; the short version is the "Mini Apps"
 section of `SKILL.md`. Two complete, tested apps are in
 [teleclaude-examples](https://github.com/zmij/teleclaude-examples/tree/master/apps): `hello` and
 `dice`.
@@ -59,14 +59,14 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
   `app.api.call("gh", undefined, { path: "pulls?state=all&per_page=100" })`). It answers 503
   `unavailable` when the owner hasn't given the bot a token: fall back to calling
   `api.github.com` from the page. Only the owner adds the token, in `config.yaml`
-  (`docs/apps.md#github-routes`); never ask for one in chat;
+  ([docs/apps.md](../../docs/apps.md#github-routes)); never ask for one in chat;
 - `github-user`: people sign in to GitHub as themselves (`{"type": "github-user", "repo":
   "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn()`, `signOut()`,
   and `approve(number, headSha)` when the owner allows it with `actions: [approve]`). Ask the
   person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
   `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat
   id) on the handler tells someone of each approval. It answers 503 until the owner has set up
-  `github.user-auth` (`docs/apps.md#github-sign-in`); their tokens never reach you or the page;
+  `github.user-auth` ([docs/apps.md](../../docs/apps.md#github-sign-in)); their tokens never reach you or the page;
 - `storage`: one operation with its own rate limit or `access`, such as a vote counter;
 - `triage`: a small model answers from the route's `instructions`;
 - `delegate`: a helper agent answers;
@@ -173,8 +173,9 @@ body {
 
 - The files are a **snapshot**: edit, then publish again. The same id replaces the app; an
   unchanged folder is a no-op.
-- **Republishing keeps what you don't pass.** `access`, `expires`, `title` and `isolation` come
-  from the call, else the folder's `app.json`, else the previous version, the same as the mount.
+- **Republishing keeps what you don't pass.** `access`, `expires` and `title` come
+  from the call, else the folder's `app.json`, else the previous version, the same as the mount;
+  `isolation` comes from `app.json`, else the previous version (the call has no `isolation`).
   The result says when access, expiry or sandbox isolation was kept. To change one, pass it (or
   change `app.json`); a discarded app starts afresh.
 - Each publish is a new **version**. Open pages with `reload: "auto"` reload themselves, so

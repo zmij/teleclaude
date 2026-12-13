@@ -3,7 +3,7 @@
 A watch lets a bot's sidecar follow something outside Telegram and route what happens there,
 the same way a [hashtag watch](tags.md) routes a tagged message:
 
-- `agent`: the main session (the default);
+- `agent`: the session itself (the front desk, or the session `session:` names; the default);
 - `delegate`: a helper agent with its own instructions;
 - `triage`: a small model with its own instructions;
 - `deterministic`: a templated post, no model.
@@ -158,11 +158,11 @@ telegram:
             from: all # optional: all (default) or allowed (only people with access)
             events: [message, topic-closed] # optional: default all
             stranger: { route: triage } # optional: people without access go to triage; default dropped
-          144: {} # every message to the main session
+          144: {} # every message to the front desk (route agent)
 ```
 
 The events are `message`, `topic-closed`, `topic-reopened` and `topic-renamed`. Messages go to
-the route; the topic's own changes (closed, reopened, renamed) go to the main session as a short
+the route; the topic's own changes (closed, reopened, renamed) go to the watch's session as a short
 notice, unless the bot made the change itself (a session asked it to). Helper routes take their definition as for hashtags: `instructions` (or
 `instructions-file`) and `model`, or a `triage:` / `delegate:` map. `deterministic` is refused:
 a topic's messages have no fixed answer.
@@ -183,12 +183,14 @@ A message reaches the session once:
 
 ### From a session
 
-The main session manages its own topic watches with the `topic_watch` tool: `list`, `add` (a
+A session manages its own topic watches with the `topic_watch` tool: `list`, `add` (a
 chat id and a thread id, with a `route`, `instructions`, `model`, `from` and `events`), `remove`
 and `reset` (drop all of the session's). A session cannot set `stranger` or an
 `instructions-file`: those are the config's. A topic the config watches keeps the config's
-watch. The plugin remembers the session's watches across reloads and sends them again after a
-sidecar restart; they end when the session disconnects or another session takes the bot over.
+watch. The watch's messages go to the session that set it (or the one its `session` names). The
+watches belong to the session's identity: the plugin sends them again after a sidecar restart, and
+the session gets them back when it attaches again; they end when it disconnects
+(`/teleclaude disconnect` or `forget`) or resets them.
 
 A session that opens a topic can watch it in the same step: `manage_topics` with action `create`
 takes an optional `route` (`agent`, `delegate` or `triage`, with `instructions`, `model` and
