@@ -126,11 +126,14 @@ export interface Selection {
 /**
  * Picks the files of an app: the manifest's patterns (every match must be a
  * plain, allowed file), or every allowed file (others skipped and listed).
+ * `provided` are files supplied from elsewhere (a permanent app's `files:`
+ * in the config), by name and size: they are always among the app's files,
+ * in place of the folder's file of that name, and count toward the limits.
  */
 export async function selectFiles(
   dir: string,
   spec: AppSpec,
-  limits: { maxBytes: number },
+  limits: { maxBytes: number; provided?: Record<string, number> },
 ): Promise<Selection> {
   const walked = await walk(dir);
   if (typeof walked === "string") {
@@ -139,6 +142,7 @@ export async function selectFiles(
   const errors: string[] = [];
   const skipped: string[] = [];
   const chosen = new Map<string, number>();
+  const provided = Object.entries(limits.provided ?? {});
   if (spec.files === undefined) {
     for (const entry of walked) {
       if (entry.rel === MANIFEST_FILE) {
@@ -157,8 +161,11 @@ export async function selectFiles(
     }
   } else {
     for (const pattern of spec.files) {
-      const matches = walked.filter((entry) => matchesPattern(pattern, entry.rel));
-      if (matches.length === 0) {
+      const matches = walked.filter(
+        (entry) =>
+          matchesPattern(pattern, entry.rel) && !provided.some(([name]) => name === entry.rel),
+      );
+      if (matches.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
         errors.push(`files: ${JSON.stringify(pattern)} matches no file`);
       }
       for (const entry of matches) {
@@ -178,6 +185,9 @@ export async function selectFiles(
         chosen.set(entry.rel, entry.size);
       }
     }
+  }
+  for (const [name, size] of provided) {
+    chosen.set(name, size);
   }
   if (!chosen.has(spec.entry)) {
     errors.push(`the entry ${spec.entry} is missing (or not among the app's files)`);
@@ -267,6 +277,30 @@ export async function copyFiles(
     };
   }
   return { files: out };
+}
+
+/**
+ * Writes files supplied as text (a permanent app's `files:`) into `target`,
+ * a folder {@link copyFiles} made, and returns their sizes and hashes.
+ */
+export async function writeProvidedFiles(
+  files: Record<string, string>,
+  target: string,
+): Promise<Record<string, AppFile>> {
+  const out: Record<string, AppFile> = {};
+  for (const [rel, text] of Object.entries(files)) {
+    const data = Buffer.from(text, "utf8");
+    const destination = path.join(target, rel);
+    await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+    const output = await open(destination, "wx", 0o600);
+    try {
+      await output.writeFile(data);
+    } finally {
+      await output.close();
+    }
+    out[rel] = { size: data.length, sha256: createHash("sha256").update(data).digest("hex") };
+  }
+  return out;
 }
 
 /** A digest of a version: its files and the settings that change what is served. */

@@ -22,6 +22,7 @@ import {
   idFromFolder,
   isModelHandler,
   LINKS_PER_HOUR,
+  mergePatch,
   mountsOverlap,
   OWNER_LINKS_PER_HOUR,
   type PermanentAppConfig,
@@ -37,7 +38,7 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
 import { AppRequests, answerResponse } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
-import type { AppRecord, AppSession, AppStore } from "./app-store.js";
+import type { AppFile, AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
   type Bearer,
   fileCapability,
@@ -53,6 +54,7 @@ import {
   selectFiles,
   tempName,
   versionDigest,
+  writeProvidedFiles,
 } from "./apps-snapshot.js";
 import type { GithubProxy } from "./github-proxy.js";
 import type { GithubUsers } from "./github-users.js";
@@ -995,18 +997,27 @@ export class AppsService {
     if ("error" in read) {
       throw new Error(read.error);
     }
+    // The config's manifest: patch goes over the folder's app.json, and the
+    // result is validated as any manifest.
+    const manifest =
+      config.manifest === undefined ? read.manifest : mergePatch(read.manifest, config.manifest);
     const parsed = parseAppSpec(
-      read.manifest,
+      manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
       { folder: path.basename(config.dir), now, allowPublic: true },
     );
     if ("errors" in parsed) {
-      throw new Error(parsed.errors.join("; "));
+      const patched = config.manifest === undefined ? "" : " (with the config's manifest: patch)";
+      throw new Error(`${parsed.errors.join("; ")}${patched}`);
     }
     const spec: AppSpec = { ...parsed, access: config.access };
     delete spec.expiresAt;
+    const provided = config.files ?? {};
     const selection = await selectFiles(config.dir, spec, {
       maxBytes: this.#deps.config.maxAppBytes,
+      provided: Object.fromEntries(
+        Object.entries(provided).map(([name, text]) => [name, Buffer.byteLength(text, "utf8")]),
+      ),
     });
     if (selection.errors.length > 0) {
       throw new Error(selection.errors.join("; "));
@@ -1035,14 +1046,20 @@ export class AppsService {
     const temp = path.join(appDir, tempName());
     const copied = await copyFiles(
       config.dir,
-      selection.files,
+      selection.files.filter((file) => !Object.hasOwn(provided, file.rel)),
       temp,
       this.#deps.config.maxAppBytes,
     );
     if ("error" in copied) {
       throw new Error(copied.error);
     }
-    const { files } = copied;
+    let files: Record<string, AppFile>;
+    try {
+      files = { ...copied.files, ...(await writeProvidedFiles(provided, temp)) };
+    } catch (error) {
+      await rm(temp, { recursive: true, force: true });
+      throw new Error(`writing the config's files failed: ${(error as Error).message}`);
+    }
     const digest = versionDigest(files, spec);
     if (current !== undefined && current.digest === digest && current.mount === config.mount) {
       await rm(temp, { recursive: true, force: true });

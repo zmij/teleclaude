@@ -186,7 +186,10 @@ body {
 - **Scratch apps** (from `app_publish`) last until `expires`, or 7 days without a visit; the owner
   is warned a day before. `app_discard` removes one. **Permanent apps** are declared in the bot's
   config (`apps.permanent`) by the owner. You can't publish over them; `apps` with
-  `action: reload` re-reads their folders.
+  `action: reload` re-reads their folders. The owner can serve an example folder as it is and set
+  their own values (a route's repository, a `config.json`) in the config with `manifest:` and
+  `files:` (docs/apps.md, "Using an example folder as it is"); suggest that instead of editing a
+  clone.
 - The result lists skipped files and every reason for a refusal. Fix them and publish again.
 
 ## 4. Getting it to people
