@@ -120,7 +120,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     const bots = [...config.bots.values()].filter(
       (bot) => deps.only === undefined || bot.name === deps.only,
     );
-    if (deps.only !== undefined && bots.length === 0) {
+    if (deps.only !== undefined && bots.length === 0 && !config.invalidBots?.has(deps.only)) {
       checks.push({
         name: "bot",
         status: "fail",
@@ -228,6 +228,19 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
       hint: "add a bot under telegram: (or telegram-test: for the test server)",
     });
     return config;
+  }
+  for (const [name, reason] of config.invalidBots ?? []) {
+    if (deps.only !== undefined && name !== deps.only) {
+      continue;
+    }
+    // Set aside: the other bots load and run; this one doesn't start.
+    checks.push({
+      name: "config",
+      status: "fail",
+      bot: name,
+      detail: redact(`${name} is set aside, its configuration is invalid: ${reason}`),
+      hint: "fix that bot's section; the other bots are not affected",
+    });
   }
   if (config.warnings !== undefined && config.warnings.length > 0) {
     checks.push({

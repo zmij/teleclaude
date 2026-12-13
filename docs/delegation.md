@@ -102,8 +102,10 @@ commands:
 ```
 
 The commands use the same form as `commands` in the config; a project command replaces a configured
-one of the same name, and teleclaude's own commands (`/help`, `/status`, `/allow`, ...) cannot be
-redefined. Changes take effect on the next `/teleclaude connect` (or delegate, for the
+one of the same name, and teleclaude's own commands (`/help`, `/status`, `/allow`, ...; the list
+is in [Telegram commands](configuration.md#telegram-commands)) cannot be redefined: a project file
+that names one has none of its commands loaded, and `/teleclaude connect` says why (the session
+still attaches). Changes take effect on the next `/teleclaude connect` (or delegate, for the
 instructions). This repository's own [`.claude/teleclaude.md`](../.claude/teleclaude.md) is an
 example. To keep the file elsewhere, set the plugin's `projectFile` option (`/config`, or
 `pluginConfigs.teleclaude.options` in Claude Code's settings) to a path relative to the project, or

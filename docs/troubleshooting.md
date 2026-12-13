@@ -18,7 +18,8 @@
 ✗ fail, with what to do for each warning and failure:
 
 - **config:** the file exists, is closed to other users (`chmod 600`: it holds the tokens) and
-  parses; which bots it configures, and bots still in setup mode (no `owner-id`);
+  parses; which bots it configures, bots still in setup mode (no `owner-id`), and bots set aside
+  because their own section is invalid (a fail for that bot only);
 - **node:** Node.js 24 or newer is the `node` on `PATH`;
 - **build:** `dist/` has its bundles; in a checkout, that they are newer than `src/`;
 - **folders:** the runtime, data and telemetry folders are yours and closed to others, and the
@@ -105,7 +106,8 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
   teleclaude@teleclaude`), or restore a backup of `~/.local/share/teleclaude/<bot>.sqlite` made
   before the upgrade.
 - **The config is refused.** The error names the key. The file must be readable by you alone
-  (`chmod 600`), and unknown keys are refused, so a typo shows up as an error.
+  (`chmod 600`). An error in one bot's section sets only that bot aside (the others run); one in
+  the shared keys refuses the file.
 
 ## Where the sidecar runs
 

@@ -133,6 +133,28 @@ describe("doctor", () => {
     expect(JSON.stringify(report)).not.toContain(FAKE_TOKEN);
   });
 
+  it("fails a bot set aside as invalid, for that bot only, never a token", async () => {
+    const file = await writeConfig(
+      `telegram:\n  mybot:\n    api-key: "${FAKE_TOKEN}"\n    owner-id: 1\n  other:\n    api-key: "${FAKE_TOKEN}"\n    owner-id: 1\n    commands:\n      rename: { description: x }\n`,
+    );
+    const report = await runDoctor(await deps({ configFile: file }));
+    const failed = report.checks.filter(
+      (entry) => entry.name === "config" && entry.status === "fail",
+    );
+    expect(failed).toEqual([
+      expect.objectContaining({
+        bot: "other",
+        detail: expect.stringMatching(/other is set aside.*\/rename is one of/),
+      }),
+    ]);
+    expect(report.checks.some((entry) => entry.name === "config" && entry.status === "pass")).toBe(
+      true,
+    );
+    expect(JSON.stringify(report)).not.toContain(FAKE_TOKEN);
+    const only = await runDoctor(await deps({ configFile: file, only: "other" }));
+    expect(only.checks.some((entry) => /no bot "other"/.test(entry.detail))).toBe(false);
+  });
+
   it("warns about unknown keys the config had, by path, never a value", async () => {
     const file = await writeConfig(
       `telegram:\n  mybot:\n    api-key: "${FAKE_TOKEN}"\n    owner-id: 1\n    bogus: secret-ish\n`,

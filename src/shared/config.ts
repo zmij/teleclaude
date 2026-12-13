@@ -859,14 +859,27 @@ export interface CommandConfig {
 export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 
 /** Names teleclaude's own commands use; the config cannot redefine them. */
-export const RESERVED_COMMANDS: readonly string[] = [
+export const RESERVED_COMMANDS = [
   "help",
   "status",
   "allow",
   "revoke",
   "users",
   "info",
-];
+  "usage",
+  "inline",
+  "frontdesk",
+  "rename",
+  "handoff",
+] as const;
+
+/** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */
+export type ReservedCommand = (typeof RESERVED_COMMANDS)[number];
+
+/** Whether `name` is one of teleclaude's own commands. */
+export function isReservedCommand(name: string): name is ReservedCommand {
+  return (RESERVED_COMMANDS as readonly string[]).includes(name);
+}
 
 const DEFAULT_START_DESCRIPTION = "Start talking to the bot";
 
@@ -912,6 +925,11 @@ export interface Config {
    * written for a newer teleclaude still loads.
    */
   warnings?: readonly string[];
+  /**
+   * Bots whose own section is invalid (canonical name → the error, which
+   * never includes secret values): set aside, so the other bots still load.
+   */
+  invalidBots?: ReadonlyMap<string, string>;
 }
 
 /** `$TELECLAUDE_CONFIG`, else `$XDG_CONFIG_HOME/teleclaude/config.yaml`, else `~/.config/…`. */
@@ -1126,6 +1144,7 @@ function parseConfigBody(
     throw new ConfigError(`${source}: telegram must configure at least one bot`);
   }
   const bots = new Map<string, BotConfig>();
+  const invalidBots = new Map<string, string>();
   for (const [section, environment] of ENVIRONMENT_SECTIONS) {
     if (root[section] === undefined) {
       continue;
@@ -1133,367 +1152,378 @@ function parseConfigBody(
     const telegram = expectMap(root[section], `${source}: ${section}`);
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
-      if (!BOT_NAME.test(name)) {
-        throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
-      }
-      const settings = withSettings(expectMap(value, where), where, source, readSettings);
-      const bot = settings.bot;
-      // Relative paths in a key from the settings file resolve against its folder.
-      const baseOf = (key: string): string | undefined =>
-        settings.keys.has(key) ? settings.dir : undefined;
-      if (bot.delegate !== undefined) {
-        throw new ConfigError(
-          `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`,
-        );
-      }
-      if (bot.remote !== undefined) {
-        // Another OS user's sidecar: only where it is, and this user's wrapper settings.
-        if (bot["api-key"] !== undefined) {
-          throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
-        }
-        rejectUnknownKeys(bot, ["remote", "wrapper"], where);
-        const canonical = canonicalBotName(environment, name);
-        bots.set(
-          canonical,
-          remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-            ...(bot.wrapper !== undefined &&
-              bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }),
-          }),
-        );
-        continue;
-      }
-      rejectUnknownKeys(
-        bot,
-        [
-          "api-key",
-          "owner-id",
-          "retention",
-          "stale-after",
-          "delegation",
-          "commands",
-          "transcribe",
-          "confirm",
-          "widgets",
-          "telemetry",
-          "pinned-retention",
-          "usage-retention",
-          "pins-from",
-          "keep-reaction",
-          "quiet-notices",
-          "dm-topics",
-          "offline",
-          "stream-drafts",
-          "permission-relay",
-          "permission-relay-timeout",
-          "sidecar",
-          "alerts",
-          "tags",
-          "peers",
-          "status-message",
-          "strangers",
-          "dms",
-          "welcome",
-          "boosts",
-          "guard",
-          "watch",
-          "webhooks",
-          "apps",
-          "github",
-          "inline",
-          "wrapper",
-          "share",
-        ],
-        where,
-      );
-      const share =
-        bot.share === undefined || bot.share === null
-          ? undefined
-          : parseShare(bot.share, `${where}.share`);
-      const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
-      const dms =
-        bot.dms === undefined || bot.dms === null
-          ? undefined
-          : parseDms(bot.dms, `${where}.dms`, baseOf("dms"));
-      const welcome =
-        bot.welcome === undefined || bot.welcome === null
-          ? undefined
-          : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
-      const guard =
-        bot.guard === undefined || bot.guard === null
-          ? undefined
-          : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
-      const webhooks =
-        bot.webhooks === undefined || bot.webhooks === null
-          ? undefined
-          : parseWebhooks(bot.webhooks, `${where}.webhooks`);
-      const watch =
-        bot.watch === undefined || bot.watch === null
-          ? undefined
-          : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
-      const apps =
-        bot.apps === undefined || bot.apps === null
-          ? undefined
-          : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
-      let github: GithubAccessConfig | undefined;
-      if (bot.github !== undefined && bot.github !== null) {
-        try {
-          github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
-        } catch (cause) {
-          if (cause instanceof ConfigError) {
-            throw cause;
-          }
-          throw new ConfigError((cause as Error).message);
-        }
-      }
-      for (const repoWatch of watch?.github?.repos ?? []) {
-        if (repoWatch.approveButton === undefined) {
-          continue;
-        }
-        const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
-        if (apps === undefined) {
-          throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
-        }
-        if (github?.userAuth?.actions.includes("approve") !== true) {
-          throw new ConfigError(
-            `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`,
-          );
-        }
-        if (!github.repos.includes(repoWatch.repo)) {
-          throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
-        }
-      }
-      let inline: InlineConfig | undefined;
-      if (bot.inline !== undefined && bot.inline !== null) {
-        try {
-          // Handlers may all come from commands' own inline keywords (checked below).
-          inline = parseInlineConfig(bot.inline, `${where}.inline`, { allowEmpty: true });
-        } catch (cause) {
-          throw new ConfigError((cause as Error).message);
-        }
-      }
-      const appsHandler =
-        inline === undefined
-          ? undefined
-          : [...inline.handlers.values()].find((handler) => handler.type === "apps");
-      if (appsHandler !== undefined && bot.apps === undefined) {
-        throw new ConfigError(
-          `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`,
-        );
-      }
-      if (apps !== undefined && webhooks === undefined) {
-        throw new ConfigError(
-          `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`,
-        );
-      }
-      const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
-      if (webhookRepo !== undefined && webhooks?.github === undefined) {
-        throw new ConfigError(
-          `${where}.watch.github.repos.${webhookRepo.repo}: source webhook needs webhooks.github with a secret for this bot`,
-        );
-      }
-      const boosts =
-        bot.boosts === undefined || bot.boosts === null
-          ? undefined
-          : parseBoosts(bot.boosts, `${where}.boosts`);
-      const peers = parsePeerLimits(bot.peers, `${where}.peers`);
-      const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
-      const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
-      const tags = parseTags(bot.tags, `${where}.tags`, {
-        baseDir: baseOf("tags"),
-        files: true,
-      });
-      const quietNotices = bot["quiet-notices"] ?? true;
-      if (typeof quietNotices !== "boolean") {
-        throw new ConfigError(`${where}: quiet-notices must be true or false`);
-      }
-      const dmTopics = bot["dm-topics"] ?? true;
-      if (typeof dmTopics !== "boolean") {
-        throw new ConfigError(`${where}: dm-topics must be true or false`);
-      }
-      const offline = bot.offline ?? "hold";
-      if (offline !== "hold" && offline !== "front-desk") {
-        throw new ConfigError(`${where}: offline must be hold or front-desk`);
-      }
-      const streamDrafts = bot["stream-drafts"] ?? false;
-      if (typeof streamDrafts !== "boolean") {
-        throw new ConfigError(`${where}: stream-drafts must be true or false`);
-      }
-      const wrapper =
-        bot.wrapper === undefined || bot.wrapper === null
-          ? undefined
-          : parseWrapper(bot.wrapper, `${where}.wrapper`);
-      const permissionRelay = bot["permission-relay"] ?? false;
-      if (typeof permissionRelay !== "boolean") {
-        throw new ConfigError(`${where}: permission-relay must be true or false`);
-      }
-      const permissionRelayTimeoutMs =
-        bot["permission-relay-timeout"] === undefined
-          ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS
-          : parseShortDuration(
-              bot["permission-relay-timeout"],
-              `${where}: permission-relay-timeout`,
-            );
-      const token = bot["api-key"];
-      if (typeof token !== "string" || !TOKEN.test(token.trim())) {
-        throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
-      }
-      // Without owner-id the bot starts in setup mode and tells people their id.
-      const ownerId = bot["owner-id"] ?? 0;
-      if (
-        bot["owner-id"] !== undefined &&
-        (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)
-      ) {
-        throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
-      }
-      const retentionMs =
-        bot.retention === undefined
-          ? defaultRetentionMs
-          : parseDuration(bot.retention, `${where}: retention`);
-      const delegate =
-        bot.delegation === undefined
-          ? undefined
-          : parseDelegate(bot.delegation, `${where}.delegation`, baseOf("delegation"));
-      const pinnedRetentionMs = parsePinnedRetention(
-        bot["pinned-retention"],
-        `${where}: pinned-retention`,
-      );
-      const usageRetentionMs =
-        bot["usage-retention"] === "forever"
-          ? undefined
-          : bot["usage-retention"] === undefined
-            ? DEFAULT_USAGE_RETENTION_MS
-            : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
-      const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
-      const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
-      for (const handler of inline?.handlers.values() ?? []) {
-        if (handler.type === "command" && commands.get(handler.command)?.code === undefined) {
-          throw new ConfigError(
-            `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`,
-          );
-        }
-      }
-      // Commands that declare a keyword (commands.<name>.inline) answer inline
-      // under it, as a `command` handler would; inline: is then optional.
-      for (const [name, command] of commands) {
-        if (command.inline === undefined) {
-          continue;
-        }
-        inline ??= parseInlineConfig({ handlers: {} }, `${where}.inline`, { allowEmpty: true });
-        const taken = inline.handlers.get(command.inline);
-        if (taken !== undefined && !(taken.type === "command" && taken.command === name)) {
-          throw new ConfigError(
-            `${where}.commands.${name}.inline: the keyword ${command.inline} is already a handler in ${where}.inline.handlers`,
-          );
-        }
-        if (taken === undefined) {
-          inline.handlers.set(command.inline, {
-            keyword: command.inline,
-            description: command.description,
-            // The command's own access (handler.access) is checked when it runs.
-            access: "access",
-            type: "command",
-            command: name,
-          });
-        }
-      }
-      if (inline !== undefined && inline.handlers.size === 0) {
-        throw new ConfigError(
-          `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`,
-        );
-      }
-      const appCommand = [...commands].find(([, command]) => command.app !== undefined);
-      if (appCommand !== undefined && apps === undefined) {
-        throw new ConfigError(
-          `${where}.commands.${appCommand[0]}: app commands need apps: configured for this bot`,
-        );
-      }
-      // A bot's own transcribe section replaces the top-level one; `false` turns it off.
-      const transcribe =
-        bot.transcribe === false
-          ? undefined
-          : bot.transcribe === undefined
-            ? defaultTranscribe
-            : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
       const canonical = canonicalBotName(environment, name);
-      bots.set(canonical, {
-        name: canonical,
-        environment,
-        configName: name,
-        fileKey: botFileKey(environment, name),
-        token: new Secret(token.trim()),
-        ownerId: ownerId as number,
-        setupMode: bot["owner-id"] === undefined,
-        retentionMs,
-        staleAfterMs:
-          bot["stale-after"] === undefined
-            ? defaultStaleAfterMs
-            : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
-        ...(delegate !== undefined && { delegate }),
-        commands,
-        ...(transcribe !== undefined && { transcribe }),
-        confirm:
-          bot.confirm === undefined
-            ? defaultConfirm
-            : parseConfirm(bot.confirm, `${where}: confirm`),
-        ...(bot.widgets !== undefined && {
-          widgets: parseWidgets(bot.widgets, `${where}.widgets`, baseOf("widgets")),
-        }),
-        // A bot's own telemetry keys override the top-level ones, key by key.
-        telemetry:
-          bot.telemetry === undefined
-            ? defaultTelemetry
-            : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
-        ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
-        ...(usageRetentionMs !== undefined && { usageRetentionMs }),
-        pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
-        ...(keepReaction !== undefined && { keepReaction }),
-        quietNotices,
-        ...(!dmTopics && { dmTopics: false as const }),
-        ...(offline === "front-desk" && { offline }),
-        ...(streamDrafts && { streamDrafts: true }),
-        ...(wrapper !== undefined && { wrapper }),
-        permissionRelay,
-        permissionRelayTimeoutMs,
-        // A bot's own sidecar section overrides the top-level one.
-        sidecarScope:
-          bot.sidecar === undefined
-            ? defaultSidecarScope
-            : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
-        alerts,
-        tags,
-        peers,
-        statusMessage,
-        strangers,
-        ...(dms !== undefined && { dms }),
-        ...(welcome !== undefined && { welcome }),
-        ...(boosts !== undefined && { boosts }),
-        ...(guard !== undefined && { guard }),
-        ...(watch !== undefined && { watch }),
-        ...(webhooks !== undefined && { webhooks }),
-        ...(apps !== undefined && { apps }),
-        ...(github !== undefined && { github }),
-        ...(inline !== undefined && { inline }),
-        ...(share !== undefined && { share }),
-        ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
-      });
+      // A bot whose own section is invalid is set aside: the other bots still load.
+      try {
+        if (!BOT_NAME.test(name)) {
+          throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
+        }
+        const settings = withSettings(expectMap(value, where), where, source, readSettings);
+        const bot = settings.bot;
+        // Relative paths in a key from the settings file resolve against its folder.
+        const baseOf = (key: string): string | undefined =>
+          settings.keys.has(key) ? settings.dir : undefined;
+        if (bot.delegate !== undefined) {
+          throw new ConfigError(
+            `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`,
+          );
+        }
+        if (bot.remote !== undefined) {
+          // Another OS user's sidecar: only where it is, and this user's wrapper settings.
+          if (bot["api-key"] !== undefined) {
+            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+          }
+          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          bots.set(
+            canonical,
+            remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
+              ...(bot.wrapper !== undefined &&
+                bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }),
+            }),
+          );
+          continue;
+        }
+        rejectUnknownKeys(
+          bot,
+          [
+            "api-key",
+            "owner-id",
+            "retention",
+            "stale-after",
+            "delegation",
+            "commands",
+            "transcribe",
+            "confirm",
+            "widgets",
+            "telemetry",
+            "pinned-retention",
+            "usage-retention",
+            "pins-from",
+            "keep-reaction",
+            "quiet-notices",
+            "dm-topics",
+            "offline",
+            "stream-drafts",
+            "permission-relay",
+            "permission-relay-timeout",
+            "sidecar",
+            "alerts",
+            "tags",
+            "peers",
+            "status-message",
+            "strangers",
+            "dms",
+            "welcome",
+            "boosts",
+            "guard",
+            "watch",
+            "webhooks",
+            "apps",
+            "github",
+            "inline",
+            "wrapper",
+            "share",
+          ],
+          where,
+        );
+        const share =
+          bot.share === undefined || bot.share === null
+            ? undefined
+            : parseShare(bot.share, `${where}.share`);
+        const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+        const dms =
+          bot.dms === undefined || bot.dms === null
+            ? undefined
+            : parseDms(bot.dms, `${where}.dms`, baseOf("dms"));
+        const welcome =
+          bot.welcome === undefined || bot.welcome === null
+            ? undefined
+            : parseWelcome(bot.welcome, `${where}.welcome`, baseOf("welcome"));
+        const guard =
+          bot.guard === undefined || bot.guard === null
+            ? undefined
+            : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
+        const webhooks =
+          bot.webhooks === undefined || bot.webhooks === null
+            ? undefined
+            : parseWebhooks(bot.webhooks, `${where}.webhooks`);
+        const watch =
+          bot.watch === undefined || bot.watch === null
+            ? undefined
+            : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
+        const apps =
+          bot.apps === undefined || bot.apps === null
+            ? undefined
+            : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        let github: GithubAccessConfig | undefined;
+        if (bot.github !== undefined && bot.github !== null) {
+          try {
+            github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
+          } catch (cause) {
+            if (cause instanceof ConfigError) {
+              throw cause;
+            }
+            throw new ConfigError((cause as Error).message);
+          }
+        }
+        for (const repoWatch of watch?.github?.repos ?? []) {
+          if (repoWatch.approveButton === undefined) {
+            continue;
+          }
+          const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
+          if (apps === undefined) {
+            throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
+          }
+          if (github?.userAuth?.actions.includes("approve") !== true) {
+            throw new ConfigError(
+              `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`,
+            );
+          }
+          if (!github.repos.includes(repoWatch.repo)) {
+            throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
+          }
+        }
+        let inline: InlineConfig | undefined;
+        if (bot.inline !== undefined && bot.inline !== null) {
+          try {
+            // Handlers may all come from commands' own inline keywords (checked below).
+            inline = parseInlineConfig(bot.inline, `${where}.inline`, { allowEmpty: true });
+          } catch (cause) {
+            throw new ConfigError((cause as Error).message);
+          }
+        }
+        const appsHandler =
+          inline === undefined
+            ? undefined
+            : [...inline.handlers.values()].find((handler) => handler.type === "apps");
+        if (appsHandler !== undefined && bot.apps === undefined) {
+          throw new ConfigError(
+            `${where}.inline.handlers.${appsHandler.keyword}: an apps handler needs apps: configured for this bot`,
+          );
+        }
+        if (apps !== undefined && webhooks === undefined) {
+          throw new ConfigError(
+            `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`,
+          );
+        }
+        const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
+        if (webhookRepo !== undefined && webhooks?.github === undefined) {
+          throw new ConfigError(
+            `${where}.watch.github.repos.${webhookRepo.repo}: source webhook needs webhooks.github with a secret for this bot`,
+          );
+        }
+        const boosts =
+          bot.boosts === undefined || bot.boosts === null
+            ? undefined
+            : parseBoosts(bot.boosts, `${where}.boosts`);
+        const peers = parsePeerLimits(bot.peers, `${where}.peers`);
+        const statusMessage = parseStatusMessage(bot["status-message"], `${where}.status-message`);
+        const alerts = parseAlerts(bot.alerts, `${where}.alerts`);
+        const tags = parseTags(bot.tags, `${where}.tags`, {
+          baseDir: baseOf("tags"),
+          files: true,
+        });
+        const quietNotices = bot["quiet-notices"] ?? true;
+        if (typeof quietNotices !== "boolean") {
+          throw new ConfigError(`${where}: quiet-notices must be true or false`);
+        }
+        const dmTopics = bot["dm-topics"] ?? true;
+        if (typeof dmTopics !== "boolean") {
+          throw new ConfigError(`${where}: dm-topics must be true or false`);
+        }
+        const offline = bot.offline ?? "hold";
+        if (offline !== "hold" && offline !== "front-desk") {
+          throw new ConfigError(`${where}: offline must be hold or front-desk`);
+        }
+        const streamDrafts = bot["stream-drafts"] ?? false;
+        if (typeof streamDrafts !== "boolean") {
+          throw new ConfigError(`${where}: stream-drafts must be true or false`);
+        }
+        const wrapper =
+          bot.wrapper === undefined || bot.wrapper === null
+            ? undefined
+            : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const permissionRelay = bot["permission-relay"] ?? false;
+        if (typeof permissionRelay !== "boolean") {
+          throw new ConfigError(`${where}: permission-relay must be true or false`);
+        }
+        const permissionRelayTimeoutMs =
+          bot["permission-relay-timeout"] === undefined
+            ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS
+            : parseShortDuration(
+                bot["permission-relay-timeout"],
+                `${where}: permission-relay-timeout`,
+              );
+        const token = bot["api-key"];
+        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+          throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        // Without owner-id the bot starts in setup mode and tells people their id.
+        const ownerId = bot["owner-id"] ?? 0;
+        if (
+          bot["owner-id"] !== undefined &&
+          (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)
+        ) {
+          throw new ConfigError(`${where}: owner-id must be your numeric Telegram user ID`);
+        }
+        const retentionMs =
+          bot.retention === undefined
+            ? defaultRetentionMs
+            : parseDuration(bot.retention, `${where}: retention`);
+        const delegate =
+          bot.delegation === undefined
+            ? undefined
+            : parseDelegate(bot.delegation, `${where}.delegation`, baseOf("delegation"));
+        const pinnedRetentionMs = parsePinnedRetention(
+          bot["pinned-retention"],
+          `${where}: pinned-retention`,
+        );
+        const usageRetentionMs =
+          bot["usage-retention"] === "forever"
+            ? undefined
+            : bot["usage-retention"] === undefined
+              ? DEFAULT_USAGE_RETENTION_MS
+              : parseDuration(bot["usage-retention"], `${where}: usage-retention`);
+        const keepReaction = parseKeepReaction(bot["keep-reaction"], `${where}: keep-reaction`);
+        const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
+        for (const handler of inline?.handlers.values() ?? []) {
+          if (handler.type === "command" && commands.get(handler.command)?.code === undefined) {
+            throw new ConfigError(
+              `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`,
+            );
+          }
+        }
+        // Commands that declare a keyword (commands.<name>.inline) answer inline
+        // under it, as a `command` handler would; inline: is then optional.
+        for (const [name, command] of commands) {
+          if (command.inline === undefined) {
+            continue;
+          }
+          inline ??= parseInlineConfig({ handlers: {} }, `${where}.inline`, { allowEmpty: true });
+          const taken = inline.handlers.get(command.inline);
+          if (taken !== undefined && !(taken.type === "command" && taken.command === name)) {
+            throw new ConfigError(
+              `${where}.commands.${name}.inline: the keyword ${command.inline} is already a handler in ${where}.inline.handlers`,
+            );
+          }
+          if (taken === undefined) {
+            inline.handlers.set(command.inline, {
+              keyword: command.inline,
+              description: command.description,
+              // The command's own access (handler.access) is checked when it runs.
+              access: "access",
+              type: "command",
+              command: name,
+            });
+          }
+        }
+        if (inline !== undefined && inline.handlers.size === 0) {
+          throw new ConfigError(
+            `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`,
+          );
+        }
+        const appCommand = [...commands].find(([, command]) => command.app !== undefined);
+        if (appCommand !== undefined && apps === undefined) {
+          throw new ConfigError(
+            `${where}.commands.${appCommand[0]}: app commands need apps: configured for this bot`,
+          );
+        }
+        // A bot's own transcribe section replaces the top-level one; `false` turns it off.
+        const transcribe =
+          bot.transcribe === false
+            ? undefined
+            : bot.transcribe === undefined
+              ? defaultTranscribe
+              : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
+        bots.set(canonical, {
+          name: canonical,
+          environment,
+          configName: name,
+          fileKey: botFileKey(environment, name),
+          token: new Secret(token.trim()),
+          ownerId: ownerId as number,
+          setupMode: bot["owner-id"] === undefined,
+          retentionMs,
+          staleAfterMs:
+            bot["stale-after"] === undefined
+              ? defaultStaleAfterMs
+              : parseStaleAfter(bot["stale-after"], `${where}: stale-after`),
+          ...(delegate !== undefined && { delegate }),
+          commands,
+          ...(transcribe !== undefined && { transcribe }),
+          confirm:
+            bot.confirm === undefined
+              ? defaultConfirm
+              : parseConfirm(bot.confirm, `${where}: confirm`),
+          ...(bot.widgets !== undefined && {
+            widgets: parseWidgets(bot.widgets, `${where}.widgets`, baseOf("widgets")),
+          }),
+          // A bot's own telemetry keys override the top-level ones, key by key.
+          telemetry:
+            bot.telemetry === undefined
+              ? defaultTelemetry
+              : parseTelemetry(bot.telemetry, defaultTelemetry, `${where}.telemetry`),
+          ...(pinnedRetentionMs !== undefined && { pinnedRetentionMs }),
+          ...(usageRetentionMs !== undefined && { usageRetentionMs }),
+          pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
+          ...(keepReaction !== undefined && { keepReaction }),
+          quietNotices,
+          ...(!dmTopics && { dmTopics: false as const }),
+          ...(offline === "front-desk" && { offline }),
+          ...(streamDrafts && { streamDrafts: true }),
+          ...(wrapper !== undefined && { wrapper }),
+          permissionRelay,
+          permissionRelayTimeoutMs,
+          // A bot's own sidecar section overrides the top-level one.
+          sidecarScope:
+            bot.sidecar === undefined
+              ? defaultSidecarScope
+              : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          alerts,
+          tags,
+          peers,
+          statusMessage,
+          strangers,
+          ...(dms !== undefined && { dms }),
+          ...(welcome !== undefined && { welcome }),
+          ...(boosts !== undefined && { boosts }),
+          ...(guard !== undefined && { guard }),
+          ...(watch !== undefined && { watch }),
+          ...(webhooks !== undefined && { webhooks }),
+          ...(apps !== undefined && { apps }),
+          ...(github !== undefined && { github }),
+          ...(inline !== undefined && { inline }),
+          ...(share !== undefined && { share }),
+          ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
+        });
+      } catch (error) {
+        if (!(error instanceof ConfigError)) {
+          throw error;
+        }
+        invalidBots.set(canonical, error.message);
+      }
     }
   }
   if (bots.size === 0) {
-    throw new ConfigError(`${source}: telegram must configure at least one bot`);
+    // Every bot is invalid: so is the config, as a whole (the first bot's error says why).
+    const first = invalidBots.values().next();
+    throw new ConfigError(
+      first.done === true ? `${source}: telegram must configure at least one bot` : first.value,
+    );
   }
   checkGithubBudget(bots, source);
   checkWebhookListeners(bots, source);
 
   const defaultBot = root["default-bot"];
   if (defaultBot !== undefined) {
-    expectBot(defaultBot, bots, `${source}: default-bot`);
+    expectBot(defaultBot, bots, invalidBots, `${source}: default-bot`);
   }
 
   const projects = new Map<string, string>();
   if (root.projects !== undefined) {
     for (const [dir, bot] of Object.entries(expectMap(root.projects, `${source}: projects`))) {
       const where = `${source}: projects.${dir}`;
-      expectBot(bot, bots, where);
+      expectBot(bot, bots, invalidBots, where);
       projects.set(normaliseDir(dir, where), bot);
     }
   }
@@ -1502,7 +1532,19 @@ function parseConfigBody(
     bots,
     ...(typeof defaultBot === "string" && { defaultBot }),
     projects,
+    ...(invalidBots.size > 0 && { invalidBots }),
   };
+}
+
+/**
+ * The error for a bot whose own config section is invalid (set aside while
+ * the other bots load), or undefined when the name is not such a bot.
+ */
+export function invalidBotError(config: Config, name: string): ConfigError | undefined {
+  const reason = config.invalidBots?.get(name);
+  return reason === undefined
+    ? undefined
+    : new ConfigError(`bot "${name}" is not usable: its configuration is invalid: ${reason}`);
 }
 
 /**
@@ -1516,6 +1558,10 @@ export function resolveBot(
 ): BotConfig {
   const { projectDir, env = process.env } = options;
   const choose = (name: string, why: string): BotConfig => {
+    const invalid = invalidBotError(config, name);
+    if (invalid !== undefined) {
+      throw invalid;
+    }
     const bot = config.bots.get(name);
     if (bot === undefined) {
       throw new ConfigError(`${why} names unknown bot "${name}"; configured: ${botList(config)}`);
@@ -1582,8 +1628,10 @@ export function parseCommandEntries(
         `${at}: command names may contain only lowercase letters, digits and _ (up to 32)`,
       );
     }
-    if (RESERVED_COMMANDS.includes(name)) {
-      throw new ConfigError(`${at}: /${name} is one of teleclaude's own commands`);
+    if (isReservedCommand(name)) {
+      throw new ConfigError(
+        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`,
+      );
     }
     const map = spec === null ? {} : expectMap(spec, at);
     rejectUnknownKeys(
@@ -3755,9 +3803,11 @@ function expandHome(file: string): string {
 function expectBot(
   value: unknown,
   bots: ReadonlyMap<string, BotConfig>,
+  invalidBots: ReadonlyMap<string, string>,
   where: string,
 ): asserts value is string {
-  if (typeof value !== "string" || !bots.has(value)) {
+  // A bot set aside as invalid is still named here: using it gives its own error.
+  if (typeof value !== "string" || !(bots.has(value) || invalidBots.has(value))) {
     throw new ConfigError(`${where} must name a bot configured under telegram`);
   }
 }

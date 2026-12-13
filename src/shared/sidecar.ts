@@ -8,6 +8,7 @@ import {
   DEFAULT_DELEGATE_MODEL,
   type DelegateConfig,
   type DelegateMode,
+  invalidBotError,
   loadClientConfig,
   resolveBot,
 } from "./config.js";
@@ -29,7 +30,10 @@ import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 export interface SidecarTarget {
   bot: BotConfig;
   paths: BotPaths;
-  /** Unknown keys the config files had, ignored (paths only). */
+  /**
+   * Unknown keys the config files had, ignored (paths only), and the other
+   * bots set aside because their own section is invalid.
+   */
   configWarnings: readonly string[];
 }
 
@@ -40,7 +44,17 @@ export async function resolveTarget(
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: targetPaths(bot), configWarnings: config.warnings ?? [] };
+  return { bot, paths: targetPaths(bot), configWarnings: configWarningsOf(config) };
+}
+
+/** The config's warnings, and a line for each other bot set aside as invalid. */
+export function configWarningsOf(config: Config): string[] {
+  return [
+    ...(config.warnings ?? []),
+    ...[...(config.invalidBots ?? [])].map(
+      ([name, reason]) => `bot "${name}" is set aside, its configuration is invalid: ${reason}`,
+    ),
+  ];
 }
 
 /**
@@ -132,6 +146,8 @@ export async function listBots(projectDir: string | undefined): Promise<{
   test: string[];
   /** Bots with no owner-id yet, which only tell people their id. */
   setup: string[];
+  /** Bots set aside because their own config section is invalid: name → why. */
+  invalid?: Record<string, string>;
 }> {
   const config = await loadClientConfig();
   let defaultBot: string | null = null;
@@ -148,6 +164,9 @@ export async function listBots(projectDir: string | undefined): Promise<{
     default: defaultBot,
     test: all.filter((bot) => bot.environment === "test").map((bot) => bot.name),
     setup: all.filter((bot) => bot.setupMode).map((bot) => bot.name),
+    ...(config.invalidBots !== undefined && {
+      invalid: Object.fromEntries(config.invalidBots),
+    }),
   };
 }
 
@@ -239,6 +258,10 @@ function cleanInstructions(text: string): string {
 }
 
 function namedBot(config: Config, name: string): BotConfig {
+  const invalid = invalidBotError(config, name);
+  if (invalid !== undefined) {
+    throw invalid;
+  }
   const bot = config.bots.get(name);
   if (bot === undefined) {
     throw new ConfigError(
