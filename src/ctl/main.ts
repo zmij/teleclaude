@@ -1221,7 +1221,11 @@ async function askSidecar(bot: BotConfig): Promise<SidecarAnswers | undefined> {
   let connection: SidecarConnection;
   try {
     connection = await connectToBot(bot);
-  } catch {
+  } catch (error) {
+    if (bot.remote?.ssh !== undefined) {
+      // Over ssh, why it failed (ssh's own words, the relay's) is the finding.
+      throw error;
+    }
     return undefined;
   }
   try {
@@ -1311,7 +1315,10 @@ async function main(): Promise<number> {
         ok: false,
         bot: target.bot.name,
         error: "restart-failed",
-        message: `${target.bot.name}'s sidecar is another user's: only they restart it`,
+        message:
+          target.bot.remote.ssh !== undefined
+            ? `${target.bot.name}'s sidecar runs on another host (${target.bot.remote.ssh.destination}): restart it there`
+            : `${target.bot.name}'s sidecar is another user's: only they restart it`,
       });
       return 1;
     }

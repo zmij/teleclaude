@@ -251,6 +251,8 @@ export interface PeerSender {
   user?: string;
   /** A session of another OS user than the sidecar's (step 12's shared socket). */
   otherUser?: boolean;
+  /** A session on another host, through `teleclaude relay` over SSH (step 13). */
+  viaSsh?: boolean;
 }
 
 /** What a `session-send` did: delivered to the attached session, or held while it is away. */
@@ -573,7 +575,22 @@ type RequestKind =
    * shared folder; the sidecar reads the file's owner (see src/shared/share.ts).
    */
   | { id: number; type: "auth-challenge"; sessionId: string }
-  | { id: number; type: "auth-prove"; sessionId: string }
+  /**
+   * `relay`: the connection is `teleclaude relay`'s, for a session on another
+   * host (step 13). `share.users` is then not checked for the account proven
+   * here but for the user the session names next (`auth-remote`), which is
+   * all such a connection may ask until then.
+   */
+  | { id: number; type: "auth-prove"; sessionId: string; relay?: true }
+  /**
+   * Sessions on other hosts (#225, step 13): a connection that came through
+   * `teleclaude relay` over SSH names the OS user and host of the session on
+   * the other end. Once proven (or on the private socket), and before it
+   * registers a session, a connection may say so once; from then on it is
+   * that user's, as a local connection of that user would be, and its files
+   * travel as contents.
+   */
+  | { id: number; type: "auth-remote"; sessionId: string; user: string; host: string }
   /**
    * A file's contents, in base64 chunks, for sessions that share no
    * filesystem with the sidecar: the first chunk (no `upload`) starts one
@@ -1622,6 +1639,8 @@ export interface AttachedSessionInfo {
    * owner's rights (`share.trusted`), `limited` does not.
    */
   otherUser?: "trusted" | "limited";
+  /** A session on another host, through `teleclaude relay` over SSH (step 13). */
+  viaSsh?: boolean;
 }
 
 export interface StatusResult {
@@ -1633,6 +1652,8 @@ export interface StatusResult {
   sharedAs?: string;
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
   sharedTrusted?: boolean;
+  /** The asking connection is a session on another host (`auth-remote`), as `sharedAs` on this host. */
+  sharedVia?: { host: string };
   /** The trusted users of the bot's shared socket, for the owner's sessions; `["*"]`: everyone it lets in. */
   sharedTrustedUsers?: string[];
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
@@ -1887,7 +1908,14 @@ export type Response =
 export interface SharedPrincipal {
   uid: number;
   user: string;
+  /** A session on another host (auth-remote): its host. */
+  host?: string;
 }
+
+/** An OS user name a remote session declares (auth-remote). */
+export const REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+/** A host name a remote session declares (auth-remote). */
+export const REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 
 /** A bot's defaults that sessions of other OS users get from the sidecar (`bot-settings`). */
 export interface BotDefaults {
@@ -2226,9 +2254,24 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "auth-challenge":
-    case "auth-prove":
     case "bot-settings":
       return { id, type, sessionId };
+    case "auth-prove":
+      if (record.relay !== undefined && record.relay !== true) {
+        throw new ProtocolError("relay must be true when given");
+      }
+      return { id, type, sessionId, ...(record.relay === true && { relay: true as const }) };
+    case "auth-remote": {
+      const user = record.user;
+      if (typeof user !== "string" || !REMOTE_USER.test(user)) {
+        throw new ProtocolError("user must be an OS user name");
+      }
+      const host = record.host;
+      if (typeof host !== "string" || !REMOTE_HOST.test(host)) {
+        throw new ProtocolError("host must be a host name");
+      }
+      return { id, type, sessionId, user, host };
+    }
     case "upload": {
       const data = record.data;
       if (typeof data !== "string" || data.length > MAX_CHUNK_BASE64 || !BASE64.test(data)) {

@@ -17,6 +17,7 @@ import { parseProjectFile } from "./project.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import { writeProof } from "./share.js";
 import { sidecarEnv } from "./sidecar-env.js";
+import { connectOverSsh, type SshSpawner } from "./ssh-relay.js";
 import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -42,22 +43,32 @@ export async function resolveTarget(
   return { bot, paths: targetPaths(bot), configWarnings: config.warnings ?? [] };
 }
 
-/** A bot's runtime files; a remote bot's socket is the other user's shared one. */
+/**
+ * A bot's runtime files; a remote bot's socket is the other user's shared one
+ * (a bot on another host has none here: it is reached over SSH).
+ */
 export function targetPaths(bot: BotConfig): BotPaths {
   const paths = botPaths(bot.fileKey);
-  return bot.remote === undefined ? paths : { ...paths, socket: bot.remote.socket };
+  return bot.remote?.socket === undefined ? paths : { ...paths, socket: bot.remote.socket };
 }
 
 /**
  * Connects to a bot's sidecar, never starting one. On a remote bot's shared
- * socket it first proves this OS user (#225, step 12; see share.ts).
+ * socket it first proves this OS user (#225, step 12; see share.ts); a bot on
+ * another host is reached over SSH through `teleclaude relay` (step 13).
  */
-export async function connectToBot(bot: BotConfig): Promise<SidecarConnection> {
+export async function connectToBot(
+  bot: BotConfig,
+  deps: { spawn?: SshSpawner; relay?: boolean } = {},
+): Promise<SidecarConnection> {
+  if (bot.remote?.ssh !== undefined) {
+    return connectOverSsh(bot.remote.ssh, bot.name, deps);
+  }
   const socket = targetPaths(bot).socket;
   const connection = await SidecarConnection.connect(socket);
   if (bot.remote !== undefined) {
     try {
-      await proveUser(connection, socket);
+      await proveUser(connection, socket, deps.relay === true);
     } catch (error) {
       connection.close();
       throw error;
@@ -67,7 +78,12 @@ export async function connectToBot(bot: BotConfig): Promise<SidecarConnection> {
 }
 
 /** Proves this OS user on a shared socket: the challenge, the proof file, the check. */
-export async function proveUser(connection: SidecarConnection, socket: string): Promise<string> {
+export async function proveUser(
+  connection: SidecarConnection,
+  socket: string,
+  /** For `teleclaude relay`: the session it carries names its own user next. */
+  relay = false,
+): Promise<string> {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === undefined) {
@@ -75,7 +91,11 @@ export async function proveUser(connection: SidecarConnection, socket: string): 
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
-    const { principal } = await connection.request({ type: "auth-prove", sessionId });
+    const { principal } = await connection.request({
+      type: "auth-prove",
+      sessionId,
+      ...(relay && { relay: true as const }),
+    });
     if (principal === undefined) {
       throw new Error("the sidecar did not say who this is");
     }

@@ -22,9 +22,10 @@ import { promisify } from "node:util";
  * hands it a random nonce, the client creates `.proof-<nonce>` in the shared
  * folder, and the sidecar reads the file's owner. Only the process holding
  * the connection knows the nonce, and a file is owned by whoever created it
- * (a hard link to someone else's file is refused by its link count). Over an
- * SSH tunnel (step 13) the proof names the tunnel's user, as `SO_PEERCRED`
- * would.
+ * (a hard link to someone else's file is refused by its link count). A
+ * session on another host (step 13) dials in over SSH: `teleclaude relay`
+ * proves the account ssh logged into, then the session names its own user
+ * and host (`auth-remote`), and is that user.
  */
 
 const run = promisify(execFile);
@@ -35,14 +36,75 @@ export interface ShareConfig {
   socket: string;
   /** The group whose members may connect (and own the folder). */
   group: string;
-  /** When set, only these OS users (by name) may connect, besides the sidecar's own. */
+  /**
+   * When set, only these users may connect, besides the sidecar's own. Each is
+   * a {@link SHARE_ENTRY}: `user`, `user@host`, `*` in either part.
+   */
   users?: readonly string[];
   /**
-   * OS users whose sessions get the owner's rights: owner-level requests, and
+   * Users whose sessions get the owner's rights: owner-level requests, and
    * the front desk by themselves. Files still travel as contents for them.
    * `"*"`: everyone the share lets in (the group, narrowed by `users`).
    */
   trusted?: readonly string[] | "*";
+}
+
+/**
+ * An entry of `share.users` or `share.trusted`: `user` (from any host),
+ * `user@host`, with `*` standing for anything in either part (`alice@*`,
+ * `*@laptop`, `*`). A local session is `user@<this host>`; a session on
+ * another host is the user and host it named.
+ */
+export const SHARE_ENTRY =
+  /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
+
+function globMatches(pattern: string, value: string, flags = ""): boolean {
+  const source = pattern
+    .split("*")
+    .map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${source}$`, flags).test(value);
+}
+
+/** Whether a {@link SHARE_ENTRY} takes `user` on `host` (host names ignore case). */
+export function matchesShareEntry(entry: string, user: string, host: string): boolean {
+  const at = entry.indexOf("@");
+  const userPattern = at < 0 ? entry : entry.slice(0, at);
+  const hostPattern = at < 0 ? "*" : entry.slice(at + 1);
+  return globMatches(userPattern, user) && globMatches(hostPattern, host, "i");
+}
+
+/** Whether any entry of a list takes `user` on `host`. */
+export function matchesShareList(list: readonly string[], user: string, host: string): boolean {
+  return list.some((entry) => matchesShareEntry(entry, user, host));
+}
+
+/**
+ * Whether every session a `share.trusted` entry without `*` names is let in by
+ * `share.users` (a config check; entries with `*` are not checked).
+ */
+export function coveredByUsers(entry: string, users: readonly string[]): boolean {
+  const at = entry.indexOf("@");
+  const user = at < 0 ? entry : entry.slice(0, at);
+  const host = at < 0 ? undefined : entry.slice(at + 1);
+  return users.some((candidate) => {
+    const cut = candidate.indexOf("@");
+    const userPattern = cut < 0 ? candidate : candidate.slice(0, cut);
+    const hostPattern = cut < 0 ? "*" : candidate.slice(cut + 1);
+    if (!globMatches(userPattern, user)) {
+      return false;
+    }
+    return hostPattern === "*" || (host !== undefined && globMatches(hostPattern, host, "i"));
+  });
+}
+
+/** This host's name, as sessions name their host (`[A-Za-z0-9.-]`). */
+export function thisHostName(name: string): string {
+  const host = name
+    .replace(/[^A-Za-z0-9.-]/g, "-")
+    .replace(/^[.-]+/, "")
+    .slice(0, 253);
+  return host || "localhost";
 }
 
 /** What `share.trusted` says, for people: the names, or everyone the share lets in. */
@@ -50,15 +112,59 @@ export function describeTrusted(trusted: readonly string[] | "*"): string {
   return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
 }
 
-/** Whether `share.trusted` trusts an OS user. */
-export function isTrustedUser(trusted: readonly string[] | "*" | undefined, user: string): boolean {
-  return trusted === "*" || trusted?.includes(user) === true;
+/** Whether `share.trusted` trusts `user` on `host`. */
+export function isTrustedUser(
+  trusted: readonly string[] | "*" | undefined,
+  user: string,
+  host: string,
+): boolean {
+  return trusted === "*" || (trusted !== undefined && matchesShareList(trusted, user, host));
 }
 
-/** A bot whose sidecar another OS user runs (`remote:` in the session user's config). */
+/**
+ * A bot whose sidecar another OS user runs, or that runs on another host
+ * (`remote:` in the session user's config): exactly one of `socket` and `ssh`.
+ */
 export interface RemoteConfig {
-  /** The sidecar's shared socket (or, on another host, the tunnel's end). */
-  socket: string;
+  /** The sidecar's shared socket, on this host. */
+  socket?: string;
+  /** The sidecar's host, reached over SSH through `teleclaude relay` (#225, step 13). */
+  ssh?: SshRemote;
+}
+
+/** How a session on another host reaches the sidecar: `ssh <destination> <command> relay <bot>`. */
+export interface SshRemote {
+  /** ssh's destination: `[user@]host`, or a Host from the user's ~/.ssh/config. */
+  destination: string;
+  /** How to run teleclaude on the sidecar's host (the remote shell runs it). */
+  command: string;
+}
+
+/** Where `/teleclaude install-cli` puts the launcher: the default relay command. */
+export const DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
+
+/** An ssh destination: `[user@]host` (or a Host alias); never an option. */
+export const SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
+
+/** The command line ssh runs on the sidecar's host for a bot. */
+export function relayCommand(ssh: SshRemote, bot: string): string {
+  return `${ssh.command} relay ${bot}`;
+}
+
+/**
+ * ssh's arguments for a relay: no terminal, never a prompt (the bridge and
+ * ctl have nobody to answer one), and keepalives for the long-lived bridge.
+ */
+export function sshArgs(ssh: SshRemote, bot: string): string[] {
+  return [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ServerAliveInterval=30",
+    ssh.destination,
+    relayCommand(ssh, bot),
+  ];
 }
 
 /** How long a challenge stays good: a proof is made right away. */

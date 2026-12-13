@@ -98,7 +98,13 @@ async function main(): Promise<number> {
     return 2;
   }
   if (bot.remote !== undefined) {
-    log(`${botName} is a remote bot: its sidecar is another user's (${bot.remote.socket})`);
+    log(
+      `${botName} is a remote bot: its sidecar is ${
+        bot.remote.ssh !== undefined
+          ? `on ${bot.remote.ssh.destination}, reached over ssh`
+          : `another user's (${bot.remote.socket})`
+      }`,
+    );
     return 2;
   }
 
