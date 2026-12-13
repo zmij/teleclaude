@@ -164,7 +164,12 @@ Every switch posts a note in the Status topic (`Front desk is now b (a detached)
 owner)`, `(a was standing in)`), and so does a capable front desk leaving with nobody attached (`No
 front desk: no session is attached`). The old and the new front desk each get one `front-desk`
 event, with who held the role, who holds it now and why (`reason`, `from`, `to`; a session no
-longer attached is not told, nor the first session to attach). The plugin shows a toast and hands
+longer attached is not told, nor one that lost the role while out of its usage limits, since it
+could not take the notice in). Switchovers are for several sessions only: a session alone on a bot
+is never told about the role. The first session to attach is told it took the role
+(`reason: "the first session attached"`, no `from`) when the role matters: another session is
+attached, or another session has its own topic in the owner's chat (several were attached at some
+time), as after a sidecar restart. The plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
 new DMs and the old one finishes in its own topic.

@@ -44998,6 +44998,13 @@ var DmTopicStore = class {
     this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId, threadId);
     this.set(chatId, sessionRole(identity), threadId, at);
   }
+  /** Whether a session other than `identity` has its own topic in a chat. */
+  hasOtherSession(chatId, identity) {
+    const row = this.#db.prepare(
+      "SELECT 1 AS found FROM dm_topics WHERE chat_id = ? AND role LIKE 'session:%' AND role != ? LIMIT 1"
+    ).get(chatId, sessionRole(identity));
+    return row !== void 0;
+  }
   /** Forgets an identity's own topic (the identity was forgotten). */
   dropSession(chatId, identity) {
     this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND role = ?").run(chatId, sessionRole(identity));
@@ -45104,6 +45111,17 @@ var DmTopics = class {
       return this.#deps.store.sessionOf(this.#deps.ownerId, threadId);
     } catch {
       return void 0;
+    }
+  }
+  /**
+   * Whether a session other than `identity` has its own topic in the owner's
+   * chat: several sessions were attached at some time (#225).
+   */
+  hasOtherSession(identity) {
+    try {
+      return this.#deps.store.hasOtherSession(this.#deps.ownerId, identity);
+    } catch {
+      return false;
     }
   }
   /** Makes a thread of the owner's chat an identity's own topic (a wrapped session's). */
@@ -50124,8 +50142,12 @@ var SidecarServer = class {
   /**
    * After the front desk moved (#225, step 5): the old and the new front desk
    * are told, with who holds the role now and why. A session that is no
-   * longer attached is not told; the first session to attach is not told
-   * either (its attach says it).
+   * longer attached is not told, nor one that lost the role for being out of
+   * usage limits (it could not take the notice in). The session taking the
+   * role is told, the first one to attach too (after a sidecar restart, say)
+   * when the role matters: another session is attached, or one had its own
+   * topic in the owner's chat (several were attached at some time). A lone
+   * session is not told it holds the role.
    */
   #frontDeskMoved(previous, current) {
     const owner = this.#frontDeskNote;
@@ -50151,17 +50173,34 @@ var SidecarServer = class {
       ...from !== void 0 && { from },
       ...to !== void 0 && { to }
     };
-    if (before !== void 0 && before.sessionId !== current?.sessionId) {
+    if (before !== void 0 && before.sessionId !== current?.sessionId && this.#attachments.hasHeadroom(before.sessionId)) {
       this.#write(before.connection, {
         type: "event",
         event: { type: "front-desk", front: false, ...moved }
       });
     }
-    if (current !== void 0 && previous !== void 0) {
+    if (current !== void 0 && (previous !== void 0 || this.#roleMatters(current))) {
       this.#write(current.connection, {
         type: "event",
         event: { type: "front-desk", front: true, ...moved }
       });
+    }
+  }
+  /**
+   * Whether holding the front desk means anything to a session that took it
+   * with no one before it: another session is attached, or another has its
+   * own topic in the owner's chat (several sessions were attached at some
+   * time). A lone session is not told it holds the role.
+   */
+  #roleMatters(current) {
+    if (this.#attachments.attachedAll().some((s) => s.sessionId !== current.sessionId)) {
+      return true;
+    }
+    const identity = this.#identities.get(current.sessionId)?.id;
+    try {
+      return identity !== void 0 && this.#options.sessionTopics?.othersKnown?.(identity) === true;
+    } catch {
+      return false;
     }
   }
   /**
@@ -62421,7 +62460,8 @@ async function startSidecar(deps) {
     known: /* @__PURE__ */ __name((identity2) => dmTopics.known(bot.ownerId, sessionRole(identity2)), "known"),
     identityOf: /* @__PURE__ */ __name((threadId) => dmTopics.sessionOf(threadId), "identityOf"),
     status: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "status"),
-    adopt: /* @__PURE__ */ __name((identity2, threadId) => dmTopics.adopt(identity2, threadId), "adopt")
+    adopt: /* @__PURE__ */ __name((identity2, threadId) => dmTopics.adopt(identity2, threadId), "adopt"),
+    othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
   const telemetry = deps.telemetry ?? new SidecarTelemetry();
