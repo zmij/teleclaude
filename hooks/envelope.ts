@@ -1166,6 +1166,51 @@ export function sessionMessageEvent(
   };
 }
 
+/**
+ * The front desk moved (#225, step 5): this session took the role, or gave
+ * it up. teleclaude's own news, not anyone's words; nothing to answer.
+ */
+export function frontDeskEvent(
+  bot: string,
+  change: {
+    front: boolean;
+    reason?: string;
+    from?: { session: string; name: string };
+    to?: { session: string; name: string };
+  },
+): ModelEvent {
+  const now = change.to;
+  return {
+    source: "teleclaude",
+    kind: "front-desk-changed",
+    attributes: {
+      bot,
+      role: change.front ? "taken" : "given-up",
+      from_session: change.from?.session,
+      to_session: change.to?.session,
+    },
+    guidance: [
+      change.front
+        ? "This session is the bot's front desk now: new Telegram messages not meant for " +
+          "another session (General in the owner's chat, new DMs) come to it. Take over " +
+          "answering them; a session's own topic still goes to that session."
+        : now === undefined
+          ? "This session is no longer the bot's front desk, and no session holds the role: " +
+            "new messages are held. Finish what you are doing in this session's own topic."
+          : "This session is no longer the bot's front desk; the session in the payload's " +
+            '"to" is, and new messages go there. Finish what you are doing in this ' +
+            "session's own topic.",
+      "Nothing to answer: this is teleclaude's notice, not a message.",
+    ],
+    payload: dropUndefined({
+      front: change.front,
+      reason: change.reason,
+      from: change.from,
+      to: change.to,
+    }),
+  };
+}
+
 /** Messages that arrived too late to act on (kept by Telegram while the bot was offline). */
 export function telegramBacklogEvent(
   bot: string,

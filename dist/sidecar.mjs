@@ -48415,16 +48415,24 @@ var Attachments = class {
     const eligible = this.#eligible(connection);
     let standIn;
     let limitedFront;
+    let took;
     if (replaced !== void 0 && replacedIndex >= 0) {
       this.#attached.splice(replacedIndex, 1, entry);
       if (this.#chosen.delete(replaced)) {
         this.#chosen.add(connection);
       }
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
+      if (replacedIndex === 0) {
+        took = `it took over ${this.#label(replaced)}`;
+      }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
+      if (head !== void 0) {
+        took = "taken over";
+      }
     } else if (head !== void 0 && front === void 0 && eligible) {
       this.#attached.unshift(entry);
+      took = "only other OS users' sessions were attached";
     } else if (front !== void 0 && eligible && !this.#capable.has(front) && this.#capable.has(connection)) {
       this.#attached.unshift(entry);
       standIn = front;
@@ -48440,8 +48448,14 @@ var Attachments = class {
       options.ifUnattached === true ? {
         kind: "owner",
         notice: "reattached",
-        text: `Attached to ${label} (reconnected).${note}`
-      } : { kind: "owner", notice: "attached", text: `Attached to ${label}.${note}` }
+        text: `Attached to ${label} (reconnected).${note}`,
+        ...took !== void 0 && { why: took }
+      } : {
+        kind: "owner",
+        notice: "attached",
+        text: `Attached to ${label}.${note}`,
+        ...took !== void 0 && { why: took }
+      }
     );
     if (standIn !== void 0) {
       effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
@@ -48706,7 +48720,8 @@ var Attachments = class {
     return {
       kind: "owner",
       notice,
-      text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`
+      text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`,
+      why: `${label} ${notice}`
     };
   }
   /**
@@ -48785,7 +48800,8 @@ var Attachments = class {
     return {
       kind: "owner",
       notice: "front-desk",
-      text: `Front desk is now ${this.#label(connection)} (${why}).`
+      text: `Front desk is now ${this.#label(connection)} (${why}).`,
+      why
     };
   }
   #remove(connection, reason) {
@@ -49248,7 +49264,7 @@ var SidecarServer = class {
    * their chat yet, by harness session id, with its name (#225, step 5).
    */
   #roleQueue = /* @__PURE__ */ new Map();
-  /** The owner's notice of the front desk's latest move, for the sessions' front-desk events. */
+  /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote;
   /** A topic sync runs; another is wanted after it. */
   #syncing = false;
@@ -49258,6 +49274,8 @@ var SidecarServer = class {
   #reportedCommands = "{}";
   /** The front desk {@link SidecarServerOptions.onAttachedChange} last reported. */
   #reportedAttached;
+  /** Its name then, for telling the next front desk who held the role after it left. */
+  #reportedAttachedName;
   /** The attached sessions {@link SidecarServerOptions.onSessionsChange} last reported. */
   #reportedSessions = "";
   #options;
@@ -49472,27 +49490,49 @@ var SidecarServer = class {
       this.#roleQueue.set(sessionId, left);
     }
   }
-  /** After the front desk moved (#225, step 5): the sessions are told who holds the role. */
+  /**
+   * After the front desk moved (#225, step 5): the old and the new front desk
+   * are told, with who holds the role now and why. A session that is no
+   * longer attached is not told; the first session to attach is not told
+   * either (its attach says it).
+   */
   #frontDeskMoved(previous, current) {
-    const reason = this.#frontDeskNote;
-    const note = reason ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
+    const owner = this.#frontDeskNote;
     this.#frontDeskNote = void 0;
+    const note = owner?.text ?? (current === void 0 ? "No front desk." : `Front desk is now ${current.label}.`);
+    const reason = owner?.why ?? (current === void 0 ? this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached" : previous === void 0 ? "the first session attached" : "the front desk left");
     this.#log(
-      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason ?? (current === void 0 ? this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached" : previous === void 0 ? "the first session attached" : "the front desk left")}`
+      `front desk: ${previous ?? "none"} -> ${current?.sessionId ?? "none"}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason}`
     );
     const before = previous === void 0 ? void 0 : this.#attachments.attachedSession(previous);
+    const from = previous === void 0 ? void 0 : {
+      session: previous,
+      name: before !== void 0 || this.#reportedAttachedName === void 0 ? this.#sessionName(previous, before) : this.#reportedAttachedName
+    };
+    const to = current === void 0 ? void 0 : { session: current.sessionId, name: this.#sessionName(current.sessionId, current) };
+    this.#reportedAttachedName = to?.name;
+    const moved = {
+      note,
+      reason,
+      ...from !== void 0 && { from },
+      ...to !== void 0 && { to }
+    };
     if (before !== void 0 && before.sessionId !== current?.sessionId) {
       this.#write(before.connection, {
         type: "event",
-        event: { type: "front-desk", front: false, note }
+        event: { type: "front-desk", front: false, ...moved }
       });
     }
     if (current !== void 0 && previous !== void 0) {
       this.#write(current.connection, {
         type: "event",
-        event: { type: "front-desk", front: true, note }
+        event: { type: "front-desk", front: true, ...moved }
       });
     }
+  }
+  /** A session's name: its identity's, else the label it attached with. */
+  #sessionName(sessionId, registration) {
+    return this.#identities.get(sessionId)?.name ?? registration?.label ?? this.#attachments.bySession(sessionId)?.label ?? sessionId;
   }
   /**
    * The messages a session that went away got as the front desk and did not
@@ -52480,8 +52520,11 @@ var SidecarServer = class {
       if (effect.kind === "session") {
         this.#write(effect.connection, { type: "event", event: effect.event });
       } else {
-        if (effect.text.startsWith("Front desk is now ")) {
-          this.#frontDeskNote = effect.text;
+        if (effect.why !== void 0 || effect.text.startsWith("Front desk is now ")) {
+          this.#frontDeskNote = {
+            ...effect.text.startsWith("Front desk is now ") && { text: effect.text },
+            ...effect.why !== void 0 && { why: effect.why }
+          };
         }
         await this.#notice(effect.notice, this.#options.ownerChatId, effect.text);
       }
