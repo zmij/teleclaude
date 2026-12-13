@@ -1157,8 +1157,8 @@ const HOLDINGS_BLOCK = "teleclaude";
 let projectFileOption = DEFAULT_PROJECT_FILE;
 /** The `permissionRelay` option: whether the permission relay's hooks are registered. */
 let permissionRelayOption = false;
-/** The `promptFormat` option: prose (default) or the structured envelope (issue #145). */
-let promptFormatOption: "prose" | "envelope" = "prose";
+/** The `promptFormat` option: the structured envelope (default) or prose (issue #145). */
+let promptFormatOption: "prose" | "envelope" = "envelope";
 const bots = new Map<string, BotState>();
 /**
  * Where replies go by default: the chat (and thread) of the latest message,
@@ -1488,7 +1488,7 @@ export const register: Register = (on, options) => {
     typeof configured === "string" && configured.trim() !== ""
       ? configured.trim()
       : DEFAULT_PROJECT_FILE;
-  promptFormatOption = options.promptFormat === "envelope" ? "envelope" : "prose";
+  promptFormatOption = options.promptFormat === "prose" ? "prose" : "envelope";
 
   on("session.start", async ($, e, next) => {
     // Every step is caught and reported: a startup that fails silently leaves
@@ -6504,8 +6504,8 @@ const ENVELOPE_TOOLS: EventTools = {
 /**
  * The common path (#145): the one place an event becomes a model's text,
  * whichever route takes it (the session, a helper agent, a triage model).
- * With `promptFormat: envelope` every route gets the event's envelope; with
- * prose (the default) it gets the prose that route has always had. A note
+ * With `promptFormat: envelope` (the default) every route gets the event's
+ * envelope; with prose it gets the prose that route has always had. A note
  * (why the session gets what a helper could not handle) goes inside the
  * envelope's guidance, or after the prose; `envelopeNote` replaces it in the
  * envelope when the note quotes a model's words (those go in the payload).

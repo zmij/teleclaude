@@ -21,8 +21,8 @@ supported.
 
 ### Structured envelope
 
-With the plugin's `promptFormat` option set to `envelope` (experimental), everything teleclaude
-hands a model (you, a helper agent or a triage model) arrives as:
+Everything teleclaude hands a model (you, a helper agent or a triage model) arrives as (the
+plugin's `promptFormat` option, `envelope` by default; `prose` gives the older plain-text form):
 
 ```
 <teleclaude-event source="telegram" kind="message" bot="mybot" chat="-100…" thread="3" message="93" from="41379474" access="owner">

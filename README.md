@@ -422,11 +422,11 @@ telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), 
 - The plugin's `permissionRelay` option (off by default) installs the hooks the
   [permission relay](docs/permission-relay.md) needs; the bot's `permission-relay` turns it on for
   that bot. Both are needed.
-- The plugin's `promptFormat` option (experimental, `prose` by default) set to `envelope` hands
-  every event (messages, button presses, polls, reactions, app and command requests, widget
-  requests, GitHub events, ...) to the session, helper agents and triage models alike as a
-  structured `<teleclaude-event>` instead of prose (see the
-  [skill](skills/telegram/SKILL.md#structured-envelope)).
+- The plugin's `promptFormat` option (`envelope` by default) hands every event (messages, button
+  presses, polls, reactions, app and command requests, widget requests, GitHub events, messages
+  from other sessions, ...) to the session, helper agents and triage models alike as a structured
+  `<teleclaude-event>` (see the [skill](skills/telegram/SKILL.md#structured-envelope)). Set it to
+  `prose` for the older plain-text form.
 - Each bot gets its own sidecar, so several bots can run side by side.
 - **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
   `api-key`, `webhooks` and `github` (and `settings`), so they can live in a git repository while the token stays in
