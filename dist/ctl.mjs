@@ -29319,7 +29319,7 @@ async function checkConfig(deps, checks) {
       name: "config",
       status: "fail",
       detail: `${file} does not exist`,
-      hint: "create it with a telegram: section (see the README's configuration reference)"
+      hint: "create it with a telegram: section (see docs/configuration.md)"
     });
     return void 0;
   }
@@ -29340,7 +29340,7 @@ async function checkConfig(deps, checks) {
       name: "config",
       status: "fail",
       detail: redact(error.message),
-      hint: "fix the config file; see the README's configuration reference"
+      hint: "fix the config file; see docs/configuration.md"
     });
     return void 0;
   }
