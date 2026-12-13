@@ -20,7 +20,9 @@ import type { NoticeKind } from "./notices.js";
  * Without any capable session the oldest attached stands in, as before. The
  * role never switches back by itself: a former front desk that returns is an
  * ordinary session until it is picked again, or the owner chooses it
- * (`/frontdesk`, {@link Attachments.makeFront}).
+ * (`/frontdesk`, {@link Attachments.makeFront}). The owner's choice outlives
+ * a reconnect: the server keeps it and gives the role back when the chosen
+ * session attaches again by itself (see SidecarServer).
  *
  * Sessions of other OS users (the shared socket, #225 step 12) never take the
  * role by themselves: not as a stand-in, not as the oldest, not on failover.
@@ -276,8 +278,10 @@ export class Attachments {
   /**
    * The owner's choice (`/frontdesk`): makes an attached session the front
    * desk. Watches stay where they are; the caller offers to carry them over.
+   * `why` is the reason the owner is told (the choice restored after the
+   * session reconnected says so).
    */
-  makeFront(sessionId: string): MakeFrontResult {
+  makeFront(sessionId: string, why = "the owner's /frontdesk"): MakeFrontResult {
     const connection = this.#bySession.get(sessionId);
     const index = connection === undefined ? -1 : this.#index(connection);
     if (connection === undefined || index < 0) {
@@ -297,7 +301,7 @@ export class Attachments {
       ok: true,
       changed: true,
       ...(previous !== undefined && { previous }),
-      effects: [this.#switched(connection, "the owner's /frontdesk")],
+      effects: [this.#switched(connection, why)],
     };
   }
 

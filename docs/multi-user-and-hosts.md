@@ -51,7 +51,7 @@ Untrusted users (the default) may do the same as your own sessions, except:
 - no front desk by themselves: their sessions never take the role as the first or oldest session,
   as a stand-in, or when yours runs out of usage limits, even when they declare themselves
   front-desk capable. Your `/frontdesk` in such a session's topic gives it the role, and it keeps
-  it only while it holds it. With only their sessions attached, there is no front desk: messages
+  it only while it holds it (or gets it back when it reconnects, as any session you chose does). With only their sessions attached, there is no front desk: messages
   for it are held until one of your sessions attaches.
 
 **Trusted users** (`trusted: [alice]` in `share:`) have your rights: their sessions may make the

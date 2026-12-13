@@ -278,6 +278,30 @@ describe("a session on another host, through teleclaude relay", () => {
     expect(own?.otherUser).toBeUndefined();
   });
 
+  it("tells a taken name apart by host for the owner's sessions, by user for others'", async () => {
+    const attach = async (connection: SidecarConnection, sessionId: string) => {
+      await connection.request({ type: "register", sessionId, label: sessionId });
+      const reply = await connection.request({
+        type: "attach",
+        sessionId,
+        identity: { name: "teleclaude" },
+      });
+      return reply.identity?.name;
+    };
+    const local = await SidecarConnection.connect(privateSocket);
+    open.push(local);
+    expect(await attach(local, "l1")).toBe("teleclaude");
+    // The owner's own OS user on another host: the short host name.
+    expect(await attach(await dialIn("owner", "laptop.local", true), "o1")).toBe(
+      "teleclaude@laptop",
+    );
+    // Another OS user: the user, then the user and host when that is taken too.
+    expect(await attach(await dialIn("carol", "laptop"), "c1")).toBe("teleclaude@carol");
+    expect(await attach(await dialIn("carol", "desk.lan"), "c2")).toBe("teleclaude@carol@desk");
+    // The owner's again on the same host: numbered.
+    expect(await attach(await dialIn("owner", "laptop.local", true), "o2")).toBe("teleclaude-2");
+  });
+
   it("names itself once, before registering, and only once proven", async () => {
     const unproven = await SidecarConnection.connect(sharedSocket);
     open.push(unproven);

@@ -528,6 +528,12 @@ export interface SessionRecorder {
   /** The identity that made a message or poll, if recorded. */
   madeBy?(key: string): string | undefined;
   settings(identity: string): string | undefined;
+  /** The identity the owner last made the front desk (`/frontdesk`), while that choice stands. */
+  frontDeskChoice?(): string | undefined;
+  /** Records the owner's `/frontdesk` choice, replacing any earlier one. */
+  setFrontDeskChoice?(identity: string): void;
+  /** Forgets the owner's `/frontdesk` choice if it is this identity. */
+  clearFrontDeskChoice?(identity: string): void;
 }
 
 /**
@@ -672,8 +678,9 @@ type Principal =
   | { kind: "relay"; uid: number; via: string };
 
 /** The OS user another user's session proved, for its default name (`name@user`). */
-function userOf(principal: Principal): string | undefined {
-  return principal.kind === "shared" ? principal.user : undefined;
+/** A host's short name, as session names carry it: `zmijs-m4-max` for `zmijs-m4-max.local`. */
+function shortHostName(host: string): string {
+  return host.split(".")[0] || host;
 }
 
 /** Why a session could not be renamed. */
@@ -784,6 +791,14 @@ export class SidecarServer {
     string,
     { message: IncomingMessage; at: number; name?: string }[]
   >();
+  /**
+   * The identity the owner last made the front desk (`/frontdesk`): it gets
+   * the role back when it attaches again by itself (a reconnect after a
+   * sidecar restart, or a resume), until the owner chooses another, it ends
+   * on purpose, or the role moves away from it while it is attached. Loaded
+   * from the store on first use (`null` until then).
+   */
+  #frontDeskChoice: string | undefined | null = null;
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote: { text?: string; why?: string } | undefined;
   /** A topic sync runs; another is wanted after it. */
@@ -1764,6 +1779,8 @@ export class SidecarServer {
     if (!result.ok) {
       return { status: "not-attached", name: target.name };
     }
+    // The owner's choice outlives a reconnect (a sidecar restart, a resume).
+    this.#chooseFrontDesk(this.#identityOf(target.session.sessionId));
     if (!result.changed) {
       return { status: "already", name: target.name };
     }
@@ -2026,6 +2043,10 @@ export class SidecarServer {
     if (attached !== this.#reportedAttached) {
       const previous = this.#reportedAttached;
       this.#reportedAttached = attached;
+      if (previous !== undefined && this.#attachments.canSend(previous)) {
+        // The role moved away from the owner's choice while it is attached: that choice is spent.
+        this.#forgetFrontDeskChoice(this.#identityOf(previous));
+      }
       this.#frontDeskMoved(previous, front);
       this.#options.onAttachedChange?.(this.attachedLabel, attached);
     }
@@ -2711,6 +2732,19 @@ export class SidecarServer {
           ...(identity !== undefined && { identity }),
         });
         await this.#apply(result.effects);
+        if (
+          !deliberate &&
+          identity !== undefined &&
+          identity.id === this.#ownerFrontDesk() &&
+          this.#attachments.attached?.sessionId !== sessionId
+        ) {
+          // The owner's /frontdesk outlives a reconnect: the chosen session gets the role back.
+          const restored = this.#attachments.makeFront(
+            sessionId,
+            "the owner's /frontdesk, restored",
+          );
+          await this.#apply(restored.effects);
+        }
         if (
           identity !== undefined &&
           this.#options.sessionTopics?.known(identity.id) === undefined
@@ -4413,8 +4447,8 @@ export class SidecarServer {
   /**
    * What an attaching harness says about itself, with a name no other attached
    * session goes by (#231): its own, else one it had before that is free
-   * again, else `name@user` for another OS user's session, else `name-2`,
-   * `name-3`... A name given on purpose is left to {@link #keepNamedUnique}.
+   * again, else one that says where it runs ({@link #nameSuffixes}), else
+   * `name-2`, `name-3`... A name given on purpose is left to {@link #keepNamedUnique}.
    */
   #uniqueClaim(
     sessionId: string,
@@ -4426,7 +4460,13 @@ export class SidecarServer {
     if (known !== undefined && this.#isNamed(known.id)) {
       return claim ?? {};
     }
-    const name = this.#uniqueName(base, sessionId, known?.id, userOf(principal), known?.name);
+    const name = this.#uniqueName(
+      base,
+      sessionId,
+      known?.id,
+      this.#nameSuffixes(principal),
+      known?.name,
+    );
     return { ...(claim ?? {}), name };
   }
 
@@ -4439,7 +4479,12 @@ export class SidecarServer {
     if (!this.#isNamed(identity.id)) {
       return;
     }
-    const unique = this.#uniqueName(identity.name, sessionId, identity.id, userOf(principal));
+    const unique = this.#uniqueName(
+      identity.name,
+      sessionId,
+      identity.id,
+      this.#nameSuffixes(principal),
+    );
     if (unique === identity.name) {
       return;
     }
@@ -4461,12 +4506,31 @@ export class SidecarServer {
     }
   }
 
+  /**
+   * The suffixes that tell a session's name apart by where it runs, tried in
+   * order before `-2`, `-3`...: none for the owner's sessions on this host;
+   * `@host` (the short host name) for the owner's OS user on another host;
+   * `@user` for another OS user, then `@user@host` when it is on another host.
+   */
+  #nameSuffixes(principal: Principal): string[] {
+    if (principal.kind !== "shared") {
+      return [];
+    }
+    const host = principal.host === undefined ? undefined : shortHostName(principal.host);
+    if (host !== undefined && principal.user === this.#ownUser()) {
+      return [`@${host}`];
+    }
+    return host === undefined
+      ? [`@${principal.user}`]
+      : [`@${principal.user}`, `@${principal.user}@${host}`];
+  }
+
   /** `base`, or the first free variant of it, among the other attached sessions' names. */
   #uniqueName(
     base: string,
     sessionId: string,
     identity: string | undefined,
-    user: string | undefined,
+    suffixes: readonly string[],
     previous?: string,
   ): string {
     const taken = new Set<string>();
@@ -4491,10 +4555,10 @@ export class SidecarServer {
       const room = MAX_IDENTITY_NAME - suffix.length;
       return `${base.length <= room ? base : base.slice(0, room).trimEnd()}${suffix}`;
     };
-    if (user !== undefined) {
-      const atUser = withSuffix(`@${user}`);
-      if (free(atUser)) {
-        return atUser;
+    for (const suffix of suffixes) {
+      const where = withSuffix(suffix);
+      if (free(where)) {
+        return where;
       }
     }
     for (let n = 2; n < 1000; n++) {
@@ -4570,8 +4634,52 @@ export class SidecarServer {
     }
   }
 
+  /** The identity the owner last made the front desk, while that choice stands. */
+  #ownerFrontDesk(): string | undefined {
+    if (this.#frontDeskChoice === null) {
+      try {
+        this.#frontDeskChoice = this.#options.sessions?.frontDeskChoice?.();
+      } catch (error) {
+        this.#frontDeskChoice = undefined;
+        this.#log(`reading the owner's /frontdesk choice failed: ${(error as Error).message}`);
+      }
+    }
+    return this.#frontDeskChoice;
+  }
+
+  /** Records the owner's /frontdesk choice; a store that fails is logged. */
+  #chooseFrontDesk(identity: string): void {
+    if (this.#ownerFrontDesk() === identity) {
+      return;
+    }
+    this.#frontDeskChoice = identity;
+    try {
+      this.#options.sessions?.setFrontDeskChoice?.(identity);
+    } catch (error) {
+      this.#log(`recording the owner's /frontdesk choice failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Forgets the owner's /frontdesk choice if it is this identity. */
+  #forgetFrontDeskChoice(identity: string): void {
+    if (this.#ownerFrontDesk() !== identity) {
+      return;
+    }
+    this.#frontDeskChoice = undefined;
+    this.#log(`the owner's /frontdesk choice of ${identity} is forgotten`);
+    try {
+      this.#options.sessions?.clearFrontDeskChoice?.(identity);
+    } catch (error) {
+      this.#log(`forgetting the owner's /frontdesk choice failed: ${(error as Error).message}`);
+    }
+  }
+
   /** Records how an attachment ended; a store that fails is logged. */
   #recordEnd(sessionId: string, end: SessionEnd): void {
+    if (end === "disconnected") {
+      // Ended on purpose: it no longer holds the owner's /frontdesk.
+      this.#forgetFrontDeskChoice(this.#identityOf(sessionId));
+    }
     this.#identities.delete(sessionId);
     try {
       this.#options.sessions?.ended(sessionId, end);
