@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,6 +131,8 @@ describe("a shared socket", () => {
     // path under it is refused for another user; /tmp is open to all.
     const base = process.platform === "darwin" ? "/tmp" : tmpdir();
     dir = await mkdtemp(path.join(base, "teleclaude-share-"));
+    // On macOS new files take their folder's group (wheel under /tmp), not ours.
+    await chown(dir, uid, gid);
     shareDir = path.join(dir, "shared");
     await mkdir(shareDir);
     await chmod(shareDir, 0o1770);
