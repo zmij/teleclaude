@@ -14,6 +14,21 @@ delegate, is an error that names its replacement ([Delegation](delegation.md#rou
 **Attach, detach.** A session attaches to a bot with `/teleclaude connect`, and comes back by
 itself after a restart. It detaches when its connection ends.
 
+**Bot config.** Everything about one bot: its section under `telegram:` (or `telegram-test:`) in
+the **central config**, or its entry in `managed-bots.yaml`, together with the bot's settings file
+(`settings:`), which may hold any of the bot's keys but its token (`api-key`), `webhooks` and
+`github`. It says who the bot's owner is and how the bot behaves: routes, commands, apps, watches,
+delegation, `offline:`, and (planned) its roles. The bot's sidecar reads it when it starts; the
+plugin and ctl read the parts they need. One bot's invalid section sets only that bot aside
+([Configuration](configuration.md#the-config-file)).
+
+**Central config.** teleclaude's one config file, `~/.config/teleclaude/config.yaml` (or
+`$TELECLAUDE_CONFIG`), readable by you alone, with `managed-bots.yaml` next to it. It holds the
+bots (their tokens and **bot configs**) and the keys shared by all of them: `projects` and
+`default-bot` (which bot a project uses), and the defaults a bot may override, such as `retention`,
+`stale-after`, `confirm` and `sidecar`. Every teleclaude process reads it: sidecars, ctl, the
+plugin and the wrapper.
+
 **Disconnect** and **dropped.** `/teleclaude disconnect` detaches a session on purpose and drops
 what it set with the bot. A connection that **dropped** (a crash, a restart, a network break) keeps
 everything for the session's return.
@@ -86,6 +101,19 @@ threaded mode). Your private chat has General, Status and a topic per session.
 **Wrapper.** `teleclaude run`, which keeps a headless `claude -p` session running and attached,
 with your private chat (or its topic) as the session's terminal
 ([The teleclaude wrapper](running-as-a-service.md#the-teleclaude-wrapper)).
+
+**Wrapper config.** The settings of one wrapped session: the harness's (model, effort, allowed
+folders and tools) and teleclaude's (the bot, the session's name, its roles per bot). Orthogonal to
+the **bot config**: it describes the session, not the bot. Today it exists only as `teleclaude run`'s
+options and the arguments after `--` that go to `claude`; the bot config's `wrapper:` key
+(`progress`, `drafts`, `updates`, `stall`) sets how the bot shows and watches wrapped sessions, and
+`--progress`, `--no-drafts`, `--no-updates` and the stall options override it for one run. A
+wrapper config file of its own is planned ([Roles](design/roles.md)).
+
+Two more places hold settings, neither of the three above: the **project file**
+(`.claude/teleclaude.md`, a project's commands and the instructions for its helpers;
+[Delegation](delegation.md)) and the **plugin options** in Claude Code's settings
+(`pluginConfigs.teleclaude.options`; [Configuration](configuration.md#plugin-options)).
 
 Mini Apps' own words (mount, entry link, direct link, launcher, isolation) are defined where they
 are introduced in [Mini Apps](apps.md); an app's **sessions** there are a person's logins to the
