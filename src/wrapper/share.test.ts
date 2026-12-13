@@ -66,6 +66,27 @@ describe("teleclaude share", () => {
     expect(lines.join("\n")).toMatch(/✓ the sidecar listens/);
   });
 
+  it("says why the sidecar's shared socket is not open", async () => {
+    const shared = path.join(dir, "shared");
+    await mkdir(shared);
+    const socket = path.join(shared, "tcl.sock");
+    const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n    share: { socket: ${socket}, group: tlc }\n`;
+    const code = await share(
+      { bot: "tcl" },
+      deps(config, {
+        status: async () => ({
+          registered: false,
+          attached: false,
+          sharedSocketError: "share: /srv/x belongs to another group (gid 5, not tlc (6))",
+        }),
+      }),
+    );
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(
+      /Shared socket not open: share: \/srv\/x belongs to another group \(gid 5, not tlc \(6\)\)\. The sidecar tries again every minute/,
+    );
+  });
+
   it("prints the root steps for a missing group, or a user outside it", async () => {
     const config = `telegram:\n  tcl:\n    api-key: "${TOKEN}"\n    owner-id: 1\n`;
     expect(await share({ bot: "tcl" }, deps(config, { groupId: async () => undefined }))).toBe(1);

@@ -180,6 +180,15 @@ with `TELECLAUDE_BOT=my_bot` (for a service, say).
 - **`there is no /srv/teleclaude/my_bot.sock`** on their side: your sidecar isn't running, or
   doesn't listen on the shared socket (`/teleclaude doctor my_bot` on yours says which; the
   sidecar's log has `share.failed` with the reason).
+- **`Shared socket not open: ...`** in `/teleclaude status` (or `doctor`): the sidecar could not
+  open the shared socket, for the reason given (a wrong owner or group names what it found and
+  what it expected). It tries again every minute and opens the socket by itself once the reason is
+  fixed; no restart needed. Each new reason is logged once as `share.failed`, the success as
+  `share.listening`.
+- **Their sessions come back by themselves.** When your sidecar restarts, or its shared socket
+  opens late, their sessions keep trying to reach it and attach again under their identity once it
+  answers, as yours do. A session that started, reloaded or ran `/teleclaude connect` while the
+  sidecar was out of reach waits for it the same way (`/teleclaude disconnect` stops waiting).
 - **`may not connect`**: they are not in the group in this login. `id -Gn` lists their groups; a
   new membership needs a new login.
 - **`is not one of the bot's share.users`**: add them to `users:`, or drop the list.

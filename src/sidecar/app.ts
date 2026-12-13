@@ -4742,18 +4742,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   });
   await server.listen(deps.socketPath);
   if (bot.share !== undefined) {
-    try {
-      await server.listenShared(bot.share, deps.shareDeps);
-      events.info("share.listening", "sessions of other OS users may connect", {
-        socket: bot.share.socket,
-        group: bot.share.group,
-      });
-    } catch (error) {
-      // The owner's own sessions are unaffected; teleclaude doctor says what to fix.
-      events.warn("share.failed", "the shared socket is not open", {
-        error: (error as Error).message,
-      });
-    }
+    const share = bot.share;
+    // The owner's own sessions are unaffected by a failure; status and doctor
+    // say why, and the sidecar keeps trying every minute.
+    await server.startShared(share, deps.shareDeps ?? {}, {
+      onListening: () =>
+        events.info("share.listening", "sessions of other OS users may connect", {
+          socket: share.socket,
+          group: share.group,
+        }),
+      onFailure: (error) =>
+        events.warn("share.failed", "the shared socket is not open; trying again every minute", {
+          error,
+        }),
+    });
   }
   updateMenus();
   await menus;

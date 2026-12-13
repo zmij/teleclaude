@@ -600,7 +600,9 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
     });
   }
   const problems =
-    facts === undefined ? ["does not exist"] : shareDirProblems(facts, deps.uid ?? -1, gid);
+    facts === undefined
+      ? ["does not exist"]
+      : shareDirProblems(facts, deps.uid ?? -1, gid, { group: share.group });
   if (problems.length > 0) {
     checks.push({
       name,
@@ -626,12 +628,19 @@ async function checkShare(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck
       hint: "start a session on the bot, or run it as a service (docs/running-as-a-service.md)",
     });
   } else if (answers.status.sharedSocket !== share.socket) {
+    const why = answers.status.sharedSocketError;
     checks.push({
       name,
       status: "fail",
       bot: bot.name,
-      detail: "the running sidecar does not listen on the shared socket",
-      hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`,
+      detail:
+        why !== undefined
+          ? `shared socket not open: ${why} (the sidecar tries again every minute)`
+          : "the running sidecar does not listen on the shared socket",
+      hint:
+        why !== undefined
+          ? "fix what it names; the sidecar opens the socket by itself within a minute"
+          : `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`,
     });
   } else {
     checks.push({

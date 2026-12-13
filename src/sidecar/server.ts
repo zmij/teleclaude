@@ -69,6 +69,7 @@ import {
 import { customReaction } from "../shared/reactions.js";
 import {
   groupId,
+  groupName,
   isTrustedUser,
   matchesShareList,
   newNonce,
@@ -687,12 +688,26 @@ export type RenameResult =
 /** How a shared socket checks its folder and its peers (tests replace them). */
 export interface ShareDeps {
   groupId?: (name: string) => Promise<number | undefined>;
+  /** A group's name by id, for naming the folder's group in a refusal. */
+  groupName?: (gid: number) => Promise<string | undefined>;
   dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
   readProof?: (socket: string, nonce: string) => Promise<number>;
   userName?: (uid: number) => Promise<string | undefined>;
   /** The sidecar's own uid (default process.getuid()). */
   uid?: number;
   now?: () => number;
+}
+
+/** How often the sidecar tries again to open a shared socket it couldn't open. */
+export const SHARE_RETRY_MS = 60_000;
+
+/** A configured shared socket that is not open yet (see {@link SidecarServer.startShared}). */
+interface ShareWanted {
+  config: ShareConfig;
+  /** Why the last try failed. */
+  error?: string | undefined;
+  /** The next try. */
+  timer?: NodeJS.Timeout | undefined;
 }
 
 /** The OS user the sidecar runs as, by name; undefined when it can't be told. */
@@ -733,6 +748,11 @@ export class SidecarServer {
   readonly #sessionOwners = new Map<string, string>();
   /** The shared socket, when the bot shares its sidecar. */
   #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
+  /**
+   * The configured shared socket while it is not open: why the last try
+   * failed, and the retry timer (see {@link startShared}).
+   */
+  #shareWanted: ShareWanted | undefined;
   readonly #transfers: Transfers;
   /** An OS user's group ids, for the paths their sessions name (cached). */
   readonly #groupsOf: (user: string) => Promise<number[]>;
@@ -840,7 +860,14 @@ export class SidecarServer {
     if (facts === undefined) {
       throw new Error(`share: ${dir} does not exist; run teleclaude share to make it`);
     }
-    const problems = shareDirProblems(facts, uid, gid);
+    const foundGroup =
+      facts.gid !== gid
+        ? await (deps.groupName ?? groupName)(facts.gid).catch(() => undefined)
+        : undefined;
+    const problems = shareDirProblems(facts, uid, gid, {
+      group: config.group,
+      ...(foundGroup !== undefined && { foundGroup }),
+    });
     if (problems.length > 0) {
       throw new Error(`share: ${dir} ${problems.join("; ")}`);
     }
@@ -869,6 +896,50 @@ export class SidecarServer {
   /** The shared socket, while the sidecar listens on one. */
   get sharedSocket(): string | undefined {
     return this.#shared?.config.socket;
+  }
+
+  /** Why the configured shared socket is not open, while it isn't. */
+  get sharedSocketError(): string | undefined {
+    return this.#shared === undefined ? this.#shareWanted?.error : undefined;
+  }
+
+  /**
+   * Opens the configured shared socket, and keeps trying every `retryMs`
+   * while it can't: a folder or group that is wrong at start (or fixed
+   * later) no longer leaves the bot unshared until a restart. `onFailure`
+   * hears each distinct reason once, `onListening` the success.
+   */
+  async startShared(
+    config: ShareConfig,
+    deps: ShareDeps,
+    report: { onListening: () => void; onFailure: (error: string) => void },
+    retryMs = SHARE_RETRY_MS,
+  ): Promise<void> {
+    const wanted: ShareWanted = { config };
+    this.#shareWanted = wanted;
+    const attempt = async (): Promise<void> => {
+      wanted.timer = undefined;
+      if (this.#closing || this.#shareWanted !== wanted) {
+        return;
+      }
+      try {
+        await this.listenShared(config, deps);
+      } catch (error) {
+        const message = (error as Error).message;
+        if (message !== wanted.error) {
+          report.onFailure(message);
+        }
+        wanted.error = message;
+        if (!this.#closing && this.#shareWanted === wanted) {
+          wanted.timer = setTimeout(() => void attempt(), retryMs);
+          wanted.timer.unref?.();
+        }
+        return;
+      }
+      wanted.error = undefined;
+      report.onListening();
+    };
+    await attempt();
   }
 
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
@@ -904,6 +975,8 @@ export class SidecarServer {
     for (const socket of this.#connections.values()) {
       socket.destroy();
     }
+    clearTimeout(this.#shareWanted?.timer);
+    this.#shareWanted = undefined;
     const shared = this.#shared;
     this.#shared = undefined;
     if (shared !== undefined) {
@@ -2882,6 +2955,10 @@ export class SidecarServer {
             }),
             pid: process.pid,
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
+            ...(this.sharedSocketError !== undefined &&
+              this.#principalOf(connection).kind === "local" && {
+                sharedSocketError: this.sharedSocketError,
+              }),
             ...(() => {
               const principal = this.#principalOf(connection);
               if (principal.kind !== "shared") {

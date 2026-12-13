@@ -1648,6 +1648,8 @@ export interface StatusResult {
   attached: boolean;
   /** The shared socket sessions of other OS users connect to, when the bot shares its sidecar. */
   sharedSocket?: string;
+  /** Why the configured shared socket is not open (the sidecar keeps trying), for the owner's sessions. */
+  sharedSocketError?: string;
   /** The OS user the asking connection proved to be, on the shared socket. */
   sharedAs?: string;
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */

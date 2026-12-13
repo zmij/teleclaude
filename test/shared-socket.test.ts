@@ -636,3 +636,108 @@ describe("proof files", () => {
     await expect(writeProof(socket, "../../etc")).rejects.toThrow(/invalid/);
   });
 });
+
+describe("opening the shared socket again", () => {
+  let dir: string;
+  let shareDir: string;
+  let sharedSocket: string;
+  let server: SidecarServer;
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-share-retry-"));
+    await chown(dir, uid, gid);
+    shareDir = path.join(dir, "shared");
+    await mkdir(shareDir);
+    await chmod(shareDir, 0o1770);
+    sharedSocket = path.join(shareDir, "bot.sock");
+    server = new SidecarServer({
+      messenger: new Quiet(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: () => true,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+    });
+  });
+
+  afterEach(async () => {
+    await server.close();
+    vi.useRealTimers();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("names both groups, says why in status, retries every minute and logs each reason once", async () => {
+    // The folder's group (ours) is not the one the config names, until it is.
+    let configuredGid = gid + 1;
+    const failures: string[] = [];
+    let listening = 0;
+    await server.startShared(
+      { socket: sharedSocket, group: "teleclaude" },
+      {
+        groupId: async () => configuredGid,
+        groupName: async (id) => (id === gid ? "zmij" : undefined),
+        uid,
+      },
+      { onListening: () => listening++, onFailure: (error) => failures.push(error) },
+    );
+    expect(server.sharedSocket).toBeUndefined();
+    expect(failures).toEqual([
+      `share: ${shareDir} belongs to another group (zmij (${gid}), not teleclaude (${gid + 1}))`,
+    ]);
+    expect(server.sharedSocketError).toBe(failures[0]);
+
+    // The same reason a minute later: tried again, not logged again.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    expect(failures).toHaveLength(1);
+
+    // Fixed: the next try opens it, and says so once.
+    configuredGid = gid;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(server.sharedSocket).toBe(sharedSocket));
+    expect(listening).toBe(1);
+    expect(server.sharedSocketError).toBeUndefined();
+    expect((await stat(sharedSocket)).mode & 0o777).toBe(0o660);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("tells the owner's status why the shared socket is not open", async () => {
+    const privateSocket = path.join(dir, "bot.sock");
+    await server.listen(privateSocket);
+    await server.startShared(
+      { socket: sharedSocket, group: "teleclaude" },
+      { groupId: async () => undefined, uid },
+      { onListening: () => {}, onFailure: () => {} },
+    );
+    const connection = await SidecarConnection.connect(privateSocket);
+    try {
+      const { status } = await connection.request({ type: "status", sessionId: "s" });
+      expect(status?.sharedSocket).toBeUndefined();
+      expect(status?.sharedSocketError).toBe("share: there is no group teleclaude");
+    } finally {
+      connection.close();
+    }
+  });
+
+  it("logs a new reason, and stops trying once closed", async () => {
+    let facts = 0;
+    const failures: string[] = [];
+    await server.startShared(
+      { socket: sharedSocket, group: "teleclaude" },
+      {
+        groupId: async () => (facts++ === 0 ? undefined : gid + 1),
+        groupName: async () => undefined,
+        uid,
+      },
+      { onListening: () => {}, onFailure: (error) => failures.push(error) },
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(failures).toHaveLength(2));
+    expect(failures[0]).toBe("share: there is no group teleclaude");
+    expect(failures[1]).toMatch(/another group \(gid \d+, not teleclaude \(\d+\)\)/);
+    await server.close();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(failures).toHaveLength(2);
+  });
+});
