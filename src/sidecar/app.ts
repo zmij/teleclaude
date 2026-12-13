@@ -53,7 +53,7 @@ import {
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
-import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
+import { rolesText } from "../shared/roles.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -1590,19 +1590,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const name = role.toLowerCase();
     if (op === "lead") {
-      if (name === FRONT_DESK_ROLE) {
-        await frontDeskCommand(message);
+      const problem = server.leadProblem(name);
+      if (problem !== undefined) {
+        await answerIn(message, problem);
         return;
       }
-      const definition = server.roleDefinition(name);
-      await answerIn(
-        message,
-        definition === undefined
-          ? `The bot config does not define ${name}.`
-          : definition.dispatch !== "one-active"
-            ? `${name} has no lead: its dispatch is ${definition.dispatch}, not one-active.`
-            : `${name} gets its lead with routing by role, which is not built yet; only the front desk has one so far.`,
-      );
+      await frontDeskCommand(message);
       return;
     }
     const change = await server.changeRoles(identity, op, name);
@@ -1636,6 +1629,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return;
       case "changed":
         await answerIn(message, `${change.name} holds ${rolesText(change.held)} now.`);
+        return;
+      case "default":
+        await answerIn(
+          message,
+          `${change.name} has no roles set now, so it holds the bot's default role, ${rolesText(change.held)}.`,
+        );
         return;
     }
   };

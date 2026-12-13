@@ -607,7 +607,7 @@ export type RoleChange =
   | { status: "not-attached"; name: string }
   | { status: "generic"; name: string }
   | { status: "undefined"; name: string; role: string; defined: string[] }
-  | { status: "already" | "not-held" | "changed"; name: string; held: string[] };
+  | { status: "already" | "not-held" | "changed" | "default"; name: string; held: string[] };
 
 /** What `/frontdesk` did (see {@link SidecarServer.makeFrontDesk}). */
 export type FrontDeskChoice =
@@ -819,8 +819,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "welcome-post",
   "inline",
   "handoff",
-  // Only the owner sets roles (docs/design/roles.md); trusted users have the owner's rights.
-  "roles",
 ]);
 
 export class SidecarServer {
@@ -909,7 +907,7 @@ export class SidecarServer {
   #frontDeskChoice: string | undefined | null = null;
   /**
    * The roles set for each attached session, by session id (docs/design/roles.md);
-   * missing: none set, the bot's default role applies. An empty set is generic on purpose.
+   * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   readonly #roles = new Map<string, string[]>();
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
@@ -1528,6 +1526,25 @@ export class SidecarServer {
   }
 
   /**
+   * Why a role can't be led (`/role lead`, `/teleclaude role lead`), or
+   * undefined when it can: only `one-active` roles have a lead, and so far
+   * only the front desk's is built (the others come with routing by role).
+   */
+  leadProblem(role: string): string | undefined {
+    const definition = this.roleDefinition(role);
+    if (definition === undefined) {
+      return `The bot config does not define ${role}.`;
+    }
+    if (definition.dispatch !== "one-active") {
+      return `${role} has no lead: its dispatch is ${definition.dispatch}, not one-active.`;
+    }
+    if (role !== FRONT_DESK_ROLE) {
+      return `${role} gets its lead with routing by role, which is not built yet; only the front desk has one so far.`;
+    }
+    return undefined;
+  }
+
+  /**
    * The owner's `/role add|remove <role>` in a session's topic: changes the
    * roles of the session attached under that identity, tells it (its plugin
    * stores them) and moves the front desk if eligibility changed. A detached
@@ -1553,7 +1570,13 @@ export class SidecarServer {
     }
     const next = op === "add" ? [...current, role] : current.filter((held) => held !== role);
     await this.#setRoles(sessionId, next);
-    return { status: "changed", name: target.name, held: next };
+    const held = this.#heldBy(sessionId);
+    // Clearing a session's roles gives it the bot's default role.
+    return {
+      status: held.includes(role) && op === "remove" ? "default" : "changed",
+      name: target.name,
+      held,
+    };
   }
 
   /**
@@ -3421,11 +3444,8 @@ export class SidecarServer {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
         }
-        // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one,
-        // except another OS user's (only the owner, or a trusted user, sets roles).
-        const principal = this.#principalOf(connection);
-        const ownRoles = principal.kind !== "shared" || this.#isTrusted(principal);
-        const roles = this.#rolesAtAttach(ownRoles ? request : {}, identity?.id);
+        // Its roles (docs/design/roles.md): the plugin's copy wins over the stored one.
+        const roles = this.#rolesAtAttach(request, identity?.id);
         if (roles.set === undefined) {
           this.#roles.delete(sessionId);
         } else {
@@ -3831,6 +3851,46 @@ export class SidecarServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "lead": {
+        // A person's `/teleclaude role lead <role>`: as the owner's `/role lead` in Telegram.
+        const identity = this.#identities.get(sessionId)?.id;
+        if (!this.#attachments.canSend(sessionId) || identity === undefined) {
+          this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
+          return;
+        }
+        const problem = this.leadProblem(request.role);
+        if (problem !== undefined) {
+          this.#respond(
+            connection,
+            id,
+            this.roleDefinition(request.role) === undefined ? "undefined-role" : "bad-request",
+            problem,
+          );
+          return;
+        }
+        const choice = await this.makeFrontDesk(identity);
+        if (choice.status === "not-attached") {
+          this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
+          return;
+        }
+        const set = this.#roles.get(sessionId);
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          lead: {
+            moved: choice.status === "moved",
+            ...(choice.roleAdded === true && { roleAdded: true }),
+            ...(choice.limited !== undefined && { limitedUntil: choice.limited.until }),
+          },
+          roles: {
+            ...(set !== undefined && { set }),
+            byCommand: set !== undefined,
+            held: this.#heldBy(sessionId),
+          },
+        });
         return;
       }
       case "roles": {

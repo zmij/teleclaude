@@ -54,15 +54,15 @@ export const DEFAULT_ROLES: RolesConfig = {
 };
 
 /**
- * The roles a session holds: the ones set for it (by a command or at launch;
- * an empty set is generic on purpose), else, with none set, the bot's default
- * (none when that is generic). Never contains `generic`.
+ * The roles a session holds: the ones set for it (by a command or at launch),
+ * else, with none set (or all cleared), the bot's default (none when that is
+ * generic). Never contains `generic`.
  */
 export function effectiveRoles(
   set: readonly string[] | undefined,
   roles: RolesConfig = DEFAULT_ROLES,
 ): string[] {
-  if (set !== undefined) {
+  if (set !== undefined && set.length > 0) {
     return [...set];
   }
   return roles.default === GENERIC_ROLE ? [] : [roles.default];

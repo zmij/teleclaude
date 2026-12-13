@@ -924,7 +924,7 @@ export class MessageStore {
     db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
     upgradeIdentityNames(db); // 44 → 45: identities named on purpose
     upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart
-    upgradeRoles(db); // 46 → 47: roles kept with identities; front-desk capable sessions hold the role
+    upgradeRoles(db); // 46 → 47: roles kept with identities
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

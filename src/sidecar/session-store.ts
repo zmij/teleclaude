@@ -175,22 +175,15 @@ export function upgradeFrontDeskChoice(db: DatabaseSync): void {
 /**
  * 46 → 47: roles (docs/design/roles.md, #255). A session's roles on this bot
  * are kept with its identity, and whether a person's command set them (one
- * wins over roles given at launch, `--role`). Sessions that declared
- * themselves front-desk capable (`frontDesk` in their recorded settings, the
- * flag roles replace) hold the `front-desk` role, as if the owner gave it.
+ * wins over roles given at launch, `--role`). The front-desk capability
+ * recorded before (`frontDesk` in a session's settings) is not carried over:
+ * nothing reads it any more.
  */
 export function upgradeRoles(db: DatabaseSync): void {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
   if (!columns.some((column) => column.name === "roles")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN roles TEXT");
     db.exec("ALTER TABLE session_identities ADD COLUMN roles_by_command INTEGER");
-    db.exec(`
-      UPDATE session_identities SET roles = '["front-desk"]', roles_by_command = 1
-      WHERE id IN (
-        SELECT identity FROM identity_settings
-        WHERE json_valid(settings) AND json_extract(settings, '$.frontDesk') = 1
-      )
-    `);
   }
 }
 

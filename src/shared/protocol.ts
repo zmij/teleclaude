@@ -753,6 +753,8 @@ type RequestKind =
    * default role).
    */
   | { id: number; type: "roles"; sessionId: string; roles: string[] }
+  /** A person's `/teleclaude role lead <role>`: makes the session the active holder of a one-active role. */
+  | { id: number; type: "lead"; sessionId: string; role: string }
   /**
    * Drops a session identity and what it holds (#225): the given one, else the
    * one this session is attached under. Detaches the session when it is attached.
@@ -1607,12 +1609,22 @@ export interface ResumableBot {
 
 /** A session's roles on a bot, as the sidecar holds them. */
 export interface RolesResult {
-  /** The roles set for it (empty: generic on purpose); absent: none set, the default applies. */
+  /** The roles set for it (empty: cleared, the default applies); absent: none set, the default applies. */
   set?: string[];
   /** Whether a person's command set them (the plugin keeps those). */
   byCommand: boolean;
   /** The roles it holds: the set, else the bot's default; empty: generic. */
   held: string[];
+}
+
+/** What a `lead` request did. */
+export interface LeadResult {
+  /** The session became the active holder now (false: it was already). */
+  moved: boolean;
+  /** It did not hold the role and was given it. */
+  roleAdded?: true;
+  /** It is out of its usage limits: until when, as text. */
+  limitedUntil?: string;
 }
 
 export type ErrorCode =
@@ -1960,6 +1972,8 @@ export type Response =
       identity?: AttachIdentity;
       /** On an attach or a roles request: the session's roles (docs/design/roles.md). */
       roles?: RolesResult;
+      /** On a lead: whether the role moved to the session, and whether it was given the role. */
+      lead?: LeadResult;
       /** On a forget: whether the identity was known. */
       forgotten?: boolean;
       /** The sessions attached to the bot, oldest (the front desk) first. */
@@ -2546,6 +2560,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("identity must be a session identity (a UUID)");
       }
       return { id, type, sessionId, ...(identity !== undefined && { identity }) };
+    }
+    case "lead": {
+      const [role] = parseRoleNames([record.role]);
+      return { id, type, sessionId, role: role ?? "" };
     }
     case "roles": {
       const roles = parseRoleNames(record.roles);

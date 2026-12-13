@@ -75,7 +75,7 @@ describe("persisted attachments", () => {
     let state = withBot(NO_ATTACHMENTS, "a");
     state = withRoles(state, "a", ["front-desk", "designer"]);
     expect(readAttachments(state).bots.a).toEqual({ roles: ["front-desk", "designer"] });
-    // Generic on purpose is kept, unlike none set.
+    // Cleared by a command is kept (the bot's default applies), unlike none set.
     expect(readAttachments(withRoles(state, "a", [])).bots.a).toEqual({ roles: [] });
     expect(withRoles(state, "a", undefined).bots.a).toEqual({});
     expect(withRoles(NO_ATTACHMENTS, "a", ["designer"])).toEqual(NO_ATTACHMENTS);
@@ -84,11 +84,8 @@ describe("persisted attachments", () => {
     );
   });
 
-  it("reads front-desk capable from before roles as the front-desk role", () => {
-    expect(readAttachments({ version: 1, bots: { a: { frontDesk: true } } }).bots.a).toEqual({
-      roles: ["front-desk"],
-    });
-    expect(readAttachments({ version: 1, bots: { a: { frontDesk: false } } }).bots.a).toEqual({});
+  it("drops the front-desk flag from before roles", () => {
+    expect(readAttachments({ version: 1, bots: { a: { frontDesk: true } } }).bots.a).toEqual({});
     expect(
       readAttachments({ version: 1, bots: { a: { frontDesk: true, roles: ["designer"] } } }).bots.a,
     ).toEqual({ roles: ["designer"] });

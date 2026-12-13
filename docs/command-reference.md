@@ -18,7 +18,7 @@ from project files; see [Your own Telegram commands](#your-own-telegram-commands
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md)) |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                       |
 | `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk      |
-| `/teleclaude role [add\|remove <role>] [bot]`                | This session's roles on the bot ([Routing](routing.md#roles)); a person's command  |
+| `/teleclaude role [add\|remove\|lead <role>] [bot]`          | This session's roles on the bot ([Routing](routing.md#roles)); a person's command  |
 | `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity          |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows                     |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                          |

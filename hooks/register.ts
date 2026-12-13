@@ -789,6 +789,8 @@ interface CtlResult {
   sessions?: AttachedSessionView[];
   /** `ctl attach`, `ctl roles`: the session's roles (docs/design/roles.md). */
   roles?: { set?: string[]; byCommand: boolean; held: string[] };
+  /** `ctl lead`: whether the session took the lead now, and was given the role. */
+  lead?: { moved: boolean; roleAdded?: true; limitedUntil?: string };
   /** `ctl handoff` (#225): what moved, and whether it was delivered now. */
   handoff?: { count: number; from: string; to: string; delivered: boolean };
   /** `ctl session-send`: delivered to the attached session, or held while it is away. */
@@ -1112,7 +1114,7 @@ const HELP = [
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
-  "  /teleclaude role [add|remove <role>] [bot]   this session's roles on the bot (front-desk among them; for several sessions on one bot)",
+  "  /teleclaude role [add|remove|lead <role>] [bot]   this session's roles on the bot (front-desk among them; lead: take a one-active role, as /role lead; for several sessions on one bot)",
   "  /teleclaude name [name] [bot]   the name this session goes by with the bots (its topic follows); no name: show it",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
@@ -3947,7 +3949,8 @@ export const register: Register = (on, options) => {
         if (verb === "role" || verb === "roles") {
           // A person's command (docs/design/roles.md); the model has no tool to change roles.
           const rest = e.args.trim().split(/\s+/).filter(Boolean).slice(1);
-          const op = rest[0] === "add" || rest[0] === "remove" ? rest[0] : undefined;
+          const op =
+            rest[0] === "add" || rest[0] === "remove" || rest[0] === "lead" ? rest[0] : undefined;
           const role = op === undefined ? undefined : rest[1];
           const named = op === undefined ? rest[0] : rest[2];
           if (op !== undefined && role === undefined) {
@@ -7787,12 +7790,28 @@ function rolesText(held: readonly string[]): string {
 async function roleCommand(
   $: EngineInterface,
   bot: string,
-  op: "add" | "remove" | undefined,
+  op: "add" | "remove" | "lead" | undefined,
   role: string | undefined,
 ): Promise<string> {
   const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot];
   if (saved === undefined) {
     return `teleclaude: this session is not attached to ${bot}; connect first`;
+  }
+  if (op === "lead" && role !== undefined) {
+    const led = await ctl($, ["lead", `--role=${role}`], bot);
+    if (!led.ok) {
+      return failure(led);
+    }
+    if (led.roles?.byCommand === true) {
+      await rememberAttachments($, (state) => withRoles(state, bot, led.roles?.set));
+    }
+    return `teleclaude: this session ${led.lead?.moved === true ? "is" : "was already"} ${bot}'s ${role} lead${
+      led.lead?.roleAdded === true ? `; it was given the ${role} role` : ""
+    }${
+      led.lead?.limitedUntil === undefined
+        ? "."
+        : `. It is out of its usage limits (${led.lead.limitedUntil}): messages for it wait until then.`
+    }`;
   }
   const listed = await ctl($, ["sessions"], bot);
   if (!listed.ok) {
@@ -7803,7 +7822,7 @@ async function roleCommand(
   if (op === undefined || role === undefined) {
     return `teleclaude: this session holds ${rolesText(held)} on ${bot}${
       self?.frontDesk === true ? ", and is its front desk" : ""
-    }. Change them: /teleclaude role add|remove <role>; the owner can also use /role in its topic.`;
+    }. Change them: /teleclaude role add|remove|lead <role>; the owner can also use /role in its topic.`;
   }
   if (role === "generic") {
     return "teleclaude: generic means no role: remove this session's roles to make it generic.";

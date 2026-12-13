@@ -77,7 +77,7 @@ export interface PersistedBot {
   /**
    * This session's roles on the bot as a person's command last set them
    * (docs/design/roles.md: `/teleclaude role`, or the owner's `/role` in
-   * Telegram); an empty list is generic on purpose. Absent: none set (the
+   * Telegram); an empty list: cleared (the bot's default role). Absent: none set (the
    * wrapper's `--role`, else the bot's default). Sent on every attach: this
    * copy wins over the sidecar's.
    */
@@ -147,10 +147,7 @@ export function readAttachments(value: unknown): PersistedAttachments {
     const tags = readTagOverrides((entry as { tagOverrides?: unknown }).tagOverrides);
     const topics = readTopicWatches((entry as { topicWatches?: unknown }).topicWatches);
     const offline = (entry as { offline?: unknown }).offline;
-    // Front-desk capable from before roles (`/teleclaude frontdesk on`) is the front-desk role.
-    const roles =
-      readRoles((entry as { roles?: unknown }).roles) ??
-      ((entry as { frontDesk?: unknown }).frontDesk === true ? ["front-desk"] : undefined);
+    const roles = readRoles((entry as { roles?: unknown }).roles);
     bots[bot] = {
       ...(delegation !== undefined && { delegation }),
       ...(handlers !== undefined && { widgetHandlers: handlers }),

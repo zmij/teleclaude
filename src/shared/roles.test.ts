@@ -17,10 +17,10 @@ const DESIGNER: RolesConfig = {
 };
 
 describe("roles", () => {
-  it("holds the set roles, else the bot's default; an empty set is generic", () => {
+  it("holds the set roles, else (none set or cleared) the bot's default", () => {
     expect(effectiveRoles(undefined)).toEqual([]);
     expect(effectiveRoles(undefined, DESIGNER)).toEqual(["designer"]);
-    expect(effectiveRoles([], DESIGNER)).toEqual([]);
+    expect(effectiveRoles([], DESIGNER)).toEqual(["designer"]);
     expect(effectiveRoles(["front-desk"], DESIGNER)).toEqual(["front-desk"]);
   });
 

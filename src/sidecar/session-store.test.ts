@@ -365,7 +365,7 @@ describe("SessionStore", () => {
     store.sessions.setRoles(a, ["front-desk", "designer"], true);
     store.sessions.setRoles(b, [], false);
     expect(store.sessions.roles(a)).toEqual({ roles: ["front-desk", "designer"], byCommand: true });
-    // Generic on purpose is kept apart from none set.
+    // A cleared set is kept (a person cleared it: the bot's default applies, not --role).
     expect(store.sessions.roles(b)).toEqual({ roles: [], byCommand: false });
     expect(
       store.sessions
@@ -379,7 +379,7 @@ describe("SessionStore", () => {
     expect(store.sessions.roles(a)).toBeUndefined();
   });
 
-  it("upgrades a schema 46 store: front-desk capable sessions hold the front-desk role", () => {
+  it("upgrades a schema 46 store: no roles, the old front-desk flag is not carried over", () => {
     const capable = attach("s1", "one (s1)", 1000, undefined, { name: "one" });
     const declined = attach("s2", "two (s2)", 1000, undefined, { name: "two" });
     const silent = attach("s3", "three (s3)", 1000, undefined, { name: "three" });
@@ -393,6 +393,8 @@ describe("SessionStore", () => {
     db.close();
 
     store = MessageStore.open(file);
+    expect(store.sessions.roles(capable)).toBeUndefined();
+    store.sessions.setRoles(capable, ["front-desk"], true);
     expect(store.sessions.roles(capable)).toEqual({ roles: ["front-desk"], byCommand: true });
     expect(store.sessions.roles(declined)).toBeUndefined();
     expect(store.sessions.roles(silent)).toBeUndefined();

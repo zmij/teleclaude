@@ -8,12 +8,14 @@
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
 //       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
 //       --takeover replaces a live harness attached under the same identity (#225);
-//       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: generic on
-//       purpose), as its plugin kept them from a person's command, or with --roles-from=launch as
+//       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: cleared, the
+//       bot's default), as its plugin kept them from a person's command, or with --roles-from=launch as
 //       given at launch (`teleclaude run --role`); --was-front: the session was last told it
 //       holds the front desk (told once if it no longer does)
 //   node ctl.mjs roles --session <id> --roles=<a,b> [--bot <name>]   (a person's
-//       `/teleclaude role` in the attached session: its roles from now on; empty: generic)
+//       `/teleclaude role` in the attached session: its roles from now on; empty: the bot's default)
+//   node ctl.mjs lead --session <id> --role=<role> [--bot <name>]   (a person's
+//       `/teleclaude role lead <role>`: the session takes the lead of a one-active role)
 //   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
 //       to the bot, front desk first; read-only)
 //   node ctl.mjs rename --session <id> --new-name=<name> [--bot <name>]   (names the attached
@@ -269,8 +271,10 @@ const options = {
   // rename: the name the session goes by from now on (#231).
   "new-name": { type: "string" },
   takeover: { type: "boolean" },
-  // attach, roles: the session's roles (comma-separated; empty: generic on purpose).
+  // attach, roles: the session's roles (comma-separated; empty: cleared, the bot's default).
   roles: { type: "string" },
+  // lead: the one-active role the session takes the lead of.
+  role: { type: "string" },
   // attach: where --roles come from: command (the plugin's, the default) or launch.
   "roles-from": { type: "string" },
   "was-front": { type: "boolean" },
@@ -464,9 +468,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       };
     case "roles":
       if (values.roles === undefined) {
-        throw new Error("--roles is required (empty: generic)");
+        throw new Error("--roles is required (empty: cleared, the bot's default role)");
       }
       return { type: "roles", sessionId, roles: parseRoleList(values.roles) };
+    case "lead": {
+      const [role, ...more] = parseRoleList(values.role ?? "");
+      if (role === undefined || more.length > 0) {
+        throw new Error("--role is required: one role's name");
+      }
+      return { type: "lead", sessionId, role };
+    }
     case "forget":
       return { type: "forget", sessionId };
     case "rename":

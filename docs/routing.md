@@ -57,10 +57,13 @@ A **role** says what a session is for on a bot ([design](design/roles.md)). The 
 `generic` means no role. A session can hold several; with none set it holds the bot's default
 role (`roles.default`, generic unless set). On a bot with one session, roles change nothing.
 
-- **Who sets them:** only you. In Telegram, in a session's own topic: `/role` shows its roles,
-  `/role add <role>` and `/role remove <role>` change them; `/frontdesk` is `/role lead
-  front-desk`. In the session, a person's `/teleclaude role add|remove <role>`; the model has no
-  tool for it. A wrapped session starts with `teleclaude run --role <role>` (repeatable).
+- **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
+  its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`
+  makes it the active holder of a one-active role; `/frontdesk` is `/role lead front-desk`. In
+  any session (yours or a shared one), a person's `/teleclaude role add|remove|lead <role>` does
+  the same; the model has no tool for it. A wrapped session starts with
+  `teleclaude run --role <role>` (repeatable). Clearing a session's roles gives it the bot's
+  default role.
 - **Which wins:** a person's command beats `--role`, and the latest command wins. The session's
   plugin keeps what a command set and sends it on every attach; the sidecar keeps a copy with the
   session's identity.

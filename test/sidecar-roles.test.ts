@@ -128,19 +128,59 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
     });
   });
 
-  it("gives a session with none set the bot's default role; generic on purpose stays", async () => {
+  it("gives a session with none set, or its roles cleared, the bot's default role", async () => {
     await start({ ...DESIGNER, default: "front-desk" });
     await session("a");
     const reply = await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
     expect(reply.roles).toEqual({ byCommand: false, held: ["front-desk"] });
     await session("b");
-    const generic = await ctl({
+    const cleared = await ctl({
       type: "attach",
       sessionId: "b",
       identity: { name: "b" },
       roles: [],
     });
-    expect(generic.roles).toEqual({ set: [], byCommand: true, held: [] });
+    expect(cleared.roles).toEqual({ set: [], byCommand: true, held: ["front-desk"] });
+    const set = await ctl({ type: "roles", sessionId: "b", roles: ["designer"] });
+    expect(set.roles?.held).toEqual(["designer"]);
+    const again = await ctl({ type: "roles", sessionId: "b", roles: [] });
+    expect(again.roles?.held).toEqual(["front-desk"]);
+  });
+
+  it("takes the lead on a person's /teleclaude role lead, as the owner's /role lead", async () => {
+    const sidecar = await start(DESIGNER);
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" }, roles: ["front-desk"] });
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } });
+    expect(sidecar.attachedLabel).toBe("project-a");
+    const led = await ctl({ type: "lead", sessionId: "b", role: "front-desk" });
+    expect(led.lead).toEqual({ moved: true, roleAdded: true });
+    expect(led.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(sidecar.attachedLabel).toBe("project-b");
+    expect((await ctl({ type: "lead", sessionId: "b", role: "front-desk" })).lead).toEqual({
+      moved: false,
+    });
+    await expect(ctl({ type: "lead", sessionId: "b", role: "designer" })).rejects.toThrow(
+      /designer has no lead: its dispatch is first-available/,
+    );
+    await expect(ctl({ type: "lead", sessionId: "b", role: "coder" })).rejects.toThrow(
+      /does not define coder/,
+    );
+  });
+
+  it("reports the default role back when the owner removes it", async () => {
+    const sidecar = await start({ ...DESIGNER, default: "designer" });
+    await session("a");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    const bId =
+      (await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } })).identity?.id ?? "";
+    expect(await sidecar.changeRoles(bId, "remove", "designer")).toEqual({
+      status: "default",
+      name: "b",
+      held: ["designer"],
+    });
   });
 
   it("lets a person's command win over roles given at launch", async () => {

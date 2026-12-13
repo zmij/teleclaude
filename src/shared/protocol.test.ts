@@ -147,7 +147,7 @@ describe("parseRequest", () => {
       roles: ["front-desk", "designer"],
       rolesSource: "launch",
     });
-    // A plugin's own copy (a person's command) is the default source; empty: generic.
+    // A plugin's own copy (a person's command) is the default source; empty: cleared.
     expect(
       parseRequest({ id: 1, type: "attach", sessionId: "s", roles: [], rolesSource: "command" }),
     ).toEqual({ id: 1, type: "attach", sessionId: "s", roles: [] });
@@ -170,6 +170,13 @@ describe("parseRequest", () => {
       roles: ["designer"],
     });
     expect(() => parseRequest({ id: 2, type: "roles", sessionId: "s" })).toThrow(/roles must be/);
+    expect(parseRequest({ id: 3, type: "lead", sessionId: "s", role: "front-desk" })).toEqual({
+      id: 3,
+      type: "lead",
+      sessionId: "s",
+      role: "front-desk",
+    });
+    expect(() => parseRequest({ id: 3, type: "lead", sessionId: "s" })).toThrow(/role names/);
   });
 
   it("accepts a resume flag on attach and checks its type", () => {
