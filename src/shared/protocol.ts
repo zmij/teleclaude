@@ -716,6 +716,12 @@ type RequestKind =
       takeover?: boolean;
       /** The session declares itself front-desk capable (#225, step 5). */
       frontDesk?: boolean;
+      /**
+       * The session was last told it holds the front desk (a sidecar that
+       * restarted since cannot know): once the role is settled, a session that
+       * does not hold it now is told so, once.
+       */
+      wasFront?: boolean;
     }
   | { id: number; type: "detach"; sessionId: string }
   /**
@@ -2426,7 +2432,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       return { id, type, sessionId, range: range as UsageRange, by: by as UsageBy };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover, frontDesk } = record;
+      const { ifUnattached, resume, takeover, frontDesk, wasFront } = record;
       if (ifUnattached !== undefined && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -2439,6 +2445,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (frontDesk !== undefined && typeof frontDesk !== "boolean") {
         throw new ProtocolError("frontDesk must be a boolean");
       }
+      if (wasFront !== undefined && typeof wasFront !== "boolean") {
+        throw new ProtocolError("wasFront must be a boolean");
+      }
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       return {
@@ -2449,6 +2458,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
         ...(frontDesk !== undefined && { frontDesk }),
+        ...(wasFront === true && { wasFront }),
         ...(identity !== undefined && { identity }),
       };
     }

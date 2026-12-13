@@ -1273,6 +1273,46 @@ export class SidecarServer {
   }
 
   /**
+   * A session that attaches believing it holds the front desk (it was last
+   * told so, by this sidecar or one that ran before a restart) and does not
+   * hold it now is told so, once: a restarted sidecar has no previous holder
+   * to tell. Not a session out of usage limits (it could not take it in).
+   */
+  #correctStaleFront(sessionId: string): void {
+    const session = this.#attachments.attachedSession(sessionId);
+    const current = this.#attachments.attached;
+    if (
+      session === undefined ||
+      current?.sessionId === sessionId ||
+      !this.#attachments.hasHeadroom(sessionId)
+    ) {
+      return;
+    }
+    const to =
+      current === undefined
+        ? undefined
+        : {
+            session: this.#identityOf(current.sessionId),
+            name: this.#sessionName(current.sessionId, current),
+          };
+    this.#log(
+      `front desk: ${this.#identityOf(sessionId)} reattached believing it held the role; told it does not (${
+        to === undefined ? "none" : to.session
+      } holds it)`,
+    );
+    this.#write(session.connection, {
+      type: "event",
+      event: {
+        type: "front-desk",
+        front: false,
+        note: to === undefined ? "No front desk." : `Front desk is now ${to.name}.`,
+        reason: "the sidecar restarted",
+        ...(to !== undefined && { to }),
+      },
+    });
+  }
+
+  /**
    * Whether holding the front desk means anything to a session that took it
    * with no one before it: another session is attached, or another has its
    * own topic in the owner's chat (several sessions were attached at some
@@ -2485,7 +2525,11 @@ export class SidecarServer {
       this.#options.onCommandsChange?.(commands);
     }
     // The notices about sessions that left are made: forget their identities.
-    this.#leftIdentities.clear();
+    // Not while closing: every attachment ended at once, and the notices come
+    // one connection at a time, so the later ones still need theirs.
+    if (!this.#closing) {
+      this.#leftIdentities.clear();
+    }
   }
 
   /** Number of registered sessions. */
@@ -3171,6 +3215,9 @@ export class SidecarServer {
             "the owner's /frontdesk, restored",
           );
           await this.#apply(restored.effects);
+        }
+        if (request.wasFront === true) {
+          this.#correctStaleFront(sessionId);
         }
         if (
           identity !== undefined &&

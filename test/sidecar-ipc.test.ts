@@ -2109,6 +2109,85 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     expect(a.events.filter((event) => event.type === "front-desk")).toEqual([]);
   });
 
+  it("tells a session that reattaches believing it held the front desk that it does not", async () => {
+    await start();
+    const ids = await two();
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await start();
+    // alpha comes back first and takes the role; beta was last told it held it.
+    const a = await session("a");
+    const alpha = await attach("a", "alpha", ids.alpha);
+    const b = await session("b");
+    await ctl({
+      type: "attach",
+      sessionId: "b",
+      identity: { id: ids.beta, name: "beta" },
+      wasFront: true,
+    });
+    await vi.waitFor(() =>
+      expect(b.events.filter((event) => event.type === "front-desk")).toEqual([
+        {
+          type: "front-desk",
+          front: false,
+          note: "Front desk is now alpha.",
+          reason: "the sidecar restarted",
+          to: { session: alpha, name: "alpha" },
+        },
+      ]),
+    );
+    // Told once: attaching again (already attached) believing nothing says nothing more.
+    await ctl({ type: "attach", sessionId: "b", identity: { id: ids.beta, name: "beta" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(b.events.filter((event) => event.type === "front-desk")).toHaveLength(1);
+    expect(a.events.filter((event) => event.type === "front-desk" && !event.front)).toEqual([]);
+  });
+
+  it("says nothing to a session that reattaches believing it holds the role and does", async () => {
+    await start();
+    const ids = await two();
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await start();
+    const a = await session("a");
+    await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: ids.alpha, name: "alpha" },
+      wasFront: true,
+    });
+    await vi.waitFor(() =>
+      expect(a.events.filter((event) => event.type === "front-desk")).toHaveLength(1),
+    );
+    expect(a.events.filter((event) => event.type === "front-desk")[0]).toMatchObject({
+      front: true,
+    });
+  });
+
+  it("names every session by its identity in the log when the sidecar closes", async () => {
+    const lines: string[] = [];
+    await start(undefined, { log: (line: string) => lines.push(line) });
+    const { alpha, beta } = await two();
+    await server.close();
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await vi.waitFor(() =>
+      expect(lines.filter((line) => line.startsWith("front desk: "))).toContainEqual(
+        expect.stringMatching(new RegExp(`^front desk: (${alpha}|${beta}) -> none`)),
+      ),
+    );
+    for (const line of lines.filter((line) => line.startsWith("front desk: "))) {
+      expect(line).not.toMatch(/front desk: [ab] /);
+      expect(line).not.toMatch(/-> [ab]:/);
+    }
+    await start();
+  });
+
   it("rule 2: the owner's reply goes to the session that sent the message", async () => {
     await start();
     const { a, b } = await two();

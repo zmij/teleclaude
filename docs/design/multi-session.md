@@ -172,7 +172,11 @@ could not take the notice in). Switchovers are for several sessions only: a sess
 is never told about the role. The first session to attach is told it took the role
 (`reason: "the first session attached"`, no `from`) when the role matters: another session is
 attached, or another session has its own topic in the owner's chat (several were attached at some
-time), as after a sidecar restart. The plugin shows a toast and hands
+time), as after a sidecar restart. A restarted sidecar does not know who held the role before,
+so the plugin remembers what its session was last told (per bot) and says so when it attaches
+again (`wasFront`); once the role is settled, a session that believed it held it and does not is
+told so once (`front: false`, `reason: "the sidecar restarted"`, with who holds it now). The
+plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
 new DMs and the old one finishes in its own topic.

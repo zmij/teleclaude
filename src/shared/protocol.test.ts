@@ -114,6 +114,23 @@ describe("parseRequest", () => {
     ).toThrow(/ifUnattached must be a boolean/);
   });
 
+  it("accepts the front-desk belief on attach and checks its type", () => {
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", wasFront: true })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+      wasFront: true,
+    });
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", wasFront: false })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+    });
+    expect(() => parseRequest({ id: 1, type: "attach", sessionId: "s", wasFront: "yes" })).toThrow(
+      /wasFront must be a boolean/,
+    );
+  });
+
   it("accepts a resume flag on attach and checks its type", () => {
     expect(parseRequest({ id: 1, type: "attach", sessionId: "s", resume: true })).toEqual({
       id: 1,
