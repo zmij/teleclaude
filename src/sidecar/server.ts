@@ -107,7 +107,7 @@ import {
   type FrontDeskPicker,
   type Registration,
 } from "./attachment.js";
-import { readingOf } from "./limits.js";
+import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import {
@@ -562,13 +562,39 @@ export interface SessionTopics {
 /** What `/frontdesk` did (see {@link SidecarServer.makeFrontDesk}). */
 export type FrontDeskChoice =
   | { status: "not-attached"; name: string }
-  | { status: "already"; name: string }
+  | { status: "already"; name: string; limited?: FrontDeskLimit }
   | {
       status: "moved";
       name: string;
       sessionId: string;
       previous?: { sessionId: string; name: string; watches: number };
+      limited?: FrontDeskLimit;
     };
+
+/**
+ * The chosen session is out of its usage limits (#225, step 6): it holds the
+ * role all the same, and messages for the front desk are held until it has
+ * headroom (or a failover moves the role on).
+ */
+export interface FrontDeskLimit {
+  /** When the limit lifts, ms since epoch, if the session said. */
+  resetsAt?: number;
+  /** " until 14:05", or empty when the reset time is unknown. */
+  until: string;
+}
+
+/**
+ * What `/frontdesk`'s reply adds when the chosen session is out of its usage
+ * limits: it takes the role all the same, and messages wait until the limit lifts.
+ */
+export function frontDeskLimitWarning(name: string, limited: FrontDeskLimit | undefined): string {
+  if (limited === undefined) {
+    return "";
+  }
+  return limited.until === ""
+    ? ` ⚠️ ${name} is out of its usage limits (reset time unknown): messages for the front desk are held until it has headroom again.`
+    : ` ⚠️ ${name} is out of its usage limits${limited.until}: messages for the front desk are held until then.`;
+}
 
 /** The reply to the owner's first message in a detached session's topic. */
 export function offlineReply(name: string): string {
@@ -1781,8 +1807,9 @@ export class SidecarServer {
     }
     // The owner's choice outlives a reconnect (a sidecar restart, a resume).
     this.#chooseFrontDesk(this.#identityOf(target.session.sessionId));
+    const limited = this.#limitOf(target.session.sessionId);
     if (!result.changed) {
-      return { status: "already", name: target.name };
+      return { status: "already", name: target.name, ...(limited !== undefined && { limited }) };
     }
     const previous = result.previous;
     await this.#apply(result.effects);
@@ -1798,6 +1825,19 @@ export class SidecarServer {
           watches: this.#watchCount(previous.sessionId),
         },
       }),
+      ...(limited !== undefined && { limited }),
+    };
+  }
+
+  /** A session's usage limit, while it is out of limits; undefined while it has headroom. */
+  #limitOf(sessionId: string): FrontDeskLimit | undefined {
+    if (this.#attachments.hasHeadroom(sessionId)) {
+      return undefined;
+    }
+    const resetsAt = this.#attachments.usage(sessionId)?.resetsAt;
+    return {
+      ...(resetsAt !== undefined && { resetsAt }),
+      until: untilText(resetsAt, Date.now(), this.#options.timeZone),
     };
   }
 

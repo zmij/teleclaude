@@ -141,7 +141,16 @@ it gets the role back ("Front desk is now b (the owner's /frontdesk, restored)" 
 log line). The choice is forgotten when the owner chooses another session (no flipping back when
 the old one returns), when the chosen session detaches on purpose or forgets its identity, and
 when the role moves away from it while it is still attached (it stopped being capable, ran out of
-limits, or another session took over on purpose): only a dropped connection keeps it.
+limits, or another session took over on purpose): only a dropped connection keeps it. Limits
+win: a failover on usage limits forgets the choice. A reconnect counts however long it took, a
+resume after the session's own restart included. A deliberate attach (`/teleclaude connect`) of
+the chosen session neither restores the role nor forgets the choice: a later reconnect still
+restores it.
+
+`/frontdesk` to a session that is out of its usage limits still gives it the role (the owner's
+word), and the reply says so: "⚠️ b is out of its usage limits until 14:05: messages for the front
+desk are held until then" (or that the reset time is unknown). A later limit report from it fails
+the role over as usual.
 
 What moves with the role: General (and the rest of what has no session of its own, such as other
 people's DMs), and the old front desk's unanswered messages. The sidecar notes each message it

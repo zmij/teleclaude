@@ -282,7 +282,9 @@ With several sessions on one bot, `--front-desk` makes the wrapped session front
 every bot it attaches to: the sidecar gives it General and the messages no session has of its own
 when the role is free, or held by a session that isn't capable. `/teleclaude frontdesk off`, sent
 to the session, overrides it for one bot. `/frontdesk` in a session's topic moves the role by hand,
-and that choice survives a sidecar restart: the session gets the role back when it reconnects.
+and that choice survives a sidecar restart: the session gets the role back when it reconnects
+(not on a deliberate `/teleclaude connect`; a failover on usage limits forgets the choice). Choosing
+a session that is out of limits works, with a warning saying until when its messages wait.
 The sidecar prefers the capable session with the most usage left, and when the front desk runs out
 of its usage limits the role moves to another capable one ("Front desk is now b (a is out of limits
 until 14:05)" in Status), with its unanswered messages. If none has headroom, the front desk's

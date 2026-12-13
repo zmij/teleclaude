@@ -8,6 +8,7 @@ import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import {
   type DraftRequest,
+  frontDeskLimitWarning,
   type IncomingMessage,
   type Messenger,
   NO_SESSION_REPLY,
@@ -1403,6 +1404,45 @@ describe("sidecar IPC: the owner's /frontdesk across a reconnect", () => {
     await ctl({ type: "settings", sessionId: "b", settings: { frontDesk: false } });
     expect(front()).toBe("a");
     expect(store.sessions.frontDeskChoice()).toBeUndefined();
+  });
+
+  it("gives the role to a session out of limits on the owner's word, and says until when", async () => {
+    await attach("a");
+    await attach("b");
+    const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
+    await ctl({
+      type: "limits",
+      sessionId: "b",
+      windows: [{ kind: "five_hour", percentUsed: 100, resetsAt }],
+      limited: true,
+      resetsAt,
+    });
+    const choice = await server.makeFrontDesk(ids.get("b") ?? "");
+    expect(choice).toMatchObject({ status: "moved", name: "b", limited: { resetsAt } });
+    // The owner's word holds: b is the front desk, its messages wait for the limit.
+    expect(front()).toBe("b");
+    const limited = choice.status === "moved" ? choice.limited : undefined;
+    expect(limited?.until).toMatch(/^ until (\w{3} )?\d\d:\d\d$/);
+    expect(frontDeskLimitWarning("b", limited)).toBe(
+      ` ⚠️ b is out of its usage limits${limited?.until}: messages for the front desk are held until then.`,
+    );
+    expect(await server.makeFrontDesk(ids.get("b") ?? "")).toMatchObject({
+      status: "already",
+      limited: { resetsAt },
+    });
+    // A new limit report fails the role over to a (limits win), and forgets the choice.
+    await ctl({ type: "limits", sessionId: "b", windows: [], limited: true });
+    expect(front()).toBe("a");
+    expect(store.sessions.frontDeskChoice()).toBeUndefined();
+    // Chosen again, without a known reset time.
+    const again = await server.makeFrontDesk(ids.get("b") ?? "");
+    expect(again).toMatchObject({ status: "moved", name: "b", limited: { until: "" } });
+    expect(again.status === "moved" && again.limited?.resetsAt).toBe(undefined);
+    expect(front()).toBe("b");
+    expect(frontDeskLimitWarning("b", { until: "" })).toBe(
+      " ⚠️ b is out of its usage limits (reset time unknown): messages for the front desk are held until it has headroom again.",
+    );
+    expect(frontDeskLimitWarning("b", undefined)).toBe("");
   });
 
   it("keeps the choice while the chosen session's connection is gone", async () => {
