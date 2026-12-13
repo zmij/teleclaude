@@ -31619,6 +31619,7 @@ var options = {
   "new-name": { type: "string" },
   takeover: { type: "boolean" },
   "front-desk": { type: "string" },
+  "was-front": { type: "boolean" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // handoff: the session whose held messages go (#225); --target names where.
@@ -31784,7 +31785,8 @@ async function request(verb, sessionId) {
         ...values.takeover === true && { takeover: true },
         ...values["front-desk"] !== void 0 && {
           frontDesk: frontDeskFlag(values["front-desk"])
-        }
+        },
+        ...values["was-front"] === true && { wasFront: true }
       };
     case "forget":
       return { type: "forget", sessionId };

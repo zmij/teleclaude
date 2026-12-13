@@ -6277,6 +6277,8 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       if (event.reason === "requested" || event.reason === "taken-over") {
         void rememberAttachments($, (saved) => withoutBot(saved, bot));
         forgetIdentityNote($, bot);
+        // Detached on purpose: it holds no role there any more.
+        void rememberFrontDesk($, bot, false);
       }
       $.ui.toast(
         event.reason === "taken-over"
@@ -6301,6 +6303,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
           ? `teleclaude: this session is ${bot}'s front desk now. ${event.note}`
           : `teleclaude: this session is no longer ${bot}'s front desk. ${event.note}`,
       );
+      void rememberFrontDesk($, bot, event.front);
       // The session itself is told too, so it takes over or hands over (one per move).
       const text = present(frontDeskEvent(bot, event), "agent", formatFrontDesk(bot, event));
       meterPrompt(bot, text);
@@ -7623,7 +7626,49 @@ async function rememberAttachments(
 async function frontDeskArgs($: EngineInterface, bot: string): Promise<string[]> {
   const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot]?.frontDesk;
   const capable = saved ?? (wrapperFrontDesk ? true : undefined);
-  return capable === undefined ? [] : [`--front-desk=${capable ? "on" : "off"}`];
+  const args = capable === undefined ? [] : [`--front-desk=${capable ? "on" : "off"}`];
+  // Last told it holds the role: a sidecar that restarted since tells it if it no longer does.
+  if ((await frontDeskBeliefs($))[bot] === true) {
+    args.push("--was-front");
+  }
+  return args;
+}
+
+/**
+ * What this session was last told about the front desk, per bot: the role
+ * moves with notices, but a sidecar that restarted cannot send the one that
+ * would end it, so the attach says what the session believes.
+ */
+const FRONT_DESK_BELIEF = { plugin: "teleclaude", key: "front-desk" } as const;
+
+async function frontDeskBeliefs($: EngineInterface): Promise<Record<string, boolean>> {
+  return readFrontDeskBeliefs((await $.state.get(FRONT_DESK_BELIEF)).value);
+}
+
+function readFrontDeskBeliefs(value: unknown): Record<string, boolean> {
+  const beliefs: Record<string, boolean> = {};
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    for (const [bot, front] of Object.entries(value)) {
+      if (typeof front === "boolean") {
+        beliefs[bot] = front;
+      }
+    }
+  }
+  return beliefs;
+}
+
+async function rememberFrontDesk($: EngineInterface, bot: string, front: boolean): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const held = await $.state.get(FRONT_DESK_BELIEF);
+    const beliefs = readFrontDeskBeliefs(held.value);
+    if (beliefs[bot] === front) {
+      return;
+    }
+    beliefs[bot] = front;
+    if ((await $.state.set(FRONT_DESK_BELIEF, beliefs, { ifVersion: held.version })).isSet) {
+      return;
+    }
+  }
 }
 
 async function recordSettings($: EngineInterface, bot: string, entry: PersistedBot): Promise<void> {

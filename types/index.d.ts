@@ -66,6 +66,8 @@ declare module "claude-code" {
     teleclaude: {
       /** The bots this session is attached to, their delegation, widget handlers and tag changes; survives plugin reloads. */
       attachments: PersistedAttachments;
+      /** What this session was last told about the front desk, per bot (true: it holds the role); survives plugin reloads. */
+      "front-desk": Record<string, boolean>;
     };
   }
 }

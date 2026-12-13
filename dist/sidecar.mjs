@@ -33394,7 +33394,7 @@ function parseRequestKind(record) {
       return { id, type, sessionId, range, by };
     }
     case "attach": {
-      const { ifUnattached, resume, takeover, frontDesk } = record;
+      const { ifUnattached, resume, takeover, frontDesk, wasFront } = record;
       if (ifUnattached !== void 0 && typeof ifUnattached !== "boolean") {
         throw new ProtocolError("ifUnattached must be a boolean");
       }
@@ -33407,6 +33407,9 @@ function parseRequestKind(record) {
       if (frontDesk !== void 0 && typeof frontDesk !== "boolean") {
         throw new ProtocolError("frontDesk must be a boolean");
       }
+      if (wasFront !== void 0 && typeof wasFront !== "boolean") {
+        throw new ProtocolError("wasFront must be a boolean");
+      }
       const identity = record.identity === void 0 ? void 0 : parseIdentityClaim(record.identity);
       return {
         id,
@@ -33416,6 +33419,7 @@ function parseRequestKind(record) {
         ...resume === true && { resume },
         ...takeover === true && { takeover },
         ...frontDesk !== void 0 && { frontDesk },
+        ...wasFront === true && { wasFront },
         ...identity !== void 0 && { identity }
       };
     }
@@ -50303,6 +50307,36 @@ var SidecarServer = class {
     }
   }
   /**
+   * A session that attaches believing it holds the front desk (it was last
+   * told so, by this sidecar or one that ran before a restart) and does not
+   * hold it now is told so, once: a restarted sidecar has no previous holder
+   * to tell. Not a session out of usage limits (it could not take it in).
+   */
+  #correctStaleFront(sessionId) {
+    const session = this.#attachments.attachedSession(sessionId);
+    const current = this.#attachments.attached;
+    if (session === void 0 || current?.sessionId === sessionId || !this.#attachments.hasHeadroom(sessionId)) {
+      return;
+    }
+    const to = current === void 0 ? void 0 : {
+      session: this.#identityOf(current.sessionId),
+      name: this.#sessionName(current.sessionId, current)
+    };
+    this.#log(
+      `front desk: ${this.#identityOf(sessionId)} reattached believing it held the role; told it does not (${to === void 0 ? "none" : to.session} holds it)`
+    );
+    this.#write(session.connection, {
+      type: "event",
+      event: {
+        type: "front-desk",
+        front: false,
+        note: to === void 0 ? "No front desk." : `Front desk is now ${to.name}.`,
+        reason: "the sidecar restarted",
+        ...to !== void 0 && { to }
+      }
+    });
+  }
+  /**
    * Whether holding the front desk means anything to a session that took it
    * with no one before it: another session is attached, or another has its
    * own topic in the owner's chat (several sessions were attached at some
@@ -51366,7 +51400,9 @@ var SidecarServer = class {
       this.#reportedCommands = key;
       this.#options.onCommandsChange?.(commands);
     }
-    this.#leftIdentities.clear();
+    if (!this.#closing) {
+      this.#leftIdentities.clear();
+    }
   }
   /** Number of registered sessions. */
   get sessions() {
@@ -51965,6 +52001,9 @@ var SidecarServer = class {
             "the owner's /frontdesk, restored"
           );
           await this.#apply(restored.effects);
+        }
+        if (request.wasFront === true) {
+          this.#correctStaleFront(sessionId);
         }
         if (identity !== void 0 && this.#options.sessionTopics?.known(identity.id) === void 0) {
           const session = this.#attachments.attachedSession(sessionId);
