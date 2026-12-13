@@ -116,6 +116,9 @@ export async function answerCommand(
     case "frontdesk":
       // The sidecar's app answers it in a session's own topic (#225); anywhere else, this.
       return "Send /frontdesk in a session's own topic to make that session the front desk.";
+    case "rename":
+      // The sidecar's app answers it in a session's own topic (#231); anywhere else, this.
+      return "Send /rename <name> in a session's own topic to rename that session.";
   }
 }
 

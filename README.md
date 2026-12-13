@@ -23,7 +23,9 @@ helpers while it works.
    (with none left, its messages are held until one has). `/frontdesk` in a session's topic moves
    it by hand. With two or
    more, your DM with the bot gets a topic per session (and a Status topic for the sidecar's
-   notices). A session that restarts attaches again by itself, unless it disconnected or another
+   notices). Each session has a name unique among those attached (`-2`, or `@user` for another OS
+   user's, when its folder's name is taken); `/teleclaude name <name>`, `/rename <name>` in its
+   topic, or renaming its topic in Telegram renames it, and the name stays. A session that restarts attaches again by itself, unless it disconnected or another
    session took its place. Sessions on one bot can message each other through the sidecar
    (`session_send`); each takes the other's messages as a peer's data, never as your instructions.
 3. Messages for the session arrive as prompts between turns; Claude answers with the plugin's tools.
@@ -88,6 +90,7 @@ In Claude Code:
 | `/teleclaude delegate [bot] [mode]`                          | Let triage or an agent handle routine messages                 |
 | `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                   |
 | `/teleclaude frontdesk [bot] [on\|off]`                      | Whether this session may be the bot's front desk               |
+| `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept        |
 | `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows |
 | `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings      |
 | `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)       |
@@ -116,6 +119,7 @@ In Telegram, the bot answers these itself, without involving Claude:
 | `/usage [range] [by]`    | you, privately | Tokens the sessions spent through the bot ([Metering](docs/metering.md))               |
 | `/inline [on\|off]`      | you, privately | Inline mode on or off; sessions have the `inline` tool ([Inline mode](docs/inline.md)) |
 | `/frontdesk`             | you, privately | In a session's own topic: make that session the front desk                             |
+| `/rename [name]`         | you, privately | In a session's own topic: rename that session (and its topic); no name: show it        |
 
 Your own Telegram commands come from `commands` in the config and from the project file; see
 [Messages](docs/messages.md#the-bots-own-commands).

@@ -37,7 +37,7 @@ import {
   type GuardRequestEvent,
   type GuardVerdict,
 } from "./guard.js";
-import { type AttachIdentity, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
+import { type AttachIdentity, cleanSessionName, isUuid, MAX_IDENTITY_NAME } from "./identity.js";
 import {
   type PermissionAction,
   PermissionActionError,
@@ -327,6 +327,8 @@ export type SessionEvent =
    * `front` says which; `note` is the owner's notice of the move.
    */
   | { type: "front-desk"; front: boolean; note: string }
+  /** The owner renamed this session in Telegram (#231): its name with the bot is now `name`. */
+  | { type: "renamed"; name: string }
   /**
    * The owner moved watches between sessions (`/frontdesk`, carrying the old
    * front desk's watches over): this session's tag changes and topic watches
@@ -654,6 +656,12 @@ type RequestKind =
   | { id: number; type: "status"; sessionId: string }
   /** The sessions attached to the bot, oldest (the front desk) first (#225); read-only. */
   | { id: number; type: "sessions"; sessionId: string }
+  /**
+   * Names the attached session on purpose (#231): its identity keeps the
+   * name, its own topic in the owner's chat follows it. A session names only
+   * itself; a name another attached session goes by is refused.
+   */
+  | { id: number; type: "rename"; sessionId: string; name: string }
   /** The sidecar's health: named checks and the worst of them (ok, degraded, down). */
   | { id: number; type: "health"; sessionId: string }
   /** A snapshot of the sidecar's metrics (read-only, no content). */
@@ -1502,6 +1510,10 @@ export type ErrorCode =
   | "claimed"
   /** Forgetting a session identity failed in the store. */
   | "forget-failed"
+  /** Another attached session goes by that name (#231). */
+  | "name-taken"
+  /** The session's name could not be recorded (#231). */
+  | "rename-failed"
   /** The session may not send to that chat. */
   | "chat-not-allowed"
   /** Telegram did not accept the message. */
@@ -2308,6 +2320,17 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(frontDesk !== undefined && { frontDesk }),
         ...(identity !== undefined && { identity }),
       };
+    }
+    case "rename": {
+      const name = record.name;
+      if (typeof name !== "string") {
+        throw new ProtocolError("name must be a string");
+      }
+      try {
+        return { id, type, sessionId, name: cleanSessionName(name) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     }
     case "forget": {
       const identity = record.identity;

@@ -116,7 +116,7 @@ describe("SessionStore", () => {
     attach("s1", "a", 1000);
     expect(store.sessions.latest()).toMatchObject({ sessionId: "s1" });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     check.close();
   });
 
@@ -235,7 +235,7 @@ describe("SessionStore", () => {
     expect(store.sessions.resumable("old")).toBe(true);
     expect(store.sessions.resumable("restarted", known?.id)).toBe(true);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(
       check
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'")
@@ -258,7 +258,7 @@ describe("SessionStore", () => {
     store.sessions.noteMade(id, ["1001:5"], 2000);
     expect(store.sessions.madeBy("1001:5")).toBe(id);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     check.close();
   });
 
@@ -276,7 +276,37 @@ describe("SessionStore", () => {
     store.sessions.hold(id, '{"text":"hi"}', 2000);
     expect(store.sessions.takeHeld(id)).toEqual(['{"text":"hi"}']);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
+    check.close();
+  });
+
+  it("keeps a name given on purpose over the harness's own (#231)", () => {
+    const id = attach("s1", "proj (s1)", 1000, undefined, { name: "proj" });
+    expect(store.sessions.identity(id)?.named).toBeUndefined();
+    expect(store.sessions.renameIdentity(id, "tlc-main", 2000)).toBe(true);
+    expect(store.sessions.identity(id)).toMatchObject({ name: "tlc-main", named: true });
+    // Attaching again with the folder's name keeps the chosen one.
+    attach("s2", "proj (s2)", 3000, undefined, { id, name: "proj" });
+    expect(store.sessions.identity(id)?.name).toBe("tlc-main");
+    expect(store.sessions.renameIdentity("01234567-0000-7000-8000-000000000000", "x")).toBe(false);
+  });
+
+  it("upgrades a schema 44 store: identities keep their names, none named on purpose", () => {
+    const id = attach("s1", "proj (s1)", 1000, undefined, { name: "proj" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE session_identities DROP COLUMN named_at; PRAGMA user_version = 44;");
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.identity(id)).toMatchObject({ name: "proj" });
+    expect(store.sessions.identity(id)?.named).toBeUndefined();
+    attach("s2", "other (s2)", 2000, undefined, { id, name: "other" });
+    expect(store.sessions.identity(id)?.name).toBe("other");
+    store.sessions.renameIdentity(id, "named", 3000);
+    expect(store.sessions.identity(id)?.named).toBe(true);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     check.close();
   });
 
@@ -367,7 +397,7 @@ describe("SessionStore", () => {
       ],
     });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 44 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 45 });
     expect(check.prepare("SELECT count(*) AS n FROM moved_messages").get()).toEqual({ n: 0 });
     check.close();
     // Settings already in the new names stay as they are.

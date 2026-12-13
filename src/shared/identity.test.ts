@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  cleanSessionName,
   deleteIdentity,
   identityDir,
   identityPath,
@@ -37,6 +38,22 @@ describe("session names", () => {
     expect(sessionName("  ", undefined)).toBe("session");
     expect(sessionName("a\n b", undefined)).toBe("a b");
     expect(sessionName("x".repeat(100), undefined)).toHaveLength(64);
+  });
+
+  it("checks a name given on purpose, dropping a status mark (#231)", () => {
+    expect(cleanSessionName("  tlc   main ")).toBe("tlc main");
+    expect(cleanSessionName("whq 🟢")).toBe("whq");
+    expect(cleanSessionName("whq🔴 ⏳")).toBe("whq");
+    expect(() => cleanSessionName("🟢")).toThrow(/1 to 64/);
+    expect(() => cleanSessionName("x".repeat(65))).toThrow(/1 to 64/);
+    expect(() => cleanSessionName("two\nlines")).toThrow(/one line/);
+    expect(() => cleanSessionName("bell\u0007")).toThrow(/control/);
+    expect(parseRequest({ id: 1, type: "rename", sessionId: "s", name: " a " })).toMatchObject({
+      name: "a",
+    });
+    expect(() => parseRequest({ id: 1, type: "rename", sessionId: "s", name: "" })).toThrow(
+      ProtocolError,
+    );
   });
 });
 

@@ -1642,6 +1642,85 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     await server.deliverMessage(inThread("third", thread));
     expect(owner.all.filter((sent) => sent.text === offlineReply("beta"))).toHaveLength(2);
   });
+
+  it("gives a second session with a taken name a free one (#231)", async () => {
+    await session("a");
+    await session("b");
+    await session("c");
+    await attach("a", "teleclaude");
+    const second = await attach("b", "TeleClaude");
+    const third = await attach("c", "teleclaude");
+    expect(store.sessions.identity(second)?.name).toBe("TeleClaude-2");
+    expect(store.sessions.identity(third)?.name).toBe("teleclaude-3");
+    await vi.waitFor(() =>
+      expect(topics.names.get(topics.known(second) ?? 0)).toBe("TeleClaude-2"),
+    );
+    // Back after a restart, the second keeps its name although the plain one is free.
+    await ctl({ type: "detach", sessionId: "a" });
+    await ctl({ type: "detach", sessionId: "b" });
+    await attach("b", "TeleClaude", second);
+    expect(store.sessions.identity(second)?.name).toBe("TeleClaude-2");
+  });
+
+  it("lets a session name itself; its topic follows, and the name outlives a reattach (#231)", async () => {
+    await session("a");
+    await session("b");
+    const alpha = await attach("a", "alpha");
+    await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(alpha);
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "alpha 🟢"]));
+
+    const reply = await ctl({ type: "rename", sessionId: "a", name: "  tlc  main 🟢" });
+    expect(reply.identity).toEqual({ id: alpha, name: "tlc main", fresh: false });
+    await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "tlc main 🟢"]));
+    const listed = (await ctl({ type: "sessions", sessionId: "b" })).sessions ?? [];
+    expect(listed.map((s) => s.name)).toContain("tlc main");
+
+    // Taken (whatever the case), or not a name: refused.
+    await expect(ctl({ type: "rename", sessionId: "a", name: "BETA" })).rejects.toThrow(
+      /another attached session goes by beta/,
+    );
+    await expect(ctl({ type: "rename", sessionId: "a", name: "two\nlines" })).rejects.toThrow(
+      /one line/,
+    );
+    // An unattached session names nothing.
+    await session("c");
+    await expect(ctl({ type: "rename", sessionId: "c", name: "gamma" })).rejects.toThrow(
+      /not attached/,
+    );
+
+    // Attaching again with the folder's name keeps the chosen one.
+    await ctl({ type: "detach", sessionId: "a" });
+    await attach("a", "alpha", alpha);
+    expect(store.sessions.identity(alpha)?.name).toBe("tlc main");
+  });
+
+  it("renames a session for the owner, telling it, and puts a refused title back (#231)", async () => {
+    const a = await session("a");
+    await session("b");
+    const alpha = await attach("a", "alpha");
+    await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(alpha);
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "alpha 🟢"]));
+
+    const done = server.renameSession(alpha, "renamed 🟢", {
+      by: "owner",
+      topicTitle: "renamed 🟢",
+    });
+    expect(done).toEqual({ ok: true, name: "renamed", previous: "alpha" });
+    await vi.waitFor(() => expect(a.events).toContainEqual({ type: "renamed", name: "renamed" }));
+    // The title the owner gave already shows the name and mark: no rename back.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const ofThread = () => renames.filter(([t]) => t === thread);
+    expect(ofThread().at(-1)).toEqual([thread, "alpha 🟢"]);
+
+    const refused = server.renameSession(alpha, "beta", { by: "owner", topicTitle: "beta" });
+    expect(refused).toMatchObject({ ok: false, code: "name-taken" });
+    await vi.waitFor(() => expect(ofThread().at(-1)).toEqual([thread, "renamed 🟢"]));
+    expect(store.sessions.identity(alpha)?.name).toBe("renamed");
+  });
 });
 
 describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {

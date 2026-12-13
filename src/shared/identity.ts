@@ -64,6 +64,26 @@ export function sessionName(given: string | undefined, project: string | undefin
   return raw.replace(/\s+/g, " ").slice(0, MAX_IDENTITY_NAME);
 }
 
+/** The status marks the sidecar puts after a session topic's name (🟢 online, ⏳ waiting, 🔴 offline). */
+const TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
+
+/**
+ * A name a session is given on purpose (#231), checked and tidied: one line,
+ * no control characters, 1 to MAX_IDENTITY_NAME characters. A status mark at
+ * its end (the owner renaming a session's topic in Telegram keeps it there)
+ * is dropped, and runs of spaces become one. Throws with the reason.
+ */
+export function cleanSessionName(raw: string): string {
+  if (/[\p{Cc}\u2028\u2029]/u.test(raw.replace(/[ \t]/g, ""))) {
+    throw new Error("a session name is one line without control characters");
+  }
+  const name = raw.replace(TOPIC_MARKS, "").replace(/\s+/g, " ").trim();
+  if (name === "" || name.length > MAX_IDENTITY_NAME) {
+    throw new Error(`a session name is 1 to ${MAX_IDENTITY_NAME} characters`);
+  }
+  return name;
+}
+
 /** The folder identity files live in: `$XDG_STATE_HOME/teleclaude/identities`. */
 export function identityDir(env: NodeJS.ProcessEnv = process.env): string {
   const base = env.XDG_STATE_HOME || path.join(homedir(), ".local", "state");

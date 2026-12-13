@@ -1249,6 +1249,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "usage",
           "inline",
           "frontdesk",
+          "rename",
         ],
       },
     ]);
@@ -5260,6 +5261,81 @@ lines.on("line", async (line) => {
       );
       // The owner's message with no thread at all is the front desk's (General).
       await vi.waitFor(() => expect(a.some((e) => e.type === "message")).toBe(true));
+    });
+
+    it("renames a session on the owner's /rename in its topic, or the topic renamed (#231)", async () => {
+      await restartWith();
+      const attachAs = async (id: string, name: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({ type: "attach", sessionId: id, identity: { name } });
+        return { events, identity: reply.identity?.id ?? "" };
+      };
+      const a = await attachAs("a", "teleclaude");
+      const b = await attachAs("b", "teleclaude");
+      expect(store.sessions.identity(b.identity)?.name).toBe("teleclaude-2");
+      const topicOf = (identity: string) => store.dmTopics.get(OWNER, `session:${identity}`);
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() => expect(topicOf(b.identity)).toBeDefined());
+      const thread = topicOf(b.identity);
+      const rename = (args: string, threadId: number | undefined): TgMessage => ({
+        ...dm(OWNER, `/rename${args}`),
+        ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      });
+      const lastReply = () => telegram.sent.at(-1);
+
+      // Outside a session's topic: how to use it.
+      await telegram.receive(rename(" x", undefined));
+      await vi.waitFor(() =>
+        expect(lastReply()?.text).toBe(
+          "Send /rename <name> in a session's own topic to rename that session.",
+        ),
+      );
+      // No name: the current one.
+      await telegram.receive(rename("", thread));
+      await vi.waitFor(() =>
+        expect(lastReply()?.text).toBe(
+          "This session goes by teleclaude-2. Rename it: /rename <name>",
+        ),
+      );
+      // A new name: the session takes it, and is told.
+      await telegram.receive(rename(" tcld-whq", thread));
+      await vi.waitFor(() =>
+        expect(lastReply()).toMatchObject({
+          text: "teleclaude-2 goes by tcld-whq now.",
+          threadId: thread,
+        }),
+      );
+      expect(store.sessions.identity(b.identity)).toMatchObject({ name: "tcld-whq", named: true });
+      await vi.waitFor(() =>
+        expect(b.events).toContainEqual({ type: "renamed", name: "tcld-whq" }),
+      );
+      // Taken (whatever the case): refused, with the reason.
+      await telegram.receive(rename(" TELECLAUDE", thread));
+      await vi.waitFor(() =>
+        expect(lastReply()?.text).toBe("Not renamed: another attached session goes by teleclaude."),
+      );
+      expect(store.sessions.identity(b.identity)?.name).toBe("tcld-whq");
+      // The command never reaches a session.
+      for (const session of [a, b]) {
+        expect(
+          session.events.some((e) => e.type === "message" && e.text.startsWith("/rename")),
+        ).toBe(false);
+      }
+
+      // The owner renames the topic in Telegram: the session follows, the mark dropped.
+      await telegram.receive({
+        ...dm(OWNER, ""),
+        text: undefined,
+        message_thread_id: thread,
+        is_topic_message: true,
+        forum_topic_edited: { name: "whq 🟢" },
+      } as TgMessage);
+      await vi.waitFor(() => expect(store.sessions.identity(b.identity)?.name).toBe("whq"));
     });
 
     it("moves the front desk on the owner's /frontdesk in a session's topic (#225, step 5)", async () => {
