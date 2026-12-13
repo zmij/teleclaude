@@ -70,6 +70,24 @@ describe("the front desk's note on what was meant for another session (#225)", (
     expect(payload.meant_for).toBeUndefined();
   });
 
+  it("says the owner handed over a role's kept work (#261)", () => {
+    const { attributes, comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "kept for you",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, access: "owner" },
+          meantFor: { session: "front-desk", role: "front-desk", reason: "handoff" },
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' meant_for="handoff"');
+    expect(comment).toMatch(/kept for the sessions holding a role/);
+    expect(payload.meant_for_role).toBe("front-desk");
+  });
+
   it("says so on a press, and for an away session", () => {
     const { attributes, comment, payload } = parts(
       buttonPressEnvelope(

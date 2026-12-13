@@ -2,7 +2,8 @@
 
 Status: steps 1–2 built (roles defined, assigned and shown; the front desk is a role; routing by
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
-one-active role); the wrapper config and a helper for `pick` are not built yet
+one-active role; stand-ins for roles never held and kept work for roles whose holders are not
+available); the wrapper config and the `pick` choosers are not built yet
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Instructions and tool permissions per role come
 later and are only outlined. Builds on [several sessions on one bot](multi-session.md) and on
@@ -71,12 +72,20 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
 - **`all`:** every holder gets each message, like watches fanning out today.
 - **`first-available`:** the first holder that is attached and within its limits.
 - **`round-robin`:** holders that are attached and within their limits, in turn.
-- **`pick`:** a helper reads the message and chooses which holder gets it. The helpers are the
-  existing ones from [delegation](../delegation.md): a triage model or a delegate agent. This is
-  dispatch, step 10 on [#225](https://github.com/zmij/teleclaude/issues/225), applied to a role's
-  holders. Whoever sets `pick` on a role configures its helper too. A role with `pick` and no
-  helper is a routing misconfiguration: the owner gets a message saying so, and the role's
-  dispatch falls back to `first-available`.
+- **`pick`:** a chooser reads the message and names which holder gets it; the role's `pick:`
+  says which (planned; until then, `first-available`, and the owner is told at start):
+  - `route: deterministic`: user code, like code-handled commands with the
+    [command SDK](../commands.md): a program the owner writes (a `handler:`, as `commands:` have)
+    gets the message and the holders and names the holder.
+  - `route: triage`: a side model call in the plugin of any available session (attached, within
+    its usage limits), as tag triage runs today: mid-turn, without waiting for the turn to end.
+    The sidecar sends that plugin a pick request (the message, the holders, the pick's
+    instructions and model); the plugin answers with the chosen holder. No answer in time, an
+    invalid choice, or no available session: `first-available`.
+
+  This is dispatch, step 10 on [#225](https://github.com/zmij/teleclaude/issues/225), applied to
+  a role's holders. A role with `pick` and no chooser is a routing misconfiguration: the owner
+  gets a message saying so, and the role's dispatch falls back to `first-available`.
 
 **A busy holder** doesn't need its own strategy. What reaches a session while it is in a turn
 waits for the turn to end: the plugin submits each message as a prompt that the harness runs once
@@ -87,15 +96,33 @@ attached holders within their limits, not among idle ones.
 
 ## Offline
 
-A role's `offline` setting says what happens when no holder is online:
+What happens to a role's work when none of its holders is available depends on whether the role
+ever had holders (the owner's answer 3 on [#261](https://github.com/zmij/teleclaude/pull/261)).
+The sidecar records, in its store, each role an attached session held (on a bot with several
+sessions), so the evidence outlives restarts.
 
-- `hold`: kept, and delivered when a holder attaches.
+**Never held** (no session was ever given the role): a **stand-in** takes the work, in this order:
+any available generic session, then any available session (available: attached and within its
+usage limits; the oldest among equals). The owner is told once per switch: in the Status topic
+for the front desk, as a `roles` notice for another role. With no available session, the role's
+`offline` setting applies.
+
+**Held before, none available now** (all away, or all out of their limits): the role's `offline`
+setting says what happens:
+
+- `hold` (the default): the work is **kept**. The owner gets one action message per role in the
+  Status topic of their private chat: the count of kept messages, edited in place as it changes,
+  with buttons (the owner's only) to hand them over to an attached session (picked from a
+  keyboard) or discard them. They also go, together, to the first holder available again.
 - `front-desk`: given to the front desk, marked as meant for the role, like `meant_for` for an
-  away session today.
+  away session. This is the owner's opt-out from keeping work to process later; a role with it
+  has no stand-in either.
 
-Both work like the bot's `offline:` setting for an away session today
-([offline and limited sessions](../routing.md#offline-and-limited-sessions)), including how held
-messages are delivered together.
+The front desk is kept the same way: once a session held it, a session without the role no
+longer stands in, and its messages are kept while no holder is available (with the owner's
+`/frontdesk` choice still making any session the front desk). Sessions of other OS users that the
+owner did not make trusted still don't take the front desk by themselves. A bot with one session
+ignores all of this: the lone session gets everything.
 
 ## In the config
 
@@ -229,8 +256,12 @@ A sketch, not a plan:
 - **Wrapper config** (planned, `src/wrapper/`): `--config` and `.teleclaude.yaml` read into the
   same settings `teleclaude run`'s options fill today, options applied over them; the bots and
   roles under `teleclaude:` passed on to each attach.
-- **Misconfiguration:** a role with `pick` and no helper is reported to the owner when the bot
+- **Misconfiguration:** a role with `pick` and no chooser is reported to the owner when the bot
   config loads, and routed as `first-available`.
+- **Stand-ins and kept work** (answer 3): `roles_held` in the store (schema 49) is the evidence
+  a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
+  never held; generic sessions first); the server keeps work under the role's held key and tells
+  `onKept`, and `src/sidecar/kept-board.ts` keeps the owner's action message per role.
 
 ## Open points
 

@@ -187,13 +187,16 @@ export interface EnvelopeReplyToOption {
  */
 export interface EnvelopeMeantFor {
   session: string;
-  /** Meant for a role's holders, none attached (`session` is the role's name). */
+  /** Meant for a role's holders, none available (`session` is the role's name). */
   role?: string;
   reason: "not-owner" | "offline" | "handoff";
 }
 
 /** The guidance for a message or press meant for another session. */
 function meantForGuidance(meant: EnvelopeMeantFor, what: string): string {
+  if (meant.reason === "handoff" && meant.role !== undefined) {
+    return `The owner handed this ${what} to you: it was kept for the sessions holding a role (meant_for_role), none of which was available. Handle it as that role's work.`;
+  }
   if (meant.reason === "handoff") {
     return `The owner handed this ${what} to you: it was held for another session (meant_for), which was away. Handle it.`;
   }

@@ -33,9 +33,14 @@ the General topic of your private chat, groups and topics nobody claimed, comman
 target, and other people's private chats.
 
 - **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The sidecar picks
-  among them, those with usage left first and the least used of them; with none holding it, the
-  oldest attached session stands in. Sessions of other OS users don't take the role by
-  themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
+  among them, those with usage left first and the least used of them. Sessions of other OS users
+  don't take the role by themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
+- **With none holding it:** while no session ever held the role (the sidecar records it, across
+  restarts), a session **stands in**: a generic one with usage left first, then any with usage
+  left, the oldest among equals. Every switch is noted in your Status topic. Once sessions held
+  the role and none holding it is available (all away, or out of their limits), nobody stands in:
+  messages for the front desk are **kept** (see [Kept work](#kept-work)). A bot with one session
+  ignores roles: the lone session is the front desk.
 - **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
   limits. The role never switches back by itself.
 - **By hand:** `/frontdesk` (or `/role lead front-desk`) in a session's own topic moves the role
@@ -77,15 +82,19 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
-  - `pick`: the role's `pick:` says where the holder is chosen: `deterministic` (the sidecar's
-    rule, `first-available` so far) or `triage` (a model; not built yet). Without `pick:`, or with
-    `triage` for now, you are told when the sidecar starts, and it routes as `first-available`.
+  - `pick`: the role's `pick:` says where the holder is chosen: `deterministic` (a program you
+    write decides, as code-handled commands do; not built yet) or `triage` (a side model call in
+    any available session's plugin; not built yet). Until they are, you are told when the sidecar
+    starts, and it routes as `first-available`. See [Planned](#planned).
 - **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
   running out of usage limits), the old and the new lead are told, each only while it can take it
   in, as the front desk's are.
-- **No holder attached:** the role's `offline:` says what happens (else the bot's `offline:`):
-  `hold` keeps the work for the role and gives it, together, to the first session that attaches
-  holding it or is given it; `front-desk` gives it to the front desk, marked as meant for the role.
+- **No holder available:** a role nobody ever held has a stand-in take its work (a generic
+  session with usage left, else any with usage left; you are told once per switch). A role that
+  had holders, none attached or all out of their limits, follows its `offline:` (else the bot's
+  `offline:`): `hold` keeps the work for the role ([Kept work](#kept-work)) and gives it,
+  together, to the first holder available again; `front-desk` is the opt-out: the front desk gets
+  it, marked as meant for the role. A role with `offline: front-desk` has no stand-in either.
 - **Generic sessions** get nothing from outside by default: only what reaches them through their
   own topic, the harness, other sessions, and explicit routes (a route naming them, a reply to
   their post, their apps' and watches' events). The front desk stays the catch-all.
@@ -300,7 +309,21 @@ with usage left, and its unanswered messages move with it. With no such session,
 front desk are held until one has room again.
 
 **No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
-desk: messages for it are held until one of yours attaches.
+desk: messages for it are kept until one of yours attaches.
+
+### Kept work
+
+What a role's holders can't take now (the front desk's included) is **kept**: when the role had
+holders and none is available (away, or out of their limits). For each role with kept messages
+you get one action message in the Status topic of your private chat, with the count, edited as it
+changes, and two buttons (yours only):
+
+- **Hand over…** lists the attached sessions; the one you pick gets the kept messages together,
+  marked as meant for the role.
+- **Discard** drops them.
+
+Kept messages also go by themselves, together, to the first holder that is available again.
+They are kept in the bot's store, so a restart keeps them.
 
 ## Examples
 
@@ -336,5 +359,10 @@ Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
 - **Roles in the wrapper config:** a wrapped session's roles from its config file
-  ([design](design/roles.md), [#255](https://github.com/zmij/teleclaude/issues/255)); and a
-  helper to choose the holder of a `pick` role.
+  ([design](design/roles.md), [#255](https://github.com/zmij/teleclaude/issues/255)).
+- **`pick` with `route: deterministic`:** a program you write (a `handler:`, as code-handled
+  [commands](commands.md) have) gets the message and the role's holders and names the holder.
+- **`pick` with `route: triage`:** the sidecar asks the plugin of any available session
+  (attached, within its limits) to choose, as a side model call with the pick's instructions and
+  model (as tag triage runs, mid-turn); no answer in time, an invalid choice or no available
+  session means `first-available`.
