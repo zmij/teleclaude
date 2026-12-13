@@ -1114,6 +1114,8 @@ export interface EventPeerSession {
   user?: string;
   /** A session of another OS user than the sidecar's (proven on the shared socket). */
   otherUser?: boolean;
+  /** A session on another host, through `teleclaude relay` over SSH (step 13). */
+  viaSsh?: boolean;
 }
 
 /**
@@ -1135,6 +1137,7 @@ export function sessionMessageEvent(
       from_session: from.identity,
       from_user: from.user,
       other_user: from.otherUser === true,
+      via_ssh: from.viaSsh === true,
       held: message.held === true,
     },
     guidance: [

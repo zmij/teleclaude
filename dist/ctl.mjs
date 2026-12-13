@@ -20136,14 +20136,14 @@ var require_bot = __commonJS({
       const INITIAL_DELAY = 50;
       let lastDelay = INITIAL_DELAY;
       async function handleError(error) {
-        let delay2 = false;
+        let delay3 = false;
         let strategy = "rethrow";
         if (error instanceof error_js_1.HttpError) {
-          delay2 = true;
+          delay3 = true;
           strategy = "retry";
         } else if (error instanceof error_js_1.GrammyError) {
           if (error.error_code >= 500) {
-            delay2 = true;
+            delay3 = true;
             strategy = "retry";
           } else if (error.error_code === 429) {
             const retryAfterSeconds = error.parameters.retry_after;
@@ -20151,12 +20151,12 @@ var require_bot = __commonJS({
               await sleep(1e3 * retryAfterSeconds, signal);
               lastDelay = INITIAL_DELAY;
             } else {
-              delay2 = true;
+              delay3 = true;
             }
             strategy = "retry";
           }
         }
-        if (delay2) {
+        if (delay3) {
           if (lastDelay !== INITIAL_DELAY) {
             await sleep(lastDelay, signal);
           }
@@ -22805,7 +22805,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/ctl/main.ts
-import { homedir as homedir5, hostname, userInfo } from "node:os";
+import { homedir as homedir5, hostname as hostname2, userInfo as userInfo2 } from "node:os";
 import path13 from "node:path";
 import { parseArgs } from "node:util";
 
@@ -22814,7 +22814,7 @@ var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/github-access.ts
@@ -24401,6 +24401,147 @@ function looseRouteDefinition(spec) {
 }
 __name(looseRouteDefinition, "looseRouteDefinition");
 
+// src/shared/share.ts
+import { execFile } from "node:child_process";
+import { lstat, open, rm } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+var run = promisify(execFile);
+var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
+function globMatches(pattern, value, flags = "") {
+  const source = pattern.split("*").map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&")).join(".*");
+  return new RegExp(`^${source}$`, flags).test(value);
+}
+__name(globMatches, "globMatches");
+function coveredByUsers(entry, users) {
+  const at = entry.indexOf("@");
+  const user = at < 0 ? entry : entry.slice(0, at);
+  const host = at < 0 ? void 0 : entry.slice(at + 1);
+  return users.some((candidate) => {
+    const cut = candidate.indexOf("@");
+    const userPattern = cut < 0 ? candidate : candidate.slice(0, cut);
+    const hostPattern = cut < 0 ? "*" : candidate.slice(cut + 1);
+    if (!globMatches(userPattern, user)) {
+      return false;
+    }
+    return hostPattern === "*" || host !== void 0 && globMatches(hostPattern, host, "i");
+  });
+}
+__name(coveredByUsers, "coveredByUsers");
+function thisHostName(name) {
+  const host = name.replace(/[^A-Za-z0-9.-]/g, "-").replace(/^[.-]+/, "").slice(0, 253);
+  return host || "localhost";
+}
+__name(thisHostName, "thisHostName");
+function describeTrusted(trusted) {
+  return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
+}
+__name(describeTrusted, "describeTrusted");
+var DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
+var SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
+function relayCommand(ssh, bot) {
+  return `${ssh.command} relay ${bot}`;
+}
+__name(relayCommand, "relayCommand");
+function sshArgs(ssh, bot) {
+  return [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ServerAliveInterval=30",
+    ssh.destination,
+    relayCommand(ssh, bot)
+  ];
+}
+__name(sshArgs, "sshArgs");
+function proofPath(socket, nonce) {
+  return path.join(path.dirname(socket), `.proof-${nonce}`);
+}
+__name(proofPath, "proofPath");
+async function writeProof(socket, nonce) {
+  if (!/^[0-9a-f]{32}$/.test(nonce)) {
+    throw new Error("the sidecar sent an invalid challenge");
+  }
+  const file = proofPath(socket, nonce);
+  const handle = await open(file, "wx", 384);
+  await handle.close();
+  return file;
+}
+__name(writeProof, "writeProof");
+async function groupId(name) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
+    return void 0;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", name], { timeout: 5e3 });
+    const gid = Number(stdout.split(":")[2]);
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+  }
+  try {
+    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
+      timeout: 5e3
+    });
+    const gid = Number(stdout.split(":")[1]?.trim());
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(groupId, "groupId");
+async function ownGroups() {
+  try {
+    const { stdout } = await run("id", ["-G"], { timeout: 5e3 });
+    return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isSafeInteger(gid));
+  } catch {
+    return [];
+  }
+}
+__name(ownGroups, "ownGroups");
+function shareDirProblems(facts, uid, gid) {
+  if (facts.isSymbolicLink || !facts.isDirectory) {
+    return ["is not a folder"];
+  }
+  const problems = [];
+  if (facts.uid !== uid) {
+    problems.push("belongs to another user (the sidecar's user must own it)");
+  }
+  if (facts.gid !== gid) {
+    problems.push("belongs to another group");
+  }
+  if ((facts.mode & 56) !== 56) {
+    problems.push("does not let the group enter it and create files (g+rwx)");
+  }
+  if ((facts.mode & 7) !== 0) {
+    problems.push("is open to users outside the group (o-rwx)");
+  }
+  if ((facts.mode & 512) === 0) {
+    problems.push("is not sticky, so members could remove each other's files (+t)");
+  }
+  return problems;
+}
+__name(shareDirProblems, "shareDirProblems");
+function folderGivesGroup(facts, uid, gid) {
+  return facts.isDirectory && !facts.isSymbolicLink && facts.uid === uid && facts.gid === gid && (facts.mode & 1024) !== 0;
+}
+__name(folderGivesGroup, "folderGivesGroup");
+async function shareDirFacts(dir) {
+  try {
+    const info = await lstat(dir);
+    return {
+      isDirectory: info.isDirectory(),
+      isSymbolicLink: info.isSymbolicLink(),
+      uid: info.uid,
+      gid: info.gid,
+      mode: info.mode & 4095
+    };
+  } catch {
+    return void 0;
+  }
+}
+__name(shareDirFacts, "shareDirFacts");
+
 // src/shared/tags.ts
 var TAG_ROUTES = ["agent", "delegate", "triage"];
 var TAG_FROM = ["allowed", "all"];
@@ -24960,7 +25101,7 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
     const dir = expandHome(map.dir.trim());
-    if (!path.isAbsolute(dir)) {
+    if (!path2.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
@@ -25037,12 +25178,12 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
-  return path.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path2.join(homedir(), ".config");
+  return path2.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path.join(path.dirname(configFile), "managed-bots.yaml");
+  return path2.join(path2.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
@@ -25488,10 +25629,10 @@ function resolveBot(config, options2 = {}) {
     return choose(env.TELECLAUDE_BOT, "TELECLAUDE_BOT");
   }
   if (projectDir !== void 0) {
-    const dir = path.resolve(projectDir);
+    const dir = path2.resolve(projectDir);
     let best;
     for (const candidate of config.projects.keys()) {
-      const contains = dir === candidate || dir.startsWith(candidate + path.sep);
+      const contains = dir === candidate || dir.startsWith(candidate + path2.sep);
       if (contains && (best === void 0 || candidate.length > best.length)) {
         best = candidate;
       }
@@ -25606,10 +25747,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run2 !== "string" || run2.trim() === "" || path2.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path.join(dir, run2.trim());
+  const file = path2.join(dir, run2.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -25653,10 +25794,10 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path.isAbsolute(expanded)) {
+  if (path2.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path.resolve(baseDir, expanded);
+    dir = path2.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
@@ -25703,7 +25844,7 @@ function checkCodeSpec(value, at) {
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
@@ -25734,14 +25875,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path.isAbsolute(expanded)) {
+  if (path2.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path.resolve(baseDir, expanded);
+    file = path2.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path2.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info;
@@ -25830,8 +25971,10 @@ function parseShare(value, where) {
   }
   let users;
   if (map.users !== void 0) {
-    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))) {
-      throw new ConfigError(`${where}: users must list OS user names`);
+    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+      throw new ConfigError(
+        `${where}: users must list OS users: user, user@host, with * for any part (alice@*, *@laptop)`
+      );
     }
     users = map.users;
   }
@@ -25842,11 +25985,13 @@ function parseShare(value, where) {
     }
     trusted = "*";
   } else if (map.trusted !== void 0) {
-    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))) {
-      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+      throw new ConfigError(
+        `${where}: trusted must list OS users (user, user@host, with * for any part), or be "*"`
+      );
     }
     trusted = map.trusted;
-    const outside = users === void 0 ? [] : trusted.filter((user) => !users?.includes(user));
+    const outside = users === void 0 ? [] : trusted.filter((user) => !user.includes("*") && !coveredByUsers(user, users ?? []));
     if (outside.length > 0) {
       throw new ConfigError(
         `${where}: trusted users must be among users (${outside.join(", ")} is not)`
@@ -25863,10 +26008,32 @@ function parseShare(value, where) {
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket"], where);
+  rejectUnknownKeys(map, ["socket", "ssh", "command"], where);
+  if (map.ssh !== void 0) {
+    if (map.socket !== void 0) {
+      throw new ConfigError(`${where}: give socket (this host) or ssh (another host), not both`);
+    }
+    return { ssh: parseSshRemote(map.ssh, map.command, where) };
+  }
+  if (map.command !== void 0) {
+    throw new ConfigError(`${where}: command goes with ssh`);
+  }
   return { socket: parseSocketPath(map.socket, where) };
 }
 __name(parseRemote, "parseRemote");
+function parseSshRemote(destination, command, where) {
+  if (typeof destination !== "string" || !SSH_DESTINATION.test(destination.trim())) {
+    throw new ConfigError(`${where}.ssh: give ssh's destination, [user@]host`);
+  }
+  if (command !== void 0 && (typeof command !== "string" || command.trim() === "" || /[\n\r\0]/.test(command))) {
+    throw new ConfigError(`${where}.command: give how to run teleclaude there, on one line`);
+  }
+  return {
+    destination: destination.trim(),
+    command: typeof command === "string" ? command.trim() : DEFAULT_RELAY_COMMAND
+  };
+}
+__name(parseSshRemote, "parseSshRemote");
 function remoteBot(environment, name, remote, extra = {}) {
   return {
     name: canonicalBotName(environment, name),
@@ -27175,7 +27342,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path2.join(homedir(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, where) {
@@ -27189,13 +27356,13 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path.isAbsolute(expanded)) {
-    return path.resolve(expanded);
+  if (path2.isAbsolute(expanded)) {
+    return path2.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path.resolve(baseDir, expanded);
+  return path2.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
@@ -27260,7 +27427,7 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings,
     at,
-    path.isAbsolute(source) ? path.dirname(source) : void 0
+    path2.isAbsolute(source) ? path2.dirname(source) : void 0
   );
   let text4;
   try {
@@ -27292,16 +27459,16 @@ function withSettings(entry, where, source, read) {
   return {
     bot: { ...own, ...values2 },
     keys: new Set(Object.keys(values2)),
-    dir: path.dirname(file)
+    dir: path2.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
-  if (!path.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path2.join(homedir(), dir.slice(1)) : dir;
+  if (!path2.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path.resolve(expanded);
+  return path2.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 function botList(config) {
@@ -27807,8 +27974,8 @@ var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
 // src/shared/cli-launcher.ts
-import { chmod, mkdir, readFile as readFile2, rm, writeFile } from "node:fs/promises";
-import path2 from "node:path";
+import { chmod, mkdir, readFile as readFile2, rm as rm2, writeFile } from "node:fs/promises";
+import path3 from "node:path";
 var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
 var RESOLVER = [
   'const fs = require("fs"), p = require("path"), os = require("os");',
@@ -27856,11 +28023,11 @@ function shellQuote(value) {
 }
 __name(shellQuote, "shellQuote");
 function launcherPath(home) {
-  return path2.join(home, ".local", "bin", "teleclaude");
+  return path3.join(home, ".local", "bin", "teleclaude");
 }
 __name(launcherPath, "launcherPath");
 function isOnPath(dir, pathList) {
-  return (pathList ?? "").split(":").some((entry) => entry !== "" && path2.resolve(entry) === path2.resolve(dir));
+  return (pathList ?? "").split(":").some((entry) => entry !== "" && path3.resolve(entry) === path3.resolve(dir));
 }
 __name(isOnPath, "isOnPath");
 async function readIfThere(file) {
@@ -27890,12 +28057,12 @@ async function installLauncher(options2) {
   if (existing !== void 0 && !existing.includes(LAUNCHER_MARKER)) {
     return foreign(file);
   }
-  const onPath = isOnPath(path2.dirname(file), options2.pathList);
+  const onPath = isOnPath(path3.dirname(file), options2.pathList);
   if (existing === text4) {
     await chmod(file, 493);
     return { ok: true, path: file, changed: false, onPath };
   }
-  await mkdir(path2.dirname(file), { recursive: true });
+  await mkdir(path3.dirname(file), { recursive: true });
   await writeFile(file, text4, { mode: 493 });
   await chmod(file, 493);
   return { ok: true, path: file, changed: true, onPath };
@@ -27910,7 +28077,7 @@ async function removeLauncher(options2) {
   if (!existing.includes(LAUNCHER_MARKER)) {
     return foreign(file);
   }
-  await rm(file);
+  await rm2(file);
   return { ok: true, path: file, changed: true, onPath: false };
 }
 __name(removeLauncher, "removeLauncher");
@@ -27981,9 +28148,9 @@ __name(parseLine, "parseLine");
 
 // src/shared/identity.ts
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile3, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile3, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function isUuid(value) {
   return typeof value === "string" && UUID.test(value);
@@ -27991,19 +28158,19 @@ function isUuid(value) {
 __name(isUuid, "isUuid");
 var MAX_IDENTITY_NAME = 64;
 function sessionName(given, project) {
-  const raw = given?.trim() || (project === void 0 ? "" : path3.basename(project)) || "session";
+  const raw = given?.trim() || (project === void 0 ? "" : path4.basename(project)) || "session";
   return raw.replace(/\s+/g, " ").slice(0, MAX_IDENTITY_NAME);
 }
 __name(sessionName, "sessionName");
 function identityDir(env = process.env) {
-  const base = env.XDG_STATE_HOME || path3.join(homedir2(), ".local", "state");
-  return path3.join(base, "teleclaude", "identities");
+  const base = env.XDG_STATE_HOME || path4.join(homedir2(), ".local", "state");
+  return path4.join(base, "teleclaude", "identities");
 }
 __name(identityDir, "identityDir");
 function identityPath(dir, bot, project, name) {
   const key = createHash("sha256").update(`${bot}\0${project}\0${name}`).digest("hex").slice(0, 16);
   const safe = /* @__PURE__ */ __name((text4) => text4.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 40), "safe");
-  return path3.join(dir, `${safe(bot)}-${safe(name)}-${key}.json`);
+  return path4.join(dir, `${safe(bot)}-${safe(name)}-${key}.json`);
 }
 __name(identityPath, "identityPath");
 async function readIdentity(file) {
@@ -28022,13 +28189,13 @@ async function readIdentity(file) {
 }
 __name(readIdentity, "readIdentity");
 async function writeIdentity(file, identity) {
-  await mkdir2(path3.dirname(file), { recursive: true, mode: 448 });
+  await mkdir2(path4.dirname(file), { recursive: true, mode: 448 });
   await writeFile2(file, `${JSON.stringify(identity)}
 `, { mode: 384 });
 }
 __name(writeIdentity, "writeIdentity");
 async function deleteIdentity(file) {
-  await rm2(file, { force: true });
+  await rm3(file, { force: true });
 }
 __name(deleteIdentity, "deleteIdentity");
 
@@ -28785,24 +28952,46 @@ var SidecarConnection = class _SidecarConnection {
   #pending = /* @__PURE__ */ new Map();
   #eventListeners = [];
   #closeListeners = [];
+  #decoder = new NdjsonDecoder();
+  #onData = /* @__PURE__ */ __name((chunk) => {
+    try {
+      for (const value of this.#decoder.push(chunk)) {
+        this.#dispatch(value);
+      }
+    } catch {
+      this.#socket.destroy();
+    }
+  }, "#onData");
+  #onError = /* @__PURE__ */ __name(() => {
+  }, "#onError");
+  #onSocketClose = /* @__PURE__ */ __name(() => this.#onClose(), "#onSocketClose");
   #nextId = 1;
   #closed = false;
   constructor(socket) {
     this.#socket = socket;
     socket.setEncoding("utf8");
-    const decoder = new NdjsonDecoder();
-    socket.on("data", (chunk) => {
-      try {
-        for (const value of decoder.push(chunk)) {
-          this.#dispatch(value);
-        }
-      } catch {
-        socket.destroy();
-      }
-    });
-    socket.on("error", () => {
-    });
-    socket.on("close", () => this.#onClose());
+    socket.on("data", this.#onData);
+    socket.on("error", this.#onError);
+    socket.on("close", this.#onSocketClose);
+  }
+  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  static fromStream(stream) {
+    return new _SidecarConnection(stream);
+  }
+  /**
+   * Hands the underlying stream over (to relay it, #225 step 13): this
+   * connection stops reading it and is closed. Refused while a request is
+   * waiting or a message is half read, which would be lost.
+   */
+  release() {
+    if (this.#pending.size > 0 || this.#decoder.hasPartialLine) {
+      throw new Error("the connection is in the middle of a message");
+    }
+    this.#socket.off("data", this.#onData);
+    this.#socket.off("error", this.#onError);
+    this.#socket.off("close", this.#onSocketClose);
+    this.#closed = true;
+    return this.#socket;
   }
   /** Connects to a sidecar socket; rejects if nothing is listening there. */
   static connect(socketPath) {
@@ -28919,11 +29108,11 @@ var SidecarConnection = class _SidecarConnection {
 };
 
 // src/shared/contents.ts
-import { open, stat as stat2 } from "node:fs/promises";
-import path4 from "node:path";
+import { open as open2, stat as stat2 } from "node:fs/promises";
+import path5 from "node:path";
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 async function uploadFile(connection, sessionId, file) {
-  if (!path4.isAbsolute(file)) {
+  if (!path5.isAbsolute(file)) {
     throw new Error(`${file}: paths must be absolute`);
   }
   const info = await stat2(file).catch(() => void 0);
@@ -28936,7 +29125,7 @@ async function uploadFile(connection, sessionId, file) {
   if (info.size > MAX_UPLOAD_BYTES) {
     throw new Error(`${file} is larger than 50 MB, which Telegram accepts at most from bots`);
   }
-  const handle = await open(file, "r");
+  const handle = await open2(file, "r");
   try {
     let upload;
     let offset = 0;
@@ -28950,7 +29139,7 @@ async function uploadFile(connection, sessionId, file) {
         type: "upload",
         sessionId,
         data: buffer.subarray(0, bytesRead).toString("base64"),
-        ...upload === void 0 ? { name: path4.basename(file) } : { upload }
+        ...upload === void 0 ? { name: path5.basename(file) } : { upload }
       });
       if (reply.transfer === void 0) {
         throw new Error("the sidecar did not take the upload");
@@ -28965,8 +29154,8 @@ async function uploadFile(connection, sessionId, file) {
 }
 __name(uploadFile, "uploadFile");
 async function fetchDownload(connection, sessionId, transfer, dir, name) {
-  const destination = path4.join(dir, path4.basename(name));
-  const handle = await open(destination, "wx");
+  const destination = path5.join(dir, path5.basename(name));
+  const handle = await open2(destination, "wx");
   let offset = 0;
   try {
     for (; ; ) {
@@ -28991,7 +29180,7 @@ async function fetchDownload(connection, sessionId, transfer, dir, name) {
 }
 __name(fetchDownload, "fetchDownload");
 async function checkDownloadDir(dir) {
-  if (!path4.isAbsolute(dir)) {
+  if (!path5.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info = await stat2(dir).catch(() => void 0);
@@ -29008,7 +29197,7 @@ import path8 from "node:path";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
 function escapeUnitName(text4) {
   let out = "";
@@ -29044,106 +29233,9 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path5.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path6.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
-
-// src/shared/share.ts
-import { execFile } from "node:child_process";
-import { lstat, open as open2, rm as rm3 } from "node:fs/promises";
-import path6 from "node:path";
-import { promisify } from "node:util";
-var run = promisify(execFile);
-function describeTrusted(trusted) {
-  return trusted === "*" ? "everyone the share lets in" : trusted.join(", ");
-}
-__name(describeTrusted, "describeTrusted");
-function proofPath(socket, nonce) {
-  return path6.join(path6.dirname(socket), `.proof-${nonce}`);
-}
-__name(proofPath, "proofPath");
-async function writeProof(socket, nonce) {
-  if (!/^[0-9a-f]{32}$/.test(nonce)) {
-    throw new Error("the sidecar sent an invalid challenge");
-  }
-  const file = proofPath(socket, nonce);
-  const handle = await open2(file, "wx", 384);
-  await handle.close();
-  return file;
-}
-__name(writeProof, "writeProof");
-async function groupId(name) {
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
-    return void 0;
-  }
-  try {
-    const { stdout } = await run("getent", ["group", name], { timeout: 5e3 });
-    const gid = Number(stdout.split(":")[2]);
-    return Number.isSafeInteger(gid) ? gid : void 0;
-  } catch {
-  }
-  try {
-    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
-      timeout: 5e3
-    });
-    const gid = Number(stdout.split(":")[1]?.trim());
-    return Number.isSafeInteger(gid) ? gid : void 0;
-  } catch {
-    return void 0;
-  }
-}
-__name(groupId, "groupId");
-async function ownGroups() {
-  try {
-    const { stdout } = await run("id", ["-G"], { timeout: 5e3 });
-    return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isSafeInteger(gid));
-  } catch {
-    return [];
-  }
-}
-__name(ownGroups, "ownGroups");
-function shareDirProblems(facts, uid, gid) {
-  if (facts.isSymbolicLink || !facts.isDirectory) {
-    return ["is not a folder"];
-  }
-  const problems = [];
-  if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
-  }
-  if (facts.gid !== gid) {
-    problems.push("belongs to another group");
-  }
-  if ((facts.mode & 56) !== 56) {
-    problems.push("does not let the group enter it and create files (g+rwx)");
-  }
-  if ((facts.mode & 7) !== 0) {
-    problems.push("is open to users outside the group (o-rwx)");
-  }
-  if ((facts.mode & 512) === 0) {
-    problems.push("is not sticky, so members could remove each other's files (+t)");
-  }
-  return problems;
-}
-__name(shareDirProblems, "shareDirProblems");
-function folderGivesGroup(facts, uid, gid) {
-  return facts.isDirectory && !facts.isSymbolicLink && facts.uid === uid && facts.gid === gid && (facts.mode & 1024) !== 0;
-}
-__name(folderGivesGroup, "folderGivesGroup");
-async function shareDirFacts(dir) {
-  try {
-    const info = await lstat(dir);
-    return {
-      isDirectory: info.isDirectory(),
-      isSymbolicLink: info.isSymbolicLink(),
-      uid: info.uid,
-      gid: info.gid,
-      mode: info.mode & 4095
-    };
-  } catch {
-    return void 0;
-  }
-}
-__name(shareDirFacts, "shareDirFacts");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
@@ -29746,6 +29838,9 @@ async function checkShare(bot, deps) {
 }
 __name(checkShare, "checkShare");
 async function checkRemote(bot, deps) {
+  if (bot.remote?.ssh !== void 0) {
+    return [await checkSsh(bot, bot.remote.ssh, deps)];
+  }
   const socket = bot.remote?.socket;
   if (socket === void 0) {
     return [];
@@ -29804,6 +29899,41 @@ async function checkRemote(bot, deps) {
   ];
 }
 __name(checkRemote, "checkRemote");
+async function checkSsh(bot, ssh, deps) {
+  const name = "remote sidecar";
+  const hint = `check that \`ssh ${ssh.destination}\` logs in without a prompt (a key, or ssh-agent) and that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the sidecar's host says how)`;
+  let answers;
+  try {
+    answers = await deps.ask(bot);
+  } catch (error) {
+    return {
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `over ssh to ${ssh.destination}: ${redact(error.message)}`,
+      hint
+    };
+  }
+  if (answers?.status === void 0) {
+    return {
+      name,
+      status: "fail",
+      bot: bot.name,
+      detail: `nothing answers over ssh to ${ssh.destination}`,
+      hint
+    };
+  }
+  const { status } = answers;
+  const as = status.sharedAs === void 0 ? "" : ` as ${status.sharedAs}${status.sharedVia === void 0 ? "" : `@${status.sharedVia.host}`}`;
+  const running = status.version === void 0 ? "" : `, teleclaude ${status.version}`;
+  return {
+    name,
+    status: "pass",
+    bot: bot.name,
+    detail: `connected over ssh to ${ssh.destination}${as}${status.sharedTrusted === true ? " (the owner's rights)" : ""}${running}`
+  };
+}
+__name(checkSsh, "checkSsh");
 async function checkTranscription(bot, deps) {
   const name = "transcription";
   let env;
@@ -30142,6 +30272,67 @@ __name(ownProcessAlive, "ownProcessAlive");
 
 // src/shared/sidecar.ts
 import { rm as rm4 } from "node:fs/promises";
+
+// src/shared/ssh-relay.ts
+import { spawn } from "node:child_process";
+import { hostname, userInfo } from "node:os";
+import { Duplex } from "node:stream";
+var defaultSpawner = /* @__PURE__ */ __name((args) => spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] }), "defaultSpawner");
+function localIdentity() {
+  return { user: userInfo().username, host: thisHostName(hostname()) };
+}
+__name(localIdentity, "localIdentity");
+var MAX_STDERR = 4096;
+async function connectOverSsh(ssh, bot, deps = {}) {
+  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot));
+  const { stdin, stdout, stderr } = child;
+  if (stdin === null || stdout === null) {
+    child.kill();
+    throw new Error("ssh started without pipes");
+  }
+  let errors = "";
+  stderr?.setEncoding("utf8");
+  stderr?.on("data", (chunk) => {
+    errors = (errors + chunk).slice(-MAX_STDERR);
+  });
+  const exited = new Promise((resolve) => {
+    child.once("exit", (code) => resolve(code));
+    child.once("error", (error) => {
+      errors = (errors + error.message).slice(-MAX_STDERR);
+      resolve(null);
+    });
+  });
+  const stream = Duplex.from({ readable: stdout, writable: stdin });
+  void exited.then(() => stream.destroy());
+  stream.on("close", () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+    }
+  });
+  const connection = SidecarConnection.fromStream(stream);
+  const identity = deps.identity ?? localIdentity();
+  try {
+    await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+  } catch (error) {
+    connection.close();
+    if (error instanceof SidecarError) {
+      throw error;
+    }
+    const code = await Promise.race([exited, delay(2e3).then(() => void 0)]);
+    const why = errors.trim().split("\n").filter(Boolean).slice(-3).join("; ");
+    throw new Error(
+      `ssh ${ssh.destination} could not reach the sidecar${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
+    );
+  }
+  return connection;
+}
+__name(connectOverSsh, "connectOverSsh");
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
+__name(delay, "delay");
+
+// src/shared/sidecar.ts
 async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -30151,15 +30342,18 @@ async function resolveTarget(projectDir, botName) {
 __name(resolveTarget, "resolveTarget");
 function targetPaths(bot) {
   const paths = botPaths(bot.fileKey);
-  return bot.remote === void 0 ? paths : { ...paths, socket: bot.remote.socket };
+  return bot.remote?.socket === void 0 ? paths : { ...paths, socket: bot.remote.socket };
 }
 __name(targetPaths, "targetPaths");
-async function connectToBot(bot) {
+async function connectToBot(bot, deps = {}) {
+  if (bot.remote?.ssh !== void 0) {
+    return connectOverSsh(bot.remote.ssh, bot.name, deps);
+  }
   const socket = targetPaths(bot).socket;
   const connection = await SidecarConnection.connect(socket);
   if (bot.remote !== void 0) {
     try {
-      await proveUser(connection, socket);
+      await proveUser(connection, socket, deps.relay === true);
     } catch (error) {
       connection.close();
       throw error;
@@ -30168,7 +30362,7 @@ async function connectToBot(bot) {
   return connection;
 }
 __name(connectToBot, "connectToBot");
-async function proveUser(connection, socket) {
+async function proveUser(connection, socket, relay = false) {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === void 0) {
@@ -30176,7 +30370,11 @@ async function proveUser(connection, socket) {
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
-    const { principal } = await connection.request({ type: "auth-prove", sessionId });
+    const { principal } = await connection.request({
+      type: "auth-prove",
+      sessionId,
+      ...relay && { relay: true }
+    });
     if (principal === void 0) {
       throw new Error("the sidecar did not say who this is");
     }
@@ -30445,7 +30643,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
       await unlink(breakPath).catch(() => {
       });
     }
-    await delay(10 + Math.random() * 40);
+    await delay2(10 + Math.random() * 40);
     return;
   }
   try {
@@ -30465,10 +30663,10 @@ async function readPid(file) {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
-function delay(ms) {
+function delay2(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
-__name(delay, "delay");
+__name(delay2, "delay");
 
 // src/shared/transcription-env.ts
 var MARKER = ".teleclaude-whisper";
@@ -31962,7 +32160,7 @@ async function identityClaim(bot) {
   const stored = await readIdentity(identityFile(bot));
   let user;
   try {
-    user = userInfo().username || void 0;
+    user = userInfo2().username || void 0;
   } catch {
     user = void 0;
   }
@@ -31970,7 +32168,7 @@ async function identityClaim(bot) {
     ...stored !== void 0 && { id: stored },
     name: sessionName(values.name, project),
     project: project.slice(0, 512),
-    host: hostname().slice(0, 512) || "localhost",
+    host: hostname2().slice(0, 512) || "localhost",
     ...user !== void 0 && { user: user.slice(0, 512) }
   };
 }
@@ -31999,7 +32197,10 @@ async function askSidecar(bot) {
   let connection;
   try {
     connection = await connectToBot(bot);
-  } catch {
+  } catch (error) {
+    if (bot.remote?.ssh !== void 0) {
+      throw error;
+    }
     return void 0;
   }
   try {
@@ -32083,7 +32284,7 @@ async function main() {
         ok: false,
         bot: target2.bot.name,
         error: "restart-failed",
-        message: `${target2.bot.name}'s sidecar is another user's: only they restart it`
+        message: target2.bot.remote.ssh !== void 0 ? `${target2.bot.name}'s sidecar runs on another host (${target2.bot.remote.ssh.destination}): restart it there` : `${target2.bot.name}'s sidecar is another user's: only they restart it`
       });
       return 1;
     }

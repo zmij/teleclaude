@@ -25002,7 +25002,7 @@ var require_jpeg_js = __commonJS({
 // src/sidecar/main.ts
 import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
 import { rm as rm11 } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -25011,7 +25011,7 @@ var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/github-access.ts
@@ -27590,6 +27590,156 @@ function looseRouteDefinition(spec) {
 }
 __name(looseRouteDefinition, "looseRouteDefinition");
 
+// src/shared/share.ts
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { lstat, open, rm } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+var run = promisify(execFile);
+var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
+function globMatches(pattern, value, flags = "") {
+  const source = pattern.split("*").map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&")).join(".*");
+  return new RegExp(`^${source}$`, flags).test(value);
+}
+__name(globMatches, "globMatches");
+function matchesShareEntry(entry, user, host) {
+  const at = entry.indexOf("@");
+  const userPattern = at < 0 ? entry : entry.slice(0, at);
+  const hostPattern = at < 0 ? "*" : entry.slice(at + 1);
+  return globMatches(userPattern, user) && globMatches(hostPattern, host, "i");
+}
+__name(matchesShareEntry, "matchesShareEntry");
+function matchesShareList(list, user, host) {
+  return list.some((entry) => matchesShareEntry(entry, user, host));
+}
+__name(matchesShareList, "matchesShareList");
+function coveredByUsers(entry, users) {
+  const at = entry.indexOf("@");
+  const user = at < 0 ? entry : entry.slice(0, at);
+  const host = at < 0 ? void 0 : entry.slice(at + 1);
+  return users.some((candidate) => {
+    const cut = candidate.indexOf("@");
+    const userPattern = cut < 0 ? candidate : candidate.slice(0, cut);
+    const hostPattern = cut < 0 ? "*" : candidate.slice(cut + 1);
+    if (!globMatches(userPattern, user)) {
+      return false;
+    }
+    return hostPattern === "*" || host !== void 0 && globMatches(hostPattern, host, "i");
+  });
+}
+__name(coveredByUsers, "coveredByUsers");
+function thisHostName(name) {
+  const host = name.replace(/[^A-Za-z0-9.-]/g, "-").replace(/^[.-]+/, "").slice(0, 253);
+  return host || "localhost";
+}
+__name(thisHostName, "thisHostName");
+function isTrustedUser(trusted, user, host) {
+  return trusted === "*" || trusted !== void 0 && matchesShareList(trusted, user, host);
+}
+__name(isTrustedUser, "isTrustedUser");
+var DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
+var SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
+var PROOF_TTL_MS = 3e4;
+function proofPath(socket, nonce) {
+  return path.join(path.dirname(socket), `.proof-${nonce}`);
+}
+__name(proofPath, "proofPath");
+function newNonce() {
+  return randomBytes(16).toString("hex");
+}
+__name(newNonce, "newNonce");
+async function readProof(socket, nonce) {
+  const file = proofPath(socket, nonce);
+  let info2;
+  try {
+    info2 = await lstat(file);
+  } catch {
+    throw new Error("no proof file: create it in the shared folder first");
+  }
+  try {
+    if (!info2.isFile() || info2.isSymbolicLink()) {
+      throw new Error("the proof is not a plain file");
+    }
+    if (info2.nlink !== 1) {
+      throw new Error("the proof file has other links");
+    }
+    return info2.uid;
+  } finally {
+    await rm(file, { force: true }).catch(() => void 0);
+  }
+}
+__name(readProof, "readProof");
+async function userName(uid) {
+  try {
+    const { stdout } = await run("id", ["-nu", String(uid)], { timeout: 5e3 });
+    const name = stdout.trim();
+    return name === "" ? void 0 : name;
+  } catch {
+    return void 0;
+  }
+}
+__name(userName, "userName");
+async function groupId(name) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
+    return void 0;
+  }
+  try {
+    const { stdout } = await run("getent", ["group", name], { timeout: 5e3 });
+    const gid = Number(stdout.split(":")[2]);
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+  }
+  try {
+    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
+      timeout: 5e3
+    });
+    const gid = Number(stdout.split(":")[1]?.trim());
+    return Number.isSafeInteger(gid) ? gid : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(groupId, "groupId");
+function shareDirProblems(facts, uid, gid) {
+  if (facts.isSymbolicLink || !facts.isDirectory) {
+    return ["is not a folder"];
+  }
+  const problems = [];
+  if (facts.uid !== uid) {
+    problems.push("belongs to another user (the sidecar's user must own it)");
+  }
+  if (facts.gid !== gid) {
+    problems.push("belongs to another group");
+  }
+  if ((facts.mode & 56) !== 56) {
+    problems.push("does not let the group enter it and create files (g+rwx)");
+  }
+  if ((facts.mode & 7) !== 0) {
+    problems.push("is open to users outside the group (o-rwx)");
+  }
+  if ((facts.mode & 512) === 0) {
+    problems.push("is not sticky, so members could remove each other's files (+t)");
+  }
+  return problems;
+}
+__name(shareDirProblems, "shareDirProblems");
+async function shareDirFacts(dir) {
+  try {
+    const info2 = await lstat(dir);
+    return {
+      isDirectory: info2.isDirectory(),
+      isSymbolicLink: info2.isSymbolicLink(),
+      uid: info2.uid,
+      gid: info2.gid,
+      mode: info2.mode & 4095
+    };
+  } catch {
+    return void 0;
+  }
+}
+__name(shareDirFacts, "shareDirFacts");
+
 // src/shared/tags.ts
 var TAG_ROUTES = ["agent", "delegate", "triage"];
 var TAG_FROM = ["allowed", "all"];
@@ -28392,7 +28542,7 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
     const dir = expandHome(map.dir.trim());
-    if (!path.isAbsolute(dir)) {
+    if (!path2.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
@@ -28468,12 +28618,12 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
-  return path.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path2.join(homedir(), ".config");
+  return path2.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path.join(path.dirname(configFile), "managed-bots.yaml");
+  return path2.join(path2.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
@@ -28990,10 +29140,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info2.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run2 !== "string" || run2.trim() === "" || path2.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path.join(dir, run2.trim());
+  const file = path2.join(dir, run2.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -29037,10 +29187,10 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path.isAbsolute(expanded)) {
+  if (path2.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path.resolve(baseDir, expanded);
+    dir = path2.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
@@ -29087,7 +29237,7 @@ function checkCodeSpec(value, at) {
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
@@ -29118,14 +29268,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path.isAbsolute(expanded)) {
+  if (path2.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path.resolve(baseDir, expanded);
+    file = path2.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path2.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info2;
@@ -29214,8 +29364,10 @@ function parseShare(value, where) {
   }
   let users;
   if (map.users !== void 0) {
-    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && OS_NAME.test(user))) {
-      throw new ConfigError(`${where}: users must list OS user names`);
+    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+      throw new ConfigError(
+        `${where}: users must list OS users: user, user@host, with * for any part (alice@*, *@laptop)`
+      );
     }
     users = map.users;
   }
@@ -29226,11 +29378,13 @@ function parseShare(value, where) {
     }
     trusted = "*";
   } else if (map.trusted !== void 0) {
-    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && OS_NAME.test(user))) {
-      throw new ConfigError(`${where}: trusted must list OS user names, or be "*"`);
+    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+      throw new ConfigError(
+        `${where}: trusted must list OS users (user, user@host, with * for any part), or be "*"`
+      );
     }
     trusted = map.trusted;
-    const outside = users === void 0 ? [] : trusted.filter((user) => !users?.includes(user));
+    const outside = users === void 0 ? [] : trusted.filter((user) => !user.includes("*") && !coveredByUsers(user, users ?? []));
     if (outside.length > 0) {
       throw new ConfigError(
         `${where}: trusted users must be among users (${outside.join(", ")} is not)`
@@ -29247,10 +29401,32 @@ function parseShare(value, where) {
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket"], where);
+  rejectUnknownKeys(map, ["socket", "ssh", "command"], where);
+  if (map.ssh !== void 0) {
+    if (map.socket !== void 0) {
+      throw new ConfigError(`${where}: give socket (this host) or ssh (another host), not both`);
+    }
+    return { ssh: parseSshRemote(map.ssh, map.command, where) };
+  }
+  if (map.command !== void 0) {
+    throw new ConfigError(`${where}: command goes with ssh`);
+  }
   return { socket: parseSocketPath(map.socket, where) };
 }
 __name(parseRemote, "parseRemote");
+function parseSshRemote(destination, command, where) {
+  if (typeof destination !== "string" || !SSH_DESTINATION.test(destination.trim())) {
+    throw new ConfigError(`${where}.ssh: give ssh's destination, [user@]host`);
+  }
+  if (command !== void 0 && (typeof command !== "string" || command.trim() === "" || /[\n\r\0]/.test(command))) {
+    throw new ConfigError(`${where}.command: give how to run teleclaude there, on one line`);
+  }
+  return {
+    destination: destination.trim(),
+    command: typeof command === "string" ? command.trim() : DEFAULT_RELAY_COMMAND
+  };
+}
+__name(parseSshRemote, "parseSshRemote");
 function remoteBot(environment, name, remote, extra = {}) {
   return {
     name: canonicalBotName(environment, name),
@@ -30531,7 +30707,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path2.join(homedir(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, where) {
@@ -30545,13 +30721,13 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path.isAbsolute(expanded)) {
-    return path.resolve(expanded);
+  if (path2.isAbsolute(expanded)) {
+    return path2.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path.resolve(baseDir, expanded);
+  return path2.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
@@ -30616,7 +30792,7 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings,
     at,
-    path.isAbsolute(source) ? path.dirname(source) : void 0
+    path2.isAbsolute(source) ? path2.dirname(source) : void 0
   );
   let text4;
   try {
@@ -30648,16 +30824,16 @@ function withSettings(entry, where, source, read) {
   return {
     bot: { ...own, ...values2 },
     keys: new Set(Object.keys(values2)),
-    dir: path.dirname(file)
+    dir: path2.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path.join(homedir(), dir.slice(1)) : dir;
-  if (!path.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path2.join(homedir(), dir.slice(1)) : dir;
+  if (!path2.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path.resolve(expanded);
+  return path2.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 
@@ -30680,34 +30856,34 @@ __name(detachFromParent, "detachFromParent");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir } from "node:fs/promises";
+import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path2.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path3.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path2.join(tmpdir(), `teleclaude-${uid}`);
+  return path3.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path2.join(dir, `${bot}.sock`);
+  let socket = path3.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path2.join(dir, `${digest}.sock`);
+    socket = path3.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path2.join(dir, `${bot}.lock`),
-    log: path2.join(dir, `${bot}.log`)
+    lock: path3.join(dir, `${bot}.lock`),
+    log: path3.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
   await mkdir(dir, { recursive: true, mode: 448 });
-  const info2 = await lstat(dir);
+  const info2 = await lstat2(dir);
   if (!info2.isDirectory() || info2.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
   }
@@ -30746,7 +30922,7 @@ import {
   statSync as statSync2
 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 
 // src/shared/telemetry/otlp.ts
 var LEVELS = ["debug", "info", "warn", "error"];
@@ -30854,22 +31030,22 @@ __name(decodeLogLine, "decodeLogLine");
 // src/shared/telemetry/files.ts
 function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
   if (platform === "darwin") {
-    return path3.join(home, "Library", "Logs", "teleclaude", "otel");
+    return path4.join(home, "Library", "Logs", "teleclaude", "otel");
   }
-  const base = env.XDG_STATE_HOME || path3.join(home, ".local", "state");
-  return path3.join(base, "teleclaude", "otel");
+  const base = env.XDG_STATE_HOME || path4.join(home, ".local", "state");
+  return path4.join(base, "teleclaude", "otel");
 }
 __name(defaultTelemetryDir, "defaultTelemetryDir");
 function logFilePath(dir, bot) {
-  return path3.join(dir, `${bot}.logs.jsonl`);
+  return path4.join(dir, `${bot}.logs.jsonl`);
 }
 __name(logFilePath, "logFilePath");
 function metricsFilePath(dir, bot) {
-  return path3.join(dir, `${bot}.metrics.jsonl`);
+  return path4.join(dir, `${bot}.metrics.jsonl`);
 }
 __name(metricsFilePath, "metricsFilePath");
 function tracesFilePath(dir, bot) {
-  return path3.join(dir, `${bot}.traces.jsonl`);
+  return path4.join(dir, `${bot}.traces.jsonl`);
 }
 __name(tracesFilePath, "tracesFilePath");
 function ensurePrivateDir(dir) {
@@ -30891,7 +31067,7 @@ var RotatingFile = class {
   #size;
   constructor(options) {
     this.#options = options;
-    ensurePrivateDir(path3.dirname(options.file));
+    ensurePrivateDir(path4.dirname(options.file));
     try {
       this.#size = statSync2(options.file).size;
     } catch {
@@ -31086,7 +31262,7 @@ __name(parseLevel, "parseLevel");
 
 // src/shared/telemetry/traces.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
 var NOOP = {
   traceId: "",
@@ -31126,7 +31302,7 @@ var Tracer = class {
     return new RecordingSpan(
       name,
       options.kind ?? "internal",
-      recordingParent?.traceId ?? randomBytes(16).toString("hex"),
+      recordingParent?.traceId ?? randomBytes2(16).toString("hex"),
       recordingParent?.spanId,
       options.attributes ?? {},
       this.#options
@@ -31174,7 +31350,7 @@ var RecordingSpan = class {
     __name(this, "RecordingSpan");
   }
   recording = true;
-  spanId = randomBytes(8).toString("hex");
+  spanId = randomBytes2(8).toString("hex");
   #attributes;
   #start;
   #error;
@@ -32025,13 +32201,13 @@ var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
 // src/shared/identity.ts
-import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes3 } from "node:crypto";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function isUuid(value) {
   return typeof value === "string" && UUID.test(value);
 }
 __name(isUuid, "isUuid");
-function uuidv7(now = Date.now(), random = randomBytes2(10)) {
+function uuidv7(now = Date.now(), random = randomBytes3(10)) {
   const bytes2 = Buffer.alloc(16);
   bytes2.writeUIntBE(Math.max(0, Math.floor(now)) % 2 ** 48, 0, 6);
   random.copy(bytes2, 6, 0, 10);
@@ -32609,6 +32785,8 @@ var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
 var USAGE_BYS = ["model", "session", "route", "day"];
 var INLINE_ACTIONS = ["status", "on", "off"];
+var REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+var REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
 var MAX_CHUNK_BASE64 = 7e5;
 var TRANSFER_ID = /^[0-9a-f]{16,64}$/;
@@ -32805,9 +32983,24 @@ function parseRequestKind(record) {
     case "register":
       return { id, type, sessionId, label: field(record, "label", LIMITS.label) };
     case "auth-challenge":
-    case "auth-prove":
     case "bot-settings":
       return { id, type, sessionId };
+    case "auth-prove":
+      if (record.relay !== void 0 && record.relay !== true) {
+        throw new ProtocolError("relay must be true when given");
+      }
+      return { id, type, sessionId, ...record.relay === true && { relay: true } };
+    case "auth-remote": {
+      const user = record.user;
+      if (typeof user !== "string" || !REMOTE_USER.test(user)) {
+        throw new ProtocolError("user must be an OS user name");
+      }
+      const host = record.host;
+      if (typeof host !== "string" || !REMOTE_HOST.test(host)) {
+        throw new ProtocolError("host must be a host name");
+      }
+      return { id, type, sessionId, user, host };
+    }
     case "upload": {
       const data = record.data;
       if (typeof data !== "string" || data.length > MAX_CHUNK_BASE64 || !BASE64.test(data)) {
@@ -34072,24 +34265,46 @@ var SidecarConnection = class _SidecarConnection {
   #pending = /* @__PURE__ */ new Map();
   #eventListeners = [];
   #closeListeners = [];
+  #decoder = new NdjsonDecoder();
+  #onData = /* @__PURE__ */ __name((chunk2) => {
+    try {
+      for (const value of this.#decoder.push(chunk2)) {
+        this.#dispatch(value);
+      }
+    } catch {
+      this.#socket.destroy();
+    }
+  }, "#onData");
+  #onError = /* @__PURE__ */ __name(() => {
+  }, "#onError");
+  #onSocketClose = /* @__PURE__ */ __name(() => this.#onClose(), "#onSocketClose");
   #nextId = 1;
   #closed = false;
   constructor(socket) {
     this.#socket = socket;
     socket.setEncoding("utf8");
-    const decoder = new NdjsonDecoder();
-    socket.on("data", (chunk2) => {
-      try {
-        for (const value of decoder.push(chunk2)) {
-          this.#dispatch(value);
-        }
-      } catch {
-        socket.destroy();
-      }
-    });
-    socket.on("error", () => {
-    });
-    socket.on("close", () => this.#onClose());
+    socket.on("data", this.#onData);
+    socket.on("error", this.#onError);
+    socket.on("close", this.#onSocketClose);
+  }
+  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  static fromStream(stream) {
+    return new _SidecarConnection(stream);
+  }
+  /**
+   * Hands the underlying stream over (to relay it, #225 step 13): this
+   * connection stops reading it and is closed. Refused while a request is
+   * waiting or a message is half read, which would be lost.
+   */
+  release() {
+    if (this.#pending.size > 0 || this.#decoder.hasPartialLine) {
+      throw new Error("the connection is in the middle of a message");
+    }
+    this.#socket.off("data", this.#onData);
+    this.#socket.off("error", this.#onError);
+    this.#socket.off("close", this.#onSocketClose);
+    this.#closed = true;
+    return this.#socket;
   }
   /** Connects to a sidecar socket; rejects if nothing is listening there. */
   static connect(socketPath) {
@@ -34285,7 +34500,7 @@ __name(ownProcessAlive, "ownProcessAlive");
 // src/shared/telemetry/query.ts
 import { createReadStream, existsSync, writeFileSync } from "node:fs";
 import { stat as stat2 } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 import { createInterface } from "node:readline";
 var MAX_PAGE_RECORDS = 50;
 var MAX_PAGE_BYTES = 8 * 1024;
@@ -34429,7 +34644,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     return summary;
   }
   if (mode === "file") {
-    if (query.toDir === void 0 || !path4.isAbsolute(query.toDir)) {
+    if (query.toDir === void 0 || !path5.isAbsolute(query.toDir)) {
       throw new LogsQueryError(
         "file mode needs to_dir: the absolute path of an existing directory"
       );
@@ -34444,7 +34659,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
       throw new LogsQueryError(`${query.toDir} is not a directory`);
     }
     const stamp = new Date((options.now ?? Date.now)()).toISOString().replace(/[:.]/g, "-");
-    const file = path4.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
+    const file = path5.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
     const lines = [];
     for await (const record of readRecords(files)) {
       if (matches(record, query)) {
@@ -34501,20 +34716,20 @@ __name(queryLogs, "queryLogs");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile2);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path6.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
-  let dir = path5.dirname(fromFile2);
+  let dir = path6.dirname(fromFile2);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path5.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path6.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path5.dirname(dir);
+    dir = path6.dirname(dir);
   }
   return void 0;
 }
@@ -34529,7 +34744,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path6.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -35173,7 +35388,7 @@ function senderName(user) {
 __name(senderName, "senderName");
 
 // src/sidecar/welcome.ts
-import path6 from "node:path";
+import path7 from "node:path";
 var WELCOME_RIGHT = "can_send_welcome_messages";
 var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
 var DEDUPE_MS = 6e4;
@@ -35339,7 +35554,7 @@ var WelcomeService = class {
       joiner,
       instructions: definition?.instructions ?? "",
       ...definition?.model !== void 0 && { model: definition.model },
-      ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path6.basename(p)) },
+      ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path7.basename(p)) },
       deadline: now + this.#helperTimeoutMs
     };
     const timer = setTimeout(() => {
@@ -35374,7 +35589,7 @@ var WelcomeService = class {
     }
     let photos = [];
     if (photo !== void 0) {
-      const file = pending3.answer.photos.find((p) => path6.basename(p) === photo);
+      const file = pending3.answer.photos.find((p) => path7.basename(p) === photo);
       if (file === void 0) {
         throw new Error(`${photo} is not one of this welcome's pictures`);
       }
@@ -36239,7 +36454,7 @@ function recoveryText(kind, bot) {
 __name(recoveryText, "recoveryText");
 
 // src/sidecar/app-tokens.ts
-import { createHmac, randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
 var HASH = /^[0-9a-f]{64}$/;
 var MAC = /^[A-Za-z0-9_-]{43}$/;
 var BEARER_MAX = 512;
@@ -36248,7 +36463,7 @@ function appTokenKey(token) {
 }
 __name(appTokenKey, "appTokenKey");
 function randomTokenKey() {
-  return randomBytes3(32);
+  return randomBytes4(32);
 }
 __name(randomTokenKey, "randomTokenKey");
 function mac(key, purpose, text4) {
@@ -36538,12 +36753,12 @@ function routeFor(app, repo) {
 __name(routeFor, "routeFor");
 
 // src/sidecar/apps-http.ts
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { readFile as readFile4 } from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 
 // src/sidecar/app-requests.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 var ANSWER_CODES = {
   400: "bad_request",
   403: "forbidden",
@@ -36614,7 +36829,7 @@ var AppRequests = class {
       };
     }
     const now = this.#deps.now();
-    const id = `r${randomBytes4(12).toString("base64url")}`;
+    const id = `r${randomBytes5(12).toString("base64url")}`;
     const deadline = now + (event.mode === "async" ? ASYNC_ANSWER_TTL_MS : timeoutMs);
     const entry = {
       id,
@@ -37278,13 +37493,13 @@ export declare function connect(options?: {
 `;
 
 // src/sidecar/apps-service.ts
-import { createHash as createHash4, randomBytes as randomBytes7 } from "node:crypto";
-import { readdir as readdir2, rename, rm as rm2 } from "node:fs/promises";
+import { createHash as createHash4, randomBytes as randomBytes8 } from "node:crypto";
+import { readdir as readdir2, rename, rm as rm3 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/sidecar/app-events.ts
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 function canSee(audience, person2) {
   const owner = person2.access === "owner";
   if (audience.userId !== void 0 && person2.userId !== audience.userId) {
@@ -37322,7 +37537,7 @@ var AppEvents = class {
     __name(this, "AppEvents");
   }
   #now;
-  #boot = randomBytes5(4).toString("hex");
+  #boot = randomBytes6(4).toString("hex");
   #logs = /* @__PURE__ */ new Map();
   #subs = /* @__PURE__ */ new Set();
   #heartbeat;
@@ -37642,16 +37857,16 @@ function write(store, target, key, existing, value, result) {
 __name(write, "write");
 
 // src/sidecar/apps-snapshot.ts
-import { createHash as createHash3, randomBytes as randomBytes6 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes7 } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat as lstat2, mkdir as mkdir2, open, readdir, readFile as readFile3, rm } from "node:fs/promises";
-import path7 from "node:path";
+import { lstat as lstat3, mkdir as mkdir2, open as open2, readdir, readFile as readFile3, rm as rm2 } from "node:fs/promises";
+import path8 from "node:path";
 var MAX_WALK_ENTRIES = 5e3;
 var MANIFEST_FILE = "app.json";
 async function readManifest(dir) {
-  const file = path7.join(dir, MANIFEST_FILE);
+  const file = path8.join(dir, MANIFEST_FILE);
   try {
-    const info2 = await lstat2(file);
+    const info2 = await lstat3(file);
     if (info2.isSymbolicLink() || !info2.isFile()) {
       return { error: "app.json must be a plain file" };
     }
@@ -37672,15 +37887,15 @@ async function readManifest(dir) {
 }
 __name(readManifest, "readManifest");
 async function checkFolder(dir, home) {
-  if (!path7.isAbsolute(dir)) {
+  if (!path8.isAbsolute(dir)) {
     return "dir must be an absolute path";
   }
-  const resolved = path7.resolve(dir);
-  if (resolved === "/" || resolved === path7.resolve(home)) {
+  const resolved = path8.resolve(dir);
+  if (resolved === "/" || resolved === path8.resolve(home)) {
     return "dir must be a folder of its own, not / or the home directory";
   }
   try {
-    const info2 = await lstat2(resolved);
+    const info2 = await lstat3(resolved);
     if (info2.isSymbolicLink()) {
       return `${dir} is a symlink; give the folder itself`;
     }
@@ -37696,7 +37911,7 @@ __name(checkFolder, "checkFolder");
 async function walk(dir) {
   const entries = [];
   const visit = /* @__PURE__ */ __name(async (rel, depth) => {
-    const items = await readdir(path7.join(dir, rel), { withFileTypes: true });
+    const items = await readdir(path8.join(dir, rel), { withFileTypes: true });
     for (const item of items) {
       const childRel = rel === "" ? item.name : `${rel}/${item.name}`;
       if (item.isDirectory()) {
@@ -37715,7 +37930,7 @@ async function walk(dir) {
       if (item.isSymbolicLink()) {
         entries.push({ rel: childRel, kind: "symlink", size: 0 });
       } else if (item.isFile()) {
-        const info2 = await lstat2(path7.join(dir, childRel));
+        const info2 = await lstat3(path8.join(dir, childRel));
         entries.push({ rel: childRel, kind: "file", size: info2.size });
       } else {
         entries.push({ rel: childRel, kind: "other", size: 0 });
@@ -37808,7 +38023,7 @@ async function copyFiles(dir, files, target, maxBytes) {
   try {
     await mkdir2(target, { recursive: true, mode: 448 });
     for (const { rel } of files) {
-      const handle2 = await open(path7.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle2 = await open2(path8.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
       let data;
       try {
         const info2 = await handle2.stat();
@@ -37826,9 +38041,9 @@ async function copyFiles(dir, files, target, maxBytes) {
       if (total > maxBytes) {
         throw new Error(`the files hold more than ${maxBytes} bytes`);
       }
-      const destination = path7.join(target, rel);
-      await mkdir2(path7.dirname(destination), { recursive: true, mode: 448 });
-      const output = await open(destination, "wx", 384);
+      const destination = path8.join(target, rel);
+      await mkdir2(path8.dirname(destination), { recursive: true, mode: 448 });
+      const output = await open2(destination, "wx", 384);
       try {
         await output.writeFile(data);
       } finally {
@@ -37837,7 +38052,7 @@ async function copyFiles(dir, files, target, maxBytes) {
       out[rel] = { size: data.length, sha256: createHash3("sha256").update(data).digest("hex") };
     }
   } catch (error2) {
-    await rm(target, { recursive: true, force: true });
+    await rm2(target, { recursive: true, force: true });
     const code = error2.code;
     return {
       error: code === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
@@ -37858,7 +38073,7 @@ function versionDigest(files, spec) {
 }
 __name(versionDigest, "versionDigest");
 function tempName() {
-  return `.tmp-${randomBytes6(6).toString("hex")}`;
+  return `.tmp-${randomBytes7(6).toString("hex")}`;
 }
 __name(tempName, "tempName");
 
@@ -37968,7 +38183,7 @@ function hashToken(token) {
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes7(32).toString("base64url");
+  return randomBytes8(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -38096,7 +38311,7 @@ var AppsService = class {
   }
   /** The folder an app's current version is served from. */
   versionDir(app) {
-    return path8.join(this.#deps.dir, app.id, String(app.version));
+    return path9.join(this.#deps.dir, app.id, String(app.version));
   }
   /** The plain URL of an app (no secret in it). */
   url(app) {
@@ -38404,7 +38619,7 @@ var AppsService = class {
       throw new AppsError(read.error);
     }
     const manifest = read.manifest !== null && typeof read.manifest === "object" && !Array.isArray(read.manifest) ? read.manifest : {};
-    const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path8.basename(action.dir)));
+    const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path9.basename(action.dir)));
     const before = guessedId === void 0 ? void 0 : this.#apps.get(guessedId);
     const previous = before !== void 0 && before.kind === "scratch" && before.discardedAt === void 0 ? before : void 0;
     const kept = [
@@ -38424,7 +38639,7 @@ var AppsService = class {
         ...action.expires !== void 0 && { expires: action.expires }
       },
       {
-        folder: path8.basename(action.dir),
+        folder: path9.basename(action.dir),
         now,
         allowPublic: false,
         ...previous !== void 0 && {
@@ -38492,8 +38707,8 @@ var AppsService = class {
     if (selection.errors.length > 0) {
       throw new AppsError(selection.errors.join("\n"));
     }
-    const appDir = path8.join(this.#deps.dir, spec.id);
-    const temp = path8.join(appDir, tempName());
+    const appDir = path9.join(this.#deps.dir, spec.id);
+    const temp = path9.join(appDir, tempName());
     const copied = await copyFiles(action.dir, selection.files, temp, config.maxAppBytes);
     if ("error" in copied) {
       throw new AppsError(copied.error);
@@ -38503,7 +38718,7 @@ var AppsService = class {
     const command = action.command ?? existing?.command;
     const live = existing !== void 0 && existing.discardedAt === void 0;
     if (live && existing.digest === digest && existing.mount === mount && action.command === void 0) {
-      await rm2(temp, { recursive: true, force: true });
+      await rm3(temp, { recursive: true, force: true });
       const kept2 = {
         ...existing,
         spec: {
@@ -38521,7 +38736,7 @@ var AppsService = class {
       };
     }
     const version = (existing?.version ?? 0) + 1;
-    await rename(temp, path8.join(appDir, String(version)));
+    await rename(temp, path9.join(appDir, String(version)));
     for (const other of replaced) {
       await this.#discard(other, `replaced by ${spec.id}`);
     }
@@ -38538,7 +38753,7 @@ var AppsService = class {
       spec,
       files,
       digest,
-      sourceDir: path8.resolve(action.dir),
+      sourceDir: path9.resolve(action.dir),
       ...command !== void 0 && { command },
       createdBy: live ? existing.createdBy ?? by : by,
       createdAt: live ? existing.createdAt : now,
@@ -38547,7 +38762,7 @@ var AppsService = class {
     };
     this.#save(record);
     if (live) {
-      this.#dropLater(path8.join(appDir, String(existing.version)));
+      this.#dropLater(path9.join(appDir, String(existing.version)));
     }
     if (moved) {
       this.channels.closeApp(spec.id);
@@ -38595,7 +38810,7 @@ var AppsService = class {
   #dropLater(folder) {
     const timer = setTimeout(() => {
       this.#timers.delete(timer);
-      rm2(folder, { recursive: true, force: true }).catch(() => void 0);
+      rm3(folder, { recursive: true, force: true }).catch(() => void 0);
     }, OLD_VERSION_GRACE_MS);
     timer.unref();
     this.#timers.add(timer);
@@ -38619,7 +38834,7 @@ var AppsService = class {
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
     this.channels.closeApp(app.id);
-    await rm2(path8.join(this.#deps.dir, app.id), { recursive: true, force: true });
+    await rm3(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== void 0) {
       this.#deps.onCommandsChange();
     }
@@ -38645,7 +38860,7 @@ var AppsService = class {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
           this.channels.closeApp(app.id);
-          await rm2(path8.join(this.#deps.dir, app.id), { recursive: true, force: true });
+          await rm3(path9.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
     }
@@ -38679,7 +38894,7 @@ var AppsService = class {
     const parsed = parseAppSpec(
       read.manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path8.basename(config.dir), now, allowPublic: true }
+      { folder: path9.basename(config.dir), now, allowPublic: true }
     );
     if ("errors" in parsed) {
       throw new Error(parsed.errors.join("; "));
@@ -38707,8 +38922,8 @@ var AppsService = class {
       this.#apps.delete(config.id);
     }
     const current = this.#apps.get(config.id);
-    const appDir = path8.join(this.#deps.dir, config.id);
-    const temp = path8.join(appDir, tempName());
+    const appDir = path9.join(this.#deps.dir, config.id);
+    const temp = path9.join(appDir, tempName());
     const copied = await copyFiles(
       config.dir,
       selection.files,
@@ -38721,11 +38936,11 @@ var AppsService = class {
     const { files } = copied;
     const digest = versionDigest(files, spec);
     if (current !== void 0 && current.digest === digest && current.mount === config.mount) {
-      await rm2(temp, { recursive: true, force: true });
+      await rm3(temp, { recursive: true, force: true });
       return `${config.id}: unchanged, version ${current.version} at ${this.url(current)}`;
     }
     const version = (current?.version ?? 0) + 1;
-    await rename(temp, path8.join(appDir, String(version)));
+    await rename(temp, path9.join(appDir, String(version)));
     if (current !== void 0 && current.mount !== config.mount) {
       this.#deps.store.revoke(config.id);
     }
@@ -38746,7 +38961,7 @@ var AppsService = class {
     };
     this.#save(record);
     if (current !== void 0) {
-      this.#dropLater(path8.join(appDir, String(current.version)));
+      this.#dropLater(path9.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
         this.channels.closeApp(config.id);
       } else {
@@ -38769,14 +38984,14 @@ var AppsService = class {
     }
     for (const id of ids) {
       const app = this.#apps.get(id);
-      const folder = path8.join(this.#deps.dir, id);
+      const folder = path9.join(this.#deps.dir, id);
       if (app === void 0 || app.discardedAt !== void 0) {
-        await rm2(folder, { recursive: true, force: true });
+        await rm3(folder, { recursive: true, force: true });
         continue;
       }
       for (const name of await readdir2(folder).catch(() => [])) {
         if (name !== String(app.version)) {
-          await rm2(path8.join(folder, name), { recursive: true, force: true });
+          await rm3(path9.join(folder, name), { recursive: true, force: true });
         }
       }
     }
@@ -39598,7 +39813,7 @@ var AppsHttp = class {
         page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
-      const nonce = randomBytes8(16).toString("base64");
+      const nonce = randomBytes9(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
       const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
       const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
@@ -39707,7 +39922,7 @@ var AppsHttp = class {
     const { app, token } = outcome;
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes8(16).toString("base64");
+    const nonce = randomBytes9(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -39798,7 +40013,7 @@ var AppsHttp = class {
    */
   #launchPage(res, app, headers) {
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes8(16).toString("base64");
+    const nonce = randomBytes9(16).toString("base64");
     const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
     const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
@@ -39951,8 +40166,8 @@ var AppsHttp = class {
     const file = app.files[rel];
     const type = contentType ?? contentTypeOf(rel);
     const root = this.#apps.versionDir(app);
-    const absolute = path9.join(root, rel);
-    if (file === void 0 || type === void 0 || !absolute.startsWith(`${root}${path9.sep}`)) {
+    const absolute = path10.join(root, rel);
+    if (file === void 0 || type === void 0 || !absolute.startsWith(`${root}${path10.sep}`)) {
       json(res, 404, headers, error("not_found", "no such file"));
       return;
     }
@@ -40312,7 +40527,7 @@ ${result.url}`}`
     }
     const mountPath = `${this.#apps.basePath}${app.mount}`;
     const finish = `${mountPath}${TC_SEGMENT}/github/finish`;
-    const nonce = randomBytes8(16).toString("base64");
+    const nonce = randomBytes9(16).toString("base64");
     const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
     res.writeHead(200, {
@@ -40706,8 +40921,8 @@ ${result.url}`}`
   /** A route's instructions file, from the version served; undefined when it can't be read. */
   async #readInstructions(app, rel) {
     const root = this.#apps.versionDir(app);
-    const absolute = path9.join(root, rel);
-    if (app.files[rel] === void 0 || !absolute.startsWith(`${root}${path9.sep}`)) {
+    const absolute = path10.join(root, rel);
+    if (app.files[rel] === void 0 || !absolute.startsWith(`${root}${path10.sep}`)) {
       return void 0;
     }
     try {
@@ -41083,9 +41298,9 @@ __name(boostValues, "boostValues");
 
 // src/sidecar/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes9 } from "node:crypto";
+import { randomBytes as randomBytes10 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var CallError = class extends Error {
   static {
@@ -41153,7 +41368,7 @@ var CodeCommands = class {
     }
     recent.push(now);
     this.#recent.set(key, recent);
-    const stateDir = path10.join(this.#deps.stateRoot, name);
+    const stateDir = path11.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = { v: 1, command: name, stateDir, ...call };
     this.#running += 1;
@@ -41190,7 +41405,7 @@ var CodeCommands = class {
     recent.push(now);
     this.#recentInline.set(key, recent);
     this.#unanswered.get(key)?.();
-    const stateDir = path10.join(this.#deps.stateRoot, name);
+    const stateDir = path11.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = {
       v: 1,
@@ -41306,7 +41521,7 @@ var CodeCommands = class {
   }
   #spawn(spec, env) {
     const { dir, run: run2, args } = spec.handler;
-    const file = path10.join(dir, run2);
+    const file = path11.join(dir, run2);
     const node = /\.(mjs|cjs|js)$/.test(run2);
     const command = node ? process.execPath : file;
     const argv = node ? [file, ...args] : args;
@@ -41498,7 +41713,7 @@ var CodeCommands = class {
         }
         const parsed = files.map((file) => {
           const entry = typeof file === "string" ? { path: file } : file;
-          if (typeof entry.path !== "string" || !path10.isAbsolute(entry.path)) {
+          if (typeof entry.path !== "string" || !path11.isAbsolute(entry.path)) {
             throw new CallError("each file needs an absolute path");
           }
           if (entry.kind !== void 0 && typeof entry.kind !== "string") {
@@ -41770,7 +41985,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes9(12).toString("base64url")}`;
+    const request = `c${randomBytes10(12).toString("base64url")}`;
     const deadline = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline };
     const answer2 = new Promise((resolve2) => {
@@ -41888,7 +42103,7 @@ var CodeCommands = class {
       case "add": {
         const source = args.source;
         const file = typeof source === "string" ? source : source?.path;
-        if (typeof file !== "string" || !path10.isAbsolute(file)) {
+        if (typeof file !== "string" || !path11.isAbsolute(file)) {
           throw new CallError("source must be a picture file: {path} (absolute)");
         }
         const as = args.as ?? "sticker";
@@ -42704,7 +42919,7 @@ __name(describeScope, "describeScope");
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
-import { rename as rename2, rm as rm3 } from "node:fs/promises";
+import { rename as rename2, rm as rm4 } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -43828,7 +44043,7 @@ var Telegram = class {
       );
       await rename2(partial, destination);
     } catch (error2) {
-      await rm3(partial, { force: true });
+      await rm4(partial, { force: true });
       throw error2;
     }
     return size;
@@ -44860,7 +45075,7 @@ function dmTopicPort(port, threads) {
 __name(dmTopicPort, "dmTopicPort");
 
 // src/sidecar/github-proxy.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { readFile as readFile5 } from "node:fs/promises";
 var GITHUB_API = "https://api.github.com";
 var FRESH_MS = 3e4;
@@ -45184,7 +45399,7 @@ __name(readCapped, "readCapped");
 function runTokenCommand(argv) {
   const [program, ...args] = argv;
   return new Promise((resolve2, reject) => {
-    execFile(
+    execFile2(
       program,
       args,
       { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true },
@@ -45207,11 +45422,11 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash as createHash5,
-  randomBytes as randomBytes10,
+  randomBytes as randomBytes11,
   timingSafeEqual as timingSafeEqual3
 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile6, writeFile } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API2 = "https://api.github.com";
 var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
@@ -45265,8 +45480,8 @@ var GithubUsers = class {
       }
       this.#pending.delete(oldest);
     }
-    const state = randomBytes10(32).toString("base64url");
-    const verifier = randomBytes10(32).toString("base64url");
+    const state = randomBytes11(32).toString("base64url");
+    const verifier = randomBytes11(32).toString("base64url");
     this.#pending.set(state, {
       ...input,
       verifier,
@@ -45797,7 +46012,7 @@ var GithubUsers = class {
   }
   /** Decrypts a stored token; a link that doesn't open (another key) is dropped. */
   #open(key, userId, sealed) {
-    const opened = open2(key, userId, sealed);
+    const opened = open3(key, userId, sealed);
     if (opened === void 0) {
       this.#deps.store.delete(userId);
       this.#forgetCanWrite(userId);
@@ -45859,7 +46074,7 @@ var GithubUsers = class {
         return void 0;
       }
     }
-    const key = randomBytes10(KEY_BYTES);
+    const key = randomBytes11(KEY_BYTES);
     try {
       await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
     } catch (cause) {
@@ -45895,14 +46110,14 @@ function sameText(a, b) {
 }
 __name(sameText, "sameText");
 function seal(key, userId, value) {
-  const nonce = randomBytes10(12);
+  const nonce = randomBytes11(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(`github-user:${userId}`));
   const data = Buffer.concat([cipher.update(value.reveal(), "utf8"), cipher.final()]);
   return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64url");
 }
 __name(seal, "seal");
-function open2(key, userId, sealed) {
+function open3(key, userId, sealed) {
   try {
     const raw = Buffer.from(sealed, "base64url");
     if (raw.length < 29) {
@@ -45919,9 +46134,9 @@ function open2(key, userId, sealed) {
     return void 0;
   }
 }
-__name(open2, "open");
+__name(open3, "open");
 async function createKeyFile(file, key) {
-  await mkdir3(path11.dirname(file), { recursive: true, mode: 448 });
+  await mkdir3(path12.dirname(file), { recursive: true, mode: 448 });
   await writeFile(file, key, { mode: 384, flag: "wx" });
 }
 __name(createKeyFile, "createKeyFile");
@@ -46845,9 +47060,9 @@ __name(handlerOf, "handlerOf");
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes11 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir4, open as open3, readFile as readFile7, rename as rename3, rm as rm4 } from "node:fs/promises";
-import path12 from "node:path";
+import { randomBytes as randomBytes12 } from "node:crypto";
+import { chmod as chmod2, mkdir as mkdir4, open as open4, readFile as readFile7, rename as rename3, rm as rm5 } from "node:fs/promises";
+import path13 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -46883,10 +47098,10 @@ async function readMaps(file) {
 }
 __name(readMaps, "readMaps");
 async function writePrivate(file, text4) {
-  const dir = path12.dirname(file);
+  const dir = path13.dirname(file);
   await mkdir4(dir, { recursive: true, mode: 448 });
-  const temp = path12.join(dir, `.${path12.basename(file)}.${randomBytes11(6).toString("hex")}.tmp`);
-  const handle2 = await open3(temp, "wx", 384);
+  const temp = path13.join(dir, `.${path13.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
+  const handle2 = await open4(temp, "wx", 384);
   try {
     await handle2.writeFile(text4, "utf8");
     await handle2.sync();
@@ -46897,7 +47112,7 @@ async function writePrivate(file, text4) {
     await chmod2(temp, 384);
     await rename3(temp, file);
   } catch (error2) {
-    await rm4(temp, { force: true });
+    await rm5(temp, { force: true });
     throw error2;
   }
 }
@@ -47223,8 +47438,8 @@ async function applyManagedAction(deps, action) {
 __name(applyManagedAction, "applyManagedAction");
 
 // src/sidecar/media-service.ts
-import { lstat as lstat3, stat as stat4 } from "node:fs/promises";
-import path13 from "node:path";
+import { lstat as lstat4, stat as stat4 } from "node:fs/promises";
+import path14 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -47242,15 +47457,15 @@ async function downloadMedia(store, telegram, request) {
     );
   }
   const dir = request.dir;
-  if (dir === void 0 || !path13.isAbsolute(dir)) {
+  if (dir === void 0 || !path14.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info2 = await stat4(dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
-  const destination = path13.join(dir, downloadName(request.chatId, request.messageId, media));
-  if ((await lstat3(destination).catch(() => void 0))?.isSymbolicLink()) {
+  const destination = path14.join(dir, downloadName(request.chatId, request.messageId, media));
+  if ((await lstat4(destination).catch(() => void 0))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
   const size = await telegram.downloadFile(media.fileId, destination);
@@ -47269,7 +47484,7 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     if (filePath === void 0) {
       throw new Error("an upload was not resolved to a file");
     }
-    if (!path13.isAbsolute(filePath)) {
+    if (!path14.isAbsolute(filePath)) {
       throw new Error(`${filePath}: paths must be absolute`);
     }
     const info2 = await stat4(filePath).catch(() => void 0);
@@ -47512,7 +47727,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes12 } from "node:crypto";
+import { randomBytes as randomBytes13 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -47619,7 +47834,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes12(6).toString("base64url");
+    const nonce = randomBytes13(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -48169,118 +48384,8 @@ __name(toSender, "toSender");
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { chmod as chmod3, chown, rm as rm7 } from "node:fs/promises";
 import { createServer } from "node:net";
+import { hostname, userInfo } from "node:os";
 import path16 from "node:path";
-
-// src/shared/share.ts
-import { execFile as execFile2 } from "node:child_process";
-import { randomBytes as randomBytes13 } from "node:crypto";
-import { lstat as lstat4, open as open4, rm as rm5 } from "node:fs/promises";
-import path14 from "node:path";
-import { promisify } from "node:util";
-var run = promisify(execFile2);
-function isTrustedUser(trusted, user) {
-  return trusted === "*" || trusted?.includes(user) === true;
-}
-__name(isTrustedUser, "isTrustedUser");
-var PROOF_TTL_MS = 3e4;
-function proofPath(socket, nonce) {
-  return path14.join(path14.dirname(socket), `.proof-${nonce}`);
-}
-__name(proofPath, "proofPath");
-function newNonce() {
-  return randomBytes13(16).toString("hex");
-}
-__name(newNonce, "newNonce");
-async function readProof(socket, nonce) {
-  const file = proofPath(socket, nonce);
-  let info2;
-  try {
-    info2 = await lstat4(file);
-  } catch {
-    throw new Error("no proof file: create it in the shared folder first");
-  }
-  try {
-    if (!info2.isFile() || info2.isSymbolicLink()) {
-      throw new Error("the proof is not a plain file");
-    }
-    if (info2.nlink !== 1) {
-      throw new Error("the proof file has other links");
-    }
-    return info2.uid;
-  } finally {
-    await rm5(file, { force: true }).catch(() => void 0);
-  }
-}
-__name(readProof, "readProof");
-async function userName(uid) {
-  try {
-    const { stdout } = await run("id", ["-nu", String(uid)], { timeout: 5e3 });
-    const name = stdout.trim();
-    return name === "" ? void 0 : name;
-  } catch {
-    return void 0;
-  }
-}
-__name(userName, "userName");
-async function groupId(name) {
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) {
-    return void 0;
-  }
-  try {
-    const { stdout } = await run("getent", ["group", name], { timeout: 5e3 });
-    const gid = Number(stdout.split(":")[2]);
-    return Number.isSafeInteger(gid) ? gid : void 0;
-  } catch {
-  }
-  try {
-    const { stdout } = await run("dscl", [".", "-read", `/Groups/${name}`, "PrimaryGroupID"], {
-      timeout: 5e3
-    });
-    const gid = Number(stdout.split(":")[1]?.trim());
-    return Number.isSafeInteger(gid) ? gid : void 0;
-  } catch {
-    return void 0;
-  }
-}
-__name(groupId, "groupId");
-function shareDirProblems(facts, uid, gid) {
-  if (facts.isSymbolicLink || !facts.isDirectory) {
-    return ["is not a folder"];
-  }
-  const problems = [];
-  if (facts.uid !== uid) {
-    problems.push("belongs to another user (the sidecar's user must own it)");
-  }
-  if (facts.gid !== gid) {
-    problems.push("belongs to another group");
-  }
-  if ((facts.mode & 56) !== 56) {
-    problems.push("does not let the group enter it and create files (g+rwx)");
-  }
-  if ((facts.mode & 7) !== 0) {
-    problems.push("is open to users outside the group (o-rwx)");
-  }
-  if ((facts.mode & 512) === 0) {
-    problems.push("is not sticky, so members could remove each other's files (+t)");
-  }
-  return problems;
-}
-__name(shareDirProblems, "shareDirProblems");
-async function shareDirFacts(dir) {
-  try {
-    const info2 = await lstat4(dir);
-    return {
-      isDirectory: info2.isDirectory(),
-      isSymbolicLink: info2.isSymbolicLink(),
-      uid: info2.uid,
-      gid: info2.gid,
-      mode: info2.mode & 4095
-    };
-  } catch {
-    return void 0;
-  }
-}
-__name(shareDirFacts, "shareDirFacts");
 
 // src/shared/clock.ts
 function clockText(at, now, timeZone) {
@@ -49183,6 +49288,14 @@ function userOf(principal) {
   return principal.kind === "shared" ? principal.user : void 0;
 }
 __name(userOf, "userOf");
+function ownUserName() {
+  try {
+    return userInfo().username;
+  } catch {
+    return void 0;
+  }
+}
+__name(ownUserName, "ownUserName");
 var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "shutdown",
   "resume-polling",
@@ -50473,12 +50586,25 @@ var SidecarServer = class {
       await this.#authenticate(connection, request, principal);
       return void 0;
     }
+    if (request.type === "auth-remote") {
+      this.#authenticateRemote(connection, request, principal);
+      return void 0;
+    }
     if (principal.kind === "pending") {
       this.#respond(
         connection,
         id,
         "unauthorized",
         "on the shared socket, prove your OS user first (auth-challenge, auth-prove)"
+      );
+      return void 0;
+    }
+    if (principal.kind === "relay") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "a relay's connection names its session's user first (auth-remote)"
       );
       return void 0;
     }
@@ -50497,7 +50623,7 @@ var SidecarServer = class {
     if (holder !== void 0 && holder !== owner) {
       return refuse2("that session belongs to another user", "unauthorized");
     }
-    if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal.user)) {
+    if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse2(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
     if (request.type === "download" && request.contents !== true) {
@@ -50533,7 +50659,9 @@ var SidecarServer = class {
         identity: {
           ...rest,
           ...presented !== void 0 && { id: presented },
-          user: principal.user
+          user: principal.user,
+          // A session on another host: the host it named when its connection came in.
+          ...principal.host !== void 0 && { host: principal.host }
         }
       };
     }
@@ -50542,9 +50670,78 @@ var SidecarServer = class {
   #principalOf(connection) {
     return this.#principals.get(connection) ?? { kind: "local" };
   }
-  /** Whether an OS user's sessions have the owner's rights (`share.trusted`). */
-  #isTrusted(user) {
-    return isTrustedUser(this.#shared?.config.trusted, user);
+  /**
+   * Whether an OS user's sessions have the owner's rights (`share.trusted`).
+   * The sidecar's own user has them: a session of the owner's on another
+   * host is the owner's, as it is here.
+   */
+  #isTrusted(principal) {
+    const { user } = principal;
+    return isTrustedUser(this.#shared?.config.trusted, user, principal.host ?? this.#ownHost()) || user === this.#ownUser();
+  }
+  #ownUser() {
+    return this.#options.ownUser ?? ownUserName();
+  }
+  /** This host, as local sessions are matched in `share.users` and `share.trusted`. */
+  #ownHost() {
+    return thisHostName(this.#options.ownHost ?? hostname());
+  }
+  /** Whether `share.users` lets `user` on `host` in (everyone when it is not set). */
+  #isListed(user, host) {
+    const allowed = this.#shared?.config.users;
+    return allowed === void 0 || matchesShareList(allowed, user, host);
+  }
+  /**
+   * A session on another host names itself (#225, step 13): the connection
+   * came through `teleclaude relay`, which proved the account it runs as
+   * here; from now on it is the named user's, as a local connection of that
+   * user would be (`share.users` and `share.trusted` apply to that name), and
+   * its files travel as contents.
+   */
+  #authenticateRemote(connection, request, principal) {
+    const { id, user, host } = request;
+    if (principal.kind === "pending") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "on the shared socket, prove your OS user first (auth-challenge, auth-prove)"
+      );
+      return;
+    }
+    if (principal.kind === "shared" && principal.host !== void 0) {
+      this.#respond(connection, id, "bad-request", "this connection already named its session");
+      return;
+    }
+    if (this.#attachments.registration(connection) !== void 0) {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "a connection names its session before it registers one"
+      );
+      return;
+    }
+    if (!this.#isListed(user, host) && user !== this.#ownUser()) {
+      this.#log(`relay: ${user}@${host} is not in share.users; refused`);
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        `${user}@${host} is not one of the bot's share.users`
+      );
+      return;
+    }
+    const via = principal.kind === "relay" ? principal.via : principal.kind === "shared" ? principal.user : this.#ownUser() ?? "the sidecar's user";
+    const uid = principal.kind === "local" ? this.#shared?.deps.uid ?? process.getuid?.() : principal.uid;
+    this.#principals.set(connection, { kind: "shared", uid: uid ?? -1, user, host, via });
+    this.#log(`relay: connection ${connection} is ${user}@${host} via ssh (as ${via})`);
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      principal: { uid: uid ?? -1, user, host }
+    });
   }
   /** How another OS user's session stands, from whose it is; undefined for the owner's own. */
   #otherUser(sessionId) {
@@ -50552,7 +50749,23 @@ var SidecarServer = class {
     if (owner === void 0 || !owner.startsWith("user:")) {
       return void 0;
     }
-    return this.#isTrusted(owner.slice("user:".length)) ? "trusted" : "limited";
+    const user = owner.slice("user:".length);
+    if (user === this.#ownUser()) {
+      return void 0;
+    }
+    const connection = this.#attachments.attachedSession(sessionId)?.connection;
+    const principal = connection === void 0 ? void 0 : this.#principals.get(connection);
+    const host = principal?.kind === "shared" ? principal.host : void 0;
+    return this.#isTrusted({ user, ...host !== void 0 && { host } }) ? "trusted" : "limited";
+  }
+  /** Whether an attached session is on another host (through `teleclaude relay`, step 13). */
+  #viaSsh(sessionId) {
+    const connection = this.#attachments.attachedSession(sessionId)?.connection;
+    if (connection === void 0) {
+      return false;
+    }
+    const principal = this.#principalOf(connection);
+    return principal.kind === "shared" && principal.host !== void 0;
   }
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
   #identityIsUsers(identity, user) {
@@ -50612,8 +50825,13 @@ var SidecarServer = class {
       this.#respond(connection, id, "unauthorized", `uid ${uid} has no user name`);
       return;
     }
-    const allowed = shared.config.users;
-    if (allowed !== void 0 && !allowed.includes(user)) {
+    if (request.relay === true) {
+      this.#principals.set(connection, { kind: "relay", uid, via: user });
+      this.#log(`shared socket: connection ${connection} is a relay as ${user} (uid ${uid})`);
+      this.#write(connection, { type: "response", id, ok: true, principal: { uid, user } });
+      return;
+    }
+    if (!this.#isListed(user, this.#ownHost())) {
       this.#log(`shared socket: ${user} is not in share.users; refused`);
       this.#respond(connection, id, "unauthorized", `${user} is not one of the bot's share.users`);
       return;
@@ -50642,6 +50860,7 @@ var SidecarServer = class {
         return;
       case "auth-challenge":
       case "auth-prove":
+      case "auth-remote":
         return;
       case "bot-settings": {
         this.#write(connection, {
@@ -50687,7 +50906,7 @@ var SidecarServer = class {
             // Other users' sessions don't take the front desk by themselves, unless trusted.
             foreign: (() => {
               const principal = this.#principalOf(connection);
-              return principal.kind === "shared" && !this.#isTrusted(principal.user);
+              return principal.kind === "shared" && !this.#isTrusted(principal);
             })()
           });
           if (wasAttached) {
@@ -50938,12 +51157,17 @@ var SidecarServer = class {
             },
             pid: process.pid,
             ...this.#shared !== void 0 && { sharedSocket: this.#shared.config.socket },
-            ...this.#principalOf(connection).kind === "shared" && {
-              sharedAs: this.#principalOf(connection).user,
-              ...this.#isTrusted(this.#principalOf(connection).user) && {
-                sharedTrusted: true
+            ...(() => {
+              const principal = this.#principalOf(connection);
+              if (principal.kind !== "shared") {
+                return {};
               }
-            },
+              return {
+                sharedAs: principal.user,
+                ...this.#isTrusted(principal) && { sharedTrusted: true },
+                ...principal.host !== void 0 && { sharedVia: { host: principal.host } }
+              };
+            })(),
             ...this.#principalOf(connection).kind === "local" && this.#shared?.config.trusted !== void 0 && {
               sharedTrustedUsers: this.#shared.config.trusted === "*" ? ["*"] : [...this.#shared.config.trusted]
             },
@@ -52215,7 +52439,8 @@ var SidecarServer = class {
       ...details?.project !== void 0 && { project: details.project },
       ...details?.host !== void 0 && { host: details.host },
       ...user !== void 0 && { user },
-      ...principal.kind === "shared" && { otherUser: true }
+      ...principal.kind === "shared" && principal.user !== this.#ownUser() && { otherUser: true },
+      ...principal.kind === "shared" && principal.host !== void 0 && { viaSsh: true }
     };
   }
   /**
@@ -52262,6 +52487,7 @@ var SidecarServer = class {
         attachedAt: attached.attachedAt,
         frontDesk: attached.sessionId === front,
         ...otherUser !== void 0 && { otherUser },
+        ...this.#viaSsh(attached.sessionId) && { viaSsh: true },
         ...this.#wrappers.has(attached.sessionId) && { wrapped: true },
         ...asking !== void 0 && attached.sessionId === asking && { self: true }
       };
@@ -64842,7 +65068,9 @@ async function main() {
     return 2;
   }
   if (bot.remote !== void 0) {
-    log(`${botName} is a remote bot: its sidecar is another user's (${bot.remote.socket})`);
+    log(
+      `${botName} is a remote bot: its sidecar is ${bot.remote.ssh !== void 0 ? `on ${bot.remote.ssh.destination}, reached over ssh` : `another user's (${bot.remote.socket})`}`
+    );
     return 2;
   }
   const telemetry = bot.telemetry;
@@ -64851,7 +65079,7 @@ async function main() {
   const resource = resourceAttributes({
     "service.name": "teleclaude-sidecar",
     "service.version": pluginVersion(),
-    "service.instance.id": `${hostname()}:${process.pid}`,
+    "service.instance.id": `${hostname2()}:${process.pid}`,
     "teleclaude.bot": bot.name,
     "telegram.environment": bot.environment,
     "process.pid": process.pid
