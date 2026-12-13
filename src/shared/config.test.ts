@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type Config,
   ConfigError,
+  configuredTargets,
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
+  dmSession,
   formatDuration,
   loadConfig,
   parseConfig,
@@ -744,7 +746,11 @@ ${text}`).bots.get("a");
       route: "agent",
       session: "design",
     });
-    expect(() => parseTagWatch("idea", { session: "design" }, "#idea")).toThrow(/route/);
+    // session: alone routes the tag by the default route (agent).
+    expect(parseTagWatch("idea", { session: "design" }, "#idea")).toMatchObject({
+      route: "agent",
+      session: "design",
+    });
     const topics = bot(`    watch:
       topics:
         "-100123":
@@ -947,12 +953,44 @@ describe("commands", () => {
       "config.yaml",
     ).bots.get("a")?.commands;
     expect(commands?.get("plan")).toEqual({ description: "Plan it", session: "design" });
-    expect(() =>
+    // Ignored where the sidecar answers itself, not refused.
+    expect(
       parseConfig(
         withCommands("      hi: { description: Hi, response: Hello, session: design }\n"),
         "config.yaml",
+      )
+        .bots.get("a")
+        ?.commands.get("hi")?.response,
+    ).toBe("Hello");
+  });
+
+  it("routes other people's private chats by dms: (#225)", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      session: support\n      users:\n        42: { session: alice }\n        43: {}\n`,
+      "config.yaml",
+    );
+    const bot = config.bots.get("a");
+    expect(dmSession(bot?.dms, 42)).toBe("alice");
+    expect(dmSession(bot?.dms, 43)).toBe("support");
+    expect(dmSession(bot?.dms, 44)).toBe("support");
+    expect(dmSession(undefined, 44)).toBeUndefined();
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      users:\n        bob: { session: x }\n`,
+        "config.yaml",
       ),
-    ).toThrow(/hi\.session: the sidecar answers this command itself/);
+    ).toThrow(/numeric Telegram id/);
+  });
+
+  it("lists the session names the config routes to, deterministic ones left out", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms: { session: support }\n    tags:\n      idea: { session: Design }\n      bug: { route: agent, session: design }\n    commands:\n      plan: { description: Plan, session: coder }\n`,
+      "config.yaml",
+    );
+    const bot = config.bots.get("a");
+    expect(bot === undefined ? [] : configuredTargets(bot).sort()).toEqual(
+      ["Design", "coder", "support"].sort(),
+    );
   });
 
   describe("photo", () => {

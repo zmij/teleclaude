@@ -97,7 +97,14 @@ did it).
 when the owner asks you to follow a topic. To open a topic and follow it in one step, give
 `manage_topics` `create` a `route` (`agent`, `delegate` or `triage`, with `instructions`,
 `model`, `from`): the result names the watch. Both take `session` too, to send the topic's
-messages to another session by name. Watches end when their topic is closed; add them
+messages to another session by name (`session` alone keeps the default route, agent).
+`widget_handler` takes `session` as well: that session's handler answers the type's requests.
+
+Messages held for you while you were away (or handed to you by the owner) can arrive together,
+as one prompt of several messages, oldest first. They may contradict or cancel each other: read
+them all before acting, then handle them as a whole (together, or split up as your project's
+instructions say). `sessions` with `action: handoff` (`from`, `to`) hands what is held for an
+away session to another; do it only when the owner asks. Watches end when their topic is closed; add them
 again if it reopens and you still need them.
 
 A bot is named by its config name, which the tools' `bot` argument takes: `mybot` for a

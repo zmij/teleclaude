@@ -444,6 +444,19 @@ describe("parseAppSpec", () => {
       options,
     ) as AppSpec;
     expect(ok.routes.f?.handler).toEqual({ type: "agent", mode: "async" });
+    // A target session (#225); session: alone is an agent route for that session.
+    const targeted = parseAppSpec(
+      {
+        routes: {
+          g: { handler: { type: "agent", session: "design" } },
+          h: { handler: { session: "coder" }, mode: "async" },
+        },
+      },
+      {},
+      options,
+    ) as AppSpec;
+    expect(targeted.routes.g?.handler).toEqual({ type: "agent", mode: "sync", session: "design" });
+    expect(targeted.routes.h?.handler).toEqual({ type: "agent", mode: "async", session: "coder" });
   });
 });
 

@@ -57,7 +57,9 @@ export function matchTopic(watch: TopicWatch, allowed: boolean, stranger: boolea
       route: route.route,
       ...(route.instructions !== undefined && { instructions: route.instructions }),
       ...(route.model !== undefined && { model: route.model }),
-      ...(route.session !== undefined && { session: route.session }),
+      ...((route.session ?? watch.session) !== undefined && {
+        session: route.session ?? watch.session,
+      }),
     },
   };
 }

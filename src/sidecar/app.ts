@@ -7,9 +7,11 @@ import {
   type BotConfig,
   botFileKey,
   type CommandConfig,
+  configuredTargets,
   DEFAULT_PEER_LIMITS,
   DEFAULT_STRANGERS,
   defaultConfigPath,
+  dmSession,
   managedBotsPath,
   RESERVED_COMMANDS,
   type Secret,
@@ -59,7 +61,6 @@ import type { Span } from "../shared/telemetry/traces.js";
 import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
-import { widgetHandlerFor } from "../shared/widgets.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
 import { AdminService } from "./admin.js";
 import type { MemberEvent } from "./admin-store.js";
@@ -76,7 +77,7 @@ import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
-import { answerCommand, RECENT_FORWARD_MS } from "./commands.js";
+import { answerCommand, HANDOFF_USAGE, parseHandoffArgs, RECENT_FORWARD_MS } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
@@ -1564,6 +1565,33 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * /handoff (#225): the owner hands what is held for one session to
+   * another. In a session's own topic `<to>` alone names the target; else
+   * both are named.
+   */
+  const handoffCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseHandoffArgs(args);
+    const threadId = threadOf(message);
+    const here = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const from = parsed?.from ?? here;
+    if (parsed === undefined || from === undefined) {
+      await answerIn(message, HANDOFF_USAGE);
+      return;
+    }
+    const result = server.handOffHeld(from, parsed.to);
+    await answerIn(
+      message,
+      !result.ok
+        ? `Not handed off: ${result.reason}.`
+        : result.count === 0
+          ? `Nothing is held for ${result.from}.`
+          : result.delivered
+            ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.`
+            : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`,
+    );
+  };
+
+  /**
    * The owner renamed a session's own topic in Telegram (#231): the session
    * takes the new name (without the status mark); a name that can't be taken
    * is answered in the topic, and the topic gets its name back.
@@ -1709,6 +1737,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await renameCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "handoff" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await handoffCommand(message, decision.args);
       return;
     }
     const recent =
@@ -3216,8 +3252,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       server.notifyAttached(event);
       return true;
     },
-    sessionOf: (type) =>
-      bot.widgets === undefined ? undefined : widgetHandlerFor(bot.widgets, type).session,
+    sessionOf: (widget) => server.widgetTarget(widget, bot.widgets),
     log,
     events: events.child("widgets"),
     metrics: {
@@ -4412,6 +4447,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   store.sessions.dropOpen();
   const server = new SidecarServer({
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),
+    ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
+    configuredTargets: () => configuredTargets(bot),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: () => ({
       ...(bot.delegate !== undefined && { delegate: bot.delegate }),

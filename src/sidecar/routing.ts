@@ -212,6 +212,11 @@ export const BOT_COMMANDS = {
     description: "Rename this session (in a session's own topic): /rename <name>",
     ownerOnly: true,
   },
+  handoff: {
+    description:
+      "Hand a session's held messages to another: /handoff <to> in its topic, else /handoff <from> <to>",
+    ownerOnly: true,
+  },
 } as const;
 
 export type BotCommand = keyof typeof BOT_COMMANDS;

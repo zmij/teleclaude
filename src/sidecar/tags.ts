@@ -93,7 +93,8 @@ export function matchTags(
 
 /** A watch as it applies to a stranger: the tag's strangers' route in place of its own. */
 function strangerWatch(watch: TagWatch, route: TagStrangerRoute): TagWatch {
-  const { instructions: _instructions, model: _model, session: _session, ...rest } = watch;
+  // The strangers' route keeps the tag's session unless it names its own.
+  const { instructions: _instructions, model: _model, ...rest } = watch;
   return {
     ...rest,
     ...(route.route !== undefined && { route: route.route }),

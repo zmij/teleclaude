@@ -556,7 +556,8 @@ export function parseWidgetsConfig(
       if (!isMap(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
-      if (entry.route === undefined && entry.handler === undefined) {
+      // `session:` alone keeps the default's route and names who answers.
+      if (entry.route === undefined && entry.handler === undefined && entry.session === undefined) {
         throw new WidgetError(`${at}.route is required (${WIDGET_ROUTES.join(", ")})`);
       }
       types[type] = parseHandlerConfig(entry, at, base.route, readInstructions);

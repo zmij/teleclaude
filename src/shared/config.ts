@@ -370,6 +370,11 @@ export interface BotConfig {
    */
   strangers?: StrangersConfig;
   /**
+   * Where private chats of people with access (not the owner's) go (`dms:`,
+   * #225): a session by name for everyone, and per user; unset, the front desk.
+   */
+  dms?: DmsConfig;
+  /**
    * Welcome messages when someone joins a group (`welcome:`). They take
    * effect only where Telegram lets the bot send welcome messages (an
    * administrator with `can_send_welcome_messages`).
@@ -442,6 +447,23 @@ export interface StrangersConfig extends StrangerRules {
   askOwner: boolean;
   /** Per-group overrides (`groups:`), by chat id. */
   groups: ReadonlyMap<number, StrangerRules>;
+}
+
+/** The `dms:` section: the session other people's private chats go to, by name. */
+export interface DmsConfig {
+  /** Everyone's with DM access; unset: the front desk. */
+  session?: string;
+  /** Per user id, over `session`. */
+  users: ReadonlyMap<number, { session?: string }>;
+}
+
+/** The session a user's private chat goes to by the `dms:` config, if it names one. */
+export function dmSession(config: DmsConfig | undefined, userId: number): string | undefined {
+  if (config === undefined) {
+    return undefined;
+  }
+  const own = config.users.get(userId);
+  return own?.session ?? config.session;
 }
 
 export const DEFAULT_STRANGERS: StrangersConfig = {
@@ -1129,6 +1151,7 @@ function parseConfigBody(
           "peers",
           "status-message",
           "strangers",
+          "dms",
           "welcome",
           "boosts",
           "guard",
@@ -1147,6 +1170,8 @@ function parseConfigBody(
           ? undefined
           : parseShare(bot.share, `${where}.share`);
       const strangers = parseStrangers(bot.strangers, `${where}.strangers`);
+      const dms =
+        bot.dms === undefined || bot.dms === null ? undefined : parseDms(bot.dms, `${where}.dms`);
       const welcome =
         bot.welcome === undefined || bot.welcome === null
           ? undefined
@@ -1397,6 +1422,7 @@ function parseConfigBody(
         peers,
         statusMessage,
         strangers,
+        ...(dms !== undefined && { dms }),
         ...(welcome !== undefined && { welcome }),
         ...(boosts !== undefined && { boosts }),
         ...(guard !== undefined && { guard }),
@@ -1591,17 +1617,6 @@ export function parseCommandEntries(
     const photo =
       map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
     const session = asConfigError(() => parseRouteSession(map.session, at));
-    if (
-      session !== undefined &&
-      (map.response !== undefined ||
-        photo !== undefined ||
-        map.app !== undefined ||
-        code !== undefined)
-    ) {
-      throw new ConfigError(
-        `${at}.session: the sidecar answers this command itself; session: is for commands that go to a session`,
-      );
-    }
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
@@ -2172,7 +2187,8 @@ export function parseTagWatch(
     }
   };
   const watch: TagWatch = { tag, from: "all" };
-  if (map.route !== undefined) {
+  // `session:` alone routes the tag too, by the default route (agent).
+  if (map.route !== undefined || map.session !== undefined) {
     const spec = looseRouteSpecOf(map, where, {
       allowed: TAG_ROUTES,
       default: "agent",
@@ -2193,14 +2209,9 @@ export function parseTagWatch(
       watch.session = spec.session;
     }
   } else {
-    const given = [
-      "instructions",
-      "instructions-file",
-      "model",
-      "triage",
-      "delegate",
-      "session",
-    ].find((key) => map[key] !== undefined);
+    const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
+      (key) => map[key] !== undefined,
+    );
     if (given !== undefined) {
       throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
@@ -2389,6 +2400,28 @@ function parsePeerLimits(value: unknown, where: string): PeerLimits {
  * `strangers:`: route (refuse | ignore), refusal, rate-per-hour and ask-owner,
  * and `groups:` overriding route, refusal and rate-per-hour per chat id.
  */
+/** `dms:`: `session:` for everyone's private chats, and `users: { <id>: { session } }`. */
+function parseDms(value: unknown, where: string): DmsConfig {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["session", "users"], where);
+  const session = asConfigError(() => parseRouteSession(map.session, where));
+  const users = new Map<number, { session?: string }>();
+  if (map.users !== undefined && map.users !== null) {
+    for (const [key, entry] of Object.entries(expectMap(map.users, `${where}.users`))) {
+      const at = `${where}.users.${key}`;
+      const id = Number(key);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        throw new ConfigError(`${at}: users are named by their numeric Telegram id`);
+      }
+      const spec = expectMap(entry, at);
+      rejectUnknownKeys(spec, ["session"], at);
+      const own = asConfigError(() => parseRouteSession(spec.session, at));
+      users.set(id, own === undefined ? {} : { session: own });
+    }
+  }
+  return { ...(session !== undefined && { session }), users };
+}
+
 function parseStrangers(value: unknown, where: string): StrangersConfig {
   if (value === undefined || value === null) {
     return DEFAULT_STRANGERS;
@@ -3797,4 +3830,49 @@ function normaliseDir(dir: string, where: string): string {
 
 function botList(config: Config): string {
   return [...config.bots.keys()].join(", ");
+}
+
+/**
+ * The session names a bot's config routes to (`session:` on any routable
+ * entry, `dms:`), in order, each once; deterministic routes left out (they
+ * run on the sidecar). For status and doctor to name the ones no session
+ * goes by (#225).
+ */
+export function configuredTargets(bot: BotConfig): string[] {
+  const names = new Map<string, string>();
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): void => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (value instanceof Secret) {
+      return;
+    }
+    if (value instanceof Map) {
+      for (const entry of value.values()) {
+        visit(entry);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        visit(entry);
+      }
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (
+      typeof record.session === "string" &&
+      record.route !== "deterministic" &&
+      !names.has(record.session.toLowerCase())
+    ) {
+      names.set(record.session.toLowerCase(), record.session);
+    }
+    for (const entry of Object.values(record)) {
+      visit(entry);
+    }
+  };
+  visit(bot);
+  return [...names.values()];
 }

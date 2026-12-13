@@ -1060,11 +1060,14 @@ function parseRoutes(
       errors.push(`${at}.method must be GET or POST`);
       continue;
     }
-    const handler = route.handler as Record<string, unknown> | null | undefined;
-    if (handler === null || typeof handler !== "object" || Array.isArray(handler)) {
+    const given = route.handler as Record<string, unknown> | null | undefined;
+    if (given === null || typeof given !== "object" || Array.isArray(given)) {
       errors.push(`${at}.handler must be an object with a type`);
       continue;
     }
+    // `session:` alone is a model route of the default kind (agent) for that session.
+    const handler =
+      given.type === undefined && given.session !== undefined ? { ...given, type: "agent" } : given;
     const model =
       handler.type === "triage" || handler.type === "delegate" || handler.type === "agent";
     if (route.mode !== undefined && !model) {

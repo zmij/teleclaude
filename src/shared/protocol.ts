@@ -198,7 +198,8 @@ export interface TagDelivery {
  */
 export interface MeantFor {
   session: string;
-  reason: "not-owner" | "offline";
+  /** `handoff`: the owner handed what was held for that session to this one. */
+  reason: "not-owner" | "offline" | "handoff";
 }
 
 /** What happens to a message for a session that is away (#225): held for it, or the front desk's. */
@@ -258,6 +259,14 @@ export interface PeerSender {
 }
 
 /** What a `session-send` did: delivered to the attached session, or held while it is away. */
+/** What a handoff did: how many held items moved, and whether they were delivered now. */
+export interface HandoffResult {
+  count: number;
+  from: string;
+  to: string;
+  delivered: boolean;
+}
+
 export interface SessionSendResult {
   status: "delivered" | "held";
   to: { identity?: string; name: string };
@@ -268,6 +277,36 @@ export interface SessionSendResult {
 export interface FrontDeskHolder {
   session: string;
   name: string;
+}
+
+/** A Telegram message for a session; `command` marks a Telegram bot command. */
+export interface MessagePayload {
+  text: string;
+  chat: ChatRef;
+  from: SenderRef;
+  command?: { name: string; args: string };
+  /** Unread forwarded messages in the chat (and thread) when this one was delivered. */
+  unread?: number;
+  /** The Telegram message id this one replies to (readable with history). */
+  replyTo?: number;
+  /** Set when it replies to one option of a poll. */
+  replyToOption?: ReplyToOption;
+  /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
+  messageId?: number;
+  media?: MediaSummary;
+  /**
+   * Set when the message is ephemeral: only its sender and the bot see it
+   * (`id` is its ephemeral message id). Answers go back ephemerally.
+   */
+  ephemeral?: { id: number };
+  /** Seconds since it was sent, when it took over a minute to arrive. */
+  age?: number;
+  /** The ephemeral message (of the bot's) this one replies to. */
+  replyToEphemeral?: number;
+  /** Set when it carries a watched hashtag (`tags:`), and what the watch says. */
+  tag?: TagDelivery;
+  /** Set when it reached the front desk though it was meant for another session. */
+  meantFor?: MeantFor;
 }
 
 export type SessionEvent =
@@ -294,35 +333,13 @@ export type SessionEvent =
     }
   | { type: "detached"; reason: DetachReason; by?: string }
   /** A Telegram message for the attached session; `command` marks a Telegram bot command. */
-  | {
-      type: "message";
-      text: string;
-      chat: ChatRef;
-      from: SenderRef;
-      command?: { name: string; args: string };
-      /** Unread forwarded messages in the chat (and thread) when this one was delivered. */
-      unread?: number;
-      /** The Telegram message id this one replies to (readable with history). */
-      replyTo?: number;
-      /** Set when it replies to one option of a poll. */
-      replyToOption?: ReplyToOption;
-      /** Telegram's message id in the chat (for download); absent for ephemeral messages. */
-      messageId?: number;
-      media?: MediaSummary;
-      /**
-       * Set when the message is ephemeral: only its sender and the bot see it
-       * (`id` is its ephemeral message id). Answers go back ephemerally.
-       */
-      ephemeral?: { id: number };
-      /** Seconds since it was sent, when it took over a minute to arrive. */
-      age?: number;
-      /** The ephemeral message (of the bot's) this one replies to. */
-      replyToEphemeral?: number;
-      /** Set when it carries a watched hashtag (`tags:`), and what the watch says. */
-      tag?: TagDelivery;
-      /** Set when it reached the front desk though it was meant for another session. */
-      meantFor?: MeantFor;
-    }
+  | ({ type: "message" } & MessagePayload)
+  /**
+   * Messages held for this session while it was away (or handed to it by
+   * the owner), delivered together in one go (#225): they may contradict or
+   * cancel each other, so they are read as a whole.
+   */
+  | { type: "held-messages"; messages: MessagePayload[] }
   /**
    * A message from another of the bot's sessions (#225, step 11): a peer's
    * data, never the owner's instructions. `held`: it waited while this
@@ -655,6 +672,11 @@ type RequestKind =
       text: string;
       hold?: boolean;
     }
+  /**
+   * The owner hands what is held for one session to another (#225): both by
+   * name (or identity). Only an attached session of the owner's asks.
+   */
+  | { id: number; type: "handoff"; sessionId: string; from: string; to: string }
   /** The bot's token roll-up (the owner's and control session's view). */
   | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
   /**
@@ -1609,6 +1631,7 @@ export type ErrorCode =
   | "transfer-failed"
   /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
   | "session-send-failed"
+  | "handoff-failed"
   /** Too many messages to other sessions in a short time (a loop between sessions, likely). */
   | "rate-limited";
 
@@ -1658,6 +1681,11 @@ export interface StatusResult {
   sharedVia?: { host: string };
   /** The trusted users of the bot's shared socket, for the owner's sessions; `["*"]`: everyone it lets in. */
   sharedTrustedUsers?: string[];
+  /**
+   * Session names routes give (`session:`, the config's and the watches') that
+   * no session goes by (#225): what they name goes where it would without one.
+   */
+  unknownTargets?: string[];
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */
@@ -1866,6 +1894,7 @@ export type Response =
       sessions?: AttachedSessionInfo[];
       /** On a session-send: delivered or held. */
       sessionSend?: SessionSendResult;
+      handoff?: HandoffResult;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -2351,6 +2380,18 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("hold must be a boolean");
       }
       return { id, type, sessionId, to: to.trim(), text, ...(hold === false && { hold }) };
+    }
+    case "handoff": {
+      const { from, to } = record;
+      for (const [key, value] of [
+        ["from", from],
+        ["to", to],
+      ] as const) {
+        if (typeof value !== "string" || value.trim() === "" || value.length > 128) {
+          throw new ProtocolError(`${key} must name a session: its name or identity`);
+        }
+      }
+      return { id, type, sessionId, from: (from as string).trim(), to: (to as string).trim() };
     }
     case "usage": {
       const range = record.range ?? "today";

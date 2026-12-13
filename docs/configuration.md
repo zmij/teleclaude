@@ -10,7 +10,8 @@ guides in this folder explain each feature in depth.
   permission relay
 - [The sidecar](#the-sidecar): how it starts, sharing it with other OS users, alerts, telemetry
 - [People without access](#people-without-access)
-- [Target sessions](#target-sessions): `session:`, the session a route goes to
+- [Target sessions](#target-sessions): `session:`, the session a route goes to; `dms:`; handing
+  held messages over
 - [Groups](#groups): welcome messages, boosts, the guard
 - [Watches, webhooks and Mini Apps](#watches-webhooks-and-mini-apps)
 - [Inline mode](#inline-mode)
@@ -213,32 +214,52 @@ telegram:
 
 ## Target sessions
 
-Anything with a `route:` can also name the session it goes to, with `session:`: watched tags and
-topics, GitHub watches, Telegram commands, widget types, Mini App model routes, welcome messages
-and guard answers. One bot can then have a front desk for general questions, a design session, a
-coder and so on.
+Every routable entry takes the same optional `session:` key: the session it goes to, by name. That
+covers watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
+routes, welcome messages, guard answers and other people's private chats (`dms:`). One bot can
+then have a front desk for general questions, a design session, a coder and so on. Without
+`session:`, the front desk answers.
 
 ```yaml
 telegram:
   my_bot:
     tags:
-      design: { route: agent, session: design } # #design goes to the session named design
+      design: { session: design } # #design goes to the session named design (route agent, the default)
       bug: { route: triage, instructions: "Thank the reporter.", session: coder } # its triage runs there
     commands:
       plan: { description: "Plan a feature", session: design }
+    dms: # optional: private chats of people with access (not yours); default the front desk
+      session: support # everyone's
+      users: # optional: per user, by Telegram id, over everyone's
+        123456789: { session: alice-helper }
 ```
 
 - The session is named by its name (`/rename`, `session_name`, `sessions` lists them), any case.
   Unset: the front desk; a watch a session set with `tag_watch` or `topic_watch` (without
   `session`) still goes to that session.
-- It applies to the agent, triage and delegate routes; a deterministic route runs on the sidecar
-  and needs no session.
+- `session:` alone is enough: the entry then takes its kind's default route (agent for tags,
+  topics, GitHub watches, app routes and widget types without a route of their own; for widget
+  types, the `widgets: default:` route).
+- It applies to the agent, triage and delegate routes. A deterministic route runs on the sidecar,
+  and so does a command it answers itself (`response`, `photo`, `app`, `handler`): there
+  `session:` is ignored.
+- A tag's or topic's `stranger:` route goes to the tag's session unless it names its own.
+- The tools take it too: `tag_watch`, `topic_watch`, `manage_topics` create, `widget_handler`.
+- Rule order: a message in a session's own topic, or a reply to a session's message, goes to that
+  session first; then the route's `session:`; then the maker of a widget, poll or button.
 - A session that is away gets the bot's offline rule (`offline:`): its messages and events are
   held until it attaches again, or given to the front desk, marked, with `offline: front-desk`.
-  A widget's request (it waits only moments) goes to the front desk instead.
-- A name no session goes by is logged once, and the message goes where it would without
-  `session:`.
-- Someone else's private chat still always goes to the front desk.
+  What waits only moments (widget requests, join requests for the guard, welcomes) goes to the
+  front desk at once.
+- Held messages reach a session together, in one turn, when it attaches again: those its route
+  gives triage still run one by one; the rest go as one batch to the session (agent) or its
+  delegate. They may contradict or cancel each other, so the session reads them as a whole.
+- The owner can hand what is held for an away session to another: `/handoff <to>` in that
+  session's own topic, `/handoff <from> <to>` (or `<from> -> <to>` for names with spaces) in the
+  private chat with the bot, or the `sessions` tool's `handoff`. The target gets them at once, as
+  one batch, or when it attaches again.
+- A name no session goes by is logged once, and what it routes goes where it would without
+  `session:`; status and `/teleclaude doctor` warn about it.
 - `status` and the watch listings show the target (`session design`).
 
 ## Groups
@@ -395,7 +416,7 @@ telegram:
         chats: [-1001234567890] # optional: only in these chats; default every chat
         retention: 3m # optional: keep tagged messages this long (h, d, w, m, y) or forever; default the bot's retention
         priority: 1 # optional: with several watched tags on a message, the highest wins; default 0, then config order
-        session: coder # optional: the session it goes to, by name (needs route); default the front desk; see #target-sessions
+        session: coder # optional: the session it goes to, by name; alone, route agent; default the front desk; see #target-sessions
       idea:
         route: agent
         stranger: { route: triage, instructions: "Thank them for the idea." } # optional, config only: people without access go to triage (never agent) or off
@@ -430,8 +451,8 @@ telegram:
 ```
 
 - `session:` sends a command that goes to a session to the one it names (see
-  [Target sessions](#target-sessions)); a command the sidecar answers (`response`, `photo`, `app`,
-  `handler`) takes none.
+  [Target sessions](#target-sessions)); on a command the sidecar answers (`response`, `photo`,
+  `app`, `handler`) it is ignored.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
 - `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { decideRoute, offlineSetting, type RouteTarget } from "./session-routing.js";
+import {
+  decideRoute,
+  offlineSetting,
+  type RouteTarget,
+  widgetTargetSetting,
+} from "./session-routing.js";
 
 const here = (name: string): RouteTarget<string> => ({
   identity: `id-${name}`,
@@ -139,5 +144,21 @@ describe("offlineSetting", () => {
     expect(offlineSetting('{"offline":"hold"}')).toBe("hold");
     expect(offlineSetting('{"offline":"drop"}')).toBeUndefined();
     expect(offlineSetting("not json")).toBeUndefined();
+  });
+});
+
+describe("widgetTargetSetting", () => {
+  it("reads the sessions a session's widget handlers name, for a type and by default", () => {
+    const settings = JSON.stringify({
+      widgetHandlers: {
+        board: { route: "agent", session: "design" },
+        "*": { route: "triage", instructions: "x", session: "coder" },
+        clock: { route: "agent" },
+      },
+    });
+    expect(widgetTargetSetting(settings, "board")).toEqual({ type: "design", default: "coder" });
+    expect(widgetTargetSetting(settings, "clock")).toEqual({ default: "coder" });
+    expect(widgetTargetSetting(undefined, "board")).toEqual({});
+    expect(widgetTargetSetting("not json", "board")).toEqual({});
   });
 });

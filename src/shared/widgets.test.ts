@@ -196,6 +196,12 @@ describe("parseWidgetsConfig", () => {
     );
     expect(widgetHandlerFor(targeted, "board").session).toBe("coder");
     expect(widgetHandlerFor(targeted, "clock").session).toBe("design");
+    // session: alone keeps the default's route.
+    const alone = parseWidgetsConfig(
+      { default: { route: "triage", instructions: "x" }, types: { board: { session: "coder" } } },
+      "w",
+    );
+    expect(alone.types.board).toEqual({ route: "triage", session: "coder" });
     expect(() => parseWidgetsConfig({ types: { "a b": { route: "agent" } } }, "w")).toThrow(
       /widget type/,
     );

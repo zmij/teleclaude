@@ -461,6 +461,22 @@ function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): Doc
   };
 }
 
+/** Routes naming a session (`session:`, #225) that no session goes by. */
+export function checkTargets(bot: BotConfig, status: StatusResult): DoctorCheck {
+  const name = "target sessions";
+  const unknown = status.unknownTargets ?? [];
+  if (unknown.length === 0) {
+    return { name, status: "pass", bot: bot.name, detail: "every session a route names is known" };
+  }
+  return {
+    name,
+    status: "warn",
+    bot: bot.name,
+    detail: `routes name ${unknown.map((n) => JSON.stringify(n)).join(", ")}, but no session goes by ${unknown.length === 1 ? "that name" : "those names"}: what they route goes where it would without one`,
+    hint: "rename a session to it (/rename, session_name), or fix session: in the config or the watch",
+  };
+}
+
 async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
   let answers: SidecarAnswers | undefined;
   try {
@@ -536,6 +552,7 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
   }
   if (status !== undefined) {
     checks.push(checkScope(bot, status, deps));
+    checks.push(checkTargets(bot, status));
   }
   if (answers.bot !== undefined) {
     checks.push({

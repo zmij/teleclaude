@@ -1641,7 +1641,15 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
     expect(texts(b.events)).toEqual([]);
 
     await attach("b", "beta", beta);
-    await vi.waitFor(() => expect(texts(b.events)).toEqual(["first", "second"]));
+    // Delivered together, in one batch (#225).
+    await vi.waitFor(() =>
+      expect(
+        b.events.flatMap((event) =>
+          event.type === "held-messages" ? [event.messages.map((m) => m.text)] : [],
+        ),
+      ).toEqual([["first", "second"]]),
+    );
+    expect(texts(b.events)).toEqual([]);
     await vi.waitFor(() => expect(renames.at(-1)).toEqual([thread, "beta 🟢"]));
     expect(texts(a.events)).toEqual([]);
 
@@ -1783,8 +1791,12 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     replyTo,
   });
 
-  async function start(offlineRule?: "hold" | "front-desk"): Promise<void> {
+  async function start(
+    offlineRule?: "hold" | "front-desk",
+    extra: Partial<ConstructorParameters<typeof SidecarServer>[0]> = {},
+  ): Promise<void> {
     server = new SidecarServer({
+      ...extra,
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
@@ -2074,6 +2086,129 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       expect(a.events).toContainEqual(expect.objectContaining({ type: "topic-watch-event" })),
     );
     expect(b.events.some((event) => event.type === "message")).toBe(false);
+  });
+
+  it("gives guard and welcome requests for an away target to the front desk at once", async () => {
+    await start();
+    const { a, b } = await two();
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.attachedSessions().length).toBe(1));
+    const guard: SessionEvent = {
+      type: "guard-request",
+      requestId: 1,
+      chatId: GROUP_CHAT,
+      route: "triage",
+      level: "stranger",
+      rejoin: false,
+      source: "link",
+      applicant: { id: 555 },
+      instructions: "x",
+      deadline: Date.now() + 10_000,
+      session: "beta",
+    } as unknown as SessionEvent;
+    server.notifyAttached(guard);
+    await vi.waitFor(() => expect(a.events).toContainEqual(guard));
+  });
+
+  it("routes other people's private chats by dms:, per user over everyone's (#225)", async () => {
+    await start(undefined, {
+      dmSession: (userId) => (userId === STRANGER ? "beta" : "alpha"),
+    });
+    const { a, b } = await two();
+    const fromStranger: IncomingMessage = {
+      text: "hi",
+      chat: { id: STRANGER, type: "private" },
+      from: { id: STRANGER, name: "Someone" },
+    };
+    await server.deliverMessage(fromStranger);
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["hi"]));
+    expect(texts(a.events)).toEqual([]);
+    // Away: the offline rule, as for any target.
+    await ctl({ type: "detach", sessionId: "b" });
+    expect(await server.deliverMessage({ ...fromStranger, text: "later" })).toBe(false);
+    expect(texts(a.events)).toEqual([]);
+  });
+
+  it("lets the owner hand an away session's held messages to another, as one batch", async () => {
+    await start();
+    const { a, beta } = await two();
+    await ctl({ type: "detach", sessionId: "b" });
+    await server.deliverMessage(inThread("one", topics.known(beta)));
+    await server.deliverMessage(inThread("two", topics.known(beta)));
+    const reply = await ctl({ type: "handoff", sessionId: "a", from: "beta", to: "alpha" });
+    expect(reply.handoff).toEqual({ count: 2, from: "beta", to: "alpha", delivered: true });
+    await vi.waitFor(() =>
+      expect(
+        a.events.flatMap((event) =>
+          event.type === "held-messages"
+            ? [event.messages.map((m) => [m.text, m.meantFor?.reason])]
+            : [],
+        ),
+      ).toEqual([
+        [
+          ["one", "handoff"],
+          ["two", "handoff"],
+        ],
+      ]),
+    );
+    // Nothing is left for beta.
+    expect(server.handOffHeld("beta", "alpha")).toMatchObject({ ok: true, count: 0 });
+    expect(server.handOffHeld("nobody", "alpha")).toMatchObject({ ok: false });
+    expect(server.handOffHeld("alpha", "alpha")).toMatchObject({ ok: false });
+  });
+
+  it("holds handed-off messages for a target that is away, until it attaches", async () => {
+    await start();
+    const { a, b, alpha, beta } = await two();
+    await ctl({ type: "detach", sessionId: "b" });
+    await server.deliverMessage(inThread("for beta", topics.known(beta)));
+    await ctl({ type: "detach", sessionId: "a" });
+    await session("c");
+    await attach("c", "gamma");
+    expect(server.handOffHeld("beta", "alpha")).toMatchObject({
+      ok: true,
+      count: 1,
+      delivered: false,
+    });
+    await attach("a", "alpha", alpha);
+    await vi.waitFor(() =>
+      expect(messages(a.events).map((m) => [m.text, m.meantFor])).toEqual([
+        ["for beta", { session: "beta", reason: "handoff" }],
+      ]),
+    );
+    expect(texts(b.events)).toEqual([]);
+  });
+
+  it("names, in status, the targets no session goes by (#225)", async () => {
+    await start(undefined, { configuredTargets: () => ["design", "alpha"] });
+    await two();
+    expect(server.unknownTargets()).toEqual(["design"]);
+    await server.deliverMessage(inThread("x"), { session: "ghost" });
+    expect(server.unknownTargets()).toEqual(["design", "ghost"]);
+    const reply = await ctl({ type: "status", sessionId: "a" });
+    expect(reply.status?.unknownTargets).toEqual(["design", "ghost"]);
+  });
+
+  it("sends a widget's requests where its maker's widget_handler names (#225)", async () => {
+    await start();
+    await two();
+    const id = await sent("b", OWNER_CHAT, "a widget");
+    await ctl({
+      type: "settings",
+      sessionId: "b",
+      settings: { widgetHandlers: { board: { route: "agent", session: "alpha" } } },
+    });
+    const widget = { type: "board", chatId: OWNER_CHAT, messageId: id };
+    expect(server.widgetTarget(widget, undefined)).toBe("alpha");
+    expect(
+      server.widgetTarget(
+        { ...widget, type: "clock" },
+        {
+          default: { route: "agent", session: "gamma" },
+          types: {},
+        },
+      ),
+    ).toBe("gamma");
   });
 
   it("keeps each session's delegation to itself; the sidecar reports the front desk's", async () => {

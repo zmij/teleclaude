@@ -140,3 +140,36 @@ export function frontDeskSetting(settings: string | undefined): boolean | undefi
     return undefined;
   }
 }
+
+/**
+ * The sessions a session's own widget handlers (widget_handler, in its
+ * recorded settings) name for a widget type (#225): the type's own choice,
+ * and its default (`*`); either undefined when it names none.
+ */
+export function widgetTargetSetting(
+  settings: string | undefined,
+  type: string,
+): { type?: string; default?: string } {
+  if (settings === undefined) {
+    return {};
+  }
+  try {
+    const handlers = (JSON.parse(settings) as { widgetHandlers?: unknown }).widgetHandlers;
+    if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
+      return {};
+    }
+    const sessionOf = (entry: unknown): string | undefined => {
+      const session = (entry as { session?: unknown } | null | undefined)?.session;
+      return typeof session === "string" && session !== "" ? session : undefined;
+    };
+    const record = handlers as Record<string, unknown>;
+    const own = type === "*" ? undefined : sessionOf(record[type]);
+    const fallback = sessionOf(record["*"]);
+    return {
+      ...(own !== undefined && { type: own }),
+      ...(fallback !== undefined && { default: fallback }),
+    };
+  } catch {
+    return {};
+  }
+}
