@@ -26607,6 +26607,21 @@ function parseAppsAction(value) {
   }
 }
 __name(parseAppsAction, "parseAppsAction");
+function mergePatch(target, patch) {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+    return patch;
+  }
+  const out = target !== null && typeof target === "object" && !Array.isArray(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) {
+      delete out[key];
+    } else {
+      out[key] = mergePatch(out[key], value);
+    }
+  }
+  return out;
+}
+__name(mergePatch, "mergePatch");
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
@@ -30694,7 +30709,41 @@ var APPS_KEYS = [
   "direct-link",
   "permanent"
 ];
-var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
+var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
+var PERMANENT_OWN_FIELDS = ["id", "title", "access"];
+function parsePermanentManifest(value, at) {
+  const patch = expectMap2(value, at);
+  for (const key of Object.keys(patch)) {
+    if (PERMANENT_OWN_FIELDS.includes(key)) {
+      throw new ConfigError(`${at}.${key}: set it on the permanent app itself, not in manifest:`);
+    }
+  }
+  return patch;
+}
+__name(parsePermanentManifest, "parsePermanentManifest");
+function parsePermanentFiles(value, at) {
+  const map = expectMap2(value, at);
+  const files = {};
+  for (const [name, content] of Object.entries(map)) {
+    const why = checkFilePath(name);
+    if (why !== void 0) {
+      throw new ConfigError(`${at}: ${why}`);
+    }
+    if (!name.endsWith(".json")) {
+      throw new ConfigError(`${at}: ${name}: the config supplies JSON files only (name.json)`);
+    }
+    if (name === "app.json") {
+      throw new ConfigError(`${at}: app.json is the manifest; change it with manifest:`);
+    }
+    if (content === void 0 || content === null) {
+      throw new ConfigError(`${at}.${name} must be the file's JSON value`);
+    }
+    files[name] = `${JSON.stringify(content, null, 2)}
+`;
+  }
+  return files;
+}
+__name(parsePermanentFiles, "parsePermanentFiles");
 function parseApps(value, where, baseDir) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
@@ -30761,12 +30810,16 @@ function parseApps(value, where, baseDir) {
       if (typeof access2 === "object" && "error" in access2) {
         throw new ConfigError(`${at}: ${access2.error}`);
       }
+      const manifest = entry.manifest === void 0 || entry.manifest === null ? void 0 : parsePermanentManifest(entry.manifest, `${at}.manifest`);
+      const files = entry.files === void 0 || entry.files === null ? void 0 : parsePermanentFiles(entry.files, `${at}.files`);
       permanent.push({
         id,
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title2 === "string" && { title: title2.trim() },
-        access: access2
+        access: access2,
+        ...manifest !== void 0 && { manifest },
+        ...files !== void 0 && { files }
       });
     }
   }
@@ -38179,6 +38232,7 @@ async function selectFiles(dir, spec, limits) {
   const errors = [];
   const skipped2 = [];
   const chosen = /* @__PURE__ */ new Map();
+  const provided = Object.entries(limits.provided ?? {});
   if (spec.files === void 0) {
     for (const entry of walked) {
       if (entry.rel === MANIFEST_FILE) {
@@ -38197,8 +38251,10 @@ async function selectFiles(dir, spec, limits) {
     }
   } else {
     for (const pattern of spec.files) {
-      const matches2 = walked.filter((entry) => matchesPattern(pattern, entry.rel));
-      if (matches2.length === 0) {
+      const matches2 = walked.filter(
+        (entry) => matchesPattern(pattern, entry.rel) && !provided.some(([name]) => name === entry.rel)
+      );
+      if (matches2.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
         errors.push(`files: ${JSON.stringify(pattern)} matches no file`);
       }
       for (const entry of matches2) {
@@ -38218,6 +38274,9 @@ async function selectFiles(dir, spec, limits) {
         chosen.set(entry.rel, entry.size);
       }
     }
+  }
+  for (const [name, size] of provided) {
+    chosen.set(name, size);
   }
   if (!chosen.has(spec.entry)) {
     errors.push(`the entry ${spec.entry} is missing (or not among the app's files)`);
@@ -38290,6 +38349,23 @@ async function copyFiles(dir, files, target, maxBytes) {
   return { files: out };
 }
 __name(copyFiles, "copyFiles");
+async function writeProvidedFiles(files, target) {
+  const out = {};
+  for (const [rel, text4] of Object.entries(files)) {
+    const data = Buffer.from(text4, "utf8");
+    const destination = path8.join(target, rel);
+    await mkdir2(path8.dirname(destination), { recursive: true, mode: 448 });
+    const output = await open2(destination, "wx", 384);
+    try {
+      await output.writeFile(data);
+    } finally {
+      await output.close();
+    }
+    out[rel] = { size: data.length, sha256: createHash3("sha256").update(data).digest("hex") };
+  }
+  return out;
+}
+__name(writeProvidedFiles, "writeProvidedFiles");
 function versionDigest(files, spec) {
   const { expiresAt: _expires, ...served } = spec;
   const hash = createHash3("sha256");
@@ -39120,18 +39196,24 @@ var AppsService = class {
     if ("error" in read) {
       throw new Error(read.error);
     }
+    const manifest = config.manifest === void 0 ? read.manifest : mergePatch(read.manifest, config.manifest);
     const parsed = parseAppSpec(
-      read.manifest,
+      manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
       { folder: path9.basename(config.dir), now, allowPublic: true }
     );
     if ("errors" in parsed) {
-      throw new Error(parsed.errors.join("; "));
+      const patched = config.manifest === void 0 ? "" : " (with the config's manifest: patch)";
+      throw new Error(`${parsed.errors.join("; ")}${patched}`);
     }
     const spec = { ...parsed, access: config.access };
     delete spec.expiresAt;
+    const provided = config.files ?? {};
     const selection = await selectFiles(config.dir, spec, {
-      maxBytes: this.#deps.config.maxAppBytes
+      maxBytes: this.#deps.config.maxAppBytes,
+      provided: Object.fromEntries(
+        Object.entries(provided).map(([name, text4]) => [name, Buffer.byteLength(text4, "utf8")])
+      )
     });
     if (selection.errors.length > 0) {
       throw new Error(selection.errors.join("; "));
@@ -39155,14 +39237,20 @@ var AppsService = class {
     const temp = path9.join(appDir, tempName());
     const copied = await copyFiles(
       config.dir,
-      selection.files,
+      selection.files.filter((file) => !Object.hasOwn(provided, file.rel)),
       temp,
       this.#deps.config.maxAppBytes
     );
     if ("error" in copied) {
       throw new Error(copied.error);
     }
-    const { files } = copied;
+    let files;
+    try {
+      files = { ...copied.files, ...await writeProvidedFiles(provided, temp) };
+    } catch (error2) {
+      await rm3(temp, { recursive: true, force: true });
+      throw new Error(`writing the config's files failed: ${error2.message}`);
+    }
     const digest = versionDigest(files, spec);
     if (current !== void 0 && current.digest === digest && current.mount === config.mount) {
       await rm3(temp, { recursive: true, force: true });

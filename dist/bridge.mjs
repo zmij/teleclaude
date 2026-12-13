@@ -7999,6 +7999,7 @@ var DEFAULT_MAX_APPS = 30;
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
+var MAX_APP_DEPTH = 8;
 var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
 var DEFAULT_MAX_VALUE = 4 * 1024;
 var MAX_MAX_VALUE = 64 * 1024;
@@ -8012,9 +8013,38 @@ var MAX_PUSH_BYTES = 64 * 1024;
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_MAX_MS = 7 * DAY_MS;
 var BEARER_TTL_MS = 15 * 60 * 1e3;
+var TC_SEGMENT = "_tc";
 var RESERVED_MOUNTS = ["/webhooks/", "/health/", "/_tc/"];
 var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
+var FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+var CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+  ".map": "application/json; charset=utf-8"
+};
+function extensionOf(file) {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 ? "" : name.slice(dot).toLowerCase();
+}
+__name(extensionOf, "extensionOf");
+function contentTypeOf(file) {
+  return CONTENT_TYPES[extensionOf(file)];
+}
+__name(contentTypeOf, "contentTypeOf");
 function checkAppId(id) {
   if (!APP_ID.test(id)) {
     return `app id ${JSON.stringify(id)} must be 3-40 of a-z, 0-9 and -, starting with a letter`;
@@ -8054,6 +8084,32 @@ function mountsOverlap(a, b) {
   return a.startsWith(b) || b.startsWith(a);
 }
 __name(mountsOverlap, "mountsOverlap");
+function checkFilePath(file) {
+  const quoted = JSON.stringify(file);
+  if (file.length === 0 || file.length > 300) {
+    return `file ${quoted} must be a relative path of up to 300 characters`;
+  }
+  const segments = file.split("/");
+  if (segments.length > MAX_APP_DEPTH) {
+    return `file ${quoted} is more than ${MAX_APP_DEPTH} folders deep`;
+  }
+  for (const segment of segments) {
+    if (segment === "." || segment === "..") {
+      return `file ${quoted} may not contain . or .. segments`;
+    }
+    if (!FILE_SEGMENT.test(segment)) {
+      return `file ${quoted}: names may use letters, digits, ., _ and -, and not start with a dot`;
+    }
+  }
+  if (segments[0].startsWith(TC_SEGMENT)) {
+    return `file ${quoted}: names starting with _tc belong to teleclaude`;
+  }
+  if (contentTypeOf(file) === void 0) {
+    return `file ${quoted}: extension not allowed (allowed: ${Object.keys(CONTENT_TYPES).join(" ")})`;
+  }
+  return void 0;
+}
+__name(checkFilePath, "checkFilePath");
 function parseBytes(value) {
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value > 0 ? value : void 0;
@@ -11437,7 +11493,41 @@ var APPS_KEYS = [
   "direct-link",
   "permanent"
 ];
-var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
+var PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
+var PERMANENT_OWN_FIELDS = ["id", "title", "access"];
+function parsePermanentManifest(value, at) {
+  const patch = expectMap2(value, at);
+  for (const key of Object.keys(patch)) {
+    if (PERMANENT_OWN_FIELDS.includes(key)) {
+      throw new ConfigError(`${at}.${key}: set it on the permanent app itself, not in manifest:`);
+    }
+  }
+  return patch;
+}
+__name(parsePermanentManifest, "parsePermanentManifest");
+function parsePermanentFiles(value, at) {
+  const map = expectMap2(value, at);
+  const files = {};
+  for (const [name, content] of Object.entries(map)) {
+    const why = checkFilePath(name);
+    if (why !== void 0) {
+      throw new ConfigError(`${at}: ${why}`);
+    }
+    if (!name.endsWith(".json")) {
+      throw new ConfigError(`${at}: ${name}: the config supplies JSON files only (name.json)`);
+    }
+    if (name === "app.json") {
+      throw new ConfigError(`${at}: app.json is the manifest; change it with manifest:`);
+    }
+    if (content === void 0 || content === null) {
+      throw new ConfigError(`${at}.${name} must be the file's JSON value`);
+    }
+    files[name] = `${JSON.stringify(content, null, 2)}
+`;
+  }
+  return files;
+}
+__name(parsePermanentFiles, "parsePermanentFiles");
 function parseApps(value, where, baseDir) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
@@ -11504,12 +11594,16 @@ function parseApps(value, where, baseDir) {
       if (typeof access === "object" && "error" in access) {
         throw new ConfigError(`${at}: ${access.error}`);
       }
+      const manifest = entry.manifest === void 0 || entry.manifest === null ? void 0 : parsePermanentManifest(entry.manifest, `${at}.manifest`);
+      const files = entry.files === void 0 || entry.files === null ? void 0 : parsePermanentFiles(entry.files, `${at}.files`);
       permanent.push({
         id,
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title === "string" && { title: title.trim() },
-        access
+        access,
+        ...manifest !== void 0 && { manifest },
+        ...files !== void 0 && { files }
       });
     }
   }

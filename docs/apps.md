@@ -860,6 +860,49 @@ config's mount and access win. Sessions can't publish over, move or discard a pe
 scratch app in a permanent app's way is discarded. Permanent apps are served with `no-cache` and an
 `ETag`.
 
+### Using an example folder as it is
+
+A permanent app can serve a folder you don't own, such as a clone of
+[teleclaude-examples](https://github.com/zmij/teleclaude-examples), and set what belongs to your
+deployment in the config instead of editing the folder:
+
+- `manifest:` is a [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7386) over the folder's
+  `app.json`: objects merge key by key, `null` removes a key, anything else (arrays too) replaces
+  what is there. Use it for a route's repository, a CSP host, a route you don't want. The merged
+  manifest is validated like any `app.json` when the app is taken; if it is refused, the app isn't
+  taken (`apps` with `action: reload` says why, and that the patch took part), and the bot runs on.
+  `id`, `title` and `access` come from the permanent app's own keys, so the patch may not set them.
+- `files:` supplies JSON files by name, such as the `config.json` a page reads. Each value is
+  written as JSON and served in place of the folder's file of that name, or next to the folder's
+  files; it counts toward the app's limits. Only `.json` names, and not `app.json` (that's
+  `manifest:`).
+
+The folder itself is never written to. The
+[GitHub board](https://github.com/zmij/teleclaude-examples/tree/master/apps/github-board) example
+(in review in zmij/teleclaude-examples#7 at the time of writing) ships `owner/repo` placeholders;
+this serves it for one repository:
+
+```yaml
+apps:
+  public-url: https://example.com/tlc
+  permanent:
+    board:
+      mount: /board/
+      dir: ~/teleclaude-examples/apps/github-board
+      title: Project board
+      access: { chats: [-1001234567890] }
+      manifest:
+        routes:
+          github: { handler: { repo: acme/widgets } }
+          gh-user: { handler: { repo: acme/widgets } }
+      files:
+        config.json: { repo: acme/widgets, pages: 3, route: github, signIn: gh-user }
+```
+
+The repository must also be among the bot's [GitHub routes](#github-routes) repositories
+(`github.repos`). A `git pull` in the clone is picked up on the next reload, with your overrides
+applied again.
+
 **Dependencies are yours.** An app's pages, and any packages they bundle or load, are your code:
 keeping them up to date and secure is your job, not teleclaude's. teleclaude serves the files and
 enforces the manifest; it doesn't install, audit or update anything. The same holds for
