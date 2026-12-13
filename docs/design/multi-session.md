@@ -143,7 +143,12 @@ conversations.
 
 Every switch posts a note in the Status topic (`Front desk is now b (a detached)`, `(chosen by the
 owner)`, `(a was standing in)`), and so does a capable front desk leaving with nobody attached (`No
-front desk: no session is attached`). The sessions get a `front-desk` event (a toast in the plugin).
+front desk: no session is attached`). The old and the new front desk each get one `front-desk`
+event, with who held the role, who holds it now and why (`reason`, `from`, `to`; a session no
+longer attached is not told, nor the first session to attach). The plugin shows a toast and hands
+it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
+`"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
+new DMs and the old one finishes in its own topic.
 General's pinned intro, recorded when the sidecar posts it, is edited to name the new front desk.
 
 #### Detecting limits

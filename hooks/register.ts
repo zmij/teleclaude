@@ -34,6 +34,7 @@ import {
   buttonPressEvent,
   commandRequestEvent,
   type EventTools,
+  frontDeskEvent,
   githubBacklogEvent,
   githubEvent,
   guardRequestEvent,
@@ -193,7 +194,14 @@ type SessionEvent =
     }
   | { type: "detached"; reason: string; by?: string }
   /** This session became the front desk, or stopped being it (#225, step 5). */
-  | { type: "front-desk"; front: boolean; note: string }
+  | {
+      type: "front-desk";
+      front: boolean;
+      note: string;
+      reason?: string;
+      from?: { session: string; name: string };
+      to?: { session: string; name: string };
+    }
   /** The owner renamed this session in Telegram (#231). */
   | { type: "renamed"; name: string }
   /** The owner carried watches over between sessions: this session's watches now. */
@@ -6143,13 +6151,18 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
-    case "front-desk":
+    case "front-desk": {
       $.ui.toast(
         event.front
           ? `teleclaude: this session is ${bot}'s front desk now. ${event.note}`
           : `teleclaude: this session is no longer ${bot}'s front desk. ${event.note}`,
       );
+      // The session itself is told too, so it takes over or hands over (one per move).
+      const text = present(frontDeskEvent(bot, event), "agent", formatFrontDesk(bot, event));
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
       return;
+    }
     case "watches":
       void applyMovedWatches($, bot, event.tagOverrides, event.topicWatches);
       return;
@@ -6587,6 +6600,29 @@ function formatSessionMessage(
       : "") +
     "Two sessions answering each other loop: don't answer just to acknowledge.)\n" +
     `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`
+  );
+}
+
+/** The front desk moved (#225, step 5), in prose: teleclaude's notice to the old and the new one. */
+function formatFrontDesk(
+  bot: string,
+  event: Extract<SessionEvent, { type: "front-desk" }>,
+): string {
+  const why = event.reason === undefined ? "" : ` (${event.reason})`;
+  if (event.front) {
+    return (
+      `teleclaude: this session is ${botLabel(bot)}'s front desk now${why}. New Telegram messages ` +
+      "not meant for another session (General in the owner's chat, new DMs) come to it: take " +
+      "over answering them. Nothing to answer here."
+    );
+  }
+  const next =
+    event.to === undefined
+      ? "No session holds the role: new messages are held."
+      : `Session "${event.to.name}" holds it now; new messages go there.`;
+  return (
+    `teleclaude: this session is no longer ${botLabel(bot)}'s front desk${why}. ${next} ` +
+    "Finish what you are doing in this session's own topic. Nothing to answer here."
   );
 }
 

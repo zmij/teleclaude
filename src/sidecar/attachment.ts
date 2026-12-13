@@ -38,8 +38,12 @@ export type ConnectionId = number;
 
 export type Effect =
   | { kind: "session"; connection: ConnectionId; event: SessionEvent }
-  /** A notice for the owner; `notice` picks how it is sent (see NOTICE_POLICY). */
-  | { kind: "owner"; notice: NoticeKind; text: string };
+  /**
+   * A notice for the owner; `notice` picks how it is sent (see NOTICE_POLICY).
+   * `why` is set when the front desk moved with it: the reason alone, for
+   * the sessions told about the move.
+   */
+  | { kind: "owner"; notice: NoticeKind; text: string; why?: string };
 
 export interface Registration {
   connection: ConnectionId;
@@ -188,6 +192,8 @@ export class Attachments {
     const eligible = this.#eligible(connection);
     let standIn: ConnectionId | undefined;
     let limitedFront: ConnectionId | undefined;
+    /** Why it took the role on attaching, when it took it from another session. */
+    let took: string | undefined;
     if (replaced !== undefined && replacedIndex >= 0) {
       // It takes the replaced session's place, front desk included (the
       // owner's choice of it carries over: it is the same identity).
@@ -196,11 +202,18 @@ export class Attachments {
         this.#chosen.add(connection);
       }
       effects.push(this.#detachedEvent(replaced, "taken-over", label));
+      if (replacedIndex === 0) {
+        took = `it took over ${this.#label(replaced)}`;
+      }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
+      if (head !== undefined) {
+        took = "taken over";
+      }
     } else if (head !== undefined && front === undefined && eligible) {
       // Only other users' sessions are attached: the owner's takes the role.
       this.#attached.unshift(entry);
+      took = "only other OS users' sessions were attached";
     } else if (
       front !== undefined &&
       eligible &&
@@ -232,8 +245,14 @@ export class Attachments {
             kind: "owner",
             notice: "reattached",
             text: `Attached to ${label} (reconnected).${note}`,
+            ...(took !== undefined && { why: took }),
           }
-        : { kind: "owner", notice: "attached", text: `Attached to ${label}.${note}` },
+        : {
+            kind: "owner",
+            notice: "attached",
+            text: `Attached to ${label}.${note}`,
+            ...(took !== undefined && { why: took }),
+          },
     );
     if (standIn !== undefined) {
       effects.push(this.#switched(connection, `${this.#label(standIn)} was standing in`));
@@ -537,6 +556,7 @@ export class Attachments {
       kind: "owner",
       notice,
       text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`,
+      why: `${label} ${notice}`,
     };
   }
 
@@ -630,6 +650,7 @@ export class Attachments {
       kind: "owner",
       notice: "front-desk",
       text: `Front desk is now ${this.#label(connection)} (${why}).`,
+      why,
     };
   }
 

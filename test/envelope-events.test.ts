@@ -5,6 +5,7 @@ import {
   buttonPressEvent,
   commandRequestEvent,
   type EventTools,
+  frontDeskEvent,
   githubBacklogEvent,
   githubEvent,
   guardRequestEvent,
@@ -333,6 +334,15 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   [
+    "front-desk-changed",
+    frontDeskEvent("tcldbot", {
+      front: false,
+      reason: EVIL,
+      from: { session: "0195f3a0-0000-7000-8000-00000000000a", name: EVIL },
+      to: { session: "0195f3a0-0000-7000-8000-00000000000b", name: EVIL },
+    }),
+  ],
+  [
     "session-message",
     sessionMessageEvent(
       "tcldbot",
@@ -549,5 +559,39 @@ describe("every kind on the common path", () => {
     }
     expect(parts(renderEnvelope(vote)).attributes).toMatch(/access="none"/);
     expect((vote.payload.voter as Record<string, unknown>).no_access).toBe(true);
+  });
+});
+
+describe("front-desk-changed (#225, step 5)", () => {
+  const a = { session: "0195f3a0-0000-7000-8000-00000000000a", name: "tlc-main" };
+  const b = { session: "0195f3a0-0000-7000-8000-00000000000b", name: "tcld-whq" };
+
+  it("tells the new front desk to take over, with who held it and why", () => {
+    const envelope = renderEnvelope(
+      frontDeskEvent("tcldbot", { front: true, reason: "the owner's /frontdesk", from: a, to: b }),
+      "agent",
+    );
+    const { attributes, comment, json } = parts(envelope);
+    expect(attributes).toContain(' role="taken"');
+    expect(attributes).toContain(` from_session="${a.session}" to_session="${b.session}"`);
+    expect(comment).toMatch(/is the bot's front desk now/);
+    expect(comment).toMatch(/Nothing to answer/);
+    expect(JSON.parse(json)).toEqual({
+      front: true,
+      reason: "the owner's /frontdesk",
+      from: a,
+      to: b,
+    });
+  });
+
+  it("tells the old one where messages go now, or that they are held", () => {
+    const moved = parts(
+      renderEnvelope(frontDeskEvent("tcldbot", { front: false, reason: "x", from: a, to: b })),
+    );
+    expect(moved.attributes).toContain(' role="given-up"');
+    expect(moved.comment).toMatch(/payload's "to" is, and new messages go there/);
+    const none = parts(renderEnvelope(frontDeskEvent("tcldbot", { front: false, from: a })));
+    expect(none.comment).toMatch(/no session holds the role: new messages are held/);
+    expect(JSON.parse(none.json)).toEqual({ front: false, from: a });
   });
 });

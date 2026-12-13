@@ -232,6 +232,9 @@ describe("sidecar IPC with several sessions", () => {
           type: "front-desk",
           front: true,
           note: "Front desk is now project-b (project-a disconnected).",
+          reason: "project-a disconnected",
+          from: { session: "a", name: "project-a" },
+          to: { session: "b", name: "project-b" },
         },
         messageEvent("for b now"),
       ]),
@@ -413,7 +416,13 @@ describe("sidecar IPC with several sessions", () => {
     await ctl({ type: "attach", sessionId: "b", takeover: true });
     await server.deliverMessage(incoming("for b"));
 
-    const moved = { type: "front-desk", note: "Front desk is now project-b." };
+    const moved = {
+      type: "front-desk",
+      note: "Front desk is now project-b.",
+      reason: "taken over",
+      from: { session: "a", name: "project-a" },
+      to: { session: "b", name: "project-b" },
+    };
     await vi.waitFor(() =>
       expect(b.events).toEqual([
         { type: "attached" },
@@ -2219,6 +2228,24 @@ describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
     expect(server.attachedLabel).toBe("project-b");
     await vi.waitFor(() =>
       expect(owner.sent).toContain("Front desk is now project-b (the owner's /frontdesk)."),
+    );
+    // Both sessions are told, once each, who holds the role now and why.
+    const moved = {
+      type: "front-desk",
+      note: "Front desk is now project-b (the owner's /frontdesk).",
+      reason: "the owner's /frontdesk",
+      from: { session: "a", name: "a" },
+      to: { session: "b", name: "b" },
+    };
+    await vi.waitFor(() =>
+      expect(a.events.filter((event) => event.type === "front-desk")).toEqual([
+        { ...moved, front: false },
+      ]),
+    );
+    await vi.waitFor(() =>
+      expect(b.events.filter((event) => event.type === "front-desk")).toEqual([
+        { ...moved, front: true },
+      ]),
     );
     expect(await server.makeFrontDesk(bId)).toEqual({ status: "already", name: "b" });
 
