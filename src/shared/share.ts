@@ -22,9 +22,10 @@ import { promisify } from "node:util";
  * hands it a random nonce, the client creates `.proof-<nonce>` in the shared
  * folder, and the sidecar reads the file's owner. Only the process holding
  * the connection knows the nonce, and a file is owned by whoever created it
- * (a hard link to someone else's file is refused by its link count). Over an
- * SSH tunnel (step 13) the proof names the tunnel's user, as `SO_PEERCRED`
- * would.
+ * (a hard link to someone else's file is refused by its link count). A
+ * session on another host (step 13) dials in over SSH: `teleclaude relay`
+ * proves the account ssh logged into, then the session names its own user
+ * and host (`auth-remote`), and is that user.
  */
 
 const run = promisify(execFile);
@@ -55,10 +56,50 @@ export function isTrustedUser(trusted: readonly string[] | "*" | undefined, user
   return trusted === "*" || trusted?.includes(user) === true;
 }
 
-/** A bot whose sidecar another OS user runs (`remote:` in the session user's config). */
+/**
+ * A bot whose sidecar another OS user runs, or that runs on another host
+ * (`remote:` in the session user's config): exactly one of `socket` and `ssh`.
+ */
 export interface RemoteConfig {
-  /** The sidecar's shared socket (or, on another host, the tunnel's end). */
-  socket: string;
+  /** The sidecar's shared socket, on this host. */
+  socket?: string;
+  /** The sidecar's host, reached over SSH through `teleclaude relay` (#225, step 13). */
+  ssh?: SshRemote;
+}
+
+/** How a session on another host reaches the sidecar: `ssh <destination> <command> relay <bot>`. */
+export interface SshRemote {
+  /** ssh's destination: `[user@]host`, or a Host from the user's ~/.ssh/config. */
+  destination: string;
+  /** How to run teleclaude on the sidecar's host (the remote shell runs it). */
+  command: string;
+}
+
+/** Where `/teleclaude install-cli` puts the launcher: the default relay command. */
+export const DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
+
+/** An ssh destination: `[user@]host` (or a Host alias); never an option. */
+export const SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
+
+/** The command line ssh runs on the sidecar's host for a bot. */
+export function relayCommand(ssh: SshRemote, bot: string): string {
+  return `${ssh.command} relay ${bot}`;
+}
+
+/**
+ * ssh's arguments for a relay: no terminal, never a prompt (the bridge and
+ * ctl have nobody to answer one), and keepalives for the long-lived bridge.
+ */
+export function sshArgs(ssh: SshRemote, bot: string): string[] {
+  return [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ServerAliveInterval=30",
+    ssh.destination,
+    relayCommand(ssh, bot),
+  ];
 }
 
 /** How long a challenge stays good: a proof is made right away. */

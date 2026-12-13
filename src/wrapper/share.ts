@@ -11,9 +11,13 @@ import {
 } from "../shared/config.js";
 import type { StatusResult } from "../shared/protocol.js";
 import {
+  DEFAULT_RELAY_COMMAND,
   folderGivesGroup,
+  type RemoteConfig,
+  relayCommand,
   SHARE_DIR_MODE,
   type ShareDirFacts,
+  SSH_DESTINATION,
   shareDirFacts,
   shareDirProblems,
 } from "../shared/share.js";
@@ -41,10 +45,10 @@ export interface ShareArgs {
   trusted?: string[];
 }
 
-export interface JoinArgs {
-  bot: string;
-  socket: string;
-}
+/** `join <bot> --socket <path>` (this host) or `join <bot> --ssh <[user@]host> [--command]`. */
+export type JoinArgs =
+  | { bot: string; socket: string; ssh?: undefined; command?: undefined }
+  | { bot: string; ssh: string; command?: string; socket?: undefined };
 
 /** What share and join need from the system (tests replace every part). */
 export interface ShareDeps {
@@ -53,6 +57,8 @@ export interface ShareDeps {
   configFile: string;
   uid: number;
   userName: string;
+  /** This host's name, for the remote side's `join --ssh` line. */
+  hostName?: string;
   groupId: (name: string) => Promise<number | undefined>;
   ownGroups: () => Promise<number[]>;
   dirFacts?: (dir: string) => Promise<ShareDirFacts | undefined>;
@@ -225,6 +231,7 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
   out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
   out(`       teleclaude join ${bot.name} --socket ${socket}`);
   out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+  printRemoteSteps(bot, deps);
   return todo === 0 ? 0 : 1;
 }
 
@@ -243,18 +250,41 @@ export async function join(
     out("bot names may contain only letters, digits, _ and -");
     return 1;
   }
-  if (!path.isAbsolute(args.socket)) {
-    out("--socket must be an absolute path");
-    return 1;
+  let remote: RemoteConfig;
+  let entry: { remote: Record<string, string> };
+  if (args.ssh !== undefined) {
+    if (!SSH_DESTINATION.test(args.ssh)) {
+      out("--ssh takes ssh's destination: [user@]host");
+      return 1;
+    }
+    if (
+      args.command !== undefined &&
+      (args.command.trim() === "" || /[\n\r\0]/.test(args.command))
+    ) {
+      out("--command must be a command on one line");
+      return 1;
+    }
+    remote = { ssh: { destination: args.ssh, command: args.command ?? DEFAULT_RELAY_COMMAND } };
+    entry = {
+      remote: { ssh: args.ssh, ...(args.command !== undefined && { command: args.command }) },
+    };
+  } else {
+    if (!path.isAbsolute(args.socket)) {
+      out("--socket must be an absolute path");
+      return 1;
+    }
+    try {
+      // The checks the config makes of a remote bot (such as the socket path's length).
+      withRemoteFromEnv(undefined, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
+    } catch (error) {
+      out(`✗ ${(error as Error).message}`);
+      return 1;
+    }
+    remote = { socket: args.socket };
+    entry = { remote: { socket: args.socket } };
   }
-  try {
-    // The checks the config makes of a remote bot (such as the socket path's length).
-    withRemoteFromEnv(undefined, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
-  } catch (error) {
-    out(`✗ ${(error as Error).message}`);
-    return 1;
-  }
-  const bot = remoteBot(environment, name, { socket: args.socket });
+  const bot = remoteBot(environment, name, remote);
+  const where = args.ssh !== undefined ? `ssh ${args.ssh}` : args.socket;
   let config: Config | undefined;
   try {
     config = await deps.loadConfig();
@@ -265,13 +295,17 @@ export async function join(
     out(`✗ ${(error as Error).message}`);
     return 1;
   }
-  const entry = { remote: { socket: args.socket } };
   if (config === undefined) {
     await writeNewConfig(deps.configFile, snippet(bot, entry));
     out(`✓ wrote ${deps.configFile} with ${bot.name} as a remote bot`);
   } else {
     const existing = config.bots.get(bot.name);
-    if (existing?.remote?.socket === args.socket) {
+    const same =
+      args.ssh !== undefined
+        ? existing?.remote?.ssh?.destination === args.ssh &&
+          existing.remote.ssh.command === (args.command ?? DEFAULT_RELAY_COMMAND)
+        : existing?.remote?.socket === args.socket;
+    if (same) {
       out(`✓ ${deps.configFile} has ${bot.name} as a remote bot`);
     } else {
       out(
@@ -288,12 +322,19 @@ export async function join(
   try {
     user = await deps.whoAmI(bot);
   } catch (error) {
-    out(`✗ the sidecar on ${args.socket} refused: ${(error as Error).message}`);
-    out("  The sidecar's owner checks share.users in the bot's config.");
+    out(`✗ the sidecar (${where}) refused: ${(error as Error).message}`);
+    if (args.ssh !== undefined) {
+      out(`  Check that \`ssh ${args.ssh}\` logs in without a prompt (a key, or ssh-agent),`);
+      out(
+        `  and that \`${relayCommandFor(bot, args.command)}\` works there (teleclaude share on the sidecar's host says how).`,
+      );
+    } else {
+      out("  The sidecar's owner checks share.users in the bot's config.");
+    }
     return 1;
   }
   if (user === undefined) {
-    out(`✗ nothing answers on ${args.socket}.`);
+    out(`✗ nothing answers on ${where}.`);
     out("  Check you are in the share group in this login (id -Gn), and ask the owner");
     out("  whether the sidecar runs (teleclaude share on their side says).");
     return 1;
@@ -306,6 +347,32 @@ export async function join(
   out(`\nNow, in a Claude Code session: /teleclaude connect ${bot.name}`);
   out(`or headless: teleclaude run --bot ${bot.name}`);
   return 0;
+}
+
+/**
+ * Sessions on other hosts (#225, step 13): they dial in over SSH to an
+ * account here, whose `teleclaude relay` connects as that account would.
+ */
+function printRemoteSteps(
+  bot: BotConfig,
+  deps: Pick<ShareDeps, "out" | "userName" | "hostName">,
+): void {
+  const { out } = deps;
+  const host = deps.hostName ?? "<this host>";
+  out("\nFor sessions on other hosts (they dial in over SSH):");
+  out("  1. Pick the account here they log in as: yours, or one of the users above.");
+  out("     It needs the teleclaude plugin installed and /teleclaude install-cli run once");
+  out(`     (the relay runs ${DEFAULT_RELAY_COMMAND}); another user than you also needs the`);
+  out("     join step above. Put the remote user's SSH key in that account's authorized_keys.");
+  out("  2. On the other host, as the session's user, with the plugin installed:");
+  out(`       teleclaude join ${bot.name} --ssh ${deps.userName}@${host}`);
+  out("     (or <account>@<host> for another account here).");
+  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+}
+
+/** The command ssh runs on the sidecar's host for a bot. */
+function relayCommandFor(bot: BotConfig, command: string | undefined): string {
+  return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
 }
 
 /** A new config file: private, in a private folder. */

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import { userInfo } from "node:os";
 import path from "node:path";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
@@ -390,6 +391,8 @@ export interface SidecarServerOptions {
   pickFrontDesk?: FrontDeskPicker;
   /** The time zone reset times are told in (tests); the machine's by default. */
   timeZone?: string;
+  /** The OS user the sidecar runs as, by name (tests); `os.userInfo()` by default. */
+  ownUser?: string;
   /** The watched hashtags of the bot's config (`tags:`). */
   tagWatches?: readonly TagWatch[];
   /** The watched forum topics of the bot's config (`watch: topics:`). */
@@ -649,7 +652,12 @@ interface TopicStatusState {
 type Principal =
   | { kind: "local" }
   | { kind: "pending"; nonce?: string; issuedAt?: number }
-  | { kind: "shared"; uid: number; user: string };
+  /**
+   * Another OS user's: proven on the shared socket, or declared by a session
+   * on another host through `teleclaude relay` (step 13): then `host` is its
+   * host and `via` the account the relay runs as here.
+   */
+  | { kind: "shared"; uid: number; user: string; host?: string; via?: string };
 
 /** The OS user another user's session proved, for its default name (`name@user`). */
 function userOf(principal: Principal): string | undefined {
@@ -673,6 +681,15 @@ export interface ShareDeps {
   /** The sidecar's own uid (default process.getuid()). */
   uid?: number;
   now?: () => number;
+}
+
+/** The OS user the sidecar runs as, by name; undefined when it can't be told. */
+function ownUserName(): string | undefined {
+  try {
+    return userInfo().username;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -2088,6 +2105,10 @@ export class SidecarServer {
       await this.#authenticate(connection, request, principal);
       return undefined;
     }
+    if (request.type === "auth-remote") {
+      this.#authenticateRemote(connection, request, principal);
+      return undefined;
+    }
     if (principal.kind === "pending") {
       this.#respond(
         connection,
@@ -2155,6 +2176,8 @@ export class SidecarServer {
           ...rest,
           ...(presented !== undefined && { id: presented }),
           user: principal.user,
+          // A session on another host: the host it named when its connection came in.
+          ...(principal.host !== undefined && { host: principal.host }),
         },
       };
     }
@@ -2165,9 +2188,72 @@ export class SidecarServer {
     return this.#principals.get(connection) ?? { kind: "local" };
   }
 
-  /** Whether an OS user's sessions have the owner's rights (`share.trusted`). */
+  /**
+   * Whether an OS user's sessions have the owner's rights (`share.trusted`).
+   * The sidecar's own user has them: a session of the owner's on another
+   * host is the owner's, as it is here.
+   */
   #isTrusted(user: string): boolean {
-    return isTrustedUser(this.#shared?.config.trusted, user);
+    return isTrustedUser(this.#shared?.config.trusted, user) || user === this.#ownUser();
+  }
+
+  #ownUser(): string | undefined {
+    return this.#options.ownUser ?? ownUserName();
+  }
+
+  /**
+   * A session on another host names itself (#225, step 13): the connection
+   * came through `teleclaude relay`, which proved the account it runs as
+   * here; from now on it is the named user's, as a local connection of that
+   * user would be (`share.users` and `share.trusted` apply to that name), and
+   * its files travel as contents.
+   */
+  #authenticateRemote(
+    connection: ConnectionId,
+    request: Request & { type: "auth-remote" },
+    principal: Principal,
+  ): void {
+    const { id, user, host } = request;
+    if (principal.kind === "pending") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "on the shared socket, prove your OS user first (auth-challenge, auth-prove)",
+      );
+      return;
+    }
+    if (principal.kind === "shared" && principal.host !== undefined) {
+      this.#respond(connection, id, "bad-request", "this connection already named its session");
+      return;
+    }
+    if (this.#attachments.registration(connection) !== undefined) {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "a connection names its session before it registers one",
+      );
+      return;
+    }
+    const allowed = this.#shared?.config.users;
+    if (allowed !== undefined && !allowed.includes(user) && user !== this.#ownUser()) {
+      this.#log(`relay: ${user}@${host} is not in share.users; refused`);
+      this.#respond(connection, id, "unauthorized", `${user} is not one of the bot's share.users`);
+      return;
+    }
+    const via =
+      principal.kind === "shared" ? principal.user : (this.#ownUser() ?? "the sidecar's user");
+    const uid =
+      principal.kind === "shared" ? principal.uid : (this.#shared?.deps.uid ?? process.getuid?.());
+    this.#principals.set(connection, { kind: "shared", uid: uid ?? -1, user, host, via });
+    this.#log(`relay: connection ${connection} is ${user}@${host} via ssh (as ${via})`);
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      principal: { uid: uid ?? -1, user, host },
+    });
   }
 
   /** How another OS user's session stands, from whose it is; undefined for the owner's own. */
@@ -2176,7 +2262,22 @@ export class SidecarServer {
     if (owner === undefined || !owner.startsWith("user:")) {
       return undefined;
     }
-    return this.#isTrusted(owner.slice("user:".length)) ? "trusted" : "limited";
+    const user = owner.slice("user:".length);
+    if (user === this.#ownUser()) {
+      // The owner's own session, on another host.
+      return undefined;
+    }
+    return this.#isTrusted(user) ? "trusted" : "limited";
+  }
+
+  /** Whether an attached session is on another host (through `teleclaude relay`, step 13). */
+  #viaSsh(sessionId: string): boolean {
+    const connection = this.#attachments.attachedSession(sessionId)?.connection;
+    if (connection === undefined) {
+      return false;
+    }
+    const principal = this.#principalOf(connection);
+    return principal.kind === "shared" && principal.host !== undefined;
   }
 
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
@@ -2275,6 +2376,7 @@ export class SidecarServer {
         return;
       case "auth-challenge":
       case "auth-prove":
+      case "auth-remote":
         // Answered by #gate.
         return;
       case "bot-settings": {
@@ -2605,12 +2707,17 @@ export class SidecarServer {
             }),
             pid: process.pid,
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
-            ...(this.#principalOf(connection).kind === "shared" && {
-              sharedAs: (this.#principalOf(connection) as { user: string }).user,
-              ...(this.#isTrusted((this.#principalOf(connection) as { user: string }).user) && {
-                sharedTrusted: true,
-              }),
-            }),
+            ...(() => {
+              const principal = this.#principalOf(connection);
+              if (principal.kind !== "shared") {
+                return {};
+              }
+              return {
+                sharedAs: principal.user,
+                ...(this.#isTrusted(principal.user) && { sharedTrusted: true }),
+                ...(principal.host !== undefined && { sharedVia: { host: principal.host } }),
+              };
+            })(),
             ...(this.#principalOf(connection).kind === "local" &&
               this.#shared?.config.trusted !== undefined && {
                 sharedTrustedUsers:
@@ -3931,7 +4038,8 @@ export class SidecarServer {
       ...(details?.project !== undefined && { project: details.project }),
       ...(details?.host !== undefined && { host: details.host }),
       ...(user !== undefined && { user }),
-      ...(principal.kind === "shared" && { otherUser: true }),
+      ...(principal.kind === "shared" && principal.user !== this.#ownUser() && { otherUser: true }),
+      ...(principal.kind === "shared" && principal.host !== undefined && { viaSsh: true }),
     };
   }
 
@@ -3985,6 +4093,7 @@ export class SidecarServer {
         attachedAt: attached.attachedAt,
         frontDesk: attached.sessionId === front,
         ...(otherUser !== undefined && { otherUser }),
+        ...(this.#viaSsh(attached.sessionId) && { viaSsh: true }),
         ...(this.#wrappers.has(attached.sessionId) && { wrapped: true }),
         ...(asking !== undefined && attached.sessionId === asking && { self: true }),
       };

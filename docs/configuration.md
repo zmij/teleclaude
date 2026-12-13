@@ -90,6 +90,12 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
   `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
   `TELECLAUDE_BOT` name one. See [Sharing a sidecar](multi-user-and-hosts.md).
+- **A bot whose sidecar runs on another host** names it for ssh instead of a socket:
+  `my_bot: { remote: { ssh: you@your-host } }`. `ssh` is ssh's destination (`[user@]host`, or a
+  `Host` alias from `~/.ssh/config`); `command` is how to run teleclaude there (default
+  `~/.local/bin/teleclaude`, what `/teleclaude install-cli` writes), to which `relay <bot>` is
+  added. `socket` and `ssh` don't go together. `teleclaude join my_bot --ssh you@your-host
+  [--command <path>]` writes it. See [Other hosts](multi-user-and-hosts.md#other-hosts).
 
 ## Messages and storage
 

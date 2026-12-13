@@ -67,7 +67,13 @@ import {
   type RouteSpec,
   type RouteSpecOptions,
 } from "./routes.js";
-import type { RemoteConfig, ShareConfig } from "./share.js";
+import {
+  DEFAULT_RELAY_COMMAND,
+  type RemoteConfig,
+  type ShareConfig,
+  SSH_DESTINATION,
+  type SshRemote,
+} from "./share.js";
 import {
   MOVED_NOTES,
   type MovedNote,
@@ -1911,11 +1917,40 @@ function parseShare(value: unknown, where: string): ShareConfig {
   };
 }
 
-/** `remote: { socket }`: another OS user's sidecar, reached on its shared socket. */
+/**
+ * `remote: { socket }`: another OS user's sidecar, reached on its shared
+ * socket; `remote: { ssh, command }`: a sidecar on another host, reached over
+ * SSH through `teleclaude relay` (#225, step 13).
+ */
 function parseRemote(value: unknown, where: string): RemoteConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["socket"], where);
+  rejectUnknownKeys(map, ["socket", "ssh", "command"], where);
+  if (map.ssh !== undefined) {
+    if (map.socket !== undefined) {
+      throw new ConfigError(`${where}: give socket (this host) or ssh (another host), not both`);
+    }
+    return { ssh: parseSshRemote(map.ssh, map.command, where) };
+  }
+  if (map.command !== undefined) {
+    throw new ConfigError(`${where}: command goes with ssh`);
+  }
   return { socket: parseSocketPath(map.socket, where) };
+}
+
+function parseSshRemote(destination: unknown, command: unknown, where: string): SshRemote {
+  if (typeof destination !== "string" || !SSH_DESTINATION.test(destination.trim())) {
+    throw new ConfigError(`${where}.ssh: give ssh's destination, [user@]host`);
+  }
+  if (
+    command !== undefined &&
+    (typeof command !== "string" || command.trim() === "" || /[\n\r\0]/.test(command))
+  ) {
+    throw new ConfigError(`${where}.command: give how to run teleclaude there, on one line`);
+  }
+  return {
+    destination: destination.trim(),
+    command: typeof command === "string" ? command.trim() : DEFAULT_RELAY_COMMAND,
+  };
 }
 
 /**

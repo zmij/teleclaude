@@ -85,7 +85,9 @@ The design decisions are recorded on issue #2.
   new request that acts for the owner goes in `OWNER_ONLY_REQUESTS` (trusted users,
   `share.trusted`, pass those; untrusted ones also never take the front desk by themselves); one
   that names a file must take its contents instead (`upload`, `download` with `contents`) or be
-  refused there, for trusted users too. Their
+  refused there, for trusted users too. Sessions on other hosts come through `teleclaude relay`
+  over ssh and name their user with `auth-remote` (handled in `#gate`); they are that user, as
+  if local, and send files as contents (`target.bot.remote` in ctl). Their
   clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
   tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database

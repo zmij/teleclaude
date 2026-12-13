@@ -186,6 +186,7 @@ type SessionEvent =
         host?: string;
         user?: string;
         otherUser?: boolean;
+        viaSsh?: boolean;
       };
       text: string;
       sentAt: number;
@@ -786,6 +787,8 @@ interface CtlResult {
     sharedAs?: string;
     /** That user is trusted: its sessions have the owner's rights. */
     sharedTrusted?: boolean;
+    /** This session is on another host, reached over ssh (#225, step 13). */
+    sharedVia?: { host: string };
     /** The shared socket's trusted users, for the owner's sessions. */
     sharedTrustedUsers?: string[];
     connections?: number;
@@ -6570,6 +6573,7 @@ function formatSessionMessage(
     from.user === undefined && from.host === undefined
       ? ""
       : `${from.user ?? "?"}@${from.host ?? "?"}`,
+    from.viaSsh === true ? "via ssh" : "",
   ].filter(Boolean);
   const who = `session "${from.name}"${about.length > 0 ? ` (${about.join(", ")})` : ""}`;
   const answerTo = from.identity ?? from.name;
@@ -7876,6 +7880,7 @@ interface AttachedSessionView {
   wrapped?: boolean;
   self?: boolean;
   otherUser?: "trusted" | "limited";
+  viaSsh?: boolean;
 }
 
 /** One line per attached session: the front desk first, this session marked. */
@@ -7898,6 +7903,7 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
         : session.otherUser === "limited"
           ? "other user"
           : "",
+      session.viaSsh === true ? "via ssh" : "",
     ].filter(Boolean);
     return (
       `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
@@ -8661,7 +8667,14 @@ function describeStatus(
       `The sidecar runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
     );
   }
-  if (status?.sharedAs !== undefined) {
+  if (status?.sharedAs !== undefined && status.sharedVia !== undefined) {
+    lines.push(
+      `The sidecar runs on another host, reached over ssh; it takes this session for ${status.sharedAs}@${status.sharedVia.host}` +
+        (status.sharedTrusted === true
+          ? ", with the owner's rights (files travel as contents)."
+          : ": only the sidecar's owner restarts it, and files travel as contents."),
+    );
+  } else if (status?.sharedAs !== undefined) {
     lines.push(
       status.sharedTrusted === true
         ? `This is another OS user's sidecar, shared with this session as ${status.sharedAs}, a trusted user: it has the owner's rights (files still travel as contents).`

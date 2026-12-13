@@ -7,7 +7,7 @@ second login of yours, a colleague's account on a shared box. They show up in `/
 sessions` like your own, with their user, and route the same way (their own topic in your chat,
 replies, the front desk).
 
-Sessions on **other machines** are the next step: see [Other hosts](#other-hosts-coming) at the
+Sessions on **other machines** dial in over SSH: see [Other hosts](#other-hosts) at the
 end.
 
 ## How it works
@@ -179,12 +179,75 @@ with `TELECLAUDE_BOT=my_bot` (for a service, say).
 - **`... is for the owner's own sessions`**: an owner-level request; do it from one of your
   sessions.
 
-## Other hosts (coming)
+## Other hosts
 
-Sessions on other machines will use the same socket, carried over SSH: a dedicated user on your
-machine, in the group, whose key lets the other host forward a local socket to the shared one
-(`ssh -N -L <local socket>:/srv/teleclaude/my_bot.sock tunnel@your-host`). Through the tunnel the
-proof names that tunnel user. `teleclaude join my_bot --ssh tunnel@your-host` will write the remote
-bot and a systemd user unit that keeps the tunnel up. A tunnel set up by hand doesn't work yet:
-the proof of the user needs a file in the shared folder, which a remote session can't create.
+Sessions on other machines **dial in over SSH**. Each connection a remote session makes runs
+`ssh <account>@<your-host> teleclaude relay my_bot`; the relay, on your machine, connects to the
+sidecar as that account would, and then just carries the bytes. Nothing runs in between: no tunnel
+to keep up, no unit to install.
+
+- **The account ssh logs into** is any account here you set up for it: yours, or one of the
+  users above. It reaches the sidecar the way it would locally: yours through the sidecar's own
+  socket (the relay starts the sidecar if it isn't running), another user's through the shared
+  socket, so that user must be in the group and, with `users:` set, listed.
+- **The session is its own user.** After connecting, the remote side names its OS user and host.
+  That user is the session's user everywhere: `/teleclaude sessions` and status show
+  `carol@laptop via ssh`, and `users:` and `trusted:` are matched against `carol`, exactly as for a
+  local user named `carol`. A session that names you (your login name) is yours, with your rights.
+- **Files travel as contents**, as for other users here: the sidecar's machine can't read the
+  remote session's files.
+
+### 1. You: the account and its key
+
+Pick the account here. It needs the teleclaude plugin installed and `/teleclaude install-cli` run
+once in its Claude Code (the relay runs `~/.local/bin/teleclaude`); if it isn't you, also the join
+step above (`teleclaude join my_bot --socket ...`). Put the remote user's public key in its
+`~/.ssh/authorized_keys`.
+
+`teleclaude share my_bot` prints these steps with your login and host name.
+
+### 2. The remote user: join
+
+On the other machine, as the user whose sessions use the bot, with the plugin installed:
+
+```sh
+teleclaude join my_bot --ssh you@your-host
+```
+
+It writes (or prints, for a config that exists) the remote bot:
+
+```yaml
+telegram:
+  my_bot:
+    remote: { ssh: you@your-host }
+```
+
+then connects and says who the sidecar takes them for (`carol@laptop via ssh`). `ssh` must log in
+without a prompt: a key without a passphrase, or one in `ssh-agent`. Host keys, ports, jump hosts
+and connection sharing are ssh's own: put them in `~/.ssh/config` under a `Host` alias and give
+the alias (`--ssh tcl-box`).
+
+When `teleclaude` isn't at `~/.local/bin/teleclaude` on your machine, give the command:
+`--command /opt/teleclaude/bin/teleclaude` (the config's `command:`; the relay's arguments are
+added to it).
+
+Then, in their sessions, `/teleclaude connect my_bot`, as for any remote bot.
+
+### Checking it
+
+`/teleclaude doctor my_bot` on the remote side runs the whole path: ssh logs in, the relay reaches
+the sidecar, and the sidecar answers, naming the user and host it took. When it fails it shows
+what ssh or the relay said. Your sidecar logs each one: `relay: connection N is carol@laptop via
+ssh (as alice)`.
+
+- **`Permission denied (publickey)`**: the key isn't in that account's `authorized_keys`, or
+  isn't loaded (`ssh-add`).
+- **`Host key verification failed`**: run `ssh you@your-host` once by hand to accept the key.
+- **`teleclaude: command not found`** or **`No such file`**: run `/teleclaude install-cli` in
+  that account, or give `--command`.
+- **`can't reach my_bot's sidecar`**: the account can't reach the sidecar locally; on your
+  machine, as that account, `teleclaude join my_bot --socket ...` says why.
+- **`is not one of the bot's share.users`**: the remote session's user (or the account it logs
+  into) isn't in `users:`.
+
 The design is in [the multi-session design](design/multi-session.md#sessions-on-other-hosts).

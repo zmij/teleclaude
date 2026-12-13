@@ -12,6 +12,12 @@ export const USAGE = `Usage:
   teleclaude join <bot> --socket <path>
       Use another OS user's shared sidecar for the bot: add it to this user's
       config as a remote bot and check the connection.
+  teleclaude join <bot> --ssh <[user@]host> [--command <teleclaude there>]
+      Use the bot's sidecar on another host, over SSH: add it to this user's
+      config as a remote bot and check the connection.
+  teleclaude relay <bot>
+      What a session on another host runs here over SSH: connect to the bot's
+      sidecar as this account and pass the connection through stdin/stdout.
   teleclaude --version
   teleclaude --help
 
@@ -52,7 +58,8 @@ export type Parsed =
   | { kind: "error"; message: string }
   | { kind: "run"; run: RunArgs }
   | { kind: "share"; share: ShareArgs }
-  | { kind: "join"; join: JoinArgs };
+  | { kind: "join"; join: JoinArgs }
+  | { kind: "relay"; bot: string };
 
 export interface RunArgs {
   bot?: string;
@@ -101,6 +108,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "share" || command === "join") {
     return parseShareArgs(command, rest);
+  }
+  if (command === "relay") {
+    const [bot, ...extra] = rest;
+    if (bot === undefined || bot.startsWith("-") || extra.length > 0) {
+      return { kind: "error", message: "relay takes the bot's name, and nothing else" };
+    }
+    return { kind: "relay", bot };
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
@@ -207,12 +221,17 @@ export function parseArgs(argv: readonly string[]): Parsed {
   return { kind: "run", run };
 }
 
-/** `share <bot> [--socket] [--group] [--users] [--trusted]` and `join <bot> --socket`. */
+/**
+ * `share <bot> [--socket] [--group] [--users] [--trusted]`, and
+ * `join <bot> --socket` or `join <bot> --ssh [--command]`.
+ */
 function parseShareArgs(command: "share" | "join", rest: readonly string[]): Parsed {
   let bot: string | undefined;
   const options = new Map<string, string>();
   const allowed =
-    command === "share" ? ["--socket", "--group", "--users", "--trusted"] : ["--socket"];
+    command === "share"
+      ? ["--socket", "--group", "--users", "--trusted"]
+      : ["--socket", "--ssh", "--command"];
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--help" || arg === "-h") {
@@ -241,8 +260,25 @@ function parseShareArgs(command: "share" | "join", rest: readonly string[]): Par
   }
   const socket = options.get("--socket");
   if (command === "join") {
+    const ssh = options.get("--ssh");
+    const remoteCommand = options.get("--command");
+    if (ssh !== undefined) {
+      if (socket !== undefined) {
+        return { kind: "error", message: "join takes --socket (this host) or --ssh, not both" };
+      }
+      return {
+        kind: "join",
+        join: { bot, ssh, ...(remoteCommand !== undefined && { command: remoteCommand }) },
+      };
+    }
+    if (remoteCommand !== undefined) {
+      return { kind: "error", message: "--command goes with --ssh" };
+    }
     if (socket === undefined) {
-      return { kind: "error", message: "join needs --socket, the path teleclaude share printed" };
+      return {
+        kind: "error",
+        message: "join needs --socket (the path teleclaude share printed) or --ssh [user@]host",
+      };
     }
     return { kind: "join", join: { bot, socket } };
   }

@@ -594,33 +594,32 @@ connect; `users:` narrows that to named users.
 
 ## Sessions on other hosts
 
-One sidecar per bot, on one host. Sessions on other machines connect to it with the same IPC
-protocol, carried over SSH forwarding of the sidecar's Unix socket. No TCP listener and no new
-protocol. A TCP listener with a shared secret stays a "later, if ever".
+Built (#225, step 13). One sidecar per bot, on one host. Sessions on other machines **dial in**:
+they speak the same IPC protocol, carried over an SSH channel's stdio. No TCP listener, no new
+protocol, no tunnel to keep up. A TCP listener with a shared secret stays a "later, if ever".
 
-- **Forwarding:** either the remote host forwards a local socket to the sidecar's
-  (`ssh -L /run/user/1000/teleclaude/tcldbot.sock:<sidecar socket> sidecar-host`, the
-  `LocalForward` form of `StreamLocalForward`), or the sidecar's host pushes it out
-  (`ssh -R <remote path>:<sidecar socket> remote-host`). `StreamLocalBindUnlink yes` replaces a
-  stale socket file when the tunnel comes back. Keeping the tunnel up is the owner's job (a
-  `systemd` unit or `autossh`), the same as the session's service.
-- **Finding it:** the remote session's bridge and `ctl` look for the socket at the usual per-user
-  path, so a tunnel bound there needs no configuration. Elsewhere, a `socket:` key on the bot in
-  the config, or `TELECLAUDE_SOCKET` in the environment, names the path.
-- **Proving the user through a tunnel (step 13):** the file proof needs a file in the shared
-  folder, which a session on another host can't create, so a plain `ssh -L` tunnel is not enough.
-  The plan: the tunnel user's key runs a forced command on the sidecar's host
-  (`command="teleclaude relay <bot>"` in its `authorized_keys`), which connects to the shared
-  socket, proves itself as the tunnel user, and relays the connection over the SSH channel's
-  stdio. The remote side's `join --ssh tunnel@host` writes a systemd user unit (or uses
-  `autossh`) serving a local socket that opens such a channel per connection. The sidecar sees the
-  tunnel user, as `SO_PEERCRED` would.
-- **Identity:** the proof (like `SO_PEERCRED`) on a forwarded connection shows the tunnel's user,
-  not the remote session. So the session presents its id and declares its metadata when it
-  attaches: host, OS user and name. The sidecar records them as declared and shows them in
-  `status` with "via ssh". The
-  declaration is a label for routing and display, not an authentication. What authenticates the
-  host is the SSH key that opened the tunnel.
+- **Per connection:** a remote bot's config names the sidecar's host (`remote: { ssh: [user@]host,
+  command? }`). Each connection a remote session makes (its bridge, each `ctl`) spawns
+  `ssh -T -o BatchMode=yes -o ServerAliveInterval=30 <destination> "<command> relay <bot>"` and
+  speaks NDJSON over its stdin and stdout. Nothing is installed or kept running on either side;
+  ssh's own config (`~/.ssh/config`: ports, jump hosts, `ControlMaster`) applies. ssh's stderr is
+  kept, so a failure says what ssh or the relay said.
+- **The relay** (`teleclaude relay <bot>`, `src/wrapper/relay.ts`) runs as the account ssh logged
+  into, with that account's config: the owner's account connects to the sidecar's private socket
+  (starting the sidecar if needed), another user's to the shared socket with the file proof, as a
+  local session of that user would. Once connected, it hands the connection over and pipes bytes
+  both ways until either side closes. An ssh bot in that account's config is refused (no chains).
+- **Identity:** the remote side then sends `auth-remote` with its OS user and host (from
+  `os.userInfo()` and `os.hostname()`). The session is that user, exactly like a local other user
+  of that name: shown as `user@host via ssh` in sessions and status, and `share.users` and
+  `share.trusted` are matched against it. The owner's own login name is the owner (owner rights),
+  though files still travel as contents. `auth-remote` is accepted once per connection, only after
+  the connection is proven (or on the private socket), and before it registers a session. No
+  dedicated tunnel account and no per-host accounts: whoever holds a key to an account that can
+  reach the sidecar can dial in, under the user it names.
+- **Setup:** `teleclaude share <bot>` prints the remote steps, `teleclaude join <bot> --ssh
+  [user@]host [--command <path>]` writes the remote bot and checks the connection, and `doctor` on
+  the remote side runs the whole path.
 
 **Files** travel as contents, never paths, for any session the sidecar does not share a
 filesystem with: other OS users and other hosts. `send_media` sends the file's bytes over the
