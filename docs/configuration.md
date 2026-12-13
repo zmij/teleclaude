@@ -1,7 +1,9 @@
 # Configuration reference
 
 Every setting teleclaude reads, by topic. The [README](../README.md) has the quick start; the
-guides in this folder explain each feature in depth.
+guides in this folder explain each feature in depth. Commands are listed in the
+[command reference](command-reference.md); how routing settings combine is in
+[Routing](routing.md).
 
 - [The config file](#the-config-file)
 - [Bots](#bots): names, the test server, projects, settings files, managed bots, remote bots
@@ -220,6 +222,9 @@ telegram:
 ```
 
 ## Target sessions
+
+How targets fit with the rest of routing (topics, replies, the front desk, offline sessions) is
+explained in [Routing](routing.md).
 
 Every routable entry takes the same optional `session:` key: the session it goes to, by name. That
 covers watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
@@ -469,9 +474,13 @@ telegram:
 - `session:` sends a command that goes to a session to the one it names (see
   [Target sessions](#target-sessions)); on a command the sidecar answers (`response`, `photo`,
   `app`, `handler`) it is ignored.
-- `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
-  own commands, which the sidecar answers itself, cannot be redefined: `help`, `status`, `allow`,
-  `revoke`, `users`, `info`, `usage`, `inline`, `frontdesk`, `rename` and `handoff`.
+- `/start` is always in the bot's menu; without a `response` it goes to a session.
+  [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands), which the
+  sidecar answers itself, cannot be redefined: `help`, `status`, `allow`, `revoke`, `users`,
+  `info`, `usage`, `inline`, `frontdesk`, `rename` and `handoff` are refused here.
+- Without `session:`, a command a session answers goes to the session whose topic it is typed in
+  (or whose message it replies to), else to the front desk; see
+  [Routing: commands](routing.md#commands).
 - `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or
   `~/…`, in the project file also relative to the project). The `response` becomes its caption, or
   follows it when longer than 1024 characters. The picture is uploaded once and then resent by

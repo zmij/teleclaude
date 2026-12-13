@@ -54,7 +54,8 @@ two tested apps, `hello` and `dice`, are in
    3. Add `direct-link: main-app` under `apps:` ([Direct links](#direct-links-apps-in-groups)),
       and restart the sidecar.
 
-   Nothing else ever needs BotFather: every app goes through this one main Mini App.
+   Nothing else needs BotFather: every app goes through this one main Mini App. (Only an
+   [app's own direct link](#an-apps-own-direct-link), which is optional, is made there too.)
 2. **The app** (the session writes it): a folder with `index.html`, which loads
    `https://telegram.org/js/telegram-web-app.js`, then `app.js` as a module (no inline scripts).
    `app.js` imports `connect` from `/tlc/_tc/sdk/teleclaude.js`
@@ -101,8 +102,8 @@ at the app's **mount**:
 - the same `id` again replaces the app (create or replace in one call); an unchanged folder is a
   no-op that says so. A republish keeps the app's `access`, `expires`, `title` and `isolation`
   unless the call or `app.json` gives new ones (the call wins over `app.json`, which wins over the
-  previous version), as it keeps the mount; the result says when access, expiry or sandbox
-  isolation was kept. A discarded
+  previous version; `isolation` comes from `app.json` only, as `app_publish` takes none), as it
+  keeps the mount; the result says when access, expiry or sandbox isolation was kept. A discarded
   app starts afresh;
 - `mount` is any path you choose, such as `/proto/cats/` (lower case, starting and ending with `/`,
   up to 6 segments); without one the app gets `/apps/<id>/`. Mounts can't nest (`/proto/` and
@@ -396,15 +397,15 @@ An app keeps data in **namespaces** it declares, in the bot's store, answered by
 }
 ```
 
-| Field       | Rules                                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                          |
-| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own. (`chat` comes with Telegram launch.) |
-| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                        |
-| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` scope.                                                       |
-| `max-keys`  | keys per scope (the app, or each person); default 1000, at most 10000.                                                                     |
-| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                   |
-| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                           |
+| Field       | Rules                                                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                             |
+| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own. (`chat` is refused: not available yet.) |
+| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                           |
+| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` scope.                                                          |
+| `max-keys`  | keys per scope (the app, or each person); default 1000, at most 10000.                                                                        |
+| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                      |
+| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                              |
 
 `storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
 `storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
@@ -736,8 +737,12 @@ changes, comment).
 
 ## Model routes
 
-A route can be answered by a model, in the same vocabulary as
-[widgets](widgets.md#handlers-who-answers-requests) and [delegation](delegation.md#routes):
+A route can be answered by a model. Here a **route** is an endpoint of the app's API (what
+`app.api.call("summary")` calls), and its `handler.type` says who answers it, with the values of
+the [route vocabulary](delegation.md#routes): `triage`, `delegate` or `agent` (a session; the one
+that published the app, or the one the route's `session` names). `deterministic` has no place
+here: a fixed answer is a [`static-json`](#routes) route. In [widgets](widgets.md) the same choice
+is the `route:` key of a type's handler.
 
 ```json
 {
@@ -869,24 +874,39 @@ answers 410 for a week.
 
 ## The client library
 
-Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
+Pages can load `<base-path>/_tc/sdk/teleclaude.js`; its TypeScript types are served beside it,
+at `<base-path>/_tc/sdk/teleclaude.d.ts` (they are not in the plugin's own `types/`). Pages may not
+run inline scripts (unless the manifest sets `inline-scripts`; see [Security](#security)), so the
+code goes in a module file:
 
 ```html
-<script type="module">
-  import { connect } from "/tlc/_tc/sdk/teleclaude.js";
-  const app = await connect({ reload: "auto" });
-  document.querySelector("#who").textContent = `Hello, ${app.user.access}`;
-  const diff = await app.api.call("diff");
-</script>
+<!-- index.html -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="module" src="app.js"></script>
+<p id="who"></p>
+```
+
+```js
+// app.js
+import { connect } from "/tlc/_tc/sdk/teleclaude.js";
+
+const app = await connect({ reload: "auto" });
+app.ui.ready();
+document.querySelector("#who").textContent = `Hello, ${app.user.firstName ?? app.user.access}`;
+const diff = await app.api.call("diff");
 ```
 
 - `connect()` finds the app's mount, asks `<mount>_tc/whoami`, and returns the app, its version,
-  the person (`user.id`, `user.access`, and `user.firstName` / `user.username` when the bot has
-  seen them, from Telegram's launch data or the person's messages: display only, never trust
-  them) and the link's `param`, if any.
-- `api.call(route, body?, options?)` calls a route; errors are `AppError` with a `code`
-  (`unauthorized`, `forbidden`, `not_found`, `gone`, `rate_limited`, `unavailable`,
-  `unprocessable`, `timeout`, …) and, for a model's refusal, its `body`. An async model route's
+  the person and the link's `param`, if any. The person: `user.access` (`owner`, `dm`, `group`,
+  `both`, `chat`, `user` or `public`: how they may open the app), `user.id` (absent when the
+  sidecar doesn't know who opened the page), and `user.firstName` / `user.username` when the bot has
+  seen them, from Telegram's launch data or the person's messages: display only, never trust them.
+  `telegram` says whether the page runs inside Telegram, and `isolation` which kind of app it is.
+- `api.call(route, body?, options?)` calls a route (`options`: `method`, `path`, `timeoutMs`,
+  `signal`); errors are `AppError` with a `code` (`bad_request`, `unauthorized`, `forbidden`,
+  `not_found`, `gone`, `too_large`, `unprocessable`, `rate_limited`, `unavailable`, `timeout` or
+  `server`), the HTTP `status` (0 when the request never got an answer), `retryAfter` (seconds,
+  when the sidecar says) and, for a model's refusal, its `body`. An async model route's
   answer is awaited by itself, up to `timeoutMs` or 10 minutes: it comes as an event, and
   `_tc/requests` is asked as a fallback (every 15 seconds while the stream is open, every 1 to 5
   seconds while it isn't).
@@ -900,8 +920,12 @@ Pages can load `<base-path>/_tc/sdk/teleclaude.js` (types at `teleclaude.d.ts`):
   session ended).
 - `reload: "auto"` reloads the page when a `version` event says a new version is published;
   `onVersion` instead of reloading. While the stream is down it checks `_tc/version` every 3
-  seconds instead.
-- `ui.theme()` follows Telegram's theme inside Telegram, else the system's.
+  seconds instead. `reload: "manual"` (the default) leaves reloading to the page.
+- `ui.ready()` tells Telegram the page is ready (Telegram's `ready()`; nothing outside Telegram).
+  `ui.theme()` gives the colours: Telegram's theme inside Telegram, else the system's.
+  `ui.onTheme(callback)` calls back when they change, and returns a function that stops it.
+- `github(route)` signs the person in to GitHub through a `github-user` route; see
+  [GitHub sign-in](#github-sign-in).
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
 origin, are refused. In a [sandboxed app](#sandboxed-apps) the library also takes the bearer token

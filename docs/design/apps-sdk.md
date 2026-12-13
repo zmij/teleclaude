@@ -1,7 +1,10 @@
 # Mini Apps: SDK design
 
-Status: **design**, not implemented. Umbrella issue
-[#153](https://github.com/zmij/teleclaude/issues/153); parts
+Status: **built**, and superseded where it differs from the user guide,
+[Mini Apps](../apps.md), which describes what ships. Known differences: a link's parameter follows
+the app id after `__` (not `--`); `app_publish` takes no `isolation` (it comes from `app.json`);
+the Telegram launch is built; pages load their code from module files, not inline scripts.
+Umbrella issue [#153](https://github.com/zmij/teleclaude/issues/153); parts
 [#154](https://github.com/zmij/teleclaude/issues/154)–[#158](https://github.com/zmij/teleclaude/issues/158).
 
 A session builds small web apps, the sidecar serves them and routes their requests, and people open
@@ -400,15 +403,19 @@ microphone and geolocation.
 ## 6. The client library
 
 The sidecar serves one file at `<public>/_tc/sdk/teleclaude.js` (an ES module, a few KB, no
-dependencies) and its types at `teleclaude.d.ts`, versioned with the plugin. A page uses it, plus
-Telegram's own script only when it wants Telegram features:
+dependencies) and its types at `<public>/_tc/sdk/teleclaude.d.ts`, versioned with the plugin. A
+page uses it, plus Telegram's own script only when it wants Telegram features, from a module file
+(the CSP refuses inline scripts):
 
 ```html
-<script type="module">
-  import { connect } from "/tlc/_tc/sdk/teleclaude.js";
-  const app = await connect({ reload: "auto" });
-  const diff = await app.api.call("diff");
-</script>
+<script type="module" src="app.js"></script>
+```
+
+```js
+// app.js
+import { connect } from "/tlc/_tc/sdk/teleclaude.js";
+const app = await connect({ reload: "auto" });
+const diff = await app.api.call("diff");
 ```
 
 The SDK finds its app's mount from the page's own path (the longest mount prefix the sidecar

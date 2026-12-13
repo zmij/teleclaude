@@ -1,12 +1,14 @@
 # Messages, access and history
 
-The sidecar stores every message the bot receives and decides which ones reach the attached Claude
-session. This guide covers those rules, forwarded messages, history and access.
+The sidecar stores every message the bot receives and decides which ones reach a Claude session.
+This guide covers who may reach one, forwarded messages, history and access. With several sessions
+attached, which session gets a message is explained in [Routing](routing.md).
 
 ## Who reaches Claude
 
 - **Private chats:** messages from you (the `owner-id`) and from users you have granted DM access
-  reach the attached session. Anyone else gets a polite refusal; see
+  reach a session: yours by the [routing rules](routing.md#how-an-update-is-routed), other
+  people's the front desk (or the session `dms:` names). Anyone else gets a polite refusal; see
   [People without access](#people-without-access).
 - **Groups:** messages that mention the bot (`@your_bot ...`) or reply to one of its messages (any
   kind of message, voice included), from you or from users you have granted group access. A reply
@@ -339,9 +341,12 @@ record of what it sent.
   [Commands handled by code](commands.md).
 - In groups a bare `/command` counts as the bot's when the bot declares it (Telegram adds `@bot`
   only when several bots declare the same command); `/command@your_bot` always does.
-- teleclaude answers `/help` and `/status` itself for anyone with access; `/allow`, `/revoke`,
-  `/users`, `/info`, `/usage`, `/inline`, `/frontdesk` and `/rename` only for you, in your
-  private chat.
+- teleclaude answers its own commands itself: `/help` and `/status` for anyone with access, the
+  rest only for you, in your private chat. The list is in the
+  [command reference](command-reference.md#in-telegram-the-bots-own-commands).
+- With several sessions attached, a command a session answers goes to the session whose topic you
+  type it in, else to the one its `session:` names, else to the front desk; see
+  [Routing: commands](routing.md#commands).
 
 ### Inline mode
 
@@ -456,7 +461,10 @@ In groups with topics (forum supergroups) and in the bot's own private chats wit
 - In your private chat with topics, the sidecar's own messages go to the topic you last wrote in, so
   you see them there and can use their buttons. That covers alerts, access and peer-bot requests,
   join-request and other notices, and confirmations. Before you have written in any topic, they go
-  to General.
+  to General. Notices about sessions and the front desk (attached, detached, the front desk moved)
+  are the exception: they go to the Status topic.
+- With two or more sessions attached, your private chat also gets a topic per session; see
+  [Routing: topics](routing.md#topics-in-your-private-chat).
 
 - The bot learns topic names from Telegram's topic messages: created, renamed, closed, reopened, and
   the General topic hidden or shown. Messages then say where they are, such as
@@ -468,8 +476,8 @@ In groups with topics (forum supergroups) and in the bot's own private chats wit
 - `info` shows whether the bot has topics in private chats, whether users may create them, and the
   topic sidebar (set in BotFather).
 
-Creating, renaming or closing topics, which needs the bot to be an administrator, is
-[planned](https://github.com/zmij/teleclaude/issues/54).
+Creating, renaming or closing topics needs the bot to be an administrator; see
+[Administering groups and topics](admin.md).
 
 ## Contacts
 

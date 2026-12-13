@@ -1,0 +1,90 @@
+# Command reference
+
+teleclaude's commands come in two sets: `/teleclaude` in Claude Code, and the bot's own Telegram
+commands, which the sidecar answers itself. Your own Telegram commands come from the config and
+from project files; see [Your own Telegram commands](#your-own-telegram-commands).
+
+## In Claude Code: `/teleclaude`
+
+| Command                                                      | What it does                                                                       |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `/teleclaude connect [bot]`                                  | Attach this session to a bot (beside any already attached)                         |
+| `/teleclaude connect [bot] takeover`                         | Attach as the front desk, replacing a live session under the same identity         |
+| `/teleclaude disconnect [bot]`                               | Detach this session; what it set with the bot is dropped                           |
+| `/teleclaude forget [bot]`                                   | Detach and drop this session's identity with the bot, and all it held              |
+| `/teleclaude status [bot]`                                   | The bot, its polling, the attached sessions, transcription                         |
+| `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot                                  |
+| `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again                           |
+| `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md)) |
+| `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                       |
+| `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk      |
+| `/teleclaude frontdesk [bot] [on\|off]`                      | Whether this session may be the bot's front desk                                   |
+| `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity          |
+| `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows                     |
+| `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                          |
+| `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)                           |
+| `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings                       |
+| `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                                      |
+| `/teleclaude transcription models [bot]`                     | The downloaded transcription models and the ones available                         |
+| `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)                            |
+| `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one                            |
+| `/teleclaude bots`                                           | List the configured bots (names only) and the default                              |
+| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` wrapper in `~/.local/bin` (or remove it)                      |
+| `/teleclaude help`                                           | A short usage summary                                                              |
+
+Without a bot name the commands use the project's bot (see
+[which bot a session uses](configuration.md#test-server-bots-projects-and-the-default-bot)).
+A session can be connected to several bots at once. In a remote-controlled session where the app
+does not list `/teleclaude`, ask the session in plain words ("connect to my bot"): it has tools
+for `connect`, `disconnect`, `restart` and `status`.
+
+## In Telegram: the bot's own commands
+
+The sidecar answers these itself, without involving a session. This is the canonical list. The
+config, a project file and a session's commands all refuse these names (a project file that names
+one has none of its commands loaded).
+
+| Command                  | Who            | What it does                                                                                          |
+| ------------------------ | -------------- | ----------------------------------------------------------------------------------------------------- |
+| `/help`                  | anyone allowed | What the bot does and how to use it                                                                   |
+| `/status`                | anyone allowed | Whether a Claude session is connected, and which                                                      |
+| `/allow dm\|group\|both` | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)     |
+| `/revoke [dm\|group]`    | you            | Remove access the same way                                                                            |
+| `/users`                 | you            | Who has access                                                                                        |
+| `/info`                  | you            | The bot's settings and its rights in groups                                                           |
+| `/usage [range] [by]`    | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                   |
+| `/inline [on\|off]`      | you            | Inline mode on or off ([Inline mode](inline.md))                                                      |
+| `/frontdesk`             | you            | In a session's own topic: make that session the front desk ([Routing](routing.md#the-front-desk))     |
+| `/rename [name]`         | you            | In a session's own topic: rename that session (and its topic); no name: show it                       |
+| `/handoff <to>`          | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions)) |
+
+The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
+session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
+(or `<from> -> <to>` for names with spaces).
+
+Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), `/stop` in the
+wrapped session's own chat or topic interrupts its current turn. That is the wrapper's, not the
+sidecar's: elsewhere `/stop` is an ordinary command.
+
+## Your own Telegram commands
+
+Commands for the bot's menu come from `commands:` in the config and from the
+[project file](delegation.md#the-project-file) of each attached session. `/start` is always in the
+menu. Each command is answered in one of three ways:
+
+- **By the sidecar,** from the config: a fixed `response` (and/or a `photo`), an entry link to a
+  Mini App (`app:`), or a program of yours (`handler:`; see
+  [Commands handled by code](commands.md)). No session is involved.
+- **By a session,** for everything else: it reaches a session marked as a Telegram command (never
+  a Claude Code command), with what followed it. Which session is explained in
+  [Routing: commands](routing.md#commands).
+
+The configuration is in [Telegram commands](configuration.md#telegram-commands). To add one:
+
+1. Declare it under `commands:` in the config (or the settings file), or in the project's
+   `.claude/teleclaude.md`.
+2. Make it take effect: restart the sidecar (`/teleclaude restart`) after changing the config; run
+   `/teleclaude connect` again in the session after changing the project file.
+3. Check the bot's menu in Telegram, and `/teleclaude status`.
+4. For a command a session answers, tell that session what it means (see
+   [what a session knows about a command](routing.md#what-a-session-knows-about-a-command)).
