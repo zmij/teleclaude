@@ -25,6 +25,10 @@ guides in this folder explain each feature in depth. Commands are listed in the
 
 ## The config file
 
+Three words name where settings live (see the [glossary](glossary.md)): the **central config** is
+the file below, the **bot config** is one bot's section of it plus its settings file, and the
+**wrapper config** is a wrapped session's own settings (today `teleclaude run`'s options).
+
 teleclaude reads `~/.config/teleclaude/config.yaml` (or `$XDG_CONFIG_HOME/teleclaude/config.yaml`,
 or the path in `$TELECLAUDE_CONFIG`). It must be readable by you alone; teleclaude refuses to start
 otherwise. Unknown keys (in the config, a bot's settings file, `managed-bots.yaml` and the project
