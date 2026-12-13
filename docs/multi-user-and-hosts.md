@@ -49,8 +49,9 @@ Untrusted users (the default) may do the same as your own sessions, except:
 - nothing for another user's sessions: they can't detach, forget or take over a session of yours
   (or of another user), nor attach under its identity;
 - no front desk by themselves: their sessions never take the role as the first or oldest session,
-  as a stand-in, or when yours runs out of usage limits, even when they declare themselves
-  front-desk capable. Your `/frontdesk` in such a session's topic gives it the role, and it keeps
+  as a stand-in, or when yours runs out of usage limits, even when they hold the
+  `front-desk` role. Only you (or a trusted user) set their roles: an untrusted user's
+  `/teleclaude role` is refused, and the roles their plugin sends on attach are ignored. Your `/frontdesk` in such a session's topic gives it the role, and it keeps
   it only while it holds it (or gets it back when it reconnects, as any session you chose does). With only their sessions attached, there is no front desk: messages
   for it are held until one of your sessions attaches.
 

@@ -1,6 +1,7 @@
 # Roles: design
 
-Status: design, not built ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
+Status: step 1 built (roles defined, assigned and shown; the front desk is a role); routing by
+role and the wrapper config are not built yet ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Instructions and tool permissions per role come
 later and are only outlined. Builds on [several sessions on one bot](multi-session.md) and on
 [Routing](../routing.md). The **central config**, **bot config** and **wrapper config** are used as

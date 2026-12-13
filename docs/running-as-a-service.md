@@ -280,14 +280,15 @@ the teleclaude tools. The topic's name ends with a coarse status: 🟢 while the
 question or permission request waits for you, 🔴 once the wrapper is gone (each rename posts a
 service message, so there are no other states).
 
-With several sessions on one bot, `--front-desk` makes the wrapped session front-desk capable on
-every bot it attaches to: the sidecar gives it General and the messages no session has of its own
-when the role is free, or held by a session that isn't capable. Those reach it as teleclaude
+With several sessions on one bot, `--role front-desk` gives the wrapped session the `front-desk`
+role ([roles](routing.md#roles); `--role` is repeatable, for any role the bot config defines): the
+sidecar gives it General and the messages no session has of its own when the role is free, or
+held by a session that doesn't hold the role. Those reach it as teleclaude
 events, as in any other session; only its own topic is its terminal. The front desk and its
 switchovers are for several sessions only: the session that takes the role is told so (the first
 to attach after a sidecar restart too, once several sessions have been attached), and a session
-alone on the bot never hears about it. `/teleclaude frontdesk off`, sent
-to the session, overrides it for one bot. `/frontdesk` in a session's topic moves the role by hand,
+alone on the bot never hears about it. A person's `/teleclaude role remove front-desk`, sent
+to the session, or your `/role` in its topic, overrides it (the latest command wins). `/frontdesk` in a session's topic moves the role by hand,
 and that choice survives a sidecar restart: the session gets the role back when it reconnects
 (not on a deliberate `/teleclaude connect`; a failover on usage limits forgets the choice). Choosing
 a session that is out of limits works, with a warning saying until when its messages wait.
@@ -381,7 +382,8 @@ teleclaude pauses and tells the attached sessions; `/teleclaude resume` takes th
 Several sessions can attach to one bot at once, each with its own topic in your private chat with
 the bot (from the second one on). One of them is the **front desk**: it gets General, other
 people's private chats, and whatever is not routed to a particular session. Give the service's
-sessions `--front-desk` (wrapper) or `/teleclaude frontdesk on` to let them take that role; each
+sessions the `front-desk` role (`--role front-desk` on the wrapper, `/teleclaude role add
+front-desk`, or your `/role add front-desk` in a session's topic) to let them take that role; each
 session keeps its own watches, delegation and widget handlers. Where each message goes, and how
 to steer it, is in [Routing](routing.md).
 
