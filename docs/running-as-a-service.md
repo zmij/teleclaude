@@ -27,7 +27,7 @@ same machine.
 3. **Node.js 24 or later.** Any installation works; the service only needs to find `node` on its
    `PATH`. With [fnm](https://github.com/Schniz/fnm): `fnm install 24 && fnm default 24`.
 4. **A Telegram bot** and the teleclaude configuration, `~/.config/teleclaude/config.yaml`; see the
-   [configuration reference](../README.md#configuration-reference) and
+   [configuration reference](configuration.md) and
    [Securing your bot](../README.md#securing-your-bot). Headless, the bot is the only way to reach
    a session that can run commands on the machine: keep its allowlist short.
 5. **Headless only:** `screen` or `tmux`.

@@ -64,14 +64,14 @@ Merged branches are deleted automatically.
   transcriber. Give timing-sensitive tests wide margins, or use fake timers.
 - A change to the store's tables bumps the schema version and adds a migration, with a test that
   upgrades from the previous version.
-- Keep the user guides (`docs/`), the README's configuration reference and the plugin skill
+- Keep the user guides (`docs/`), the configuration reference (`docs/configuration.md`) and the plugin skill
   (`skills/telegram/SKILL.md`) in step with behavior changes.
 - Avoid adding dependencies without a clear reason stated in the PR.
 
 ## Secrets and security
 
 - Never commit bot tokens, API keys, or real chat/user IDs. They belong in your own
-  `~/.config/teleclaude/config.yaml` (see the README); tests use fake values.
+  `~/.config/teleclaude/config.yaml` (see `docs/configuration.md`); tests use fake values.
 - **Reporting vulnerabilities:** please do not open a public issue. Use GitHub's
   [private vulnerability reporting](https://github.com/zmij/teleclaude/security/advisories/new).
 
