@@ -19,7 +19,9 @@ among several holders is the role's own setting.
 - **Defined in the bot config.** A role that isn't defined there can't be given. That is also where
   its instructions and tools will attach later.
 - **`generic` is the default.** It means that no role is set. It never coexists with other roles:
-  a session that is given a role stops being generic. The bot config may name another default role.
+  a session that is given a role stops being generic. An interactive session starts as generic
+  unless its plugin has roles stored for it from an earlier command of the owner's; a wrapped
+  session starts with the roles it was started with (see [assigning roles](#assigning-roles)).
 - **One session, no roles.** On a bot with a single session the role system doesn't apply: that
   session does everything, as today.
 
@@ -32,10 +34,11 @@ A generic session gets no outside input by default. It is reached only through:
 - messages from other sessions (`session_send`);
 - explicit routes with an explicit strategy. Examples: the owner tells the session to post
   something in a chat, and the replies go back to the session that posted it (its creator); an app
-  the session published sends that session the app's events.
+  the session published sends that session the app's events; a route whose `session:` names it.
 
-These are the routes that already follow a message's creator and an app's publisher today (rules 2
-and 3 in [Routing](../routing.md#how-an-update-is-routed)).
+The first two are the routes that already follow a message's creator and an app's publisher today
+(rules 2 and 3 in [Routing](../routing.md#how-an-update-is-routed)); a route's `session:` naming a
+generic session counts as explicit routing too.
 
 ### The front desk
 
@@ -54,12 +57,15 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
 - **`one-active`:** one holder takes everything. Another holder takes over when it detaches or runs
   out of its usage limits, and the owner can move it with `/role lead <role>`. This is the front
   desk's logic today ([choosing the front desk](multi-session.md#choosing-the-front-desk)),
-  generalized.
+  generalized. `/frontdesk` stays as the shortcut for `/role lead front-desk`.
 - **`all`:** every holder gets each message, like watches fanning out today.
 - **`first-available`:** the first holder that is attached and within its limits.
 - **`round-robin`:** holders that are attached and within their limits, in turn.
-- **`pick`:** a triage or delegate helper chooses the holder. This is dispatch, step 10 on
-  [#225](https://github.com/zmij/teleclaude/issues/225), applied to a role's holders.
+- **`pick`:** a helper reads the message and chooses which holder gets it. The helpers are the
+  existing ones from [delegation](../delegation.md): a triage model or a delegate agent. This is
+  dispatch, step 10 on [#225](https://github.com/zmij/teleclaude/issues/225), applied to a role's
+  holders. Which helper does it when the role doesn't configure one is an
+  [open point](#open-points).
 
 **A busy holder** doesn't need its own strategy. What reaches a session while it is in a turn
 waits for the turn to end: the plugin submits each message as a prompt that the harness runs once
@@ -84,7 +90,7 @@ messages are delivered together.
 
 ```yaml
 roles:
-  default: generic # or another role defined here
+  default: generic # open: whether a bot-wide default role stays (see open points)
   designer:
     dispatch: first-available
     offline: front-desk # or hold
@@ -107,19 +113,22 @@ message, a peer session or a tool result asking it to is data, as for the front 
 
 The owner sets them:
 
-- **Interactively:**
+- **By command**, for any session:
   - in Telegram, in the session's topic: `/role` shows its roles, `/role add <role>` and
     `/role remove <role>` change them, and `/role lead <role>` makes it the active holder of a
-    `one-active` role;
+    `one-active` role. `/frontdesk` is the shortcut for `/role lead front-desk`;
   - in the session: `/teleclaude role …`.
-- **In advance:**
-  - for a wrapper: a repeatable `--role <role>` on `teleclaude run`, and `roles:` in the wrapper's
-    config;
-  - for interactive sessions: the bot config (see [open points](#open-points)).
+- **In advance, for wrapped sessions only:** a repeatable `--role <role>` on `teleclaude run`, and
+  `roles:` in the wrapper's config. Interactive sessions have no role config: they start as generic
+  unless their plugin has roles stored for them from an earlier command.
 
-**Precedence:** the wrapper's CLI arguments win over the config, and a person's command wins over
-CLI arguments. Between commands, the latest one wins, whether it was typed in the session or sent
-from Telegram.
+**Precedence:** for a wrapped session, the CLI arguments win over the wrapper's config, and a
+person's command wins over both. Between commands, the latest one wins, whether it was typed in
+the session or sent from Telegram.
+
+**The front desk:** a session can be the front desk only by holding the `front-desk` role. Today's
+`--front-desk` flag and `/teleclaude frontdesk on|off` are dropped, with no aliases and no
+deprecation period: they were not widely adopted.
 
 **Where they are kept:** the sidecar stores a session's roles with its identity, and the session's
 plugin keeps them too. When the two disagree, the plugin's copy wins. A command from Telegram is
@@ -141,15 +150,19 @@ The trust model for peer sessions is [#258](https://github.com/zmij/teleclaude/i
 
 Today's front-desk pieces map onto the role:
 
-| Today                                                           | With roles                                         |
-| --------------------------------------------------------------- | -------------------------------------------------- |
-| front-desk capable (`--front-desk`, `/teleclaude frontdesk on`) | holds the `front-desk` role                        |
-| the sidecar picks the front desk among capable sessions         | `one-active` picks the active holder               |
-| the owner's `/frontdesk` in a session's topic                   | `/role lead front-desk`                            |
-| the owner's `/frontdesk` choice survives reconnects (#250)      | the owner's `/role lead` choice, kept the same way |
-| `session:` on a route                                           | unchanged; `role:` added next to it                |
+| Today                                                           | With roles                                                 |
+| --------------------------------------------------------------- | ---------------------------------------------------------- |
+| front-desk capable (`--front-desk`, `/teleclaude frontdesk on`) | dropped: holding the `front-desk` role makes a session one |
+| the sidecar picks the front desk among capable sessions         | `one-active` picks the active holder                       |
+| the owner's `/frontdesk` in a session's topic                   | stays, as the shortcut for `/role lead front-desk`         |
+| the owner's `/frontdesk` choice survives reconnects (#250)      | the same rules, through the shortcut                       |
+| `session:` on a route                                           | unchanged; `role:` added next to it                        |
 
-Whether the old flags and `/frontdesk` stay as aliases is an [open point](#open-points).
+Since `/frontdesk` is a shortcut for `/role lead front-desk`, the #250 rules for the owner's choice
+(it survives reconnects while the chosen session lives, and a newer choice wins with no flipping
+back) are the rules of `/role lead`. It follows that they apply to `/role lead` on every
+`one-active` role, not just the front desk; that reading is flagged in the
+[open points](#open-points) for confirmation.
 
 ## How it maps onto the code
 
@@ -158,34 +171,31 @@ A sketch, not a plan:
 - **Config** (`src/shared/config.ts`): a `roles:` section in the bot config, validated like the
   rest; `role:` on every routable entry next to `session:`; the reserved commands gain `role`.
 - **Store** (`src/sidecar/store.ts`, `session-store.ts`): a session's roles kept with its identity
-  per bot, next to its name and front-desk capability today. A schema bump with a migration that
-  turns front-desk capability into the `front-desk` role.
+  per bot, next to its name. A schema bump; how stored front-desk capability migrates (to the
+  `front-desk` role, or dropped with the flag) is an implementation choice.
 - **Attach** (`src/shared/protocol.ts`, `src/ctl/main.ts`, `hooks/register.ts`, the wrapper): the
-  attach request carries the plugin's roles, like `--front-desk` and `--was-front` today; the
+  attach request carries the plugin's roles in place of today's `--front-desk`, next to
+  `--was-front`; the
   sidecar adopts them (the plugin's copy wins) and tells the session when the owner changes them
   from Telegram, so the plugin stores the new set.
 - **Routing** (`src/sidecar/server.ts`, `routing.ts`): target resolution resolves `role:` to a
   holder through the role's strategy, after the topic, reply and creator rules, as `session:` does
   today. The front desk's picking (`one-active`) becomes the general strategy, and the catch-all
   stays the front desk.
-- **Commands:** `/role` in the owner's private chat on the sidecar; `/teleclaude role` in the
-  plugin; `--role` and `roles:` in the wrapper.
+- **Commands:** `/role` in the owner's private chat on the sidecar, with `/frontdesk` as its
+  shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` and
+  `roles:` in the wrapper, replacing `--front-desk`.
 
 ## Open points
 
 - **Instructions and tools per role:** later, on #255.
-- **Interactive sessions given roles in advance:** the decisions name the config and the wrapper's
-  CLI arguments for setting roles in advance. How the bot config would name an interactive session
-  (by its name, project or user) isn't decided.
-- **The `generic` exception for routes:** "explicit routes with an explicit strategy" reach generic
-  sessions. Whether a route's `session:` naming a generic session counts as explicit, as it does
-  today, isn't stated.
-- **`/role lead` for the owner's choice:** whether `/role lead` on a `one-active` role keeps the
-  same rules as today's `/frontdesk` choice (#250: it survives reconnects while the session lives,
-  and a newer choice wins), for every `one-active` role.
-- **Old names:** whether `--front-desk`, `/teleclaude frontdesk on|off` and `/frontdesk` stay as
-  aliases, and for how long.
-- **A role with `pick` and no helper configured:** what it falls back to.
-- **Precedence for interactive sessions:** CLI arguments apply to wrappers only; for an interactive
-  session the order between the bot config and a person's command follows the same rule (the
-  command wins), which the decisions imply but don't state.
+- **`pick` with no helper:** the `pick` strategy means a triage model or delegate agent (the helpers
+  in [delegation](../delegation.md)) reads the message and chooses which holder gets it. When the
+  role configures no helper, which one does it: the bot's `delegation:` setting, or none, falling
+  back to `first-available`?
+- **`/role lead` on every `one-active` role:** the #250 choice rules follow from `/frontdesk` being
+  a shortcut for `/role lead front-desk`. Confirm they hold for `/role lead` on any `one-active`
+  role.
+- **A default role in the bot config:** an earlier decision allowed the bot config to name a
+  default role other than `generic`, while interactive sessions now have no role config and start
+  as generic. Whether a bot-wide default role stays, and for which sessions, needs a decision.
