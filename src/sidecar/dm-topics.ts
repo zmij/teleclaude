@@ -136,6 +136,16 @@ export class DmTopicStore {
     this.set(chatId, sessionRole(identity), threadId, at);
   }
 
+  /** Whether a session other than `identity` has its own topic in a chat. */
+  hasOtherSession(chatId: number, identity: string): boolean {
+    const row = this.#db
+      .prepare(
+        "SELECT 1 AS found FROM dm_topics WHERE chat_id = ? AND role LIKE 'session:%' AND role != ? LIMIT 1",
+      )
+      .get(chatId, sessionRole(identity)) as { found: number } | undefined;
+    return row !== undefined;
+  }
+
   /** Forgets an identity's own topic (the identity was forgotten). */
   dropSession(chatId: number, identity: string): void {
     this.#db
@@ -295,6 +305,18 @@ export class DmTopics {
       return this.#deps.store.sessionOf(this.#deps.ownerId, threadId);
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * Whether a session other than `identity` has its own topic in the owner's
+   * chat: several sessions were attached at some time (#225).
+   */
+  hasOtherSession(identity: string): boolean {
+    try {
+      return this.#deps.store.hasOtherSession(this.#deps.ownerId, identity);
+    } catch {
+      return false;
     }
   }
 

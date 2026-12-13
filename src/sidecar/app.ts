@@ -532,6 +532,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     identityOf: (threadId) => dmTopics.sessionOf(threadId),
     status: () => dmTopics.thread(bot.ownerId, "status"),
     adopt: (identity, threadId) => dmTopics.adopt(identity, threadId),
+    othersKnown: (identity) => dmTopics.hasOtherSession(identity),
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
   // Metrics and spans; tests that don't care get an in-memory one that writes nothing.

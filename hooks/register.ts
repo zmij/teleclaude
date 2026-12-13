@@ -1096,7 +1096,7 @@ const HELP = [
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
-  "  /teleclaude frontdesk [bot] [on|off]   whether this session may be the bot's front desk (picked when the role is free)",
+  "  /teleclaude frontdesk [bot] [on|off]   whether this session may be the bot's front desk (picked when the role is free; for several sessions on one bot)",
   "  /teleclaude name [name] [bot]   the name this session goes by with the bots (its topic follows); no name: show it",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
@@ -3655,7 +3655,8 @@ export const register: Register = (on, options) => {
         name: SESSIONS_TOOL,
         description:
           "The sessions attached to a teleclaude bot, front desk first (the session " +
-          "that gets new Telegram messages), with each one's name, project, host and user, when " +
+          "that gets new Telegram messages; the role and its switchovers matter only with several " +
+          "sessions), with each one's name, project, host and user, when " +
           "it attached, and which one is this session (list, the default). handoff, only on the " +
           "owner's instructions: hands what is held for a session that is away (from) to another " +
           "(to), which gets it at once, as one batch, or when it attaches again.",

@@ -574,6 +574,11 @@ export interface SessionTopics {
   status(): Promise<number | undefined>;
   /** Makes a thread (a wrapped session's) an identity's own topic. */
   adopt(identity: string, threadId: number): void;
+  /**
+   * Whether a session other than this identity has its own topic in the
+   * owner's chat: several sessions were attached at some time.
+   */
+  othersKnown?(identity: string): boolean;
 }
 
 /** What `/frontdesk` did (see {@link SidecarServer.makeFrontDesk}). */
@@ -1190,8 +1195,12 @@ export class SidecarServer {
   /**
    * After the front desk moved (#225, step 5): the old and the new front desk
    * are told, with who holds the role now and why. A session that is no
-   * longer attached is not told; the first session to attach is not told
-   * either (its attach says it).
+   * longer attached is not told, nor one that lost the role for being out of
+   * usage limits (it could not take the notice in). The session taking the
+   * role is told, the first one to attach too (after a sidecar restart, say)
+   * when the role matters: another session is attached, or one had its own
+   * topic in the owner's chat (several were attached at some time). A lone
+   * session is not told it holds the role.
    */
   #frontDeskMoved(previous: string | undefined, current: Registration | undefined): void {
     const owner = this.#frontDeskNote;
@@ -1245,17 +1254,41 @@ export class SidecarServer {
       ...(from !== undefined && { from }),
       ...(to !== undefined && { to }),
     };
-    if (before !== undefined && before.sessionId !== current?.sessionId) {
+    if (
+      before !== undefined &&
+      before.sessionId !== current?.sessionId &&
+      this.#attachments.hasHeadroom(before.sessionId)
+    ) {
       this.#write(before.connection, {
         type: "event",
         event: { type: "front-desk", front: false, ...moved },
       });
     }
-    if (current !== undefined && previous !== undefined) {
+    if (current !== undefined && (previous !== undefined || this.#roleMatters(current))) {
       this.#write(current.connection, {
         type: "event",
         event: { type: "front-desk", front: true, ...moved },
       });
+    }
+  }
+
+  /**
+   * Whether holding the front desk means anything to a session that took it
+   * with no one before it: another session is attached, or another has its
+   * own topic in the owner's chat (several sessions were attached at some
+   * time). A lone session is not told it holds the role.
+   */
+  #roleMatters(current: Registration): boolean {
+    if (this.#attachments.attachedAll().some((s) => s.sessionId !== current.sessionId)) {
+      return true;
+    }
+    const identity = this.#identities.get(current.sessionId)?.id;
+    try {
+      return (
+        identity !== undefined && this.#options.sessionTopics?.othersKnown?.(identity) === true
+      );
+    } catch {
+      return false;
     }
   }
 

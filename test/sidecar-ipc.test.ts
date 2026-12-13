@@ -280,6 +280,15 @@ describe("sidecar IPC with several sessions", () => {
     );
     await vi.waitFor(() => expect(b.events).toContainEqual(messageEvent("for b now")));
     expect(a.events).not.toContainEqual(messageEvent("for b now"));
+    // b is told it holds the role; a, out of limits, is not told it lost it.
+    expect(b.events).toContainEqual(
+      expect.objectContaining({
+        type: "front-desk",
+        front: true,
+        from: { session: "a", name: "project-a" },
+      }),
+    );
+    expect(a.events.filter((event) => event.type === "front-desk")).toEqual([]);
 
     // No switching back when a's limit lifts.
     await ctl({ type: "limits", sessionId: "a", windows: [], limited: false });
@@ -784,6 +793,38 @@ describe("sidecar IPC with several sessions", () => {
         ["project-a", true, false],
         ["project-b", false, true],
       ]);
+    });
+
+    it("leaves a reply to a message no session wrote in General to the front desk", async () => {
+      await server.close();
+      server = new SidecarServer({
+        messenger: owner,
+        ownerChatId: OWNER_CHAT,
+        canSendTo: (chatId) => chatId === OWNER_CHAT,
+        wrapperTopic: async () => 77,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+      });
+      await server.listen(socketPath);
+      const a = await session("a");
+      await session("b");
+      await ctl({ type: "attach", sessionId: "a" });
+      await ctl({ type: "attach", sessionId: "b" });
+      const wrapped = await wrapper("b");
+      // b, wrapped, sends in its topic; the owner then replies in General
+      // (thread 5) to a message the sidecar wrote (General's creation, 4153).
+      await wrapped.connection.request({ type: "send", sessionId: "b", text: "from b" });
+      const inGeneral: IncomingMessage = {
+        ...incoming("replying to General's first message"),
+        chat: { id: OWNER_CHAT, type: "private", threadId: 5 },
+        replyTo: 4153,
+      };
+      await server.deliverMessage(inGeneral);
+
+      await vi.waitFor(() =>
+        expect(a.events).toEqual([{ type: "attached" }, { type: "message", ...inGeneral }]),
+      );
+      expect(wrapped.events).toEqual([]);
     });
 
     it("keeps its topic's messages even when they reply to another session's", async () => {
@@ -1640,6 +1681,10 @@ class FakeTopics implements SessionTopics {
     return this.topics.get(identity);
   }
 
+  othersKnown(identity: string): boolean {
+    return [...this.topics.keys()].some((other) => other !== identity);
+  }
+
   identityOf(threadId: number): string | undefined {
     for (const [identity, thread] of this.topics) {
       if (thread === threadId) {
@@ -2024,6 +2069,44 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await server.close();
     store.close();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("does not tell a lone session it holds the front desk", async () => {
+    await start();
+    const a = await session("a");
+    await attach("a", "alpha");
+    await server.deliverMessage(inThread("hello"));
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["hello"]));
+    expect(a.events.filter((event) => event.type === "front-desk")).toEqual([]);
+  });
+
+  it("tells the first session to attach after a restart, once several had their topics", async () => {
+    await start();
+    const ids = await two();
+    // The sidecar restarts; beta comes back first, alone for now.
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await start();
+    const b = await session("b");
+    const beta = await attach("b", "beta", ids.beta);
+    await vi.waitFor(() =>
+      expect(b.events.filter((event) => event.type === "front-desk")).toEqual([
+        {
+          type: "front-desk",
+          front: true,
+          note: "Front desk is now beta.",
+          reason: "the first session attached",
+          to: { session: beta, name: "beta" },
+        },
+      ]),
+    );
+    // alpha comes back later: the role stays with beta, and alpha is not told it has it.
+    const a = await session("a");
+    await attach("a", "alpha", ids.alpha);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(a.events.filter((event) => event.type === "front-desk")).toEqual([]);
   });
 
   it("rule 2: the owner's reply goes to the session that sent the message", async () => {
