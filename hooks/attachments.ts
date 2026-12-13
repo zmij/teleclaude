@@ -38,6 +38,8 @@ export interface PersistedTagOverride {
     chats?: number[];
     retention?: string;
     priority?: number;
+    /** The session its messages go to, by name (#225); absent: this session. */
+    session?: string;
   };
 }
 
@@ -53,6 +55,8 @@ export interface PersistedTopicWatch {
   model?: string;
   from?: "allowed" | "all";
   events?: string[];
+  /** The session its messages go to, by name (#225); absent: this session. */
+  session?: string;
 }
 
 export interface PersistedBot {

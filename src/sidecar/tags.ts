@@ -93,12 +93,13 @@ export function matchTags(
 
 /** A watch as it applies to a stranger: the tag's strangers' route in place of its own. */
 function strangerWatch(watch: TagWatch, route: TagStrangerRoute): TagWatch {
-  const { instructions: _instructions, model: _model, ...rest } = watch;
+  const { instructions: _instructions, model: _model, session: _session, ...rest } = watch;
   return {
     ...rest,
     ...(route.route !== undefined && { route: route.route }),
     ...(route.instructions !== undefined && { instructions: route.instructions }),
     ...(route.model !== undefined && { model: route.model }),
+    ...(route.session !== undefined && { session: route.session }),
   };
 }
 
@@ -142,6 +143,7 @@ export function tagDelivery(
     ...(dispatch?.route !== undefined && { route: dispatch.route }),
     ...(dispatch?.instructions !== undefined && { instructions: dispatch.instructions }),
     ...(dispatch?.model !== undefined && { model: dispatch.model }),
+    ...(dispatch?.session !== undefined && { session: dispatch.session }),
     ...(match.others.length > 0 && { others: match.others }),
     addressed,
     ...(forwardedFrom !== undefined && { forwardedFrom }),

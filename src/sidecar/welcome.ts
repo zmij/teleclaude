@@ -275,6 +275,7 @@ export class WelcomeService {
       ...(definition?.model !== undefined && { model: definition.model }),
       ...(answer.photos.length > 0 && { photos: answer.photos.map((p) => path.basename(p)) }),
       deadline: now + this.#helperTimeoutMs,
+      ...(answer.session !== undefined && { session: answer.session }),
     };
     const timer = setTimeout(() => {
       void this.#fallback(welcomeId, "the helper wrote no welcome in time");

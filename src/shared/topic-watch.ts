@@ -25,6 +25,11 @@ export interface TopicWatch {
   instructions?: string;
   /** For the triage and delegate routes: the helper's model. */
   model?: string;
+  /**
+   * The session its messages and events go to, by name (#225); unset: the
+   * session that set the watch, or the front desk for the config's.
+   */
+  session?: string;
   /** Whose messages are routed (default `all`: everyone's, as data unless they have access). */
   from: TagFrom;
   /** What is routed; all of TOPIC_EVENTS by default. */
@@ -98,6 +103,7 @@ export function describeTopicWatch(watch: TopicWatch, name?: string): string {
   const all = TOPIC_EVENTS.every((event) => watch.events.includes(event));
   return [
     `topic ${watch.threadId}${name !== undefined ? ` "${name}"` : ""} of ${watch.chatId} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(all ? [] : [`events ${watch.events.join(", ")}`]),
     ...(watch.stranger?.route !== undefined ? ["strangers → triage"] : []),
@@ -120,6 +126,8 @@ export interface TopicWatchSessionEvent {
   by?: { id: number; name?: string };
   /** When it happened, ms. */
   at: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** A session's topic watch ended on its own: the topic was closed. */

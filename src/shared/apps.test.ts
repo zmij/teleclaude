@@ -435,7 +435,7 @@ describe("parseAppSpec", () => {
       "routes.b.handler.model is for triage and delegate routes; the session answers agent routes",
       "routes.c.handler.model must be a model such as haiku or sonnet",
       "routes.d.handler: instructions or instructions-file, not both",
-      "routes.e.handler: unknown prompt (type, instructions, instructions-file, model)",
+      "routes.e.handler: unknown prompt (type, instructions, instructions-file, model, session)",
       "routes.e.mode must be sync or async",
     ]);
     const ok = parseAppSpec(

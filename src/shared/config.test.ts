@@ -738,6 +738,21 @@ ${text}`).bots.get("a");
     expect(() => bot("    tags:\n      bug: {}\n      BUG: {}")).toThrow(/configured twice/);
   });
 
+  it("sends a tag's or topic's messages to the session it names (#225)", () => {
+    expect(parseTagWatch("idea", { route: "agent", session: "design" }, "#idea")).toMatchObject({
+      tag: "idea",
+      route: "agent",
+      session: "design",
+    });
+    expect(() => parseTagWatch("idea", { session: "design" }, "#idea")).toThrow(/route/);
+    const topics = bot(`    watch:
+      topics:
+        "-100123":
+          7:
+            session: coder`)?.watch?.topics;
+    expect(topics).toEqual([expect.objectContaining({ threadId: 7, session: "coder" })]);
+  });
+
   it("watches forum topics under watch: topics:, by chat and thread id", () => {
     const topics = bot(`    watch:
       topics:
@@ -925,6 +940,20 @@ describe("delegation", () => {
 describe("commands", () => {
   const withCommands = (body: string) =>
     `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    commands:\n${body}`;
+
+  it("sends a command the sidecar doesn't answer to the session it names (#225)", () => {
+    const commands = parseConfig(
+      withCommands("      plan: { description: Plan it, session: design }\n"),
+      "config.yaml",
+    ).bots.get("a")?.commands;
+    expect(commands?.get("plan")).toEqual({ description: "Plan it", session: "design" });
+    expect(() =>
+      parseConfig(
+        withCommands("      hi: { description: Hi, response: Hello, session: design }\n"),
+        "config.yaml",
+      ),
+    ).toThrow(/hi\.session: the sidecar answers this command itself/);
+  });
 
   describe("photo", () => {
     let dir: string;

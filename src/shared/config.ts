@@ -60,6 +60,7 @@ import {
   looseRouteDefinition,
   type PartialRouteDefinition,
   parseLooseRouteSpec,
+  parseRouteSession,
   parseRouteSpec,
   ROUTE_SPEC_KEYS,
   type Route,
@@ -777,6 +778,11 @@ export interface CommandConfig {
    * (docs/inline.md). Bot config commands with a handler only.
    */
   inline?: string;
+  /**
+   * The session the command goes to, by name (`session:`), for one the
+   * sidecar does not answer; unset: the front desk (#225).
+   */
+  session?: string;
 }
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
@@ -1511,6 +1517,7 @@ export function parseCommandEntries(
         "response",
         "photo",
         "ephemeral",
+        "session",
         // A session's commands arrive parsed already (the project file was read by ctl).
         ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
         ...(options.apps === true ? ["app"] : []),
@@ -1575,6 +1582,18 @@ export function parseCommandEntries(
     }
     const photo =
       map.photo === undefined ? undefined : checkPhoto(map.photo, `${at}.photo`, options.baseDir);
+    const session = asConfigError(() => parseRouteSession(map.session, at));
+    if (
+      session !== undefined &&
+      (map.response !== undefined ||
+        photo !== undefined ||
+        map.app !== undefined ||
+        code !== undefined)
+    ) {
+      throw new ConfigError(
+        `${at}.session: the sidecar answers this command itself; session: is for commands that go to a session`,
+      );
+    }
     commands.set(name, {
       description: description.trim(),
       ...(typeof map.response === "string" && { response: map.response }),
@@ -1583,6 +1602,7 @@ export function parseCommandEntries(
       ...(typeof map.app === "string" && { app: map.app }),
       ...(code !== undefined && { code }),
       ...(typeof inlineKeyword === "string" && { inline: inlineKeyword }),
+      ...(session !== undefined && { session }),
     });
   }
   return commands;
@@ -2019,7 +2039,16 @@ export function parseShortDuration(value: unknown, where: string): number {
   return amount * unit;
 }
 
-const TAG_KEYS = ["route", "instructions", "model", "from", "chats", "retention", "priority"];
+const TAG_KEYS = [
+  "route",
+  "instructions",
+  "model",
+  "session",
+  "from",
+  "chats",
+  "retention",
+  "priority",
+];
 /** Keys only the owner's files may set: never a session's tag_watch request. */
 const TAG_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger", "actions"];
 
@@ -2116,10 +2145,18 @@ export function parseTagWatch(
     if (definition?.model !== undefined) {
       watch.model = definition.model;
     }
+    if (spec.session !== undefined) {
+      watch.session = spec.session;
+    }
   } else {
-    const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
-      (key) => map[key] !== undefined,
-    );
+    const given = [
+      "instructions",
+      "instructions-file",
+      "model",
+      "triage",
+      "delegate",
+      "session",
+    ].find((key) => map[key] !== undefined);
     if (given !== undefined) {
       throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
@@ -2226,6 +2263,7 @@ function parseTagStranger(
     route: "triage",
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
+    ...(spec.session !== undefined && { session: spec.session }),
   };
 }
 
@@ -2953,7 +2991,7 @@ function parseTopicWatches(
   return watches;
 }
 
-const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "from", "events"];
+const TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "from", "events"];
 /** Keys only the owner's files may set: never a session's topic_watch request. */
 const TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 
@@ -2998,6 +3036,7 @@ export function parseTopicWatch(
     events: [...TOPIC_EVENTS],
     ...(definition?.instructions !== undefined && { instructions: definition.instructions }),
     ...(definition?.model !== undefined && { model: definition.model }),
+    ...(spec.session !== undefined && { session: spec.session }),
   };
   if (map.from !== undefined) {
     if (typeof map.from !== "string" || !(TAG_FROM as readonly string[]).includes(map.from)) {

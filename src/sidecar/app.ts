@@ -59,6 +59,7 @@ import type { Span } from "../shared/telemetry/traces.js";
 import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
 import type { InstallDeps } from "../shared/transcription-env.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
+import { widgetHandlerFor } from "../shared/widgets.js";
 import { applyGrant, handleAccessRequest } from "./access-requests.js";
 import { AdminService } from "./admin.js";
 import type { MemberEvent } from "./admin-store.js";
@@ -2623,7 +2624,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
     });
     const ephemeral = delivery.ephemeral?.id;
-    const delivered = await server.deliverMessage(delivery);
+    const commandSession =
+      decision.command === undefined ? undefined : commands().get(decision.command.name)?.session;
+    const delivered = await server.deliverMessage(
+      delivery,
+      commandSession === undefined ? {} : { session: commandSession },
+    );
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
@@ -3210,6 +3216,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       server.notifyAttached(event);
       return true;
     },
+    sessionOf: (type) =>
+      bot.widgets === undefined ? undefined : widgetHandlerFor(bot.widgets, type).session,
     log,
     events: events.child("widgets"),
     metrics: {
@@ -3445,6 +3453,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       event,
       ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
       at: message.date * 1000,
+      ...(watch.session !== undefined && { session: watch.session }),
     };
     events.info("topic_watch.event", "a watched topic changed", {
       chat_id: chatId,

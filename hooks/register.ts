@@ -2614,6 +2614,12 @@ export const register: Register = (on, options) => {
               type: "integer",
               description: "With several watched tags on a message, the highest wins (default 0).",
             },
+            session: {
+              type: "string",
+              description:
+                "Send its messages to another session, by name (see sessions), instead of you. " +
+                "If that session is away, the bot's offline rule applies (held, or the front desk).",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
         },
@@ -2664,6 +2670,12 @@ export const register: Register = (on, options) => {
                 enum: ["message", "topic-closed", "topic-reopened", "topic-renamed"],
               },
               description: "What is routed (default all).",
+            },
+            session: {
+              type: "string",
+              description:
+                "Send its messages to another session, by name (see sessions), instead of you. " +
+                "If that session is away, the bot's offline rule applies (held, or the front desk).",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -3255,6 +3267,12 @@ export const register: Register = (on, options) => {
               type: "string",
               enum: ["all", "allowed"],
               description: "create with route: whose messages are routed (default all).",
+            },
+            session: {
+              type: "string",
+              description:
+                "create with route: send the new topic's messages to another session, by name " +
+                "(see sessions), instead of you; while it is away, the bot's offline rule applies.",
             },
           },
           required: ["action"],
@@ -8813,6 +8831,7 @@ interface TagWatchInfo {
   chats?: number[];
   retention?: number | "forever";
   priority?: number;
+  session?: string;
 }
 
 interface TagsReport {
@@ -9053,6 +9072,7 @@ function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["wat
           : `${Math.max(1, Math.round(watch.retention / 3_600_000))}h`,
     }),
     ...(watch.priority !== undefined && { priority: watch.priority }),
+    ...(watch.session !== undefined && { session: watch.session }),
   };
 }
 
@@ -9062,6 +9082,7 @@ function describeWatch(watch: TagWatchInfo): string {
     watch.route === undefined
       ? `#${watch.tag}: kept only`
       : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(watch.chats !== undefined ? [`chats ${watch.chats.join(", ")}`] : []),
     ...(watch.retention !== undefined
@@ -9172,6 +9193,10 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
           ...(Array.isArray(input.chats) && { chats: input.chats }),
           ...(retention !== undefined && { retention }),
           ...(input.priority !== undefined && { priority: input.priority }),
+          ...(typeof input.session === "string" &&
+            (input.session.trim() === ""
+              ? { session: undefined }
+              : { session: input.session.trim() })),
         }) as NonNullable<PersistedTagOverride["watch"]>,
       };
     } else {
@@ -9205,6 +9230,7 @@ interface TopicWatchInfo {
   from: "allowed" | "all";
   events: string[];
   stranger?: { route?: "triage" };
+  session?: string;
 }
 
 interface TopicWatchesReport {
@@ -9227,6 +9253,7 @@ function persistedTopicWatch(watch: TopicWatchInfo): PersistedTopicWatch {
     ...(watch.instructions !== undefined && { instructions: watch.instructions }),
     ...(watch.model !== undefined && { model: watch.model }),
     from: watch.from,
+    ...(watch.session !== undefined && { session: watch.session }),
     ...(!ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event)) && {
       events: watch.events,
     }),
@@ -9303,6 +9330,7 @@ async function forgetTopicWatch(
 function describeTopicWatchInfo(watch: TopicWatchInfo): string {
   return [
     `topic ${watch.threadId} of ${watch.chatId} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
+    ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event))
       ? []
@@ -9413,6 +9441,10 @@ async function topicWatch($: EngineInterface, input: Record<string, unknown>): P
           model: helper ? text("model") : undefined,
           from: input.from,
           events: Array.isArray(input.events) ? input.events : undefined,
+          session:
+            typeof input.session === "string" && input.session.trim() !== ""
+              ? input.session.trim()
+              : undefined,
         }) as unknown as PersistedTopicWatch,
       ];
     }
@@ -10388,6 +10420,10 @@ function topicsAction(input: Record<string, unknown>): Record<string, unknown> |
             instructions: input.instructions,
             model: input.model,
             from: input.from,
+            session:
+              typeof input.session === "string" && input.session.trim() !== ""
+                ? input.session.trim()
+                : undefined,
           }),
   });
 }

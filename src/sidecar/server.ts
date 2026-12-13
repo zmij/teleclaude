@@ -499,6 +499,8 @@ export interface SessionRecorder {
   identity?(id: string): (IdentityDetails & { name?: string; named?: true }) | undefined;
   /** Names an identity on purpose (#231); false when it is unknown. */
   renameIdentity?(id: string, name: string): boolean;
+  /** The stored identities going by a name (case-insensitive), most recently seen first. */
+  identitiesNamed?(name: string): { id: string; name: string }[];
   /** Holds a message (JSON) for the detached session under an identity (#225). */
   hold?(identity: string, message: string): void;
   /** The messages held for an identity, oldest first; they are no longer held. */
@@ -754,6 +756,8 @@ export class SidecarServer {
   readonly #topicStatus = new Map<number, TopicStatusState>();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   readonly #ownTopics = new Map<string, { threadId: number; name: string; online: boolean }>();
+  /** Session names routes named that no session goes by, each logged once. */
+  readonly #unknownTargets = new Set<string>();
   /** Identities whose topic got the "offline, held" reply since they went away. */
   readonly #offlineTold = new Set<string>();
   /** How many messages each session sent others lately (#225, step 11), by identity. */
@@ -906,7 +910,10 @@ export class SidecarServer {
    * is away is held for it, or given to the front desk marked, as the offline
    * rule says. Someone else's private chat always goes to the front desk.
    */
-  async deliverMessage(message: IncomingMessage): Promise<boolean> {
+  async deliverMessage(
+    message: IncomingMessage,
+    route: { session?: string } = {},
+  ): Promise<boolean> {
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const wrapper = notOwner ? undefined : this.#topicWrapper(message);
     if (wrapper !== undefined) {
@@ -916,6 +923,7 @@ export class SidecarServer {
     const decision = decideRoute({
       topic: notOwner ? undefined : this.#topicTarget(message),
       reply: this.#replyTarget(message),
+      target: this.#namedTarget(route.session ?? message.tag?.session),
       watch: this.#watchTarget(message),
       notOwner,
       offline: (identity) => this.#offlineRule(identity),
@@ -1205,6 +1213,46 @@ export class SidecarServer {
       this.#identityName(identity) ??
       "This session";
     return { identity, name, ...(session !== undefined && { session }) };
+  }
+
+  /**
+   * The session a route names (`session:`, #225), by its name: an attached
+   * session going by it, else one away that does (its own topic's name, then
+   * the store's identities, the most recently seen first). Undefined when no
+   * session goes by it: the route then goes where it would without a name.
+   */
+  #namedTarget(name: string | undefined): RouteTarget<Registration> | undefined {
+    if (name === undefined) {
+      return undefined;
+    }
+    const key = name.toLowerCase();
+    for (const session of this.#attachments.attachedAll()) {
+      const own = this.#identities.get(session.sessionId)?.name ?? session.label;
+      if (own.toLowerCase() === key) {
+        return this.#sessionTarget(session);
+      }
+    }
+    for (const [identity, topic] of this.#ownTopics) {
+      if ((this.#identityName(identity) ?? topic.name).toLowerCase() === key) {
+        return this.#identityTarget(identity);
+      }
+    }
+    let stored: { id: string; name: string } | undefined;
+    try {
+      stored = this.#options.sessions?.identitiesNamed?.(name)[0];
+    } catch (error) {
+      this.#log(`looking up session ${JSON.stringify(name)} failed: ${(error as Error).message}`);
+    }
+    if (stored !== undefined) {
+      return this.#identityTarget(stored.id);
+    }
+    if (!this.#unknownTargets.has(key)) {
+      this.#unknownTargets.add(key);
+      this.#log(
+        `a route names session ${JSON.stringify(name)}, but no session goes by that name: it goes where it would without one`,
+      );
+    }
+    return undefined;
   }
 
   /** An attached session as a routing target. */
@@ -1632,15 +1680,22 @@ export class SidecarServer {
     }
     const key = this.#creatorOf(event);
     let creator = key === undefined ? undefined : this.#madeByTarget(key);
+    let target = this.#namedTarget(routedSessionOf(event));
     if (event.type === "widget-query" && creator?.session === undefined) {
       // A widget's request waits only moments: with its creator away, the
       // front desk answers it rather than nobody.
       creator = undefined;
     }
+    if (event.type === "widget-query" && target?.session === undefined) {
+      // The same for a session its handler names.
+      target = undefined;
+    }
     const decision = decideRoute({
+      target,
       creator,
       notOwner:
         event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
+      offline: (identity) => this.#offlineRule(identity),
       event: true,
     });
     if (decision.action === "hold") {
@@ -4540,5 +4595,25 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
       return { ...action, chatId: action.chatId ?? chatId };
     default:
       return action;
+  }
+}
+
+/**
+ * The session an event's route names (`session:`, #225), if it names one:
+ * GitHub watch events, watched topics' events, app and widget requests, and
+ * welcome and guard requests carry the name their route set.
+ */
+function routedSessionOf(event: SessionEvent): string | undefined {
+  switch (event.type) {
+    case "watch-event":
+      return event.watch.session;
+    case "topic-watch-event":
+    case "app-request":
+    case "widget-query":
+    case "welcome-request":
+    case "guard-request":
+      return event.session;
+    default:
+      return undefined;
   }
 }

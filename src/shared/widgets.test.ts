@@ -186,6 +186,16 @@ describe("parseWidgetsConfig", () => {
     });
     expect(widgetHandlerFor(config, "board").route).toBe("agent");
     expect(widgetHandlerFor(config, "other")).toEqual(config.default);
+    // A type's target session, else the default's (#225).
+    const targeted = parseWidgetsConfig(
+      {
+        default: { route: "agent", session: "design" },
+        types: { board: { route: "agent", session: "coder" }, clock: { route: "agent" } },
+      },
+      "w",
+    );
+    expect(widgetHandlerFor(targeted, "board").session).toBe("coder");
+    expect(widgetHandlerFor(targeted, "clock").session).toBe("design");
     expect(() => parseWidgetsConfig({ types: { "a b": { route: "agent" } } }, "w")).toThrow(
       /widget type/,
     );

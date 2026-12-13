@@ -7,6 +7,7 @@
  */
 
 import { GITHUB_REPO } from "./github-access.js";
+import { parseRouteSession } from "./routes.js";
 
 /** Who may open an app (apart from the owner, who always may). */
 export type AppAccess =
@@ -102,6 +103,8 @@ export interface ModelHandler {
   /** The helper's model (triage and delegate); default haiku. */
   model?: string;
   mode: "sync" | "async";
+  /** The session its requests go to, by name (`session:`); unset: the app's session, or the front desk. */
+  session?: string;
 }
 
 /** A route an app declares. */
@@ -1185,7 +1188,7 @@ function parseRoutes(
   return routes;
 }
 
-const MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model"];
+const MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model", "session"];
 
 function parseModelHandler(
   handler: Record<string, unknown>,
@@ -1235,6 +1238,12 @@ function parseModelHandler(
   if (mode !== undefined && mode !== "sync" && mode !== "async") {
     errors.push(`${at}.mode must be sync or async`);
   }
+  let session: string | undefined;
+  try {
+    session = parseRouteSession(handler.session, `${at}.handler`);
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
   if (errors.length > before) {
     return undefined;
   }
@@ -1244,6 +1253,7 @@ function parseModelHandler(
     ...(typeof file === "string" && { instructionsFile: file }),
     ...(typeof model === "string" && { model }),
     mode: mode === "async" ? "async" : "sync",
+    ...(session !== undefined && { session }),
   };
 }
 
@@ -1454,6 +1464,8 @@ export interface AppRequestEvent {
   body?: unknown;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** Validates an `apps` action from the wire. Throws Error with a reason. */

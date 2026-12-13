@@ -226,6 +226,8 @@ export interface WelcomeRequestEvent {
   photos?: string[];
   /** Until when (ms since epoch) the sidecar waits for the helper's welcome. */
   deadline: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** What a posted welcome looked like, for the poster. */

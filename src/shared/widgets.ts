@@ -148,6 +148,8 @@ export interface WidgetQueryEvent {
   user: SenderRef;
   /** When the sidecar answers by itself (an empty answer), ms since epoch. */
   deadline: number;
+  /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
+  session?: string;
 }
 
 /** A widget the attaching session owns or takes over, as the attach report lists it. */
@@ -197,6 +199,8 @@ export interface WidgetHandlerConfig {
   route: WidgetRoute;
   triage?: PartialRouteDefinition;
   delegate?: PartialRouteDefinition;
+  /** The session its requests go to, by name (`session:`); unset: the widget's maker, or the front desk. */
+  session?: string;
 }
 
 /**
@@ -243,10 +247,12 @@ export function widgetHandlerFor(config: WidgetsConfig, type: string): WidgetHan
   }
   const triage = own.triage ?? config.default.triage;
   const delegate = own.delegate ?? config.default.delegate;
+  const session = own.session ?? config.default.session;
   return {
     route: own.route,
     ...(triage !== undefined && { triage }),
     ...(delegate !== undefined && { delegate }),
+    ...(session !== undefined && { session }),
   };
 }
 
@@ -496,6 +502,7 @@ function parseHandlerConfig(
     route: spec.route,
     ...(spec.triage !== undefined && { triage: spec.triage }),
     ...(spec.delegate !== undefined && { delegate: spec.delegate }),
+    ...(spec.session !== undefined && { session: spec.session }),
   };
 }
 

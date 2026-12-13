@@ -2012,6 +2012,70 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     );
   });
 
+  it("sends what a route names (session:) to that session, by name, any case (#225)", async () => {
+    await start();
+    const { a, b, beta } = await two();
+    const inGroup = (text: string, tag?: IncomingMessage["tag"]): IncomingMessage => ({
+      text,
+      chat: { id: GROUP_CHAT, type: "supergroup" },
+      from: { id: 555, name: "Member" },
+      ...(tag !== undefined && { tag }),
+    });
+    await server.deliverMessage(
+      inGroup("a #config", { name: "config", addressed: false, session: "beta" }),
+    );
+    await server.deliverMessage(inThread("/plan"), { session: "BETA" });
+    await server.deliverMessage(inThread("/other"), { session: "nobody" });
+    const event: SessionEvent = {
+      type: "topic-watch-event",
+      chatId: GROUP_CHAT,
+      threadId: 7,
+      event: "topic-closed",
+      at: 1,
+      session: "beta",
+    };
+    server.notifyAttached(event);
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["a #config", "/plan"]));
+    await vi.waitFor(() => expect(b.events).toContainEqual(event));
+    // A name no session goes by: where it would go without one.
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["/other"]));
+    expect(a.events).not.toContainEqual(event);
+
+    // Away: held for it (the offline rule), events too, and delivered on its return.
+    await ctl({ type: "detach", sessionId: "b" });
+    expect(await server.deliverMessage(inThread("/plan later"), { session: "beta" })).toBe(false);
+    server.notifyAttached({ ...event, at: 2 });
+    expect(texts(a.events)).toEqual(["/other"]);
+    await attach("b", "beta", beta);
+    await vi.waitFor(() => expect(texts(b.events)).toContain("/plan later"));
+    await vi.waitFor(() => expect(b.events).toContainEqual({ ...event, at: 2 }));
+  });
+
+  it("gives an away target's messages and events to the front desk with offline: front-desk", async () => {
+    await start("front-desk");
+    const { a, b } = await two();
+    b.bridge.close();
+    await vi.waitFor(() => expect(server.attachedSessions().length).toBe(1));
+    await server.deliverMessage(inThread("/plan"), { session: "beta" });
+    server.notifyAttached({
+      type: "topic-watch-event",
+      chatId: GROUP_CHAT,
+      threadId: 7,
+      event: "topic-closed",
+      at: 1,
+      session: "beta",
+    });
+    await vi.waitFor(() =>
+      expect(messages(a.events).map((m) => [m.text, m.meantFor])).toEqual([
+        ["/plan", { session: "beta", reason: "offline" }],
+      ]),
+    );
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual(expect.objectContaining({ type: "topic-watch-event" })),
+    );
+    expect(b.events.some((event) => event.type === "message")).toBe(false);
+  });
+
   it("keeps each session's delegation to itself; the sidecar reports the front desk's", async () => {
     await start();
     await two();

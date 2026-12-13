@@ -79,7 +79,9 @@ deletes the original); the message you get is then the forward, in that topic.
 `route`: `agent` (you), `delegate` or `triage` (with instructions and a model), or resets them to
 the config. Use it when the owner asks to watch a hashtag or to hand one to a helper. The routes
 are the same words everywhere: `agent` is you (the main session), `delegate` a helper agent,
-`triage` a small model.
+`triage` a small model. `session` (a session's name, as `sessions` lists them) sends the tag's
+messages to another session instead of you, with its helpers running there; while it is away, the
+bot's offline rule applies.
 
 A bot can also watch a group's forum topic: every message there is routed without an @mention.
 A prompt starting `Posted in <chat>, a forum topic <bot> watches, from <name> (…)` is such a
@@ -94,7 +96,8 @@ did it).
 `route`, with instructions, model, `from` and `events`), removes one, or resets yours. Use it
 when the owner asks you to follow a topic. To open a topic and follow it in one step, give
 `manage_topics` `create` a `route` (`agent`, `delegate` or `triage`, with `instructions`,
-`model`, `from`): the result names the watch. Watches end when their topic is closed; add them
+`model`, `from`): the result names the watch. Both take `session` too, to send the topic's
+messages to another session by name. Watches end when their topic is closed; add them
 again if it reopens and you still need them.
 
 A bot is named by its config name, which the tools' `bot` argument takes: `mybot` for a

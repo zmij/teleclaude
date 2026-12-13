@@ -169,6 +169,8 @@ export interface TagDelivery {
   route?: TagRoute;
   instructions?: string;
   model?: string;
+  /** The session the watch names for it (`session:`), by name; unset: the default. */
+  session?: string;
   /** The other watched tags on the message. */
   others?: string[];
   addressed: boolean;

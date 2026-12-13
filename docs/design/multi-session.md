@@ -332,14 +332,17 @@ first rule that applies:
    - In a DM topic that isn't a session's (General, Status), it shows the sessions, then the
      groups and topics, as above.
 2. **Reply.** A reply to a message a session sent goes to that session.
-3. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
+3. **Target session.** Whatever a route the config or a watch names with `session:` (a tag or
+   topic watch, a GitHub watch, a Telegram command, a widget type, a Mini App model route, a
+   welcome or guard answer) goes to that session, by name. Deterministic routes run on the
+   sidecar and take none. See [Target sessions](#target-sessions).
+4. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
    bot inline, so they go to the front desk (or to the code command that answers them, as today).
-4. **Watch owner.** A message matched by a session's tag or topic watch goes to that session (see
-   [Watches](#watches) for fan-out).
-5. **Dispatch (optional).** The front desk's helper may pick another session (see
+5. **Watch owner.** A message matched by a session's tag or topic watch goes to that session.
+6. **Dispatch (optional).** The front desk's helper may pick another session (see
    [Dispatch](#dispatch)).
-6. **Front desk.** Everything else, and whatever dispatch does not place.
+7. **Front desk.** Everything else, and whatever dispatch does not place.
 
 The rules are fixed and evaluated in this order. A message in a session's topic that replies to
 another session's message therefore goes to the topic's session, because the binding wins.
@@ -347,7 +350,7 @@ another session's message therefore goes to the topic's session, because the bin
 
 Helpers therefore play two separate parts:
 
-- **Dispatch, before the update reaches a session:** only for what rules 1-4 left unrouted, and
+- **Dispatch, before the update reaches a session:** only for what rules 1-5 left unrouted, and
   only by the front desk's helper. It picks a target. It never answers.
 - **Delegation, after routing:** per session. Each session's `triage` or `delegate` helpers see
   only what was routed to that session, with that session's instructions, as today.
@@ -373,12 +376,12 @@ shows in its own topics. The front desk's shows in General and in its dedicated 
 
 An off-by-default option on the front desk (`dispatch: off | triage | delegate`). In private
 chats dispatch applies only to the owner's DMs: other people's go to the front desk, which may
-pass them on itself. In groups it applies to everyone's messages. When rules 1-4 leave an update
+pass them on itself. In groups it applies to everyone's messages. When rules 1-5 leave an update
 unrouted, the front desk's helper chooses where it goes. That means group messages and the
 owner's messages in General, which is always dispatched when dispatch is on: General is exactly
 where undispatched messages land. There are no other unbound DMs: each session has its own topic,
 and other people's DMs always go to the front desk. Button presses, votes and app events never
-take this path: rule 3 routes them.
+take this path: rules 3 and 4 route them.
 
 - **Inputs:** the update (text, chat, sender, topic, and what it replies to), and the attached
   sessions with their ids, names, project folders and a short description or role each session sets
@@ -455,12 +458,34 @@ session (kept in its settings). Presses, votes and app events for an away creato
 
 ## Watches
 
-`tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them.
-Several sessions can watch the same tag or topic, and a matching update goes to each of them
-(fan-out). Watches cover groups and the owner's DMs. Another person's DM goes to the front desk
-even when it matches, with a note naming the watching sessions, and the front desk decides whether
-to pass it on. This is the one exception to the one-session-per-update rule. An update that only
-fans out does not also go to the front desk.
+`tag_watch`, `topic_watch` and reaction subscriptions belong to the session that set them, and a
+watch's messages go to that session (rule 5), unless the watch names another with `session:`
+(rule 3). Watches cover groups and the owner's DMs. Another person's DM goes to the front desk
+even when it matches.
+
+**Replaced:** step 9 (fan-out: one watched update going to every session that watches the tag or
+topic) is not built. Target sessions replace it: each update goes to one session, and a watch, a
+command or any other route says which ([#225](https://github.com/zmij/teleclaude/issues/225)).
+
+## Target sessions
+
+A route says how an update is answered (`agent`, `triage`, `delegate`, `deterministic`); its
+`session:` says by which session: the front desk for general questions, a design session, a coder
+and so on. It is set wherever a route is set: watched tags and topics (config, `tag_watch`,
+`topic_watch`, `manage_topics` create), GitHub watches, Telegram commands, widget types, Mini App
+model routes, welcome messages and guard answers
+([configuration](../configuration.md#target-sessions)).
+
+- The session is named by its name, which is unique per bot and kept with its identity (#240);
+  the sidecar looks among attached sessions, then sessions with a topic, then stored identities.
+- Unset, an update goes where it went before: the session that set the watch, else the front
+  desk.
+- Deterministic routes run on the sidecar; `session:` does not apply to them.
+- An away target follows the offline rule, for messages and events alike: held, or given to the
+  front desk, marked, with `offline: front-desk`. A widget's request goes to the front desk (it
+  waits only moments).
+- A name no session goes by is logged once, and the update is routed as if it had none.
+- Someone else's private chat still goes to the front desk, naming the target.
 
 Normally the front desk holds the general watches (backlog tags, idea topics). Other sessions
 watch what their project needs. Watches belong to the session's id, so they survive `/clear` and

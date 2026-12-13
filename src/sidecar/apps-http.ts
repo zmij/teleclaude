@@ -1354,6 +1354,7 @@ export class AppsHttp {
         ...(Object.keys(query).length > 0 && { query }),
         user: { id: person.userId, access: person.access },
         ...(body !== undefined && { body }),
+        ...(handler.session !== undefined && { session: handler.session }),
       },
       route.limits.timeoutMs,
     );

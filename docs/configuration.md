@@ -10,6 +10,7 @@ guides in this folder explain each feature in depth.
   permission relay
 - [The sidecar](#the-sidecar): how it starts, sharing it with other OS users, alerts, telemetry
 - [People without access](#people-without-access)
+- [Target sessions](#target-sessions): `session:`, the session a route goes to
 - [Groups](#groups): welcome messages, boosts, the guard
 - [Watches, webhooks and Mini Apps](#watches-webhooks-and-mini-apps)
 - [Inline mode](#inline-mode)
@@ -196,6 +197,36 @@ telegram:
         -1001234567890: { route: ignore }
 ```
 
+## Target sessions
+
+Anything with a `route:` can also name the session it goes to, with `session:`: watched tags and
+topics, GitHub watches, Telegram commands, widget types, Mini App model routes, welcome messages
+and guard answers. One bot can then have a front desk for general questions, a design session, a
+coder and so on.
+
+```yaml
+telegram:
+  my_bot:
+    tags:
+      design: { route: agent, session: design } # #design goes to the session named design
+      bug: { route: triage, instructions: "Thank the reporter.", session: coder } # its triage runs there
+    commands:
+      plan: { description: "Plan a feature", session: design }
+```
+
+- The session is named by its name (`/rename`, `session_name`, `sessions` lists them), any case.
+  Unset: the front desk; a watch a session set with `tag_watch` or `topic_watch` (without
+  `session`) still goes to that session.
+- It applies to the agent, triage and delegate routes; a deterministic route runs on the sidecar
+  and needs no session.
+- A session that is away gets the bot's offline rule (`offline:`): its messages and events are
+  held until it attaches again, or given to the front desk, marked, with `offline: front-desk`.
+  A widget's request (it waits only moments) goes to the front desk instead.
+- A name no session goes by is logged once, and the message goes where it would without
+  `session:`.
+- Someone else's private chat still always goes to the front desk.
+- `status` and the watch listings show the target (`session design`).
+
 ## Groups
 
 ### Welcome messages
@@ -264,6 +295,7 @@ telegram:
         repos:
           owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
             events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged, pr-ready-for-review; default all
+            # session: coder # optional: for agent, delegate and triage, the session it goes to, by name; default the front desk
             route: deterministic
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
             topic: 57 # optional
@@ -274,6 +306,7 @@ telegram:
         -1001234567890: # a group chat id
           57: # a topic's thread id
             route: triage # optional: agent (default), delegate or triage (not deterministic)
+            session: design # optional: the session it goes to, by name; default the front desk (see #target-sessions)
             instructions: "Thank people for ideas." # optional: for triage and delegate (or instructions-file, triage:, delegate:)
             model: haiku # optional
             from: all # optional: all (default) or allowed (only people with access)
@@ -348,6 +381,7 @@ telegram:
         chats: [-1001234567890] # optional: only in these chats; default every chat
         retention: 3m # optional: keep tagged messages this long (h, d, w, m, y) or forever; default the bot's retention
         priority: 1 # optional: with several watched tags on a message, the highest wins; default 0, then config order
+        session: coder # optional: the session it goes to, by name (needs route); default the front desk; see #target-sessions
       idea:
         route: agent
         stranger: { route: triage, instructions: "Thank them for the idea." } # optional, config only: people without access go to triage (never agent) or off
@@ -356,7 +390,7 @@ telegram:
           move-to-topic: 3 # forward tagged messages into this forum topic and delete the original (needs the delete right)
           moved-note: ephemeral # optional: ephemeral (default), public or none
     widgets: # optional: who answers widget requests (route: agent, triage or delegate); see docs/widgets.md
-      default: { route: agent } # widget types without their own handler
+      default: { route: agent } # widget types without their own handler; session: names the session that answers (default the widget's maker)
       types: # per widget type (widget_create's type; by default the layout file's name)
         dashboard: { route: triage, instructions: 'Answer "refresh" with {"ok":true}.' }
 ```
@@ -370,6 +404,7 @@ telegram:
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
       hello: { description: "Get a greeting" } # no response: goes to the session
+      plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
       board: { description: "Open the board", app: board } # sends an entry link to the app (needs apps:); see docs/apps.md
       dice: # answered by your program, run by the sidecar; see docs/commands.md
@@ -380,6 +415,9 @@ telegram:
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
 ```
 
+- `session:` sends a command that goes to a session to the one it names (see
+  [Target sessions](#target-sessions)); a command the sidecar answers (`response`, `photo`, `app`,
+  `handler`) takes none.
 - `/start` is always in the bot's menu; without a `response` it goes to the session. teleclaude's
   own commands (`help`, `status`, `allow`, `revoke`, `users`, `info`) cannot be redefined.
 - `photo:` adds a picture to a command's answer (jpg, png or webp, up to 10 MB; an absolute path or
