@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1625,6 +1625,84 @@ describe("permanent apps", () => {
     expect(await (await fetch(`${h.base}/tlc/board/`)).text()).toBe("board v2");
     await rm(old, { recursive: true, force: true });
   });
+
+  it("applies the config's manifest: patch and serves its files: over the folder's", async () => {
+    const manifest = {
+      files: ["index.html", "config.json", "data.json"],
+      routes: {
+        github: { method: "GET", handler: { type: "github", repo: "owner/repo" } },
+        data: { method: "GET", handler: { type: "static-json", file: "data.json" } },
+      },
+    };
+    const example = await folder("example", {
+      "index.html": "board",
+      "config.json": JSON.stringify({ repo: "owner/repo" }),
+      "data.json": "[1]",
+      "app.json": JSON.stringify(manifest),
+    });
+    h.service.stop();
+    await h.server.close();
+    h.store.close();
+    const old = h.root;
+    h = await harness({
+      permanent: [
+        {
+          id: "board",
+          mount: "/board/",
+          dir: example,
+          access: "owner",
+          manifest: {
+            routes: {
+              github: { handler: { repo: "Acme/Widgets" } },
+              data: { handler: { file: "extra.json" } },
+            },
+          },
+          files: {
+            "config.json": `${JSON.stringify({ repo: "acme/widgets" })}\n`,
+            "extra.json": "[2]\n",
+          },
+        },
+      ],
+    });
+    const spec = h.service.get("board")?.spec;
+    expect(spec?.routes.github?.handler).toEqual({ type: "github", repo: "acme/widgets" });
+    const cookie = await enter("board");
+    const get = (rel: string) => fetch(`${h.base}/tlc/board/${rel}`, { headers: { cookie } });
+    expect(await (await get("config.json")).json()).toEqual({ repo: "acme/widgets" });
+    // A file only the config supplies, named by the patched route.
+    expect(await (await get("_tc/api/data")).json()).toEqual([2]);
+    // The folder itself is untouched.
+    expect(JSON.parse(await readFile(path.join(example, "config.json"), "utf8"))).toEqual({
+      repo: "owner/repo",
+    });
+    expect(JSON.parse(await readFile(path.join(example, "app.json"), "utf8"))).toEqual(manifest);
+    await rm(old, { recursive: true, force: true });
+  });
+
+  it("refuses an app whose patched manifest is invalid, and says the patch took part", async () => {
+    const example = await folder("example", { "index.html": "board" });
+    h.service.stop();
+    await h.server.close();
+    h.store.close();
+    const old = h.root;
+    h = await harness({
+      permanent: [
+        {
+          id: "board",
+          mount: "/board/",
+          dir: example,
+          access: "public",
+          manifest: { routes: { github: { method: "GET", handler: { type: "github" } } } },
+        },
+      ],
+    });
+    expect(h.service.get("board")).toBeUndefined();
+    const reloaded = await h.service.run({ kind: "reload", app: "board" }, "s");
+    expect(reloaded.summary).toMatch(
+      /board: not updated: .*handler\.repo must be .* \(with the config's manifest: patch\)/,
+    );
+    await rm(old, { recursive: true, force: true });
+  });
 });
 
 describe("lifetime", () => {
@@ -3168,6 +3246,38 @@ ${entries}`),
         "        one: { mount: /site/, dir: /srv/a }\n        two: { mount: /site/two/, dir: /srv/b }",
       ),
     ).toThrow(/nests with \/site\/ of permanent app one/);
+  });
+
+  it("takes a permanent app's manifest: patch and files:, and refuses bad ones", () => {
+    const permanent = (entry: string) =>
+      parseConfig(
+        bot(`${listener}    apps:
+      public-url: https://wip.example.test/tlc
+      permanent:
+        board:
+          mount: /board/
+          dir: /srv/board
+${entry}`),
+      );
+    const config = permanent(`          manifest:
+            routes:
+              github: { handler: { repo: acme/widgets } }
+              old: null
+          files:
+            config.json: { repo: acme/widgets, pages: 3 }`);
+    expect(config.bots.get("alpha_bot")?.apps?.permanent[0]).toMatchObject({
+      manifest: { routes: { github: { handler: { repo: "acme/widgets" } }, old: null } },
+      files: { "config.json": `${JSON.stringify({ repo: "acme/widgets", pages: 3 }, null, 2)}\n` },
+    });
+    expect(() => permanent("          manifest: { access: public }")).toThrow(
+      /manifest\.access: set it on the permanent app itself/,
+    );
+    expect(() => permanent("          manifest: [1]")).toThrow(/manifest/);
+    expect(() => permanent("          files: { config.yaml: { a: 1 } }")).toThrow(/extension|JSON/);
+    expect(() => permanent("          files: { notes.txt: x }")).toThrow(/JSON files only/);
+    expect(() => permanent("          files: { app.json: {} }")).toThrow(/use manifest:|manifest:/);
+    expect(() => permanent("          files: { ../x.json: {} }")).toThrow(/\.\./);
+    expect(() => permanent("          files: { config.json: null }")).toThrow(/JSON value/);
   });
 
   it("takes a direct link's short name, and refuses a bad one", () => {

@@ -162,6 +162,13 @@ export interface PermanentAppConfig {
   dir: string;
   title?: string;
   access: AppAccess;
+  /**
+   * `manifest:`: a JSON merge patch (RFC 7386) over the folder's `app.json`,
+   * such as a route's repository; the result is validated like any manifest.
+   */
+  manifest?: Record<string, unknown>;
+  /** `files:`: JSON files the config supplies, by name, over or next to the folder's (their text). */
+  files?: Record<string, string>;
 }
 
 /** `apps:` of a bot (private config or its settings file); needs `webhooks:` on the same bot. */
@@ -1759,4 +1766,26 @@ export function parseAppsAction(value: unknown): AppsAction {
         "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup",
       );
   }
+}
+
+/**
+ * Applies a JSON merge patch (RFC 7386): objects merge key by key, `null`
+ * removes a key, anything else (arrays too) replaces. Neither input changes.
+ */
+export function mergePatch(target: unknown, patch: unknown): unknown {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+    return patch;
+  }
+  const out: Record<string, unknown> =
+    target !== null && typeof target === "object" && !Array.isArray(target)
+      ? { ...(target as Record<string, unknown>) }
+      : {};
+  for (const [key, value] of Object.entries(patch as Record<string, unknown>)) {
+    if (value === null) {
+      delete out[key];
+    } else {
+      out[key] = mergePatch(out[key], value);
+    }
+  }
+  return out;
 }

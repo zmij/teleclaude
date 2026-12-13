@@ -8,6 +8,7 @@ import {
   DAY_MS as APP_DAY_MS,
   type AppsConfig,
   checkAppId,
+  checkFilePath,
   checkMount,
   DEFAULT_MAX_APP_BYTES,
   DEFAULT_MAX_APPS,
@@ -3471,12 +3472,57 @@ const APPS_KEYS = [
   "direct-link",
   "permanent",
 ];
-const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access"];
+const PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];
+
+/** Manifest fields a permanent app's own keys set: its `manifest:` patch may not. */
+const PERMANENT_OWN_FIELDS = ["id", "title", "access"];
+
+/**
+ * A permanent app's `manifest:`: a merge patch over its folder's `app.json`.
+ * Its id, title and access come from the app's own keys. The merged manifest
+ * is validated like any app.json when the app is taken (an unknown field
+ * refuses that app, not the bot).
+ */
+function parsePermanentManifest(value: unknown, at: string): Record<string, unknown> {
+  const patch = expectMap(value, at);
+  for (const key of Object.keys(patch)) {
+    if (PERMANENT_OWN_FIELDS.includes(key)) {
+      throw new ConfigError(`${at}.${key}: set it on the permanent app itself, not in manifest:`);
+    }
+  }
+  return patch;
+}
+
+/**
+ * A permanent app's `files:`: JSON files by name (such as `config.json`),
+ * served over or next to the folder's; each value is written as JSON.
+ */
+function parsePermanentFiles(value: unknown, at: string): Record<string, string> {
+  const map = expectMap(value, at);
+  const files: Record<string, string> = {};
+  for (const [name, content] of Object.entries(map)) {
+    const why = checkFilePath(name);
+    if (why !== undefined) {
+      throw new ConfigError(`${at}: ${why}`);
+    }
+    if (!name.endsWith(".json")) {
+      throw new ConfigError(`${at}: ${name}: the config supplies JSON files only (name.json)`);
+    }
+    if (name === "app.json") {
+      throw new ConfigError(`${at}: app.json is the manifest; change it with manifest:`);
+    }
+    if (content === undefined || content === null) {
+      throw new ConfigError(`${at}.${name} must be the file's JSON value`);
+    }
+    files[name] = `${JSON.stringify(content, null, 2)}\n`;
+  }
+  return files;
+}
 
 /**
  * `apps:`: `public-url` (what the tunnel serves the listener's base path
  * as), optional limits, and `permanent` apps: a map of id to `{mount, dir,
- * title?, access?}`, snapshotted at start-up and on reload.
+ * title?, access?, manifest?, files?}`, snapshotted at start-up and on reload.
  */
 function parseApps(value: unknown, where: string, baseDir: string | undefined): AppsConfig {
   const map = expectMap(value, where);
@@ -3564,12 +3610,22 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
       if (typeof access === "object" && "error" in access) {
         throw new ConfigError(`${at}: ${access.error}`);
       }
+      const manifest =
+        entry.manifest === undefined || entry.manifest === null
+          ? undefined
+          : parsePermanentManifest(entry.manifest, `${at}.manifest`);
+      const files =
+        entry.files === undefined || entry.files === null
+          ? undefined
+          : parsePermanentFiles(entry.files, `${at}.files`);
       permanent.push({
         id,
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...(typeof title === "string" && { title: title.trim() }),
         access,
+        ...(manifest !== undefined && { manifest }),
+        ...(files !== undefined && { files }),
       });
     }
   }
