@@ -32,11 +32,10 @@ The **front desk** is the one session that gets everything not routed to a parti
 the General topic of your private chat, groups and topics nobody claimed, commands without a
 target, and other people's private chats.
 
-- **Who may hold it:** sessions declare themselves front-desk capable (`/teleclaude frontdesk on`,
-  or the wrapper's `--front-desk`). The sidecar picks among the capable ones, those with usage
-  left first and the least used of them; with none capable, the oldest attached session stands
-  in. Sessions of other OS users don't take the role by themselves unless that user is trusted
-  ([sharing](multi-user-and-hosts.md)).
+- **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The sidecar picks
+  among them, those with usage left first and the least used of them; with none holding it, the
+  oldest attached session stands in. Sessions of other OS users don't take the role by
+  themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
 - **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
   limits. The role never switches back by itself.
 - **By hand:** `/frontdesk` in a session's own topic moves the role there. Your choice outlives a

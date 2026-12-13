@@ -34,7 +34,7 @@ describe("parseArgs", () => {
         claude: "/opt/claude",
         stopTimeoutMs: 90_000,
         keepShell: false,
-        frontDesk: false,
+        roles: [],
         debug: true,
         extraArgs: ["--model", "opus", "--bot"],
       },
@@ -50,9 +50,14 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--keep-shell", "--shell=/bin/sh"])).toMatchObject({ kind: "error" });
   });
 
-  it("takes --front-desk (#225)", () => {
-    expect(parseArgs(["run", "--front-desk"])).toMatchObject({ run: { frontDesk: true } });
-    expect(parseArgs(["run"])).toMatchObject({ run: { frontDesk: false } });
+  it("takes --role, repeatable, and no longer --front-desk (roles)", () => {
+    expect(
+      parseArgs(["run", "--role", "front-desk", "--role=designer", "--role", "designer"]),
+    ).toMatchObject({ run: { roles: ["front-desk", "designer"] } });
+    expect(parseArgs(["run"])).toMatchObject({ run: { roles: [] } });
+    expect(parseArgs(["run", "--role", "Designer"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["run", "--role", "generic"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["run", "--front-desk"])).toMatchObject({ kind: "error" });
   });
 
   it("takes the progress level and the session's topic name", () => {

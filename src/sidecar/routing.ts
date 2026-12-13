@@ -218,6 +218,11 @@ export const BOT_COMMANDS = {
       "Hand a session's held messages to another: /handoff <to> in its topic, else /handoff <from> <to>",
     ownerOnly: true,
   },
+  role: {
+    description:
+      "This session's roles (in a session's own topic): /role, /role add|remove|lead <role>",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

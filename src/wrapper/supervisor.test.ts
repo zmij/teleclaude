@@ -222,7 +222,7 @@ describe("supervise", () => {
         ...base,
         bot: "my_bot",
         name: "api",
-        frontDesk: true,
+        roles: ["front-desk", "designer"],
         shell: "/bin/bash",
         signal: controller.signal,
       },
@@ -233,7 +233,7 @@ describe("supervise", () => {
     expect(first.request.env).toEqual({
       TELECLAUDE_BOT: "my_bot",
       TELECLAUDE_NAME: "api",
-      TELECLAUDE_FRONT_DESK: "1",
+      TELECLAUDE_ROLES: "front-desk,designer",
       SHELL: "/bin/bash",
       TELECLAUDE_WRAPPED: "1",
     });

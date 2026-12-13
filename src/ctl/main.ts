@@ -8,8 +8,12 @@
 //       attach [--name <name>] [--takeover]: presents the session identity stored for this bot,
 //       project and name (or none: the sidecar makes one), and stores what the sidecar answers;
 //       --takeover replaces a live harness attached under the same identity (#225);
-//       --front-desk=on|off declares whether the session may be the front desk (#225, step 5);
-//       --was-front: the session was last told it holds the front desk (told once if it no longer does)
+//       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: generic on
+//       purpose), as its plugin kept them from a person's command, or with --roles-from=launch as
+//       given at launch (`teleclaude run --role`); --was-front: the session was last told it
+//       holds the front desk (told once if it no longer does)
+//   node ctl.mjs roles --session <id> --roles=<a,b> [--bot <name>]   (a person's
+//       `/teleclaude role` in the attached session: its roles from now on; empty: generic)
 //   node ctl.mjs sessions --session <id> [--project <dir>] [--bot <name>]   (the sessions attached
 //       to the bot, front desk first; read-only)
 //   node ctl.mjs rename --session <id> --new-name=<name> [--bot <name>]   (names the attached
@@ -168,6 +172,7 @@ import {
 } from "../shared/protocol.js";
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
+import { parseRoleList } from "../shared/roles.js";
 import {
   connectToBot,
   delegateSettings,
@@ -264,7 +269,10 @@ const options = {
   // rename: the name the session goes by from now on (#231).
   "new-name": { type: "string" },
   takeover: { type: "boolean" },
-  "front-desk": { type: "string" },
+  // attach, roles: the session's roles (comma-separated; empty: generic on purpose).
+  roles: { type: "string" },
+  // attach: where --roles come from: command (the plugin's, the default) or launch.
+  "roles-from": { type: "string" },
   "was-front": { type: "boolean" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
@@ -380,12 +388,16 @@ function ephemeralOptions(): { toUserId?: number; replyToEphemeral?: number } {
   };
 }
 
-/** `--front-desk=on|off`. */
-function frontDeskFlag(value: string): boolean {
-  if (value !== "on" && value !== "off") {
-    throw new Error("--front-desk must be on or off");
+/** `--roles=<a,b>` and `--roles-from=command|launch` on an attach. */
+function attachRoles(): { roles?: string[]; rolesSource?: "launch" } {
+  const from = values["roles-from"];
+  if (from !== undefined && from !== "command" && from !== "launch") {
+    throw new Error("--roles-from must be command or launch");
   }
-  return value === "on";
+  if (values.roles === undefined) {
+    return {};
+  }
+  return { roles: parseRoleList(values.roles), ...(from === "launch" && { rolesSource: from }) };
 }
 
 function integer(name: string, value: string | undefined): number | undefined {
@@ -447,11 +459,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values["if-unattached"] === true && { ifUnattached: true }),
         ...(values.resume === true && { resume: true }),
         ...(values.takeover === true && { takeover: true }),
-        ...(values["front-desk"] !== undefined && {
-          frontDesk: frontDeskFlag(values["front-desk"]),
-        }),
+        ...attachRoles(),
         ...(values["was-front"] === true && { wasFront: true }),
       };
+    case "roles":
+      if (values.roles === undefined) {
+        throw new Error("--roles is required (empty: generic)");
+      }
+      return { type: "roles", sessionId, roles: parseRoleList(values.roles) };
     case "forget":
       return { type: "forget", sessionId };
     case "rename":

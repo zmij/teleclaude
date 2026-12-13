@@ -7,13 +7,14 @@ import {
   type PersistedTagOverride,
   type PersistedTopicWatch,
   type PersistedWidgetHandler,
+  ROLE_NAME,
   readAttachments,
   type SessionIdentityNote,
   withBot,
   withDelegation,
-  withFrontDesk,
   withOffline,
   withoutBot,
+  withRoles,
   withTagOverrides,
   withTopicWatches,
   withWidgetHandler,
@@ -248,6 +249,17 @@ type SessionEvent =
     }
   /** The owner renamed this session in Telegram (#231). */
   | { type: "renamed"; name: string }
+  /**
+   * This session's roles changed (docs/design/roles.md): by the owner's `/role`
+   * in Telegram (`roles`: the set to keep), or the bot config dropped some.
+   */
+  | {
+      type: "roles";
+      roles?: string[];
+      held: string[];
+      by: "owner" | "config";
+      dropped?: string[];
+    }
   /** The owner carried watches over between sessions: this session's watches now. */
   | { type: "watches"; tagOverrides: PersistedTagOverride[]; topicWatches: TopicWatchInfo[] }
   | ({ type: "message" } & MessagePayload)
@@ -775,6 +787,8 @@ interface CtlResult {
   running?: boolean;
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionView[];
+  /** `ctl attach`, `ctl roles`: the session's roles (docs/design/roles.md). */
+  roles?: { set?: string[]; byCommand: boolean; held: string[] };
   /** `ctl handoff` (#225): what moved, and whether it was delivered now. */
   handoff?: { count: number; from: string; to: string; delivered: boolean };
   /** `ctl session-send`: delivered to the attached session, or held while it is away. */
@@ -1098,7 +1112,7 @@ const HELP = [
   "  /teleclaude delegate [bot] [off|triage|delegate|delegate+triage]   let helpers answer routine messages",
   "  /teleclaude undelegate [bot]    take the messages back",
   "  /teleclaude offline [bot] [hold|front-desk|default]   while this session is away: hold its messages, or give them to the front desk",
-  "  /teleclaude frontdesk [bot] [on|off]   whether this session may be the bot's front desk (picked when the role is free; for several sessions on one bot)",
+  "  /teleclaude role [add|remove <role>] [bot]   this session's roles on the bot (front-desk among them; for several sessions on one bot)",
   "  /teleclaude name [name] [bot]   the name this session goes by with the bots (its topic follows); no name: show it",
   "  /teleclaude info [bot]          the bot's settings, retention and the groups it knows",
   "  /teleclaude logs [bot]          the sidecar log of the last hour, and its latest warnings",
@@ -1192,11 +1206,11 @@ let projectDir = "";
  */
 let sessionName = "";
 /**
- * Whether the headless wrapper started this session front-desk capable
- * (`--front-desk`, TELECLAUDE_FRONT_DESK): its default on every bot, until
- * `/teleclaude frontdesk` says otherwise (#225, step 5).
+ * The roles the headless wrapper started this session with (`--role`,
+ * TELECLAUDE_ROLES, comma-separated; docs/design/roles.md): sent on attach
+ * until a person's command sets others. Undefined: none given.
  */
-let wrapperFrontDesk = false;
+let wrapperRoles: string[] | undefined;
 /** Whether the headless wrapper runs this session (TELECLAUDE_WRAPPED): it reports usage itself. */
 let wrappedSession = false;
 /** The rate-limit windows the engine measured last (#225, step 6). */
@@ -1595,9 +1609,11 @@ export const register: Register = (on, options) => {
       sessionName = "";
     }
     try {
-      wrapperFrontDesk = (await $.env.get("TELECLAUDE_FRONT_DESK")) === "1";
+      const given = await $.env.get("TELECLAUDE_ROLES");
+      const roles = (given ?? "").split(",").filter((role) => ROLE_NAME.test(role));
+      wrapperRoles = roles.length === 0 ? undefined : roles;
     } catch {
-      wrapperFrontDesk = false;
+      wrapperRoles = undefined;
     }
     try {
       wrappedSession = (await $.env.get("TELECLAUDE_WRAPPED")) === "1";
@@ -3928,17 +3944,22 @@ export const register: Register = (on, options) => {
           }
           return { text: await setOffline($, bot, rule) };
         }
-        if (verb === "frontdesk") {
-          const rest = e.args.trim().split(/\s+/).slice(1);
-          const choice = rest.find((word) => word === "on" || word === "off");
-          const named = rest.find((word) => word !== choice);
+        if (verb === "role" || verb === "roles") {
+          // A person's command (docs/design/roles.md); the model has no tool to change roles.
+          const rest = e.args.trim().split(/\s+/).filter(Boolean).slice(1);
+          const op = rest[0] === "add" || rest[0] === "remove" ? rest[0] : undefined;
+          const role = op === undefined ? undefined : rest[1];
+          const named = op === undefined ? rest[0] : rest[2];
+          if (op !== undefined && role === undefined) {
+            return { text: `teleclaude: name the role: /teleclaude role ${op} <role> [bot]` };
+          }
           const bot = named ?? lastChat?.bot ?? (await defaultBot($));
           if (bot === undefined) {
             return {
               text: "teleclaude: no default bot for this project; name one (see /teleclaude bots)",
             };
           }
-          return { text: await setFrontDesk($, bot, choice) };
+          return { text: await roleCommand($, bot, op, role?.toLowerCase()) };
         }
         if (verb === "name") {
           return { text: await nameCommand($, e.args.trim().split(/\s+/).slice(1)) };
@@ -6322,6 +6343,24 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
       return;
     }
+    case "roles": {
+      // The latest person's command wins: the owner's /role is kept here as this session's own.
+      if (event.by === "owner") {
+        void rememberAttachments($, (saved) => withRoles(saved, bot, event.roles));
+      } else if (event.roles === undefined) {
+        void rememberAttachments($, (saved) => withRoles(saved, bot, undefined));
+      } else {
+        void rememberAttachments($, (saved) =>
+          saved.bots[bot]?.roles === undefined ? saved : withRoles(saved, bot, event.roles),
+        );
+      }
+      $.ui.toast(
+        event.by === "owner"
+          ? `teleclaude: the owner set this session's roles on ${bot}: ${rolesText(event.held)}`
+          : `teleclaude: ${bot}'s config no longer defines ${(event.dropped ?? []).join(", ")}; this session holds ${rolesText(event.held)}`,
+      );
+      return;
+    }
     case "polling-stopped":
       state.polling = false;
       updateStatus($);
@@ -7619,19 +7658,37 @@ async function rememberAttachments(
  * a deliberate disconnect or another session attaching clears them.
  */
 /**
- * The attach request's `--front-desk` (#225, step 5): what this session says
- * of itself on a bot, else the wrapper's default; none when neither says (the
- * sidecar then goes by the identity's recorded settings).
+ * The attach request's roles (docs/design/roles.md): the ones a person's
+ * command set, as this session keeps them (they win over the sidecar's copy),
+ * else the wrapper's `--role`s, as given at launch; none when neither says
+ * (the sidecar then goes by what it stored).
  */
-async function frontDeskArgs($: EngineInterface, bot: string): Promise<string[]> {
-  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot]?.frontDesk;
-  const capable = saved ?? (wrapperFrontDesk ? true : undefined);
-  const args = capable === undefined ? [] : [`--front-desk=${capable ? "on" : "off"}`];
+async function attachRoleArgs($: EngineInterface, bot: string): Promise<string[]> {
+  const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot]?.roles;
+  const args =
+    saved !== undefined
+      ? [`--roles=${saved.join(",")}`]
+      : wrapperRoles !== undefined
+        ? [`--roles=${wrapperRoles.join(",")}`, "--roles-from=launch"]
+        : [];
   // Last told it holds the role: a sidecar that restarted since tells it if it no longer does.
   if ((await frontDeskBeliefs($))[bot] === true) {
     args.push("--was-front");
   }
   return args;
+}
+
+/**
+ * Keeps the roles an attach answered with: the ones a person's command set
+ * (possibly fewer, when the bot config dropped some), or none when no command
+ * set them, so the next attach sends what the sidecar holds.
+ */
+async function keepRoles($: EngineInterface, bot: string, result: CtlResult): Promise<void> {
+  if (result.roles === undefined) {
+    return;
+  }
+  const roles = result.roles.byCommand ? result.roles.set : undefined;
+  await rememberAttachments($, (state) => withRoles(state, bot, roles));
 }
 
 /**
@@ -7672,9 +7729,7 @@ async function rememberFrontDesk($: EngineInterface, bot: string, front: boolean
 }
 
 async function recordSettings($: EngineInterface, bot: string, entry: PersistedBot): Promise<void> {
-  // The sidecar reads front-desk capability from these too (#225, step 5).
-  const frontDesk = entry.frontDesk ?? wrapperFrontDesk;
-  const result = await ctl($, ["settings"], bot, JSON.stringify({ ...entry, frontDesk }));
+  const result = await ctl($, ["settings"], bot, JSON.stringify(entry));
   // Not attached (any more), or no sidecar: nothing to resume, nothing to keep.
   if (
     !result.ok &&
@@ -7718,32 +7773,51 @@ async function setOffline(
       : `teleclaude: while this session is away, ${bot} gives its messages to the front desk, marked as meant for it (presses and votes are still held).`;
 }
 
+/** Roles as shown to people: `generic` for none. */
+function rolesText(held: readonly string[]): string {
+  return held.length === 0 ? "generic" : held.join(", ");
+}
+
 /**
- * `/teleclaude frontdesk [on|off]`: whether this session declares itself
- * front-desk capable on a bot (#225, step 5); without a choice, says which.
- * The sidecar picks the front desk among capable sessions when the role is
- * free, and the owner moves it with /frontdesk in a session's topic.
+ * `/teleclaude role [add|remove <role>]` (docs/design/roles.md), a person's
+ * command in the session: shows this session's roles on a bot, or changes
+ * them. The set is kept here (it wins on every attach) and sent to the
+ * sidecar; the owner's `/role` in Telegram changes it the same way.
  */
-async function setFrontDesk(
+async function roleCommand(
   $: EngineInterface,
   bot: string,
-  choice: string | undefined,
+  op: "add" | "remove" | undefined,
+  role: string | undefined,
 ): Promise<string> {
   const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot];
   if (saved === undefined) {
     return `teleclaude: this session is not attached to ${bot}; connect first`;
   }
-  const capable = saved.frontDesk ?? wrapperFrontDesk;
-  if (choice === undefined) {
-    return capable
-      ? `teleclaude: this session may be ${bot}'s front desk. Turn it off: /teleclaude frontdesk off`
-      : `teleclaude: this session is not front-desk capable on ${bot}. Turn it on: /teleclaude frontdesk on`;
+  const listed = await ctl($, ["sessions"], bot);
+  if (!listed.ok) {
+    return failure(listed);
   }
-  const value = choice === "on";
-  await rememberAttachments($, (state) => withFrontDesk(state, bot, value));
-  return value
-    ? `teleclaude: this session may be ${bot}'s front desk now. It takes the role when the role is free, or held by a session that cannot have it; the owner moves it with /frontdesk in a session's topic.`
-    : `teleclaude: this session is no longer front-desk capable on ${bot}; if it had the role, a capable session takes it.`;
+  const self = listed.sessions?.find((session) => session.self === true);
+  const held = self?.roles ?? saved.roles ?? [];
+  if (op === undefined || role === undefined) {
+    return `teleclaude: this session holds ${rolesText(held)} on ${bot}${
+      self?.frontDesk === true ? ", and is its front desk" : ""
+    }. Change them: /teleclaude role add|remove <role>; the owner can also use /role in its topic.`;
+  }
+  if (role === "generic") {
+    return "teleclaude: generic means no role: remove this session's roles to make it generic.";
+  }
+  if (op === "add" ? held.includes(role) : !held.includes(role)) {
+    return `teleclaude: this session ${op === "add" ? "holds" : "does not hold"} ${role} on ${bot} already; it holds ${rolesText(held)}.`;
+  }
+  const next = op === "add" ? [...held, role] : held.filter((name) => name !== role);
+  const result = await ctl($, ["roles", `--roles=${next.join(",")}`], bot);
+  if (!result.ok) {
+    return failure(result);
+  }
+  await rememberAttachments($, (state) => withRoles(state, bot, result.roles?.set ?? next));
+  return `teleclaude: this session holds ${rolesText(result.roles?.held ?? next)} on ${bot} now.`;
 }
 
 /**
@@ -7945,7 +8019,7 @@ async function resumeBot($: EngineInterface, bot: string, remote = false): Promi
     return;
   }
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--resume", ...(await frontDeskArgs($, bot))], bot);
+  const result = await ctl($, ["attach", "--resume", ...(await attachRoleArgs($, bot))], bot);
   if (!result.ok) {
     if (result.error === "taken" || result.error === "not-resumable") {
       // A remote bot is tried on its stored identity alone (its store isn't
@@ -7966,6 +8040,7 @@ async function resumeBot($: EngineInterface, bot: string, remote = false): Promi
   const entry =
     readAttachments({ version: 1, bots: { [bot]: result.settings ?? {} } }).bots[bot] ?? {};
   await rememberAttachments($, (saved) => ({ version: 1, bots: { ...saved.bots, [bot]: entry } }));
+  await keepRoles($, bot, result);
   const note = await applySettings($, bot, entry);
   updateStatus($);
   $.ui.toast(`teleclaude: reconnected to ${bot} after this session restarted${note}`);
@@ -7996,7 +8071,11 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     return;
   }
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))], bot);
+  const result = await ctl(
+    $,
+    ["attach", "--if-unattached", ...(await attachRoleArgs($, bot))],
+    bot,
+  );
   if (!result.ok) {
     if (result.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -8009,6 +8088,7 @@ async function restoreBot($: EngineInterface, bot: string, entry: PersistedBot):
     return;
   }
   noteIdentity($, bot, result);
+  await keepRoles($, bot, result);
   const note = await applySettings($, bot, entry);
   $.ui.toast(`teleclaude: reconnected to ${bot} after a plugin reload${note}`);
 }
@@ -8050,7 +8130,11 @@ async function applySettings(
 
 async function reattach($: EngineInterface, bot: string): Promise<void> {
   await sendProjectCommands($, bot);
-  const result = await ctl($, ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))], bot);
+  const result = await ctl(
+    $,
+    ["attach", "--if-unattached", ...(await attachRoleArgs($, bot))],
+    bot,
+  );
   if (!result.ok) {
     if (result.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
@@ -8063,6 +8147,7 @@ async function reattach($: EngineInterface, bot: string): Promise<void> {
     return;
   }
   noteIdentity($, bot, result);
+  await keepRoles($, bot, result);
   const restored = await restoreSessionState($, bot);
   if (restored.tagsFailed !== undefined) {
     $.ui.toast(
@@ -8181,7 +8266,7 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
   const held = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot] !== undefined;
   const result = await ctl(
     $,
-    [...(takeover ? ["attach", "--takeover"] : ["attach"]), ...(await frontDeskArgs($, bot))],
+    [...(takeover ? ["attach", "--takeover"] : ["attach"]), ...(await attachRoleArgs($, bot))],
     bot,
   );
   if (!result.ok) {
@@ -8205,6 +8290,7 @@ async function connectBot($: EngineInterface, bot: string, takeover = false): Pr
   } else {
     await rememberAttachments($, (saved) => withBot(saved, bot));
   }
+  await keepRoles($, bot, result);
   const as =
     result.identity === undefined
       ? ""
@@ -8300,6 +8386,8 @@ interface AttachedSessionView {
   user?: string;
   attachedAt: number;
   frontDesk: boolean;
+  /** The roles it holds on the bot (docs/design/roles.md); empty: generic. */
+  roles?: string[];
   wrapped?: boolean;
   self?: boolean;
   otherUser?: "trusted" | "limited";
@@ -8328,9 +8416,11 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
           : "",
       session.viaSsh === true ? "via ssh" : "",
     ].filter(Boolean);
+    const roles = session.roles ?? [];
     return (
       `  • ${session.name}${where === "" ? "" : ` (${where})`}` +
       `, attached ${shortAge(now - session.attachedAt)} ago` +
+      `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
       (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
       (session.identity === undefined ? "" : ` — ${session.identity}`)
     );
@@ -8407,12 +8497,13 @@ async function restartBot($: EngineInterface, bot: string): Promise<string> {
     const commands = await sendProjectCommands($, bot);
     const attached = await ctl(
       $,
-      ["attach", "--if-unattached", ...(await frontDeskArgs($, bot))],
+      ["attach", "--if-unattached", ...(await attachRoleArgs($, bot))],
       bot,
     );
     if (attached.ok) {
       await rememberAttachments($, (saved) => withBot(saved, bot));
       noteIdentity($, bot, attached);
+      await keepRoles($, bot, attached);
     } else if (attached.error === "taken") {
       await rememberAttachments($, (saved) => withoutBot(saved, bot));
     }

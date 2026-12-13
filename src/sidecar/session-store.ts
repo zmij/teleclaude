@@ -142,7 +142,9 @@ export const SESSION_IDENTITIES_SCHEMA = `
     created_at   INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
     named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
-    front_desk_at INTEGER             -- the owner's latest /frontdesk chose it (schema 46)
+    front_desk_at INTEGER,            -- the owner's latest /frontdesk chose it (schema 46)
+    roles        TEXT,                -- JSON array of the roles set for it; NULL: none (schema 47)
+    roles_by_command INTEGER          -- 1: set by a person's command, not at launch (schema 47)
   );
 `;
 
@@ -167,6 +169,28 @@ export function upgradeFrontDeskChoice(db: DatabaseSync): void {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
   if (!columns.some((column) => column.name === "front_desk_at")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
+  }
+}
+
+/**
+ * 46 → 47: roles (docs/design/roles.md, #255). A session's roles on this bot
+ * are kept with its identity, and whether a person's command set them (one
+ * wins over roles given at launch, `--role`). Sessions that declared
+ * themselves front-desk capable (`frontDesk` in their recorded settings, the
+ * flag roles replace) hold the `front-desk` role, as if the owner gave it.
+ */
+export function upgradeRoles(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "roles")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN roles TEXT");
+    db.exec("ALTER TABLE session_identities ADD COLUMN roles_by_command INTEGER");
+    db.exec(`
+      UPDATE session_identities SET roles = '["front-desk"]', roles_by_command = 1
+      WHERE id IN (
+        SELECT identity FROM identity_settings
+        WHERE json_valid(settings) AND json_extract(settings, '$.frontDesk') = 1
+      )
+    `);
   }
 }
 
@@ -303,6 +327,30 @@ export interface IdentityClaim {
   user?: string;
 }
 
+/** An identity's roles as stored (#255): the set, and whether a person's command set it. */
+export interface StoredRoles {
+  roles: string[];
+  byCommand: boolean;
+}
+
+interface RolesRow {
+  roles: string;
+  roles_by_command: number | null;
+}
+
+function toRoles(row: RolesRow): StoredRoles {
+  let roles: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(row.roles);
+    if (Array.isArray(parsed)) {
+      roles = parsed.filter((role): role is string => typeof role === "string");
+    }
+  } catch {
+    roles = [];
+  }
+  return { roles, byCommand: row.roles_by_command === 1 };
+}
+
 /** Rows kept: the latest attachments, the older ones pruned on each attach. */
 const KEPT_SESSIONS = 50;
 
@@ -403,6 +451,9 @@ export class SessionStore {
   readonly #chooseFrontDesk;
   readonly #unchooseFrontDesk;
   readonly #frontDeskChoice;
+  readonly #roles;
+  readonly #setRoles;
+  readonly #everyRoles;
   readonly #unlinkIdentity;
   readonly #noteMade;
   readonly #madeBy;
@@ -469,6 +520,15 @@ export class SessionStore {
     );
     this.#frontDeskChoice = db.prepare(
       "SELECT id FROM session_identities WHERE front_desk_at IS NOT NULL ORDER BY front_desk_at DESC LIMIT 1",
+    );
+    this.#roles = db.prepare(
+      "SELECT roles, roles_by_command FROM session_identities WHERE id = ? AND roles IS NOT NULL",
+    );
+    this.#setRoles = db.prepare(
+      "UPDATE session_identities SET roles = ?, roles_by_command = ? WHERE id = ?",
+    );
+    this.#everyRoles = db.prepare(
+      "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL",
     );
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
     this.#noteMade = db.prepare(`
@@ -595,6 +655,35 @@ export class SessionStore {
   /** Forgets the owner's `/frontdesk` choice if it is this identity. */
   clearFrontDeskChoice(identity: string): void {
     this.#unchooseFrontDesk.run(identity);
+  }
+
+  /**
+   * The roles set for an identity (#255), and whether a person's command set
+   * them; undefined when none are set (it holds the bot's default role).
+   */
+  roles(id: string): StoredRoles | undefined {
+    const row = this.#roles.get(id) as RolesRow | undefined;
+    return row === undefined ? undefined : toRoles(row);
+  }
+
+  /**
+   * Sets an identity's roles (undefined: none set); `byCommand` when a
+   * person's command set them, not the session's launch (`--role`).
+   */
+  setRoles(id: string, roles: readonly string[] | undefined, byCommand: boolean): void {
+    this.#setRoles.run(
+      roles === undefined ? null : JSON.stringify(roles),
+      roles === undefined ? null : byCommand ? 1 : 0,
+      id,
+    );
+  }
+
+  /** Every identity with roles set, for dropping roles the config no longer defines. */
+  everyRoles(): { id: string; stored: StoredRoles }[] {
+    return (this.#everyRoles.all() as unknown as (RolesRow & { id: string })[]).map((row) => ({
+      id: row.id,
+      stored: toRoles(row),
+    }));
   }
 
   /** A stored identity, by id. */

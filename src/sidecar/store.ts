@@ -61,6 +61,7 @@ import {
   SessionStore,
   upgradeFrontDeskChoice,
   upgradeIdentityNames,
+  upgradeRoles,
   upgradeSessionSettings,
   upgradeToIdentities,
 } from "./session-store.js";
@@ -102,7 +103,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 46;
+const SCHEMA_VERSION = 47;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -923,6 +924,7 @@ export class MessageStore {
     db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
     upgradeIdentityNames(db); // 44 → 45: identities named on purpose
     upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart
+    upgradeRoles(db); // 46 → 47: roles kept with identities; front-desk capable sessions hold the role
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db);
   }

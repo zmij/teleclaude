@@ -131,6 +131,47 @@ describe("parseRequest", () => {
     );
   });
 
+  it("takes roles on attach and in a roles request, as role names (roles)", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "attach",
+        sessionId: "s",
+        roles: ["front-desk", "designer", "designer"],
+        rolesSource: "launch",
+      }),
+    ).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+      roles: ["front-desk", "designer"],
+      rolesSource: "launch",
+    });
+    // A plugin's own copy (a person's command) is the default source; empty: generic.
+    expect(
+      parseRequest({ id: 1, type: "attach", sessionId: "s", roles: [], rolesSource: "command" }),
+    ).toEqual({ id: 1, type: "attach", sessionId: "s", roles: [] });
+    // The old flag is gone: an unknown key is ignored, nothing more.
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", frontDesk: true })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+    });
+    expect(() =>
+      parseRequest({ id: 1, type: "attach", sessionId: "s", roles: ["Front Desk"] }),
+    ).toThrow(/role names/);
+    expect(() =>
+      parseRequest({ id: 1, type: "attach", sessionId: "s", roles: [], rolesSource: "x" }),
+    ).toThrow(/rolesSource must be command or launch/);
+    expect(parseRequest({ id: 2, type: "roles", sessionId: "s", roles: ["designer"] })).toEqual({
+      id: 2,
+      type: "roles",
+      sessionId: "s",
+      roles: ["designer"],
+    });
+    expect(() => parseRequest({ id: 2, type: "roles", sessionId: "s" })).toThrow(/roles must be/);
+  });
+
   it("accepts a resume flag on attach and checks its type", () => {
     expect(parseRequest({ id: 1, type: "attach", sessionId: "s", resume: true })).toEqual({
       id: 1,

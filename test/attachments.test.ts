@@ -6,9 +6,9 @@ import {
   readAttachments,
   withBot,
   withDelegation,
-  withFrontDesk,
   withOffline,
   withoutBot,
+  withRoles,
   withTagOverrides,
   withTopicWatches,
   withWidgetHandler,
@@ -71,13 +71,27 @@ describe("persisted attachments", () => {
     expect(readAttachments({ version: 1, bots: { a: { offline: "drop" } } }).bots.a).toEqual({});
   });
 
-  it("remembers whether the session may be the front desk (#225, step 5)", () => {
+  it("remembers the session's roles as a person's command set them (roles)", () => {
     let state = withBot(NO_ATTACHMENTS, "a");
-    state = withFrontDesk(state, "a", true);
-    expect(readAttachments(state).bots.a).toEqual({ frontDesk: true });
-    expect(withFrontDesk(state, "a", undefined).bots.a).toEqual({});
-    expect(withFrontDesk(NO_ATTACHMENTS, "a", true)).toEqual(NO_ATTACHMENTS);
-    expect(readAttachments({ version: 1, bots: { a: { frontDesk: "yes" } } }).bots.a).toEqual({});
+    state = withRoles(state, "a", ["front-desk", "designer"]);
+    expect(readAttachments(state).bots.a).toEqual({ roles: ["front-desk", "designer"] });
+    // Generic on purpose is kept, unlike none set.
+    expect(readAttachments(withRoles(state, "a", [])).bots.a).toEqual({ roles: [] });
+    expect(withRoles(state, "a", undefined).bots.a).toEqual({});
+    expect(withRoles(NO_ATTACHMENTS, "a", ["designer"])).toEqual(NO_ATTACHMENTS);
+    expect(readAttachments({ version: 1, bots: { a: { roles: ["Bad name"] } } }).bots.a).toEqual(
+      {},
+    );
+  });
+
+  it("reads front-desk capable from before roles as the front-desk role", () => {
+    expect(readAttachments({ version: 1, bots: { a: { frontDesk: true } } }).bots.a).toEqual({
+      roles: ["front-desk"],
+    });
+    expect(readAttachments({ version: 1, bots: { a: { frontDesk: false } } }).bots.a).toEqual({});
+    expect(
+      readAttachments({ version: 1, bots: { a: { frontDesk: true, roles: ["designer"] } } }).bots.a,
+    ).toEqual({ roles: ["designer"] });
   });
 
   it("records no delegation for a bot the session is not attached to", () => {

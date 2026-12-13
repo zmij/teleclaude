@@ -38,7 +38,9 @@ export type NoticeKind =
   /** The guard queued a join request: the owner is asked to decide (guard: notify-sound for a sound). */
   | "join-queued"
   /** The guard approved or declined a join request (guard: notify-owner all). */
-  | "join-decided";
+  | "join-decided"
+  /** A session lost roles the bot config no longer defines (docs/design/roles.md). */
+  | "roles";
 
 export interface NoticePolicy {
   /**
@@ -70,6 +72,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   boost: { quiet: true },
   "join-queued": { quiet: true },
   "join-decided": { quiet: true },
+  roles: { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

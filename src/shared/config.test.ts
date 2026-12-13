@@ -292,6 +292,51 @@ ${extra}`);
     );
   });
 
+  it("reads roles: the default, defined roles, and the built-in front desk (roles)", () => {
+    expect(bot("")?.roles).toBeUndefined();
+    const roles = bot(
+      "    roles:\n      default: designer\n      designer:\n        dispatch: first-available\n        offline: front-desk\n      front-desk:\n        offline: hold",
+    )?.roles;
+    expect(roles?.default).toBe("designer");
+    expect(roles?.defined.get("designer")).toEqual({
+      dispatch: "first-available",
+      offline: "front-desk",
+    });
+    // The front desk is built in: only dispatch and offline are tuned.
+    expect(roles?.defined.get("front-desk")).toEqual({ dispatch: "one-active", offline: "hold" });
+    const plain = bot("    roles:\n      coder: { dispatch: all }")?.roles;
+    expect(plain?.default).toBe("generic");
+    expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
+  });
+
+  it("refuses roles that are not valid, naming what is wrong (roles)", () => {
+    expect(() => bot("    roles:\n      coder: {}")).toThrow(/roles\.coder: dispatch is required/);
+    expect(() => bot("    roles:\n      coder: { dispatch: sometimes }")).toThrow(
+      /dispatch must be one of one-active, all, first-available, round-robin, pick/,
+    );
+    expect(() => bot("    roles:\n      coder: { dispatch: all, offline: drop }")).toThrow(
+      /offline must be hold or front-desk/,
+    );
+    ignores(
+      "    roles:\n      coder: { dispatch: all, tools: [] }",
+      /roles\.coder: ignored unknown key "tools"/,
+    );
+    expect(() => bot("    roles:\n      Coder: { dispatch: all }")).toThrow(
+      /a role.s name has lowercase letters/,
+    );
+    expect(() => bot("    roles:\n      generic: { dispatch: all }")).toThrow(/generic/);
+    expect(() => bot("    roles:\n      default: coder")).toThrow(
+      /roles\.default: coder is not a defined role/,
+    );
+    expect(() => bot("    roles: [coder]")).toThrow(/roles must be a mapping/);
+    // An invalid roles: spares the other bots (#253).
+    const both = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    roles:\n      coder: {}\n  b:\n    api-key: "${TOKEN_B}"\n    owner-id: 2\n`,
+    );
+    expect(both.bots.has("b")).toBe(true);
+    expect(both.invalidBots?.get("a")).toMatch(/dispatch is required/);
+  });
+
   it("holds messages for an away session unless offline is front-desk (#225)", () => {
     expect(bot("")?.offline).toBeUndefined();
     expect(bot("    offline: hold")?.offline).toBeUndefined();
