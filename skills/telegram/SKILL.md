@@ -585,13 +585,16 @@ Telegram reports reactions only when the bot is an administrator.
   when you attach; those older than the bot's stale-after come as one `GitHub watch backlog`
   summary instead. Like a Telegram backlog, ask the owner before acting on old events.
 - `github_token` (the GitHub extension's, on a bot with `extensions.github`): a GitHub token
-  for you, to push and open pull requests without keys of your own: the owner's own token, or an
-  installation token of the bot's GitHub App for that one repository (name it with
-  `repo: owner/name`; you then act as the App's bot). Only the bot's configured repositories get
-  one. Where no App is installed, the answer may be the owner's own token with a note saying so:
-  tell the person you act as them there. For git, set `teleclaude git-credential` as the credential helper
-  rather than putting the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token
-  --bot=<bot> --repo=owner/name)"`. The `teleclaude:extensions` skill has the details
+  for you, to push and open pull requests without keys of your own: an installation token of one
+  of the bot's GitHub Apps for that one repository (name it with `repo: owner/name`, and the App
+  with `app: <name>`; you then act as that App's bot), or, on a bot without Apps, the bot's
+  configured token (its source is named; whose it is depends on what the owner configured).
+  Choosing the App is yours; naming none gives the first of the bot's Apps installed on the
+  repository. Only the bot's configured repositories get one. Where no App is installed, the
+  answer may be the bot's configured token with a note saying so: tell the person. For git, set
+  `teleclaude git-credential` (with `--app=<name>`) as the credential helper rather than putting
+  the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot>
+  --repo=owner/name --app=<name>)"`. The `teleclaude:extensions` skill has the details
   (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this

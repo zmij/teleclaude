@@ -1406,22 +1406,22 @@ describe("extensions.github (the GitHub access)", () => {
     expect(config.warnings).toBeUndefined();
   });
 
-  it("hands the config's GitHub Apps (github.apps) to the extension of a bot with access", () => {
+  it("refuses a top-level github:, naming the place the Apps moved to", () => {
     const apps = "github:\n  apps:\n    slave: { app-id: 1, key: ~/slave.pem }\n";
-    const config = parseConfig(`${apps}${bot("      app: slave\n")}`);
-    expect(sectionOf(config)?.value).toEqual({
-      access: { app: "slave" },
-      accessAt: "config: telegram.a.extensions.github",
-      apps: { slave: { "app-id": 1, key: "~/slave.pem" } },
-      appsAt: "config: github.apps",
-    });
-    expect(config.warnings).toBeUndefined();
-    expect(() =>
-      parseConfig(`github:\n  apps:\n    Bad_Name: {}\n${bot("      app: x\n")}`),
-    ).toThrow(/github\.apps: "Bad_Name" is not an App name/);
-    expect(() => parseConfig(`github:\n  apps: [x]\n${bot("      app: x\n")}`)).toThrow(
-      /github\.apps must be a mapping/,
+    expect(() => parseConfig(`${apps}${bot("      token-env: GH\n")}`)).toThrow(
+      /github: moved to each bot's extensions\.github\.apps/,
     );
+  });
+
+  it("warns that user-auth's client-id and client-secret-file belong on the App's entry", () => {
+    const config = parseConfig(
+      bot(
+        "      token-env: GH\n      user-auth: { client-id: Iv23liFAKEFAKE00, client-secret-file: /a, key-file: /b }\n",
+      ),
+    );
+    expect(config.warnings).toEqual([
+      "config: telegram.a.extensions.github.user-auth: client-id and client-secret-file have moved to the App's entry in config: telegram.a.extensions.github.apps (still read; move them)",
+    ]);
   });
 
   it("still reads the old github:, with a warning saying where it moved", () => {

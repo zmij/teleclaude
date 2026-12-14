@@ -29,15 +29,16 @@ describe("extensions.github (the GitHub access)", () => {
   });
 
   it.each([
-    ["no token source", "repos: [zmij/teleclaude]", /needs one o|only one/],
+    ["no token source", "repos: [zmij/teleclaude]", /needs apps, or one of/],
     [
       "two token sources",
       "token-env: GH\ntoken-file: /x\nrepos: [zmij/teleclaude]",
-      /needs one o|only one/,
+      /needs apps, or one of/,
     ],
     ["repositories that aren't a list", "token-env: GH\nrepos: zmij/teleclaude", /repos/],
-    ["a bad app name", "app: Not_An_App", /app/],
-    ["an empty app list", "app: []", /app/],
+    ["the older app key", "app: slave", /extensions\.github\.apps/],
+    ["an empty apps list", "apps: []", /apps/],
+    ["apps that aren't a list", "apps: { name: a, app-id: 1, key: /k.pem }", /apps/],
     ["a bad repository", 'token-env: GH\nrepos: ["../x"]', /repos/],
     [
       "a command found on PATH",
@@ -56,100 +57,119 @@ describe("extensions.github (the GitHub access)", () => {
     expect(() => parse(yaml)).toThrow(/telegram\.a\.extensions\.github/);
   });
 
-  it("takes the bot's GitHub Apps from the config's github.apps, in the bot's order", () => {
-    const apps = {
-      slave: { "app-id": 366444116, key: "~/.config/teleclaude/slave.pem" },
-      other: { "app-id": "42", key: "/etc/other.pem" },
-      unused: { "app-id": "not checked", key: 7 },
-    };
-    const parsed = parseGithubSection(
-      {
-        access: parseYaml("app: [other, slave]"),
-        accessAt: PLACE.where,
-        apps,
-        appsAt: "config: github.apps",
-      },
-      PLACE,
-    );
-    // Only the token source is optional: the Apps alone are enough, and repos default to none.
-    expect(parsed.access).toEqual({ apps: ["other", "slave"], repos: [] });
+  const APPS =
+    "apps:\n" +
+    "  - name: teleclaude\n" +
+    "    app-id: 6177466\n" +
+    "    key: ~/.config/teleclaude/github-app.pem\n" +
+    "    client-id: Iv23liFAKEFAKE00\n" +
+    "    client-secret-file: ~/.config/teleclaude/gh-app-secret\n" +
+    "  - name: slave\n" +
+    '    app-id: "366444116"\n' +
+    "    key: /etc/slave.pem\n";
+
+  it("takes the bot's GitHub Apps from its apps list, in the order written", () => {
+    const parsed = parse(`${APPS}repos: [zmij/teleclaude]`);
+    // The Apps alone are enough: no token source.
+    expect(parsed.access?.token).toBeUndefined();
     expect(parsed.apps).toEqual([
-      { name: "other", appId: "42", keyFile: "/etc/other.pem" },
       {
-        name: "slave",
-        appId: "366444116",
-        keyFile: path.join(homedir(), ".config/teleclaude/slave.pem"),
+        name: "teleclaude",
+        appId: "6177466",
+        keyFile: path.join(homedir(), ".config/teleclaude/github-app.pem"),
+        clientId: "Iv23liFAKEFAKE00",
+        clientSecretFile: path.join(homedir(), ".config/teleclaude/gh-app-secret"),
       },
+      { name: "slave", appId: "366444116", keyFile: "/etc/slave.pem" },
     ]);
-    // A single name is a list of one, next to a token source too.
-    expect(
-      parseGithubSection(
-        { access: { app: "slave", "token-env": "GH" }, accessAt: PLACE.where, apps },
-        PLACE,
-      ).apps.map((app) => app.name),
-    ).toEqual(["slave"]);
+    expect(parsed.access?.apps).toEqual(parsed.apps);
+    // Next to a personal token too; repos default to none.
+    expect(parse(`${APPS}token-env: GH`).access?.repos).toEqual([]);
   });
 
   it.each([
-    ["an App github.apps lacks", { slave: { "app-id": 1, key: "/k.pem" } }, /names other/],
-    ["no github.apps at all", undefined, /names other/],
-    ["a bad app-id", { other: { "app-id": "abc", key: "/k.pem" } }, /app-id/],
-    ["no key", { other: { "app-id": 1 } }, /key/],
-    ["a relative key", { other: { "app-id": 1, key: "k.pem" } }, /absolute/],
-    ["an unknown key", { other: { "app-id": 1, key: "/k.pem", secret: "x" } }, /secret/],
-  ])("refuses %s, naming the App", (_name, apps, message) => {
-    const run = () =>
-      parseGithubSection(
-        { access: { app: "other" }, accessAt: PLACE.where, apps, appsAt: "config: github.apps" },
-        PLACE,
-      );
-    expect(run).toThrow(message);
-    expect(run).toThrow(/github\.apps\.other/);
+    ["no name", "apps: [{ app-id: 1, key: /k.pem }]", /name/],
+    ["a bad name", "apps: [{ name: Not_An_App, app-id: 1, key: /k.pem }]", /name/],
+    [
+      "two Apps of one name",
+      "apps: [{ name: a, app-id: 1, key: /k.pem }, { name: a, app-id: 2, key: /l.pem }]",
+      /two Apps are named a/,
+    ],
+    ["a bad app-id", "apps: [{ name: a, app-id: abc, key: /k.pem }]", /app-id/],
+    ["no key", "apps: [{ name: a, app-id: 1 }]", /key/],
+    ["a relative key", "apps: [{ name: a, app-id: 1, key: k.pem }]", /absolute/],
+    ["an unknown key", "apps: [{ name: a, app-id: 1, key: /k.pem, secret: x }]", /secret/],
+    [
+      "a client id without its secret",
+      "apps: [{ name: a, app-id: 1, key: /k.pem, client-id: Iv23liFAKEFAKE00 }]",
+      /go together/,
+    ],
+  ])("refuses an App with %s, naming where", (_name, yaml, message) => {
+    expect(() => parse(yaml)).toThrow(message);
+    expect(() => parse(yaml)).toThrow(/telegram\.a\.extensions\.github\.apps/);
   });
 
-  const userAuth = (body: string) =>
-    parse(`token-env: GH\nrepos: [zmij/teleclaude]\nuser-auth:\n${body}`);
+  const userAuth = (body: string, apps = APPS) =>
+    parse(`${apps}repos: [zmij/teleclaude]\nuser-auth:\n${body}`);
 
-  it("takes user-auth: the GitHub App's client id, its secret's file, a key file and the actions", () => {
+  it("takes user-auth: a key file and the actions; people sign in through the Apps with a client id", () => {
     expect(
-      userAuth(
-        "  client-id: Iv23liFAKEFAKE00\n" +
-          "  client-secret-file: ~/.config/teleclaude/gh-app-secret\n" +
-          "  key-file: /srv/keys/gh-user-key\n" +
-          "  actions: [approve, approve]\n",
-      ).access?.userAuth,
+      userAuth("  key-file: /srv/keys/gh-user-key\n  actions: [approve, approve]\n").access
+        ?.userAuth,
     ).toEqual({
-      clientId: "Iv23liFAKEFAKE00",
-      clientSecretFile: path.join(homedir(), ".config/teleclaude/gh-app-secret"),
+      apps: [
+        {
+          name: "teleclaude",
+          clientId: "Iv23liFAKEFAKE00",
+          clientSecretFile: path.join(homedir(), ".config/teleclaude/gh-app-secret"),
+        },
+      ],
       keyFile: "/srv/keys/gh-user-key",
       actions: ["approve"],
     });
+    expect(userAuth("  key-file: /b\n").access?.userAuth?.actions).toEqual([]);
+  });
+
+  it("still reads the older client-id and client-secret-file in user-auth, as an App of its own", () => {
+    const older = parse(
+      "token-env: GH\nrepos: [zmij/teleclaude]\nuser-auth:\n" +
+        "  client-id: Iv23liOLDOLDOLD0\n  client-secret-file: /a\n  key-file: /b\n",
+    );
+    expect(older.access?.userAuth?.apps).toEqual([
+      { name: "user-auth", clientId: "Iv23liOLDOLDOLD0", clientSecretFile: "/a" },
+    ]);
+    // The same App written in both places is one.
     expect(
-      userAuth("  client-id: Iv23liFAKEFAKE00\n  client-secret-file: /a\n  key-file: /b\n").access
-        ?.userAuth?.actions,
-    ).toEqual([]);
+      userAuth(
+        "  client-id: Iv23liFAKEFAKE00\n  client-secret-file: /a\n  key-file: /b\n",
+      ).access?.userAuth?.apps.map((app) => app.name),
+    ).toEqual(["teleclaude"]);
   });
 
   it.each([
-    ["no client id", "  client-secret-file: /a\n  key-file: /b\n", /client-id/],
-    ["no secret file", "  client-id: Iv23liFAKEFAKE00\n  key-file: /b\n", /client-secret-file/],
     [
-      "the same file twice",
-      "  client-id: Iv23liFAKEFAKE00\n  client-secret-file: /a\n  key-file: /a\n",
-      /different/,
+      "no App with a client id",
+      "  key-file: /b\n",
+      "apps: [{ name: a, app-id: 1, key: /k.pem }]\n",
+      /none has them/,
     ],
+    ["no key file", "  actions: [approve]\n", APPS, /key-file/],
     [
-      "an action that doesn't exist",
-      "  client-id: Iv23liFAKEFAKE00\n  client-secret-file: /a\n  key-file: /b\n  actions: [merge]\n",
-      /merge/,
+      "the key file an App's secret is in",
+      "  key-file: ~/.config/teleclaude/gh-app-secret\n",
+      APPS,
+      /differ/,
     ],
+    ["an action that doesn't exist", "  key-file: /b\n  actions: [merge]\n", APPS, /merge/],
     [
       "a secret in the config",
-      "  client-id: Iv23liFAKEFAKE00\n  client-secret: abc\n  client-secret-file: /a\n  key-file: /b\n",
+      "  client-secret: abc\n  key-file: /b\n",
+      APPS,
       /unknown client-secret/,
     ],
-  ])("refuses user-auth with %s", (_name, body, message) => {
-    expect(() => userAuth(body)).toThrow(message);
+    ["the older app key", "  app: teleclaude\n  key-file: /b\n", APPS, /unknown app/],
+  ])("refuses user-auth with %s", (_name, body, apps, message) => {
+    expect(() => userAuth(body, apps)).toThrow(message);
   });
 });
 
@@ -177,7 +197,7 @@ describe("watch.github approve-button", () => {
       PLACE,
     );
   const access = (actions: string, repos = "zmij/teleclaude") =>
-    `token-env: GH\nrepos: [${repos}]\nuser-auth: { client-id: Iv23liFAKEFAKE00, client-secret-file: /a, key-file: /b${actions} }`;
+    `apps: [{ name: a, app-id: 1, key: /k.pem, client-id: Iv23liFAKEFAKE00, client-secret-file: /a }]\nrepos: [${repos}]\nuser-auth: { key-file: /b${actions} }`;
 
   it("needs user-auth with actions: [approve] and the repository in repos", () => {
     expect(section(false).watch?.repos).toHaveLength(1);

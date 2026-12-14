@@ -239,8 +239,8 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    waits for later steps: the hook into spawning (spawning is not designed yet), and Mini Apps
    calling an extension's methods or following its event sources.
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
-   tokens itself, the job `scripts/github-app-token.mjs` does today through `token-command`.
-   `token-command` keeps working. This step also brings
+   tokens itself, from the bot's `extensions.github.apps` (built). `token-command` stays only for
+   a token of the owner's choosing on a bot without Apps. This step also brings
    [creating an App](../../extensions/github/README.md#creating-an-app) through the manifest flow, the install link and the gap
    detection.
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session

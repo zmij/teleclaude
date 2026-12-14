@@ -1175,6 +1175,12 @@ function parseConfigBody(
   if (managed !== undefined) {
     mergeManaged(root, managed, managedBy);
   }
+  if (root.github !== undefined) {
+    // A bot's GitHub Apps are bound to it: extensions.github.apps in the bot's section.
+    throw new ConfigError(
+      `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`,
+    );
+  }
   rejectUnknownKeys(
     root,
     [
@@ -1188,14 +1194,9 @@ function parseConfigBody(
       "confirm",
       "telemetry",
       "sidecar",
-      "github",
     ],
     source,
   );
-  const githubApps =
-    root.github === undefined || root.github === null
-      ? undefined
-      : parseGithubRoot(root.github, `${source}: github`);
   const defaultSidecarScope =
     root.sidecar === undefined ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry =
@@ -1574,14 +1575,7 @@ function parseConfigBody(
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
           ...(() => {
-            const all = withGithubSection(
-              extensions,
-              watch,
-              webhooks,
-              githubAccess,
-              where,
-              githubApps,
-            );
+            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === undefined ? {} : { extensions: all };
           })(),
           ...(inline !== undefined && { inline }),
@@ -2323,42 +2317,35 @@ function githubAccessOf(
     if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
       return {};
     }
+    warnOlderUserAuth(map, section.where);
     return { value: map, at: section.where };
   }
   if (hasLegacy) {
     noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
+    warnOlderUserAuth(legacy, `${where}.github`);
     return { value: legacy, at: `${where}.github` };
   }
   return {};
 }
 
 /**
- * The root `github:` section, in the private config file only: the GitHub
- * Apps (`github.apps.<name>`: `app-id`, `key`), defined once for every bot. A
- * bot names the ones it uses in `extensions.github.app`; the GitHub extension
- * parses them (extensions/github/README.md#apps-and-bots). Here only the
- * shape and the names are checked.
+ * The sign-in App's client id and secret written in `user-auth` (the older
+ * form) are still read; an App is described once, in the section's `apps`.
  */
-interface GithubApps {
-  apps: Record<string, unknown>;
-  at: string;
-}
-
-function parseGithubRoot(value: unknown, where: string): GithubApps | undefined {
-  const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["apps"], where);
-  if (map.apps === undefined || map.apps === null) {
-    return undefined;
+function warnOlderUserAuth(section: unknown, where: string): void {
+  if (typeof section !== "object" || section === null) {
+    return;
   }
-  const apps = expectMap(map.apps, `${where}.apps`);
-  for (const name of Object.keys(apps)) {
-    if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
-      throw new ConfigError(
-        `${where}.apps: ${JSON.stringify(name)} is not an App name (lower-case letters, digits and -)`,
-      );
-    }
+  const userAuth = (section as Record<string, unknown>)["user-auth"];
+  if (
+    typeof userAuth === "object" &&
+    userAuth !== null &&
+    ("client-id" in userAuth || "client-secret-file" in userAuth)
+  ) {
+    noteWarning(
+      `${where}.user-auth: client-id and client-secret-file have moved to the App's entry in ${where}.apps (still read; move them)`,
+    );
   }
-  return { apps, at: `${where}.apps` };
 }
 
 /**
@@ -2374,7 +2361,6 @@ function withGithubSection(
   webhooks: WebhooksConfig | undefined,
   github: GithubAccessOf,
   where: string,
-  apps?: GithubApps,
 ): ExtensionSection[] | undefined {
   const section = extensions?.find((entry) => entry.name === "github");
   if (
@@ -2389,8 +2375,6 @@ function withGithubSection(
     ...(watch?.github !== undefined && { watch: watch.github }),
     ...(webhooks?.github !== undefined && { webhook: webhooks.github }),
     ...(github.value !== undefined && { access: github.value, accessAt: github.at }),
-    // The GitHub Apps of the whole config: the extension takes the ones the bot names.
-    ...(github.value !== undefined && apps !== undefined && { apps: apps.apps, appsAt: apps.at }),
   };
   return [
     ...(extensions ?? []).filter((entry) => entry !== section),

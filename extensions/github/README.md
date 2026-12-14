@@ -7,12 +7,16 @@ and GitHub access for sessions.
 
 ## Config
 
-There is no migration. Every key keeps its meaning, and all but one keep their place:
+Everything is per bot:
 
-- `extensions.github` (the token's source, the Apps it uses in `app`, `repos`, `user-auth`), in the
-  private config file only, with the Apps themselves in the file's top-level `github.apps`.
-  It was the bot's `github:`, which is still read, with a warning in status and doctor saying where
-  it moved;
+- `extensions.github`, in the private config file only: the bot's GitHub Apps (`apps`, a list of
+  `{name, app-id, key, client-id?, client-secret-file?}`, the one place an App is described), a
+  token of the owner's choosing for a bot without Apps (`token-env`, `token-file` or
+  `token-command`), `repos`, and `user-auth` (`key-file` and `actions`). It was the bot's `github:`,
+  which is still read, with a warning in status and doctor saying where it moved. There is no
+  top-level `github:`: a config with one is refused, naming `extensions.github.apps`. The older
+  `user-auth.client-id` and `client-secret-file` are still read, with a warning to move them to the
+  App's entry;
 - `watch.github`, with its repositories, `budget`, `interval` and `approve-button`;
 - `webhooks.github`, with its secret;
 - the apps' `github` and `github-user` route types.
@@ -46,21 +50,22 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
 - **The App's private key** is a path in the config file.
 - **Installations** are found automatically: the extension looks up where each App is installed, so
   the config names no installation ids.
-- **The config:** the Apps are defined once in the private central config, under
-  `github.apps: { <name>: { app-id, key: <path>, client-id, ... } }`. A bot names the ones it uses,
-  in order, with `github.app: <name>` or a list. Today's single-App `github:` shape keeps working.
-  Built so far: `github.apps.<name>` with `app-id` and `key` at the top of `config.yaml`, named by
-  `extensions.github.app`. With an App, a token source is optional: the `github` routes read with
-  the App's installation token too.
-- **Two Apps on one repository:** when several of a bot's Apps are installed on the same
-  repository, the first in the bot's list wins, unless the session asks for a specific App. A
-  session can list the Apps bound to its bot and ask for a token from a specific one.
+- **The config:** an App's settings are bound to the bot: the bot's `extensions.github.apps` lists
+  them, `{name, app-id, key}` each, with `client-id` and `client-secret-file` when people sign in
+  through it. An App serving two bots is listed in both. The extension's operations all use this
+  list: minting sessions' tokens, the `github` routes' reads (a token source is then optional),
+  and people's sign-in. Nothing else repeats App data.
+- **Choosing an App is the caller's:** a session names the App (`app` in `github_token`, `--app`
+  on `teleclaude git-credential` and `github-token`); a page names the App people sign in through
+  (`githubApp`). Only a caller that names none gets a default: the first of the bot's Apps
+  installed on the repository, or for sign-in the bot's only App with a client id.
 - **Identity per role** comes later: an App bound to a role, through the extension's own config
   keyed by role (deterministic, unlike a role instruction). The SDK tells the extension the roles
   of the session that calls it. Once a binding is in place, a session's request that names no App
   uses the App bound to the session's role. For now, all the sessions on a bot share its identity.
-- **Sign-in** for people (the board, the Approve button) uses the App the user chooses. The board
-  app is an optional example; a user may build an app of their own instead.
+- **Sign-in** for people (the board, the Approve button) uses the App the page names, among the
+  bot's Apps with a client id. A link remembers its App, so refreshes and sign-out use the same
+  one. The board app is an optional example; a user may build an app of their own instead.
 
 ### Creating an App
 
@@ -83,14 +88,15 @@ The extension helps create an App through GitHub's
 
 ### Whom sessions act as
 
-- **No App (a personal token):** sessions get the user's own token as it is, through the tool
-  result and `teleclaude git-credential`. `doctor` and status say plainly that sessions get the
-  user's own token.
+- **No App:** sessions get the bot's configured token (`token-env`, `token-file` or
+  `token-command`) as it is, through the tool result and `teleclaude git-credential`. Whose it is
+  the extension can't know, so `doctor`, status and the answers name it by its source ("the bot's
+  configured GitHub token (token-command)").
 - **With an App:** sessions get installation tokens the extension mints, and act as the App's bot.
   A token is narrowed to the one repository asked for and carries every permission the App's
   installation grants there; it is minted once per App and repository and handed out until five
   minutes before it expires. When none of the bot's Apps is installed on a configured repository,
-  the session gets the owner's own token if the bot has one, with a note saying so (and status
+  a session that named no App gets the bot's configured token if it has one, with a note saying so (and status
   names those repositories), else a refusal saying to install the App there.
 - **Only configured repositories:** a token for a repository outside `repos` is refused, with or
   without Apps.

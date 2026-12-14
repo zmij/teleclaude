@@ -49,6 +49,8 @@ export interface GithubUserRow {
   state: GithubLinkState;
   createdAt: number;
   lastUsedAt: number;
+  /** The bot's App (its name in `apps`) the person signed in through; absent for older links. */
+  githubApp?: string;
 }
 
 /** An audit row (github_actions). */
@@ -77,6 +79,7 @@ interface Raw {
   state: string;
   created_at: number;
   last_used_at: number;
+  github_app?: string | null;
 }
 
 export class GithubUserStore {
@@ -84,6 +87,13 @@ export class GithubUserStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    // github_app: the bot's App the person signed in through (NULL: from before Apps had
+    // names, the bot's first sign-in App). Added here, after GITHUB_USERS_SCHEMA, which is
+    // also the shape the bot's store handed over in.
+    const columns = db.prepare("PRAGMA table_info(github_users)").all() as { name: string }[];
+    if (columns.length > 0 && !columns.some((column) => column.name === "github_app")) {
+      db.exec("ALTER TABLE github_users ADD COLUMN github_app TEXT");
+    }
   }
 
   get(userId: number): GithubUserRow | undefined {
@@ -106,13 +116,13 @@ export class GithubUserStore {
     this.#db
       .prepare(
         `INSERT INTO github_users (user_id, github_id, login, avatar, access_token, access_expires_at,
-           refresh_token, refresh_expires_at, state, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           refresh_token, refresh_expires_at, state, created_at, last_used_at, github_app)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id) DO UPDATE SET github_id = excluded.github_id, login = excluded.login,
            avatar = excluded.avatar, access_token = excluded.access_token,
            access_expires_at = excluded.access_expires_at, refresh_token = excluded.refresh_token,
            refresh_expires_at = excluded.refresh_expires_at, state = excluded.state,
-           last_used_at = excluded.last_used_at`,
+           last_used_at = excluded.last_used_at, github_app = excluded.github_app`,
       )
       .run(
         row.userId,
@@ -126,6 +136,7 @@ export class GithubUserStore {
         row.state,
         row.createdAt,
         row.lastUsedAt,
+        row.githubApp ?? null,
       );
   }
 
@@ -199,5 +210,6 @@ function rowOf(raw: Raw): GithubUserRow {
     state: raw.state === "pending" || raw.state === "expired" ? raw.state : "active",
     createdAt: raw.created_at,
     lastUsedAt: raw.last_used_at,
+    ...(typeof raw.github_app === "string" && { githubApp: raw.github_app }),
   };
 }

@@ -14,7 +14,13 @@ import { importHandoff } from "./handoff.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
-import { describeToken, type SessionToken, SessionTokens, TokenRefusal } from "./session-tokens.js";
+import {
+  configuredSource,
+  describeToken,
+  type SessionToken,
+  SessionTokens,
+  TokenRefusal,
+} from "./session-tokens.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers } from "./users.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
@@ -122,6 +128,7 @@ export function githubExtension(
           apps: config.apps,
           repos: access?.repos ?? [],
           ownToken: () => proxy.ownToken(),
+          ...(access?.token !== undefined && { ownSource: configuredSource(access.token) }),
           ...(options.fetch !== undefined && { fetch: options.fetch }),
           ...(options.now !== undefined && { now: options.now }),
           ...(options.readKey !== undefined && { readKey: options.readKey }),
@@ -327,7 +334,7 @@ export function githubExtension(
 
 /** The help the sessions' `teleclaude:extensions` skill gets about tokens. */
 const TOKEN_SKILL = [
-  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: the bot owner's own token, or an installation token of the bot's GitHub App (you then act as the App's bot). With an App, name the repository (`repo: owner/name`); `app` picks one of the bot's Apps when several are installed there. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
+  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: an installation token of one of the bot's GitHub Apps (you then act as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command; whose it is depends on what the owner configured). With Apps, name the repository (`repo: owner/name`) and the App you act as (`app: <name>`, one of the bot's Apps): choosing the App is yours. Naming none, you get the first of the bot's Apps installed on the repository. `teleclaude git-credential` and `teleclaude github-token` take `--app=<name>` the same way. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
   "For git, let it ask teleclaude itself, once per clone (the session must stay attached to the bot):",
   "```sh\ngit config credential.https://github.com.helper '!teleclaude git-credential --bot=<bot>'\ngit config credential.https://github.com.useHttpPath true\n```",
   'and for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot> --repo=owner/name)" gh ...`. Without `teleclaude` on PATH, the plugin\'s `bin/teleclaude` works the same.',
@@ -338,7 +345,7 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
   sdk.tools.register({
     name: "token",
     description:
-      "A GitHub token for this session, to push and open pull requests without keys of its own: the bot owner's own token, or an installation token of the bot's GitHub App for the repository (then it acts as the App's bot).",
+      "A GitHub token for this session, to push and open pull requests without keys of its own: an installation token of one of the bot's GitHub Apps for the repository (then it acts as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command). Name the App with `app`; naming none gives the first of the bot's Apps installed on the repository.",
     inputSchema: {
       type: "object",
       properties: {
@@ -349,7 +356,7 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
         app: {
           type: "string",
           description:
-            "One of the bot's GitHub Apps, when several are installed on the repository.",
+            "The name of the bot's GitHub App to act as. Without it, the first of the bot's Apps installed on the repository.",
         },
       },
     },
@@ -377,7 +384,10 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
         data: {
           token: token.token.reveal(),
           ...(token.expiresAt !== undefined && { expiresAt: token.expiresAt }),
-          as: token.as.kind === "app" ? { app: token.as.app } : "personal",
+          as:
+            token.as.kind === "app"
+              ? { app: token.as.app }
+              : { configured: token.as.source ?? "token" },
           ...(token.note !== undefined && { note: token.note }),
         },
       };

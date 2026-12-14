@@ -48,21 +48,31 @@ redeem a code, refresh a token and revoke a grant.
 
 ## 2. Configuration
 
-In the bot's private `config.yaml` only (never a settings file), next to the existing `github:`
-token for reads:
+In the bot's private `config.yaml` only (never a settings file). The App is described once, in the
+bot's `extensions.github.apps`; `user-auth` holds only what is sign-in's own:
 
 ```yaml
 telegram:
   my_bot:
-    github:
-      token-file: ~/.config/teleclaude/github-token # reads, as today
-      repos: [zmij/teleclaude]
-      user-auth:
-        client-id: Iv23li0123456789abcd
-        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
-        key-file: ~/.config/teleclaude/github-user-key # chmod 600; created on first use
-        actions: [approve] # the write actions apps may offer; nothing else is allowed
+    extensions:
+      github:
+        apps:
+          - name: sign-in
+            app-id: 123456
+            key: ~/.config/teleclaude/sign-in-app.pem # chmod 600
+            client-id: Iv23li0123456789abcd
+            client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+        repos: [zmij/teleclaude]
+        user-auth:
+          key-file: ~/.config/teleclaude/github-user-key # chmod 600; created on first use
+          actions: [approve] # the write actions apps may offer; nothing else is allowed
 ```
+
+People sign in through one of the bot's Apps with a client id; the page names it (`githubApp` in
+`start`), and with only one such App it is the default. Each link remembers its App (the
+extension's `github_users.github_app`), so refresh and revoke use that App's client. The first
+version had `client-id` and `client-secret-file` in `user-auth`; they are still read, as an App
+named `user-auth`, with a warning to move them.
 
 An app opts in with a route in its `app.json`:
 

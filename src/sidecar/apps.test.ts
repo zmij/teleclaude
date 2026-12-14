@@ -1010,12 +1010,16 @@ describe("github-user routes", () => {
         access: (root) => ({
           "token-env": "GH",
           repos: ["zmij/teleclaude"],
-          "user-auth": {
-            "client-id": "Iv23liFAKEFAKE00",
-            "client-secret-file": path.join(root, "gh-secret"),
-            "key-file": path.join(root, "gh-key"),
-            actions,
-          },
+          apps: [
+            {
+              name: "board-app",
+              "app-id": 1,
+              key: path.join(root, "gh-app.pem"),
+              "client-id": "Iv23liFAKEFAKE00",
+              "client-secret-file": path.join(root, "gh-secret"),
+            },
+          ],
+          "user-auth": { "key-file": path.join(root, "gh-key"), actions },
         }),
         options: (root) => ({
           env: { GH: "github_pat_fake_for_tests_only" },
@@ -1096,10 +1100,17 @@ describe("github-user routes", () => {
         })
       ).status,
     ).toBe(400);
+    // The page names the bot's App to sign in through; one the bot hasn't is refused.
+    const unknownApp = await call("api/me/start", cookie, {
+      method: "POST",
+      body: JSON.stringify({ githubApp: "nope" }),
+    });
+    expect(unknownApp.status).toBe(400);
+    expect(JSON.stringify(await unknownApp.json())).toMatch(/no GitHub App nope/);
     const started = (await (
       await call("api/me/start", cookie, {
         method: "POST",
-        body: JSON.stringify({ return: "/tlc/apps/board/?tab=prs" }),
+        body: JSON.stringify({ return: "/tlc/apps/board/?tab=prs", githubApp: "board-app" }),
       })
     ).json()) as { url: string };
     const back = github.authorize(started.url);

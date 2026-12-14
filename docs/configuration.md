@@ -473,27 +473,29 @@ telegram:
         #   files: { config.json: { repo: owner/repo } } # JSON files served over or next to the folder's
     extensions:
       github: # optional, config.yaml only (never a settings file): GitHub for apps' read-only github routes and for sessions (github_token, teleclaude git-credential); see docs/apps.md#github-routes and docs/github-tokens.md
-        app: my-app # one or more of github.apps (a name or a list): sessions get its installation tokens, the first installed on a repository wins; a token source below is then optional
-        token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token); without app:, sessions get this token as it is
+        apps: # the GitHub Apps bound to this bot (the one place an App is described); a token source below is then optional
+          - name: my-app # the name callers pick it by (github_token's app, --app, a page's githubApp): lower-case letters, digits and -
+            app-id: 123456 # the App's numeric id (its settings page)
+            key: ~/.config/teleclaude/my-app.pem # its private key, chmod 600; the extension mints installation tokens itself
+            client-id: Iv23li0123456789abcd # optional, with client-secret-file: people may sign in through this App (user-auth)
+            client-secret-file: ~/.config/teleclaude/my-app-secret # chmod 600
+        token-file: ~/.config/teleclaude/github-token # a token of your own, for a bot without Apps (or where none is installed): one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/program, args...] (no shell); sessions get it as it is
         token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
         repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
-        user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
-          client-id: Iv23li0123456789abcd # the GitHub App's client id
-          client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+        user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes), through an App above with a client-id; see docs/apps.md#github-sign-in
           key-file: ~/.config/teleclaude/github-user-key # encrypts people's tokens; created on first sign-in
           actions: [approve] # optional: write actions apps may offer
 ```
 
-The GitHub Apps are defined once, at the top level of `config.yaml` (never a settings file), and
-each bot names the ones it uses in `extensions.github.app`:
+A caller chooses the App: `github_token` takes `app`, `teleclaude git-credential` and
+`teleclaude github-token` take `--app`, and a page's `signIn({githubApp})` names the App people sign
+in through. A caller that names none gets the first of the bot's Apps installed on the repository
+(for sign-in: the bot's only App with a `client-id`; with several, the page must name one).
 
-```yaml
-github: # optional: GitHub Apps for the bots' GitHub extension; see docs/github-tokens.md
-  apps:
-    my-app: # the name bots use in extensions.github.app: lower-case letters, digits and -
-      app-id: 123456 # the App's numeric id (its settings page)
-      key: ~/.config/teleclaude/my-app.pem # its private key, chmod 600
-```
+There is no top-level `github:`: a config that has one is refused, with an error pointing to
+`extensions.github.apps`. `client-id` and `client-secret-file` written under `user-auth` (the older
+form) are still read, with a warning in `/teleclaude status` and `/teleclaude doctor` to move them to
+the App's entry in `apps`.
 
 `extensions.github` was the bot's `github:` before; that key is still read, with a warning in
 `/teleclaude status` and `/teleclaude doctor` saying where it moved. A mistake in it turns only the

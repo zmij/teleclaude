@@ -94,7 +94,7 @@ function setUp(
   const tokens = new SessionTokens({
     apps,
     repos,
-    ...(own !== undefined && { ownToken: own }),
+    ...(own !== undefined && { ownToken: own, ownSource: "token-command" as const }),
     fetch: github.fetch,
     now: clock,
     readKey: async () => privateKey,
@@ -202,7 +202,7 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     expect(github.calls).toEqual([]);
   });
 
-  it("falls back to the owner's own token on a configured repository no App is on, saying so", async () => {
+  it("falls back to the bot's configured token on a configured repository no App is on, saying so", async () => {
     const { tokens, logs } = setUp(
       [OTHER, SLAVE],
       { "366444116 zmij/teleclaude": 77 },
@@ -210,13 +210,14 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     );
     const token = await tokens.token("zmij/elsewhere");
     expect(token.token.reveal()).toBe("ghp_owner_fake");
-    expect(token.as).toEqual({ kind: "personal" });
+    expect(token.as).toEqual({ kind: "configured", source: "token-command" });
     expect(token.note).toMatch(
-      /none of the bot's GitHub Apps \(other, slave\) is installed on zmij\/elsewhere, so this is the bot owner's own token/,
+      /none of the bot's GitHub Apps \(other, slave\) is installed on zmij\/elsewhere, so this is the bot's configured GitHub token \(token-command\)/,
     );
+    expect(token.note).not.toMatch(/owner/);
     expect(describeToken(token, "zmij/elsewhere")).toMatch(/Note: none of the bot's GitHub Apps/);
     expect(tokens.describe()).toMatch(
-      /no App is installed on zmij\/elsewhere: sessions get the owner's own token there/,
+      /no App is installed on zmij\/elsewhere: sessions get the bot's configured GitHub token \(token-command\) there/,
     );
     expect(logs.join("\n")).not.toContain("ghp_owner_fake");
     // Naming an App asks for that App: no fallback.
@@ -270,21 +271,24 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
 });
 
 describe("SessionTokens without an App", () => {
-  it("hands out the owner's own token as it is, for a configured repository or none", async () => {
+  it("hands out the bot's configured token as it is, for a configured repository or none", async () => {
     const { tokens, github } = setUp([], {}, async () => new Secret("ghp_owner_fake"));
     expect((await tokens.token()).token.reveal()).toBe("ghp_owner_fake");
     const forRepo = await tokens.token("zmij/teleclaude");
-    expect(forRepo.as).toEqual({ kind: "personal" });
+    expect(forRepo.as).toEqual({ kind: "configured", source: "token-command" });
     expect(forRepo.note).toBeUndefined();
     await expect(tokens.token("zmij/secret")).rejects.toThrow(/isn't configured for this bot/);
     await tokens.checkCoverage();
     expect(github.calls).toEqual([]);
-    expect(tokens.describe()).toMatch(/the owner's own GitHub token as it is.*act as the owner/);
+    expect(tokens.describe()).toMatch(
+      /the bot's configured GitHub token \(token-command\) as it is.*as whoever it belongs to/,
+    );
+    expect(tokens.describe()).not.toMatch(/owner/);
   });
 
   it("refuses an App, and says when the token can't be read", async () => {
     const { tokens } = setUp([], {}, async () => undefined);
-    await expect(tokens.token(undefined, "slave")).rejects.toThrow(/uses no GitHub App/);
+    await expect(tokens.token(undefined, "slave")).rejects.toThrow(/has no GitHub App/);
     await expect(tokens.token()).rejects.toThrow(/couldn't be read/);
   });
 });
@@ -316,7 +320,10 @@ describe("github_token's input and text", () => {
     expect(text).toContain("2026-12-14T13:00:00Z");
     expect(text.split("\n")).toContain("ghs_x");
     expect(
-      describeToken({ token: new Secret("ghp_y"), as: { kind: "personal" } }, undefined),
-    ).toMatch(/the bot owner's own GitHub token: you act as the owner/);
+      describeToken(
+        { token: new Secret("ghp_y"), as: { kind: "configured", source: "token-file" } },
+        undefined,
+      ),
+    ).toMatch(/the bot's configured GitHub token \(token-file\), not an App's/);
   });
 });
