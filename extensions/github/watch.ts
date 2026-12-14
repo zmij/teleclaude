@@ -13,8 +13,14 @@ import {
   type RepoWatch,
   type WatchItemEvent,
 } from "../../src/shared/watch.js";
-import type { WatchCursor } from "../../src/sidecar/watch-store.js";
-import { GITHUB_API, type HttpGet, pollGithubRepo, type RepoState, webhookEvent } from "./poll.js";
+import {
+  GITHUB_API,
+  type HttpGet,
+  pollGithubRepo,
+  type RepoState,
+  type WatchCursor,
+  webhookEvent,
+} from "./poll.js";
 
 /**
  * GitHub's watch (`watch.github`): polls the watched repositories, takes the

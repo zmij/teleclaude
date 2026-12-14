@@ -33,6 +33,7 @@ import { type ExtensionSection, isReservedCommand } from "../shared/config.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
+import { readHandoff, removeHandoff } from "./handoff.js";
 import type { InlineKeyboard } from "./telegram.js";
 
 /**
@@ -126,6 +127,12 @@ export interface ExtensionHostDeps {
   bot: { name: string; ownerId: number; fileKey: string };
   /** Whether a person has access to the bot now (default: only the owner). */
   hasAccess?: (userId: number) => boolean;
+  /**
+   * The bot's store file: handoff files of data the store's upgrades moved
+   * out for an extension sit beside it (src/sidecar/handoff.ts). Without it,
+   * extensions find none.
+   */
+  storeFile?: string;
   sections: readonly ExtensionSection[];
   load: ExtensionLoader;
   events: Logger;
@@ -305,6 +312,14 @@ export class ExtensionHost {
         return loaded.storage;
       },
       dataPath: (file) => host.dataPath(name, file),
+      handoff: {
+        read: () => (deps.storeFile === undefined ? undefined : readHandoff(deps.storeFile, name)),
+        remove: () => {
+          if (deps.storeFile !== undefined) {
+            removeHandoff(deps.storeFile, name);
+          }
+        },
+      },
       events: { source: (definition) => host.#source(name, definition) },
       endpoints: {
         register: (definition) => {

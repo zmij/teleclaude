@@ -8,6 +8,7 @@ import { watchValues } from "../../src/shared/watch.js";
 import { GITHUB_REPO } from "./access.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
 import { type GithubConfig, parseGithubSection } from "./config.js";
+import { importHandoff } from "./handoff.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
@@ -62,6 +63,32 @@ export function githubExtension(
     parseConfig: parseGithubSection,
     activate: async (sdk) => {
       const config = sdk.config;
+      const openUsers = (): DatabaseSync => {
+        if (usersDb === undefined) {
+          usersDb = new DatabaseSync(sdk.dataPath("users.sqlite"));
+          usersDb.exec(GITHUB_USERS_SCHEMA);
+        }
+        return usersDb;
+      };
+      // What the bot's store handed over when GitHub moved here: kept, then the file goes.
+      const handedOver = sdk.handoff.read();
+      if (handedOver !== undefined) {
+        try {
+          const counts = importHandoff(handedOver, sdk.storage, openUsers);
+          sdk.handoff.remove();
+          sdk.log.info("github.handoff_imported", "took over GitHub data from the bot's store", {
+            ...counts,
+          });
+        } catch (error) {
+          sdk.log.warn(
+            "github.handoff_failed",
+            "could not import GitHub data from the bot's store",
+            {
+              error: (error as Error).message,
+            },
+          );
+        }
+      }
       let source: EventSource | undefined;
       const access = config.access;
       // Reads for app routes and Approve buttons, with the bot's token.
@@ -83,11 +110,9 @@ export function githubExtension(
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
       if (access?.userAuth !== undefined) {
-        usersDb = new DatabaseSync(sdk.dataPath("users.sqlite"));
-        usersDb.exec(GITHUB_USERS_SCHEMA);
         users = new GithubUsers({
           config: access.userAuth,
-          store: new GithubUserStore(usersDb),
+          store: new GithubUserStore(openUsers()),
           ...(options.fetch !== undefined && { fetch: options.fetch }),
           ...(options.now !== undefined && { now: options.now }),
           ...(options.readFile !== undefined && { readFile: options.readFile }),

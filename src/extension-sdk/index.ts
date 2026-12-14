@@ -55,6 +55,15 @@ export interface ExtensionSdk<C = unknown> {
   readonly storage: ExtensionStorage;
   /** A file path of its own for anything bigger than key/value (a database of its own). */
   readonly dataPath: (file: string) => string;
+  /**
+   * Data the bot's store handed over when it moved out to this extension: a
+   * one-time file the store's upgrade wrote. `read` gives it (undefined when
+   * there is none); `remove` deletes it once the extension has kept the rows.
+   */
+  readonly handoff: {
+    read: () => unknown;
+    remove: () => void;
+  };
   readonly events: {
     /** Registers an event source; its events are routed like watches. */
     source: (definition: EventSourceDefinition) => EventSource;

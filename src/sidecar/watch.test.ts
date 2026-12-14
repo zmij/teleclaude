@@ -227,15 +227,14 @@ describe("the watch tables", () => {
     store.close();
     const file = path.join(dir, "bot.sqlite");
     const db = new DatabaseSync(file);
-    db.exec(
-      "DROP TABLE watch_cursors; DROP TABLE watch_items; DROP TABLE watch_queue; PRAGMA user_version = 30;",
-    );
+    db.exec("DROP TABLE watch_dropped; DROP TABLE watch_queue; PRAGMA user_version = 30;");
     db.close();
     store = MessageStore.open(file);
-    store.watch.setCursor("github", "a/b", { since: "x", baselineAt: T0 });
-    expect(store.watch.cursor("github", "a/b")).toEqual({ since: "x", baselineAt: T0 });
+    store.watch.enqueue("github", "a/b", "{}", T0, 1);
+    store.watch.enqueue("github", "a/b", "{}", T0, 1);
+    expect(store.watch.queueCounts("github").get("a/b")).toEqual({ queued: 1, dropped: 1 });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 

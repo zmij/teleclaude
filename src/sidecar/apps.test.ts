@@ -3298,7 +3298,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 
@@ -3314,7 +3314,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 
@@ -3330,7 +3330,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 
@@ -3357,7 +3357,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 
@@ -3374,24 +3374,25 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 
-  it("upgrades a schema 38 store with the GitHub sign-in tables, keeping its apps", async () => {
+  it("upgrades a schema 38 store through the GitHub tables and past them, keeping its apps", async () => {
     await publish(await folder("demo", { "index.html": "x" }));
     const file = path.join(h.root, "bot.sqlite");
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE github_users; DROP TABLE github_actions; PRAGMA user_version = 38;");
+    db.exec("PRAGMA user_version = 38;");
     db.close();
     const store = MessageStore.open(file);
     expect(store.apps.get("demo")?.id).toBe("demo");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("SELECT count(*) AS n FROM github_users").get() as { n: number }).toEqual({
-      n: 0,
-    });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
+    // GitHub's sign-ins are its extension's now (schema 50).
+    expect(
+      check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'github_users'").get(),
+    ).toEqual({ n: 0 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 50 });
     check.close();
   });
 

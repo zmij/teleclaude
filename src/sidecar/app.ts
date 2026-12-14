@@ -3637,6 +3637,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   const extensions = new ExtensionHost({
     bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
+    storeFile: store.file,
     sections: bot.extensions ?? [],
     load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
     bundled:

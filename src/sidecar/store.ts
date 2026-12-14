@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -37,6 +37,7 @@ import {
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
+import { handoffPath, writeHandoff } from "./handoff.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
 import {
@@ -72,7 +73,7 @@ import {
   StickerSetStore,
   StickerStashStore,
 } from "./sticker-store.js";
-import { WATCH_SCHEMA, WatchStore } from "./watch-store.js";
+import { WATCH_DROPPED_SCHEMA, WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
 function replyId(message: TgMessage): number | null {
@@ -103,7 +104,7 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 49;
+const SCHEMA_VERSION = 50;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -700,6 +701,8 @@ const SCOPE_COLUMN: Record<AccessScope, "dm" | "grp"> = { dm: "dm", group: "grp"
 
 export class MessageStore {
   readonly #db: DatabaseSync;
+  /** The store's file: handoff files for extensions sit beside it (src/sidecar/handoff.ts). */
+  readonly file: string;
   /** Polls the bot sent and their votes. */
   readonly polls: PollStore;
   readonly admin: AdminStore;
@@ -728,7 +731,8 @@ export class MessageStore {
   readonly #forwardedInChat;
   readonly #grants;
 
-  private constructor(db: DatabaseSync) {
+  private constructor(db: DatabaseSync, file: string) {
+    this.file = file;
     this.#db = db;
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
@@ -955,8 +959,14 @@ export class MessageStore {
     upgradeRoles(db); // 46 → 47: roles kept with identities
     db.exec(ROLE_LEADS_SCHEMA); // 47 → 48: the owner's lead choice per one-active role
     db.exec(ROLES_HELD_SCHEMA); // 48 → 49: the roles some session ever held
+    // 49 → 50: GitHub moves into its extension: its rows go to a handoff file
+    // the extension imports, then its tables go.
+    if (version > 0 && version < 50) {
+      handOffGithub(db, file);
+    }
+    db.exec(GITHUB_DROP);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    return new MessageStore(db);
+    return new MessageStore(db, file);
   }
 
   /**
@@ -3042,4 +3052,63 @@ export class MessageStore {
   close(): void {
     this.#db.close();
   }
+}
+
+/**
+ * Schema 50: the tables GitHub kept in the bot's store go (its extension keeps
+ * them now); the core keeps the watch queue and its dropped counts.
+ */
+const GITHUB_DROP = `
+  ${WATCH_DROPPED_SCHEMA}
+  INSERT OR IGNORE INTO watch_dropped (source, target, dropped)
+    SELECT source, target, dropped FROM watch_cursors WHERE dropped > 0;
+  DROP TABLE IF EXISTS watch_cursors;
+  DROP TABLE IF EXISTS watch_items;
+  DROP TABLE IF EXISTS github_users;
+  DROP TABLE IF EXISTS github_actions;
+`;
+
+/** What the GitHub extension imports from a store older than schema 50 (extensions/github/handoff.ts). */
+export interface GithubHandoff {
+  version: 1;
+  /** github_users and github_actions rows, as stored (tokens still encrypted). */
+  users: Record<string, unknown>[];
+  actions: Record<string, unknown>[];
+  /** Per repository: the poll's cursor and the items' last states. */
+  cursors: {
+    target: string;
+    since: string | null;
+    url: string | null;
+    etag: string | null;
+    baseline_at: number;
+    polled_at: number | null;
+  }[];
+  items: { target: string; item: string; state: string; updated_at: number }[];
+}
+
+/**
+ * Writes the GitHub rows of a store older than schema 50 to the handoff file
+ * (src/sidecar/handoff.ts), when there are any. A file left by an earlier,
+ * interrupted upgrade is kept: its rows are the ones to import.
+ */
+function handOffGithub(db: DatabaseSync, file: string): void {
+  if (existsSync(handoffPath(file, "github"))) {
+    return;
+  }
+  const rows = (sql: string) => db.prepare(sql).all() as Record<string, unknown>[];
+  const data: GithubHandoff = {
+    version: 1,
+    users: rows("SELECT * FROM github_users ORDER BY user_id"),
+    actions: rows("SELECT * FROM github_actions ORDER BY id"),
+    cursors: rows(
+      "SELECT target, since, url, etag, baseline_at, polled_at FROM watch_cursors WHERE source = 'github' ORDER BY target",
+    ) as GithubHandoff["cursors"],
+    items: rows(
+      "SELECT target, item, state, updated_at FROM watch_items WHERE source = 'github' ORDER BY target, item",
+    ) as GithubHandoff["items"],
+  };
+  if (data.users.length + data.actions.length + data.cursors.length + data.items.length === 0) {
+    return;
+  }
+  writeHandoff(file, "github", data);
 }
