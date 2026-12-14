@@ -5216,11 +5216,6 @@ export const register: Register = (on, options) => {
         args.push(`--thread=${input.thread_id}`);
       }
       toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
-    } else if (fanOut !== undefined) {
-      // The sidecar sends it where the @all came from.
-      if (bot === undefined && lastChat !== undefined) {
-        bot = lastChat.bot;
-      }
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
