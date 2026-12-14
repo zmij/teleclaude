@@ -53,7 +53,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
-import { ROLE_NAME } from "./roles.js";
+import { ROLE_NAME, type SessionGuidance } from "./roles.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -314,6 +314,8 @@ export interface MessagePayload {
   dm?: DmDelivery;
   /** Set when it reached the front desk though it was meant for another session. */
   meantFor?: MeantFor;
+  /** The role it was dispatched through (#255): a route's `role:`, or the front desk's catch-all. */
+  role?: string;
 }
 
 /**
@@ -410,7 +412,15 @@ export type SessionEvent =
       held: string[];
       by: "owner" | "config";
       dropped?: string[];
+      /** What it is told and allowed as the roles it holds now (#255). */
+      guidance?: SessionGuidance;
     }
+  /**
+   * What this session is told and allowed on the bot changed though its roles
+   * did not (#255): an instruction file was edited. Applied after the
+   * session's current turn.
+   */
+  | { type: "guidance"; guidance: SessionGuidance }
   /**
    * The owner moved watches between sessions (`/frontdesk`, carrying the old
    * front desk's watches over): this session's tag changes and topic watches
@@ -1641,6 +1651,8 @@ export interface RolesResult {
   byCommand: boolean;
   /** The roles it holds: the set, else the bot's default; empty: generic. */
   held: string[];
+  /** What it is told and allowed as those roles (#255). */
+  guidance?: SessionGuidance;
 }
 
 /** What a `lead` request did. */
@@ -2132,7 +2144,13 @@ export interface WrapResult {
   threadId?: number;
 }
 
-export type ServerMessage = Response | { type: "event"; event: SessionEvent };
+/**
+ * An event as the sidecar sends it: a role's work (not a message, which says
+ * so in its own `role`) names the role it was dispatched through (#255).
+ */
+export type RoutedEvent = SessionEvent & { asRole?: string };
+
+export type ServerMessage = Response | { type: "event"; event: RoutedEvent };
 
 export const ACCESS_ACTIONS = ["list", "allow", "revoke"] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];

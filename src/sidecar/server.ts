@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { hostname, userInfo } from "node:os";
@@ -57,6 +58,7 @@ import {
   type Request,
   type Response,
   type RolesSource,
+  type RoutedEvent,
   type SenderRef,
   type SendMediaRequest,
   type SendOutcome,
@@ -79,9 +81,12 @@ import {
   effectiveRoles,
   FRONT_DESK_ROLE,
   GENERIC_ROLE,
+  guidanceFor,
+  instructionFiles,
   type RoleDefinition,
   type RolesConfig,
   rolesText,
+  type SessionGuidance,
 } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
 import {
@@ -288,6 +293,8 @@ export interface IncomingMessage {
   dm?: DmDelivery;
   /** Set when it reached the front desk though it was meant for another session (#225). */
   meantFor?: MeantFor;
+  /** The role it was dispatched through (#255). */
+  role?: string;
 }
 
 /** Requests a bot in setup mode still answers: bookkeeping and read-only views. */
@@ -418,6 +425,13 @@ export interface SidecarServerOptions {
    * the defined ones. Without it, only the built-in front desk, and generic.
    */
   roles?: RolesConfig;
+  /** Reads a role instruction file (#255); defaults to reading it from disk. */
+  readInstructions?: (file: string) => string;
+  /**
+   * How often edited role instruction files are looked for (#255), in
+   * milliseconds; 0: never (tests call `refreshGuidance`). Default 30 s.
+   */
+  guidanceCheckMs?: number;
   /**
    * The session a private chat of someone with access (not the owner) goes
    * to, by name (`dms:`, #225); undefined: the front desk.
@@ -940,6 +954,10 @@ export class SidecarServer {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   readonly #roles = new Map<string, string[]>();
+  /** The guidance last sent to each attached session (#255), as JSON. */
+  readonly #sentGuidance = new Map<string, string>();
+  /** Looks for edited role instruction files (#255). */
+  #guidanceTimer: NodeJS.Timeout | undefined;
   /** Routing by role: what each role's dispatch keeps (its active holder, its last turn). */
   readonly #roleStates = new Map<string, RoleState>();
   /** The owner's lead choices per role when there is no store. */
@@ -1108,12 +1126,26 @@ export class SidecarServer {
     });
     await chmod(socketPath, 0o600);
     this.#armIdleTimer();
+    this.#armGuidanceTimer();
+  }
+
+  /** Looks for edited role instruction files now and then, when the bot's roles name any (#255). */
+  #armGuidanceTimer(): void {
+    const every = this.#options.guidanceCheckMs ?? 30_000;
+    if (every <= 0 || instructionFiles(this.#rolesConfig).length === 0) {
+      return;
+    }
+    clearInterval(this.#guidanceTimer);
+    this.#guidanceTimer = setInterval(() => this.refreshGuidance(), every);
+    this.#guidanceTimer.unref();
   }
 
   /** Stops accepting connections and closes the open ones. */
   async close(): Promise<void> {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = undefined;
+    clearInterval(this.#guidanceTimer);
+    this.#guidanceTimer = undefined;
     clearTimeout(this.#resetTimer?.timer);
     this.#resetTimer = undefined;
     // No renames while shutting down: the wrappers' connections drop with the sidecar.
@@ -1187,7 +1219,7 @@ export class SidecarServer {
       return false;
     }
     if (decision.action === "hold-role") {
-      this.#hold(roleHeldKey(decision.role), message);
+      this.#hold(roleHeldKey(decision.role), { ...message, role: decision.role });
       await this.#tellOffline(
         roleHeldKey(decision.role),
         decision.role,
@@ -1196,8 +1228,12 @@ export class SidecarServer {
       );
       return false;
     }
-    const routed: IncomingMessage =
-      decision.meantFor === undefined ? message : { ...message, meantFor: decision.meantFor };
+    const routed: IncomingMessage = {
+      ...message,
+      ...(decision.meantFor !== undefined && { meantFor: decision.meantFor }),
+      // Dispatched through a role (#255): the role travels with it.
+      ...(decision.role !== undefined && { role: decision.role }),
+    };
     if (decision.session !== undefined) {
       for (const session of [decision.session, ...(decision.also ?? [])]) {
         this.#write(this.#connectionFor(session, routed), {
@@ -1251,9 +1287,13 @@ export class SidecarServer {
       this.#log("a message for the front desk is kept: it is out of usage limits");
       return false;
     }
-    this.#write(this.#connectionFor(attached, routed), {
+    // The catch-all is the front desk role's work (#255), when the session holds it.
+    const frontRole = routed.role ?? this.#frontDeskRole(attached);
+    const asFront: IncomingMessage =
+      frontRole === undefined ? routed : { ...routed, role: frontRole };
+    this.#write(this.#connectionFor(attached, asFront), {
       type: "event",
-      event: { type: "message", ...routed },
+      event: { type: "message", ...asFront },
     });
     this.#queueForRole(attached.sessionId, routed);
     return true;
@@ -1416,6 +1456,16 @@ export class SidecarServer {
    * own topic in the owner's chat (several sessions were attached at some
    * time). A lone session is not told it holds the role.
    */
+  /**
+   * The front desk's role, for what reaches a session as the front desk's
+   * catch-all (#255): set when roles matter and it holds the role.
+   */
+  #frontDeskRole(session: Registration): string | undefined {
+    return this.#roleMatters(session) && this.#heldBy(session.sessionId).includes(FRONT_DESK_ROLE)
+      ? FRONT_DESK_ROLE
+      : undefined;
+  }
+
   #roleMatters(current: Registration): boolean {
     if (this.#attachments.attachedAll().some((s) => s.sessionId !== current.sessionId)) {
       return true;
@@ -1490,6 +1540,49 @@ export class SidecarServer {
     return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
   }
 
+  /**
+   * What a session is told and allowed as the roles it holds (#255), noted as
+   * sent so an edited instruction file reaches it once. An instruction file
+   * that can't be read is logged and left out.
+   */
+  #guidance(sessionId: string): SessionGuidance {
+    const read = this.#options.readInstructions ?? ((file: string) => readFileSync(file, "utf8"));
+    const guidance = guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read);
+    const sent = JSON.stringify(guidance);
+    if (this.#sentGuidance.get(sessionId) !== sent) {
+      for (const problem of guidance.problems ?? []) {
+        this.#log(`reading role instructions failed: ${problem}`);
+      }
+    }
+    this.#sentGuidance.set(sessionId, sent);
+    return guidance;
+  }
+
+  /**
+   * Sends each attached session its guidance again where it changed though
+   * its roles did not: an instruction file was edited (#255). Its plugin
+   * applies it after the session's current turn.
+   */
+  refreshGuidance(): void {
+    const attached = this.#attachments.attachedAll();
+    const ids = new Set(attached.map((session) => session.sessionId));
+    for (const id of [...this.#sentGuidance.keys()]) {
+      if (!ids.has(id)) {
+        this.#sentGuidance.delete(id);
+      }
+    }
+    for (const session of attached) {
+      const before = this.#sentGuidance.get(session.sessionId);
+      if (before === undefined) {
+        continue;
+      }
+      const guidance = this.#guidance(session.sessionId);
+      if (JSON.stringify(guidance) !== before) {
+        this.#write(session.connection, { type: "event", event: { type: "guidance", guidance } });
+      }
+    }
+  }
+
   /** Whether holding these roles (set, or none: the default) makes a session eligible for the front desk. */
   #frontDeskCapable(set: readonly string[] | undefined): boolean {
     return effectiveRoles(set, this.#rolesConfig).includes(FRONT_DESK_ROLE);
@@ -1512,6 +1605,7 @@ export class SidecarServer {
         type: "roles",
         ...(set !== undefined && { roles: set }),
         held,
+        guidance: this.#guidance(sessionId),
         by: "config",
         dropped,
       },
@@ -1751,11 +1845,14 @@ export class SidecarServer {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== undefined && !this.#roleMatters(lone)) {
-      return this.#sessionTarget(lone);
+      // It takes everything; work routed to a role it holds still says so (#255).
+      return this.#heldBy(lone.sessionId).includes(role)
+        ? { ...this.#sessionTarget(lone), role }
+        : this.#sessionTarget(lone);
     }
     if (role === FRONT_DESK_ROLE) {
       const front = this.#attachments.attached;
-      return front === undefined ? undefined : this.#sessionTarget(front);
+      return front === undefined ? undefined : { ...this.#sessionTarget(front), role };
     }
     const holders: RoleHolder<Registration>[] = this.#attachments
       // In attach order: which session is the front desk does not change a role's dispatch.
@@ -1953,7 +2050,7 @@ export class SidecarServer {
         continue;
       }
       this.#offlineTold.delete(roleHeldKey(role));
-      this.#deliverHeldItems(held, session, `role ${role}`);
+      this.#deliverHeldItems(held, session, `role ${role}`, undefined, role);
       this.#log(
         `role ${role}: ${held.length} held message(s) delivered to ${this.#identityOf(session.sessionId)}`,
       );
@@ -2014,6 +2111,7 @@ export class SidecarServer {
           type: "roles",
           roles,
           held: effectiveRoles(roles, this.#rolesConfig),
+          guidance: this.#guidance(sessionId),
           by: "owner",
         },
       });
@@ -2073,12 +2171,14 @@ export class SidecarServer {
         continue;
       }
       for (const { message, name } of fresh) {
+        const role = message.role ?? this.#frontDeskRole(front);
         const moved: IncomingMessage = {
           ...message,
           meantFor: message.meantFor ?? {
             session: name ?? "the previous front desk",
             reason: "offline",
           },
+          ...(role !== undefined && { role }),
         };
         if (this.#attachments.frontLimited()) {
           this.#hold(FRONT_DESK_KEPT, moved);
@@ -2109,7 +2209,7 @@ export class SidecarServer {
     }
     const held = this.#takeHeld(FRONT_DESK_KEPT);
     // Together, as any held messages (#225).
-    this.#deliverHeldItems(held, front, "the front desk");
+    this.#deliverHeldItems(held, front, "the front desk", undefined, this.#frontDeskRole(front));
     for (const text of held) {
       const message = parseHeldMessage(text);
       if (message !== undefined) {
@@ -2135,7 +2235,7 @@ export class SidecarServer {
       const held = this.#takeHeld(roleHeldKey(role));
       this.#offlineTold.delete(roleHeldKey(role));
       for (const session of [target.session, ...(target.also ?? [])]) {
-        this.#deliverHeldItems(held, session, `role ${role}`);
+        this.#deliverHeldItems(held, session, `role ${role}`, undefined, role);
       }
       this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
     }
@@ -2276,11 +2376,13 @@ export class SidecarServer {
     if (held.length === 0) {
       return { ok: true, count: 0, name };
     }
-    this.#deliverHeldItems(held, session, `role ${role}`, {
-      session: role,
+    this.#deliverHeldItems(
+      held,
+      session,
+      `role ${role}`,
+      { session: role, role, reason: "handoff" },
       role,
-      reason: "handoff",
-    });
+    );
     this.#log(`${held.length} message(s) kept for ${role} handed to ${name}`);
     return { ok: true, count: held.length, name };
   }
@@ -2556,7 +2658,7 @@ export class SidecarServer {
    * Holds a message (or, wrapped as `{ heldEvent }`, an event) for the away
    * session under an identity, in the store when there is one.
    */
-  #hold(identity: string, item: IncomingMessage | { heldEvent: SessionEvent }): void {
+  #hold(identity: string, item: IncomingMessage | { heldEvent: RoutedEvent }): void {
     this.#holdText(identity, JSON.stringify(item));
   }
 
@@ -2610,28 +2712,39 @@ export class SidecarServer {
    * came; messages for its wrapper one by one too (the owner's own turns);
    * the rest together, as one `held-messages` event when there are several,
    * so the session reads them as a whole (they may contradict or cancel each
-   * other). `meantFor` marks messages handed over from another session.
+   * other). `meantFor` marks messages handed over from another session;
+   * `role`, work kept for a role, which says so where it does not yet (#255).
    */
   #deliverHeldItems(
     held: string[],
     session: Registration,
     from: string,
     meantFor?: MeantFor,
+    role?: string,
   ): void {
     const batch: IncomingMessage[] = [];
     for (const text of held) {
-      let parsed: IncomingMessage | { heldEvent: SessionEvent };
+      let parsed: IncomingMessage | { heldEvent: RoutedEvent };
       try {
-        parsed = JSON.parse(text) as IncomingMessage | { heldEvent: SessionEvent };
+        parsed = JSON.parse(text) as IncomingMessage | { heldEvent: RoutedEvent };
       } catch {
         this.#log(`a message held for session ${from} is unreadable; dropped`);
         continue;
       }
       if ("heldEvent" in parsed) {
-        this.#write(session.connection, { type: "event", event: parsed.heldEvent });
+        const event = parsed.heldEvent;
+        this.#write(session.connection, {
+          type: "event",
+          event:
+            role === undefined || event.asRole !== undefined ? event : { ...event, asRole: role },
+        });
         continue;
       }
-      const message: IncomingMessage = meantFor === undefined ? parsed : { ...parsed, meantFor };
+      const message: IncomingMessage = {
+        ...parsed,
+        ...(meantFor !== undefined && { meantFor }),
+        ...(role !== undefined && parsed.role === undefined && { role }),
+      };
       const connection = this.#connectionFor(session, message);
       if (connection !== session.connection) {
         this.#write(connection, { type: "event", event: { type: "message", ...message } });
@@ -3040,21 +3153,31 @@ export class SidecarServer {
       return;
     }
     if (decision.action === "hold-role") {
-      this.#hold(roleHeldKey(decision.role), { heldEvent: event });
+      this.#hold(roleHeldKey(decision.role), {
+        heldEvent: { ...event, asRole: decision.role },
+      });
       return;
     }
+    // A role's work names the role (#255): its route's, or the front desk's catch-all.
+    const routed: RoutedEvent =
+      decision.role === undefined ? event : { ...event, asRole: decision.role };
     for (const also of decision.also ?? []) {
-      this.#write(also.connection, { type: "event", event });
+      this.#write(also.connection, { type: "event", event: routed });
     }
     const attached = decision.session ?? this.#attachments.attached;
     if (attached === undefined) {
       this.#options.telemetry?.sessionEvent(event.type, false);
       return;
     }
-    const noted =
-      decision.meantFor !== undefined && event.type === "button-press"
-        ? { ...event, meantFor: decision.meantFor }
-        : event;
+    const frontRole =
+      decision.session === undefined && decision.role === undefined
+        ? this.#frontDeskRole(attached)
+        : undefined;
+    const roled: RoutedEvent = frontRole === undefined ? routed : { ...routed, asRole: frontRole };
+    const noted: RoutedEvent =
+      decision.meantFor !== undefined && roled.type === "button-press"
+        ? { ...roled, meantFor: decision.meantFor }
+        : roled;
     this.#write(attached.connection, { type: "event", event: noted });
   }
 
@@ -4198,6 +4321,7 @@ export class SidecarServer {
             ...(roles.set !== undefined && { set: roles.set }),
             byCommand: roles.byCommand,
             held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId),
           },
         });
         await this.#apply(result.effects);
@@ -4619,6 +4743,7 @@ export class SidecarServer {
             ...(set !== undefined && { set }),
             byCommand: set !== undefined,
             held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId),
           },
         });
         return;
@@ -4646,7 +4771,12 @@ export class SidecarServer {
           type: "response",
           id,
           ok: true,
-          roles: { set: kept, byCommand: true, held: this.#heldBy(sessionId) },
+          roles: {
+            set: kept,
+            byCommand: true,
+            held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId),
+          },
         });
         return;
       }

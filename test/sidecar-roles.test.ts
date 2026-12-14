@@ -43,7 +43,10 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
   let server: SidecarServer | undefined;
   const open: SidecarConnection[] = [];
 
-  async function start(roles?: RolesConfig): Promise<SidecarServer> {
+  async function start(
+    roles?: RolesConfig,
+    readInstructions?: (file: string) => string,
+  ): Promise<SidecarServer> {
     const started = new SidecarServer({
       messenger: owner,
       ownerChatId: OWNER_CHAT,
@@ -52,6 +55,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       onIdle: () => {},
       sessions: store.sessions,
       ...(roles !== undefined && { roles }),
+      ...(readInstructions !== undefined && { readInstructions, guidanceCheckMs: 0 }),
     });
     await started.listen(socketPath);
     server = started;
@@ -110,7 +114,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       identity: { name: "b" },
       roles: ["designer", "front-desk"],
     });
-    expect(reply.roles).toEqual({
+    expect(reply.roles).toMatchObject({
       set: ["designer", "front-desk"],
       byCommand: true,
       held: ["designer", "front-desk"],
@@ -132,7 +136,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
     await start({ ...DESIGNER, default: "front-desk" });
     await session("a");
     const reply = await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
-    expect(reply.roles).toEqual({ byCommand: false, held: ["front-desk"] });
+    expect(reply.roles).toMatchObject({ byCommand: false, held: ["front-desk"] });
     await session("b");
     const cleared = await ctl({
       type: "attach",
@@ -140,7 +144,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       identity: { name: "b" },
       roles: [],
     });
-    expect(cleared.roles).toEqual({ set: [], byCommand: true, held: ["front-desk"] });
+    expect(cleared.roles).toMatchObject({ set: [], byCommand: true, held: ["front-desk"] });
     const set = await ctl({ type: "roles", sessionId: "b", roles: ["designer"] });
     expect(set.roles?.held).toEqual(["designer"]);
     const again = await ctl({ type: "roles", sessionId: "b", roles: [] });
@@ -156,7 +160,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
     expect(sidecar.attachedLabel).toBe("project-a");
     const led = await ctl({ type: "lead", sessionId: "b", role: "front-desk" });
     expect(led.lead).toEqual({ moved: true, roleAdded: true });
-    expect(led.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(led.roles).toMatchObject({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
     expect(sidecar.attachedLabel).toBe("project-b");
     expect((await ctl({ type: "lead", sessionId: "b", role: "front-desk" })).lead).toEqual({
       moved: false,
@@ -197,7 +201,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
     expect(store.sessions.roles(id)).toEqual({ roles: ["designer"], byCommand: false });
     // A person's /teleclaude role sets them: kept as by command.
     const set = await ctl({ type: "roles", sessionId: "a", roles: ["front-desk"] });
-    expect(set.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(set.roles).toMatchObject({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
     await ctl({ type: "detach", sessionId: "a" });
     // A later launch with --role does not replace what a person set.
     const again = await ctl({
@@ -207,7 +211,11 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       roles: ["designer"],
       rolesSource: "launch",
     });
-    expect(again.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(again.roles).toMatchObject({
+      set: ["front-desk"],
+      byCommand: true,
+      held: ["front-desk"],
+    });
     // An attach that names none keeps what is stored.
     await ctl({ type: "detach", sessionId: "a" });
     const silent = await ctl({ type: "attach", sessionId: "a", identity: { id, name: "a" } });
@@ -250,9 +258,13 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       identity: { id: reply.identity?.id ?? "", name: "b" },
       roles: ["designer", "front-desk"],
     });
-    expect(back.roles).toEqual({ set: ["front-desk"], byCommand: true, held: ["front-desk"] });
+    expect(back.roles).toMatchObject({
+      set: ["front-desk"],
+      byCommand: true,
+      held: ["front-desk"],
+    });
     await vi.waitFor(() =>
-      expect(rolesEvents(b.events)).toEqual([
+      expect(rolesEvents(b.events)).toMatchObject([
         {
           type: "roles",
           roles: ["front-desk"],
@@ -265,7 +277,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
     expect(owner.sent).toContain(
       "b no longer holds designer: the bot config does not define it any more. It holds front-desk.",
     );
-    expect(rolesEvents(a.events)).toEqual([]);
+    expect(rolesEvents(a.events)).toMatchObject([]);
   });
 
   it("drops roles quietly on a bot with one session", async () => {
@@ -278,8 +290,8 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       roles: ["designer"],
     });
     // Nothing left: none set, the bot's default (generic) applies.
-    expect(reply.roles).toEqual({ byCommand: false, held: [] });
-    expect(rolesEvents(a.events)).toEqual([]);
+    expect(reply.roles).toMatchObject({ byCommand: false, held: [] });
+    expect(rolesEvents(a.events)).toMatchObject([]);
     expect(owner.sent.some((text) => text.includes("no longer holds"))).toBe(false);
   });
 
@@ -305,7 +317,7 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       held: ["designer"],
     });
     await vi.waitFor(() =>
-      expect(rolesEvents(b.events)).toEqual([
+      expect(rolesEvents(b.events)).toMatchObject([
         { type: "roles", roles: ["designer"], held: ["designer"], by: "owner" },
       ]),
     );
@@ -354,10 +366,61 @@ describe("sidecar IPC: roles (docs/design/roles.md)", () => {
       (await ctl({ type: "attach", sessionId: "b", identity: { name: "b" } })).identity?.id ?? "";
     expect(await sidecar.makeFrontDesk(bId)).toMatchObject({ status: "moved", roleAdded: true });
     await vi.waitFor(() =>
-      expect(rolesEvents(b.events)).toEqual([
+      expect(rolesEvents(b.events)).toMatchObject([
         { type: "roles", roles: ["front-desk"], held: ["front-desk"], by: "owner" },
       ]),
     );
     expect(store.sessions.roles(bId)).toEqual({ roles: ["front-desk"], byCommand: true });
+  });
+
+  it("sends each session its instructions and tool rules, and again when a file changes (#255)", async () => {
+    const files: Record<string, string> = { "/cfg/designer.md": "Draw first." };
+    const sidecar = await start(
+      {
+        default: "generic",
+        instructions: { text: "Be brief." },
+        defined: new Map([
+          ["front-desk", { dispatch: "one-active" }],
+          [
+            "designer",
+            {
+              dispatch: "first-available",
+              instructions: { file: "/cfg/designer.md" },
+              tools: { allow: ["Read"], deny: ["WebFetch"] },
+            },
+          ],
+        ]),
+      },
+      (file) => files[file] ?? "",
+    );
+    const a = await session("a");
+    const reply = await ctl({ type: "attach", sessionId: "a", identity: { name: "a" } });
+    expect(reply.roles?.guidance).toEqual({
+      instructions: "Be brief.",
+      roles: [],
+      tools: { allow: [], deny: [] },
+    });
+    const set = await ctl({ type: "roles", sessionId: "a", roles: ["designer"] });
+    expect(set.roles?.guidance).toEqual({
+      instructions: "Be brief.",
+      roles: [{ role: "designer", instructions: "Draw first." }],
+      tools: { allow: ["Read"], deny: ["WebFetch"] },
+    });
+    const guidanceEvents = () => a.events.filter((event) => event.type === "guidance");
+    sidecar.refreshGuidance();
+    files["/cfg/designer.md"] = "Draw, then ask.";
+    sidecar.refreshGuidance();
+    await vi.waitFor(() =>
+      expect(guidanceEvents()).toEqual([
+        {
+          type: "guidance",
+          guidance: {
+            instructions: "Be brief.",
+            roles: [{ role: "designer", instructions: "Draw, then ask." }],
+            tools: { allow: ["Read"], deny: ["WebFetch"] },
+          },
+        },
+      ]),
+    );
   });
 });

@@ -29,6 +29,15 @@ describe("decideRoute (#225, step 4)", () => {
     expect(decideRoute({ watch: here("d") })).toMatchObject({ rule: "watch", session: "d" });
   });
 
+  it("names the role a route went through when it delivers (#255)", () => {
+    expect(decideRoute({ topic: { ...here("a"), role: "designer" } })).toEqual({
+      action: "deliver",
+      rule: "topic",
+      session: "a",
+      role: "designer",
+    });
+  });
+
   it("applies the rules in order: topic, reply, creator, watch", () => {
     const all = { topic: here("t"), reply: here("r"), creator: here("c"), watch: here("w") };
     expect(decideRoute(all)).toMatchObject({ rule: "topic", session: "t" });
