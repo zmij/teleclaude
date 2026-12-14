@@ -24136,23 +24136,23 @@ function parseLinkPreview(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("linkPreview must be true, false or {url?, above?, large?}");
   }
-  const record = value;
-  const unknown = Object.keys(record).filter((key) => !["url", "above", "large"].includes(key));
+  const record2 = value;
+  const unknown = Object.keys(record2).filter((key) => !["url", "above", "large"].includes(key));
   if (unknown.length > 0) {
     throw new Error(`linkPreview: unknown field(s) ${unknown.join(", ")}`);
   }
-  if (record.url !== void 0 && (typeof record.url !== "string" || record.url.length > 2048 || !SAFE_URL.test(record.url))) {
+  if (record2.url !== void 0 && (typeof record2.url !== "string" || record2.url.length > 2048 || !SAFE_URL.test(record2.url))) {
     throw new Error("linkPreview.url must be an https:// or http:// address");
   }
   for (const key of ["above", "large"]) {
-    if (record[key] !== void 0 && typeof record[key] !== "boolean") {
+    if (record2[key] !== void 0 && typeof record2[key] !== "boolean") {
       throw new Error(`linkPreview.${key} must be true or false`);
     }
   }
   return {
-    ...typeof record.url === "string" && { url: record.url },
-    ...record.above === true && { above: true },
-    ...record.large === true && { large: true }
+    ...typeof record2.url === "string" && { url: record2.url },
+    ...record2.above === true && { above: true },
+    ...record2.large === true && { large: true }
   };
 }
 __name(parseLinkPreview, "parseLinkPreview");
@@ -24791,8 +24791,8 @@ function checkData(name, value, limit = WIDGET_LIMITS.data) {
   return value;
 }
 __name(checkData, "checkData");
-function positiveInt(record, name) {
-  const value = record[name];
+function positiveInt(record2, name) {
+  const value = record2[name];
   if (value === void 0) {
     return void 0;
   }
@@ -24802,8 +24802,8 @@ function positiveInt(record, name) {
   return value;
 }
 __name(positiveInt, "positiveInt");
-function widgetId(record) {
-  const id = positiveInt(record, "widgetId");
+function widgetId(record2) {
+  const id = positiveInt(record2, "widgetId");
   if (id === void 0) {
     throw new WidgetError("widgetId is required: the id create or list gave");
   }
@@ -24814,15 +24814,15 @@ function parseWidgetAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new WidgetError("the widget action must be an object with a kind");
   }
-  const record = value;
-  switch (record.kind) {
+  const record2 = value;
+  switch (record2.kind) {
     case "create": {
-      const path14 = record.layoutPath;
+      const path14 = record2.layoutPath;
       if (typeof path14 !== "string" || !path14.startsWith("/") || path14.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
-      const width = positiveInt(record, "width");
-      const height = positiveInt(record, "height");
+      const width = positiveInt(record2, "width");
+      const height = positiveInt(record2, "height");
       if (width !== void 0 && (width < WIDGET_LIMITS.minWidth || width > WIDGET_LIMITS.maxWidth)) {
         throw new WidgetError(`width must be ${WIDGET_LIMITS.minWidth}-${WIDGET_LIMITS.maxWidth}`);
       }
@@ -24831,87 +24831,87 @@ function parseWidgetAction(value) {
           `height must be ${WIDGET_LIMITS.minHeight}-${WIDGET_LIMITS.maxHeight}`
         );
       }
-      const caption = record.caption;
+      const caption = record2.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > WIDGET_LIMITS.caption)) {
         throw new WidgetError(`caption must be text of up to ${WIDGET_LIMITS.caption} characters`);
       }
-      if (record.interactive !== void 0 && typeof record.interactive !== "boolean") {
+      if (record2.interactive !== void 0 && typeof record2.interactive !== "boolean") {
         throw new WidgetError("interactive must be true or false");
       }
-      if (record.silent !== void 0 && typeof record.silent !== "boolean") {
+      if (record2.silent !== void 0 && typeof record2.silent !== "boolean") {
         throw new WidgetError("silent must be true or false");
       }
-      if (record.type !== void 0 && !isWidgetType(record.type)) {
+      if (record2.type !== void 0 && !isWidgetType(record2.type)) {
         throw new WidgetError(
           "type must be 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit"
         );
       }
-      const threadId = positiveInt(record, "threadId");
+      const threadId = positiveInt(record2, "threadId");
       return {
         kind: "create",
         layoutPath: path14,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
-        ...record.publicData !== void 0 && {
-          publicData: checkData("publicData", record.publicData)
+        ...record2.publicData !== void 0 && {
+          publicData: checkData("publicData", record2.publicData)
         },
-        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) },
+        ...record2.chatData !== void 0 && { chatData: checkData("chatData", record2.chatData) },
         ...typeof caption === "string" && caption !== "" && { caption },
-        ...typeof record.type === "string" && { type: record.type },
-        ...typeof record.interactive === "boolean" && { interactive: record.interactive },
-        ...record.inertData !== void 0 && {
-          inertData: checkData("inertData", record.inertData)
+        ...typeof record2.type === "string" && { type: record2.type },
+        ...typeof record2.interactive === "boolean" && { interactive: record2.interactive },
+        ...record2.inertData !== void 0 && {
+          inertData: checkData("inertData", record2.inertData)
         },
-        ...record.silent === true && { silent: true }
+        ...record2.silent === true && { silent: true }
       };
     }
     case "update": {
-      const id = widgetId(record);
-      if (record.publicData === void 0 && record.chatData === void 0) {
+      const id = widgetId(record2);
+      if (record2.publicData === void 0 && record2.chatData === void 0) {
         throw new WidgetError("an update needs publicData, chatData or both");
       }
       return {
         kind: "update",
         widgetId: id,
-        ...record.publicData !== void 0 && {
-          publicData: checkData("publicData", record.publicData)
+        ...record2.publicData !== void 0 && {
+          publicData: checkData("publicData", record2.publicData)
         },
-        ...record.chatData !== void 0 && { chatData: checkData("chatData", record.chatData) }
+        ...record2.chatData !== void 0 && { chatData: checkData("chatData", record2.chatData) }
       };
     }
     case "stop":
     case "resume":
     case "remove":
     case "resend":
-      return { kind: record.kind, widgetId: widgetId(record) };
+      return { kind: record2.kind, widgetId: widgetId(record2) };
     case "answer": {
-      const queryId = record.queryId;
+      const queryId = record2.queryId;
       if (typeof queryId !== "string" || queryId === "" || queryId.length > 256) {
         throw new WidgetError("queryId is required: the id of the widget's request");
       }
-      if (record.by !== void 0 && !isWidgetRoute(record.by)) {
+      if (record2.by !== void 0 && !isWidgetRoute(record2.by)) {
         throw new WidgetError(`by must be one of ${WIDGET_ROUTES.join(", ")}`);
       }
       return {
         kind: "answer",
         queryId,
-        ...record.data !== void 0 && {
-          data: checkData("data", record.data, WIDGET_LIMITS.answer)
+        ...record2.data !== void 0 && {
+          data: checkData("data", record2.data, WIDGET_LIMITS.answer)
         },
-        ...isWidgetRoute(record.by) && { by: record.by }
+        ...isWidgetRoute(record2.by) && { by: record2.by }
       };
     }
     case "handler": {
-      const type = record.type;
+      const type = record2.type;
       if (type !== "*" && !isWidgetType(type)) {
         throw new WidgetError("type must be a widget type, or * for types without their own");
       }
-      const route = record.route;
+      const route = record2.route;
       if (route !== "config" && !isWidgetRoute(route)) {
         throw new WidgetError(`route must be one of ${WIDGET_ROUTES.join(", ")} or config`);
       }
-      const model = record.model;
+      const model = record2.model;
       if (model !== void 0 && (typeof model !== "string" || model === "" || model.length > 128)) {
         throw new WidgetError("model must be a model name");
       }
@@ -24938,17 +24938,17 @@ var OLD_HANDLERS = {
   agent: "delegate",
   triage: "triage"
 };
-function parseHandlerConfig(record, where, fallback, readInstructions) {
-  if (record.handler !== void 0) {
-    const route = typeof record.handler === "string" ? OLD_HANDLERS[record.handler] : void 0;
+function parseHandlerConfig(record2, where, fallback, readInstructions) {
+  if (record2.handler !== void 0) {
+    const route = typeof record2.handler === "string" ? OLD_HANDLERS[record2.handler] : void 0;
     throw new WidgetError(
-      route !== void 0 ? `${where}: handler: ${record.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+      route !== void 0 ? `${where}: handler: ${record2.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
     );
   }
-  checkUnknownKeys(record, HANDLER_KEYS, where, (message) => new WidgetError(message));
+  checkUnknownKeys(record2, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec;
   try {
-    spec = parseLooseRouteSpec(record, where, {
+    spec = parseLooseRouteSpec(record2, where, {
       allowed: WIDGET_ROUTES,
       default: fallback,
       refused: { deterministic: "a widget's requests need an answer made for them" },
@@ -28019,11 +28019,11 @@ function configuredRoles(bot) {
       }
       return;
     }
-    const record = value;
-    if (typeof record.role === "string" && !names.includes(record.role)) {
-      names.push(record.role);
+    const record2 = value;
+    if (typeof record2.role === "string" && !names.includes(record2.role)) {
+      names.push(record2.role);
     }
-    for (const [key, entry] of Object.entries(record)) {
+    for (const [key, entry] of Object.entries(record2)) {
       if (key !== "roles") {
         visit(entry);
       }
@@ -28703,8 +28703,8 @@ var PermissionActionError = class extends Error {
   }
   name = "PermissionActionError";
 };
-function requestIdOf(record) {
-  const requestId = record.requestId;
+function requestIdOf(record2) {
+  const requestId = record2.requestId;
   if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= 0) {
     throw new PermissionActionError("requestId must be a positive integer");
   }
@@ -28715,10 +28715,10 @@ function parsePermissionAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new PermissionActionError("action must be an object");
   }
-  const record = value;
-  switch (record.kind) {
+  const record2 = value;
+  switch (record2.kind) {
     case "ask": {
-      const { tool, preview, agent } = record;
+      const { tool, preview, agent } = record2;
       if (typeof tool !== "string" || tool.trim() === "" || tool.length > MAX_TOOL_LENGTH) {
         throw new PermissionActionError(
           `tool must be a tool name of at most ${MAX_TOOL_LENGTH} characters`
@@ -28742,16 +28742,16 @@ function parsePermissionAction(value) {
       };
     }
     case "wait": {
-      const requestId = requestIdOf(record);
-      const waitMs = record.waitMs ?? 0;
+      const requestId = requestIdOf(record2);
+      const waitMs = record2.waitMs ?? 0;
       if (typeof waitMs !== "number" || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > MAX_WAIT_MS) {
         throw new PermissionActionError(`waitMs must be 0 to ${MAX_WAIT_MS} milliseconds`);
       }
       return { kind: "wait", requestId, waitMs };
     }
     case "close": {
-      const requestId = requestIdOf(record);
-      const reason = record.reason;
+      const requestId = requestIdOf(record2);
+      const reason = record2.reason;
       if (typeof reason !== "string" || !PERMISSION_CLOSE_REASONS.includes(reason)) {
         throw new PermissionActionError(
           `reason must be one of ${PERMISSION_CLOSE_REASONS.join(", ")}`
@@ -28977,6 +28977,76 @@ function pollSpecFromTool(input) {
   return parsePollSpec(spec);
 }
 __name(pollSpecFromTool, "pollSpecFromTool");
+
+// src/shared/spawn.ts
+var SPAWN_LIFETIMES = ["persistent", "transient"];
+var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var MAX_SPAWN_MESSAGE = 16e3;
+function record(value, what) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${what} must be an object`);
+  }
+  return value;
+}
+__name(record, "record");
+function lifetimeOf(value) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!SPAWN_LIFETIMES.includes(value)) {
+    throw new Error(`lifetime must be one of: ${SPAWN_LIFETIMES.join(", ")}`);
+  }
+  return value;
+}
+__name(lifetimeOf, "lifetimeOf");
+function plainAbsolute(path14) {
+  return path14.startsWith("/") && path14.length <= 4096 && !path14.includes("\0") && !path14.split("/").includes("..");
+}
+__name(plainAbsolute, "plainAbsolute");
+function parseSpawnSpec(value) {
+  const spec = record(value, "spec");
+  const where = record(spec.folder, "folder");
+  let folder;
+  if (where.kind === "same" || where.kind === "root") {
+    folder = { kind: where.kind };
+  } else if (where.kind === "path") {
+    const { path: path14 } = where;
+    if (typeof path14 !== "string" || !plainAbsolute(path14)) {
+      throw new Error("folder.path must be an absolute path (no ..)");
+    }
+    folder = { kind: "path", path: path14 };
+  } else {
+    throw new Error("folder.kind must be same, root or path");
+  }
+  const { name, roles, message } = spec;
+  if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
+    throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
+  }
+  let roleList;
+  if (roles !== void 0) {
+    if (!Array.isArray(roles) || roles.length > 16 || !roles.every((role) => typeof role === "string" && ROLE_NAME.test(role))) {
+      throw new Error("roles must be a list of role names");
+    }
+    roleList = [...new Set(roles)];
+  }
+  if (message !== void 0) {
+    if (typeof message !== "string" || message.trim() === "") {
+      throw new Error("message must be a non-empty text");
+    }
+    if (message.length > MAX_SPAWN_MESSAGE) {
+      throw new Error(`message is too long (at most ${MAX_SPAWN_MESSAGE} characters)`);
+    }
+  }
+  const lifetime = lifetimeOf(spec.lifetime);
+  return {
+    folder,
+    ...name !== void 0 && { name },
+    ...roleList !== void 0 && { roles: roleList },
+    ...message !== void 0 && { message },
+    ...lifetime !== void 0 && { lifetime }
+  };
+}
+__name(parseSpawnSpec, "parseSpawnSpec");
 
 // src/shared/stickers.ts
 var PACK_OPS = [
@@ -29272,13 +29342,13 @@ function parseMeterModel(value, index) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError(`${where} must be an object`);
   }
-  const record = value;
-  const model = record.model;
+  const record2 = value;
+  const model = record2.model;
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new ProtocolError(`${where}.model must be a model id`);
   }
   const count = /* @__PURE__ */ __name((name) => {
-    const n = record[name] ?? 0;
+    const n = record2[name] ?? 0;
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
       throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
     }
@@ -29409,8 +29479,8 @@ function parseLogsQuery(value) {
   return out;
 }
 __name(parseLogsQuery, "parseLogsQuery");
-function optionalInteger2(record, name) {
-  const value = record[name];
+function optionalInteger2(record2, name) {
+  const value = record2[name];
   if (value === void 0) {
     return void 0;
   }
@@ -29537,6 +29607,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
         ...message.handoff !== void 0 && { handoff: message.handoff },
+        ...message.spawn !== void 0 && { spawn: message.spawn },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -31898,6 +31969,11 @@ var options = {
   "was-front": { type: "boolean" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
+  // absolute path) and whether it is revived (persistent or transient); --name, --roles too.
+  wrapper: { type: "string" },
+  folder: { type: "string" },
+  lifetime: { type: "string" },
   // handoff: the session whose held messages go (#225); --target names where.
   "from-session": { type: "string" },
   // extension-call: the tool's full name; extension-command: the extension and its line.
@@ -32504,6 +32580,23 @@ async function request(verb, sessionId) {
         ...values.hold === false && { hold: false }
       };
     }
+    case "spawn": {
+      const message = await readStdin();
+      const where = values.folder ?? "root";
+      const folder = where === "same" || where === "root" ? { kind: where } : { kind: "path", path: path13.resolve(sessionProject(), where) };
+      return {
+        type: "spawn",
+        sessionId,
+        ...values.wrapper !== void 0 && { wrapper: values.wrapper },
+        spec: parseSpawnSpec({
+          folder,
+          ...values.name !== void 0 && { name: values.name },
+          ...values.roles !== void 0 && { roles: parseRoleList(values.roles) },
+          ...message.trim() !== "" && { message },
+          ...values.lifetime !== void 0 && { lifetime: values.lifetime }
+        })
+      };
+    }
     case "handoff": {
       if (values["from-session"] === void 0 || values.target === void 0) {
         throw new Error("--from-session and --target are required: the sessions' names");
@@ -32856,12 +32949,12 @@ async function resumableBots(sessionId) {
       }
       continue;
     }
-    const record = readResumable(storePath(bot.fileKey), sessionId, identity);
-    if (record !== void 0) {
+    const record2 = readResumable(storePath(bot.fileKey), sessionId, identity);
+    if (record2 !== void 0) {
       found.push({
         bot: bot.name,
-        label: record.label,
-        ...record.endedAt !== void 0 && { droppedAt: record.endedAt }
+        label: record2.label,
+        ...record2.endedAt !== void 0 && { droppedAt: record2.endedAt }
       });
     }
   }
