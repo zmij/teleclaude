@@ -187,13 +187,24 @@ export interface EnvelopeReplyToOption {
  */
 export interface EnvelopeMeantFor {
   session: string;
+  /** Meant for a role's holders, none available (`session` is the role's name). */
+  role?: string;
   reason: "not-owner" | "offline" | "handoff";
 }
 
 /** The guidance for a message or press meant for another session. */
 function meantForGuidance(meant: EnvelopeMeantFor, what: string): string {
+  if (meant.reason === "handoff" && meant.role !== undefined) {
+    return `The owner handed this ${what} to you: it was kept for the sessions holding a role (meant_for_role), none of which was available. Handle it as that role's work.`;
+  }
   if (meant.reason === "handoff") {
     return `The owner handed this ${what} to you: it was held for another session (meant_for), which was away. Handle it.`;
+  }
+  if (meant.reason === "offline" && meant.role !== undefined) {
+    return (
+      `You are the front desk: this ${what} was meant for the sessions holding a role (meant_for_role), ` +
+      "none of which is attached; handle it or tell the person they are away."
+    );
   }
   return meant.reason === "offline"
     ? `You are the front desk: this ${what} was meant for another session (meant_for), which is away; ` +
@@ -410,7 +421,8 @@ export function messageEvent(
     unread_forwards:
       message.unread !== undefined && message.unread > 0 ? message.unread : undefined,
     sent_min_ago: message.age === undefined ? undefined : Math.round(message.age / 60),
-    meant_for: message.meantFor?.session,
+    meant_for: message.meantFor?.role === undefined ? message.meantFor?.session : undefined,
+    meant_for_role: message.meantFor?.role,
     watched_topic:
       message.tag?.topic === undefined
         ? undefined
@@ -1176,6 +1188,49 @@ export function sessionMessageEvent(
  * The front desk moved (#225, step 5): this session took the role, or gave
  * it up. teleclaude's own news, not anyone's words; nothing to answer.
  */
+/**
+ * A one-active role's lead moved (roles, step 2): to the old and the new lead.
+ * The role's name comes from the bot config (lowercase letters, digits and
+ * dashes); the sessions' names are people's text, in the payload.
+ */
+export function roleLeadEvent(
+  bot: string,
+  change: {
+    role: string;
+    lead: boolean;
+    reason?: string;
+    from?: { session: string; name: string };
+    to?: { session: string; name: string };
+  },
+): ModelEvent {
+  return {
+    source: "teleclaude",
+    kind: "role-lead-changed",
+    attributes: {
+      bot,
+      role: change.role,
+      lead: change.lead ? "taken" : "given-up",
+      from_session: change.from?.session,
+      to_session: change.to?.session,
+    },
+    guidance: [
+      change.lead
+        ? "This session leads the role now: what is routed to the role comes to it."
+        : change.to === undefined
+          ? "This session no longer leads the role, and no session holding it is attached."
+          : 'This session no longer leads the role; the session in the payload\'s "to" does, ' +
+            "and the role's work goes there.",
+      "Nothing to answer: this is teleclaude's notice, not a message.",
+    ],
+    payload: dropUndefined({
+      lead: change.lead,
+      reason: change.reason,
+      from: change.from,
+      to: change.to,
+    }),
+  };
+}
+
 export function frontDeskEvent(
   bot: string,
   change: {

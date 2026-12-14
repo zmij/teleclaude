@@ -23010,6 +23010,36 @@ async function deleteIdentity(file) {
 }
 __name(deleteIdentity, "deleteIdentity");
 
+// src/shared/roles.ts
+var GENERIC_ROLE = "generic";
+var FRONT_DESK_ROLE = "front-desk";
+var ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+var ROLE_DISPATCHES = [
+  "one-active",
+  "all",
+  "first-available",
+  "round-robin",
+  "pick"
+];
+var ROLE_OFFLINES = ["hold", "front-desk"];
+var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
+var DEFAULT_ROLES = {
+  default: GENERIC_ROLE,
+  defined: /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]])
+};
+function parseRoleList(value) {
+  const roles = value.split(",").map((role) => role.trim()).filter((role) => role !== "");
+  for (const role of roles) {
+    if (!ROLE_NAME.test(role)) {
+      throw new Error(
+        `${role} is not a role name (lowercase letters, digits and dashes, starting with a letter)`
+      );
+    }
+  }
+  return roles;
+}
+__name(parseRoleList, "parseRoleList");
+
 // src/shared/unknown-keys.ts
 var sink;
 function collectUnknownKeys(parse3) {
@@ -23086,7 +23116,8 @@ var ROUTE_SPEC_KEYS = [
   "instructions",
   "instructions-file",
   "model",
-  "session"
+  "session",
+  "role"
 ];
 function parseRouteSession(value, where) {
   if (value === void 0 || value === null) {
@@ -23102,6 +23133,35 @@ function parseRouteSession(value, where) {
   }
 }
 __name(parseRouteSession, "parseRouteSession");
+function parseRouteRole(value, where, session) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (session !== void 0 && session !== null) {
+    throw new RouteError(
+      `${where}: give session or role, not both (session pins one session; role lets the role's dispatch pick)`
+    );
+  }
+  if (typeof value !== "string" || !ROLE_NAME.test(value)) {
+    throw new RouteError(
+      `${where}.role must be a role's name (lowercase letters, digits and dashes, starting with a letter)`
+    );
+  }
+  if (value === GENERIC_ROLE) {
+    throw new RouteError(
+      `${where}.role: generic means no role, so no route can name it; name a session instead`
+    );
+  }
+  return value;
+}
+__name(parseRouteRole, "parseRouteRole");
+function routeNames(from) {
+  return {
+    ...from?.session !== void 0 && { session: from.session },
+    ...from?.role !== void 0 && { role: from.role }
+  };
+}
+__name(routeNames, "routeNames");
 var RouteError = class extends Error {
   static {
     __name(this, "RouteError");
@@ -23123,6 +23183,10 @@ function parseRouteSpec(map, where, options2) {
   const session = parseRouteSession(map.session, where);
   if (session !== void 0) {
     spec.session = session;
+  }
+  const role = parseRouteRole(map.role, where, map.session);
+  if (role !== void 0) {
+    spec.role = role;
   }
   for (const helper of HELPER_ROUTES) {
     if (map[helper] === void 0) {
@@ -24541,32 +24605,6 @@ function isReactionEmoji(emoji) {
 __name(isReactionEmoji, "isReactionEmoji");
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 
-// src/shared/roles.ts
-var GENERIC_ROLE = "generic";
-var FRONT_DESK_ROLE = "front-desk";
-var ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
-var ROLE_DISPATCHES = [
-  "one-active",
-  "all",
-  "first-available",
-  "round-robin",
-  "pick"
-];
-var ROLE_OFFLINES = ["hold", "front-desk"];
-var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
-function parseRoleList(value) {
-  const roles = value.split(",").map((role) => role.trim()).filter((role) => role !== "");
-  for (const role of roles) {
-    if (!ROLE_NAME.test(role)) {
-      throw new Error(
-        `${role} is not a role name (lowercase letters, digits and dashes, starting with a letter)`
-      );
-    }
-  }
-  return roles;
-}
-__name(parseRoleList, "parseRoleList");
-
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { lstat, open, rm as rm2 } from "node:fs/promises";
@@ -25023,7 +25061,7 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
     route: spec.route,
     ...spec.triage !== void 0 && { triage: spec.triage },
     ...spec.delegate !== void 0 && { delegate: spec.delegate },
-    ...spec.session !== void 0 && { session: spec.session }
+    ...routeNames(spec)
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
@@ -25733,7 +25771,7 @@ function parseConfigBody(text4, source, managed, options2) {
           );
         }
         const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
-        bots.set(canonical, {
+        const parsedBot = {
           name: canonical,
           environment,
           configName: name,
@@ -25782,7 +25820,9 @@ function parseConfigBody(text4, source, managed, options2) {
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
-        });
+        };
+        checkRouteRoles(parsedBot, where);
+        bots.set(canonical, parsedBot);
       } catch (error) {
         if (!(error instanceof ConfigError)) {
           throw error;
@@ -25896,6 +25936,7 @@ function parseCommandEntries(value, where, options2 = {}) {
         "photo",
         "ephemeral",
         "session",
+        "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
         ...options2.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
         ...options2.apps === true ? ["app"] : []
@@ -25940,6 +25981,7 @@ function parseCommandEntries(value, where, options2 = {}) {
     }
     const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options2.baseDir);
     const session = asConfigError(() => parseRouteSession(map.session, at));
+    const role = asConfigError(() => parseRouteRole(map.role, at, map.session));
     commands.set(name, {
       description: description.trim(),
       ...typeof map.response === "string" && { response: map.response },
@@ -25948,7 +25990,8 @@ function parseCommandEntries(value, where, options2 = {}) {
       ...typeof map.app === "string" && { app: map.app },
       ...code !== void 0 && { code },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
-      ...session !== void 0 && { session }
+      ...session !== void 0 && { session },
+      ...role !== void 0 && { role }
     });
   }
   return commands;
@@ -26338,6 +26381,7 @@ var TAG_KEYS = [
   "instructions",
   "model",
   "session",
+  "role",
   "from",
   "chats",
   "retention",
@@ -26393,7 +26437,7 @@ function parseTagWatch(tag, value, where, options2 = {}) {
     }
   }, "readInstructions");
   const watch = { tag, from: "all" };
-  if (map.route !== void 0 || map.session !== void 0) {
+  if (map.route !== void 0 || map.session !== void 0 || map.role !== void 0) {
     const spec = looseRouteSpecOf(map, where, {
       allowed: TAG_ROUTES,
       default: "agent",
@@ -26410,9 +26454,7 @@ function parseTagWatch(tag, value, where, options2 = {}) {
     if (definition?.model !== void 0) {
       watch.model = definition.model;
     }
-    if (spec.session !== void 0) {
-      watch.session = spec.session;
-    }
+    Object.assign(watch, routeNames(spec));
   } else {
     const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
       (key) => map[key] !== void 0
@@ -26505,7 +26547,7 @@ function parseTagStranger(value, where, readInstructions) {
     route: "triage",
     ...definition?.instructions !== void 0 && { instructions: definition.instructions },
     ...definition?.model !== void 0 && { model: definition.model },
-    ...spec.session !== void 0 && { session: spec.session }
+    ...routeNames(spec)
   };
 }
 __name(parseTagStranger, "parseTagStranger");
@@ -26597,7 +26639,11 @@ function parseDms(value, where, baseDir) {
 __name(parseDms, "parseDms");
 function parseDmsLevel(map, where, baseDir) {
   const session = asConfigError(() => parseRouteSession(map.session, where));
-  const level = session === void 0 ? {} : { session };
+  const role = asConfigError(() => parseRouteRole(map.role, where, map.session));
+  const level = routeNames({
+    ...session !== void 0 && { session },
+    ...role !== void 0 && { role }
+  });
   if (map.route === void 0) {
     const given = [
       "instructions",
@@ -27183,7 +27229,7 @@ function parseTopicWatches(value, where, baseDir) {
   return watches;
 }
 __name(parseTopicWatches, "parseTopicWatches");
-var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "from", "events"];
+var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "role", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
 function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
   const map = expectMap2(value, where);
@@ -27210,7 +27256,7 @@ function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
     events: [...TOPIC_EVENTS],
     ...definition?.instructions !== void 0 && { instructions: definition.instructions },
     ...definition?.model !== void 0 && { model: definition.model },
-    ...spec.session !== void 0 && { session: spec.session }
+    ...routeNames(spec)
   };
   if (map.from !== void 0) {
     if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
@@ -27732,7 +27778,7 @@ function parseRoles(value, where) {
     }
     const builtIn = name === FRONT_DESK_ROLE;
     const fields = entry === null ? {} : expectMap2(entry, at);
-    rejectUnknownKeys(fields, ["dispatch", "offline"], at);
+    rejectUnknownKeys(fields, ["dispatch", "offline", "pick"], at);
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
     if (dispatch === void 0) {
       throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
@@ -27744,9 +27790,14 @@ function parseRoles(value, where) {
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
+    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`);
+    if (pick !== void 0 && dispatch !== "pick") {
+      throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
+    }
     defined2.set(name, {
       dispatch,
-      ...offline !== void 0 && { offline }
+      ...offline !== void 0 && { offline },
+      ...pick !== void 0 && { pick }
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -27761,6 +27812,36 @@ function parseRoles(value, where) {
   return { default: fallback, defined: defined2 };
 }
 __name(parseRoles, "parseRoles");
+function parseRolePick(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
+  if (map.route === void 0) {
+    throw new ConfigError(`${where}.route is required: deterministic or triage`);
+  }
+  const spec = asConfigError(
+    () => parseRouteSpec(map, where, {
+      allowed: ["deterministic", "triage"],
+      default: "deterministic",
+      refused: {
+        agent: "a session would have to be chosen first",
+        delegate: "a pick needs one answer, not an agent's work"
+      },
+      readInstructions: /* @__PURE__ */ __name(() => {
+        throw new ConfigError(`${where}: give the instructions as text`);
+      }, "readInstructions")
+    })
+  );
+  if (spec.route === "deterministic") {
+    return { route: "deterministic" };
+  }
+  const definition = spec.triage;
+  return {
+    route: "triage",
+    instructions: definition.instructions,
+    ...definition.model !== void 0 && { model: definition.model }
+  };
+}
+__name(parseRolePick, "parseRolePick");
 function parseWrapperStall(value, where) {
   if (value === false) {
     return false;
@@ -27864,6 +27945,47 @@ function botList(config) {
   return [...config.bots.keys()].join(", ");
 }
 __name(botList, "botList");
+function configuredRoles(bot) {
+  const names = [];
+  const seen = /* @__PURE__ */ new Set();
+  const visit = /* @__PURE__ */ __name((value) => {
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (value instanceof Secret) {
+      return;
+    }
+    if (value instanceof Map || Array.isArray(value)) {
+      for (const entry of value.values()) {
+        visit(entry);
+      }
+      return;
+    }
+    const record = value;
+    if (typeof record.role === "string" && !names.includes(record.role)) {
+      names.push(record.role);
+    }
+    for (const [key, entry] of Object.entries(record)) {
+      if (key !== "roles") {
+        visit(entry);
+      }
+    }
+  }, "visit");
+  visit(bot);
+  return names;
+}
+__name(configuredRoles, "configuredRoles");
+function checkRouteRoles(bot, where) {
+  const defined2 = bot.roles?.defined ?? DEFAULT_ROLES.defined;
+  const missing = configuredRoles(bot).filter((role) => !defined2.has(role));
+  if (missing.length > 0) {
+    throw new ConfigError(
+      `${where}: routes name ${missing.length === 1 ? "role" : "roles"} ${missing.join(", ")}, which roles: does not define`
+    );
+  }
+}
+__name(checkRouteRoles, "checkRouteRoles");
 
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];

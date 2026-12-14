@@ -47,6 +47,7 @@ import {
   pollVoteEvent,
   reactionEvent,
   renderEnvelope,
+  roleLeadEvent,
   sessionMessageEvent,
   telegramBacklogEvent,
   topicChangeEvent,
@@ -216,7 +217,7 @@ interface MessagePayload {
   /** Set for someone else's private chat whose `dms:` config gives it a route. */
   dm?: DmDelivery;
   /** Set when it reached this session though meant for another (#225). */
-  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
+  meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
 }
 
 type SessionEvent =
@@ -243,6 +244,15 @@ type SessionEvent =
       type: "front-desk";
       front: boolean;
       note: string;
+      reason?: string;
+      from?: { session: string; name: string };
+      to?: { session: string; name: string };
+    }
+  /** This session became the lead of a one-active role, or stopped being it (roles, step 2). */
+  | {
+      type: "role-lead";
+      role: string;
+      lead: boolean;
       reason?: string;
       from?: { session: string; name: string };
       to?: { session: string; name: string };
@@ -2690,6 +2700,13 @@ export const register: Register = (on, options) => {
                 "Send its messages to another session, by name (see sessions), instead of you. " +
                 "If that session is away, the bot's offline rule applies (held, or the front desk).",
             },
+            role: {
+              type: "string",
+              description:
+                "Send its messages to the sessions holding this role (one the bot config " +
+                "defines), as the role's dispatch picks, instead of you; not with session. With " +
+                "no holder attached, the role's offline rule applies. An empty text clears it.",
+            },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
         },
@@ -2746,6 +2763,13 @@ export const register: Register = (on, options) => {
               description:
                 "Send its messages to another session, by name (see sessions), instead of you. " +
                 "If that session is away, the bot's offline rule applies (held, or the front desk).",
+            },
+            role: {
+              type: "string",
+              description:
+                "Send its messages to the sessions holding this role (one the bot config " +
+                "defines), as the role's dispatch picks, instead of you; not with session. With " +
+                "no holder attached, the role's offline rule applies. An empty text clears it.",
             },
             bot: { type: "string", description: "The bot; defaults to the latest one." },
           },
@@ -3343,6 +3367,12 @@ export const register: Register = (on, options) => {
               description:
                 "create with route: send the new topic's messages to another session, by name " +
                 "(see sessions), instead of you; while it is away, the bot's offline rule applies.",
+            },
+            role: {
+              type: "string",
+              description:
+                "create with route: send the new topic's messages to the sessions holding this " +
+                "role, as its dispatch picks, instead of you; not with session.",
             },
           },
           required: ["action"],
@@ -6334,6 +6364,17 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
+    case "role-lead": {
+      $.ui.toast(
+        event.lead
+          ? `teleclaude: this session leads ${event.role} on ${bot} now.`
+          : `teleclaude: this session no longer leads ${event.role} on ${bot}.`,
+      );
+      const text = present(roleLeadEvent(bot, event), "agent", formatRoleLead(bot, event));
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "watches":
       void applyMovedWatches($, bot, event.tagOverrides, event.topicWatches);
       return;
@@ -6967,6 +7008,25 @@ function formatFrontDesk(
   return (
     `teleclaude: this session is no longer ${botLabel(bot)}'s front desk${why}. ${next} ` +
     "Finish what you are doing in this session's own topic. Nothing to answer here."
+  );
+}
+
+/** A one-active role's lead moved (roles, step 2), in prose: to the old and the new lead. */
+function formatRoleLead(bot: string, event: Extract<SessionEvent, { type: "role-lead" }>): string {
+  const why = event.reason === undefined ? "" : ` (${event.reason})`;
+  if (event.lead) {
+    return (
+      `teleclaude: this session leads the ${event.role} role on ${botLabel(bot)} now${why}: ` +
+      "what is routed to the role comes to it. Nothing to answer here."
+    );
+  }
+  const next =
+    event.to === undefined
+      ? "No session holding the role is attached."
+      : `Session "${event.to.name}" leads it now; the role's work goes there.`;
+  return (
+    `teleclaude: this session no longer leads the ${event.role} role on ${botLabel(bot)}${why}. ` +
+    `${next} Nothing to answer here.`
   );
 }
 
@@ -9335,6 +9395,7 @@ interface TagWatchInfo {
   retention?: number | "forever";
   priority?: number;
   session?: string;
+  role?: string;
 }
 
 interface TagsReport {
@@ -9592,6 +9653,7 @@ function watchConfig(watch: TagWatchInfo): NonNullable<PersistedTagOverride["wat
     }),
     ...(watch.priority !== undefined && { priority: watch.priority }),
     ...(watch.session !== undefined && { session: watch.session }),
+    ...(watch.role !== undefined && { role: watch.role }),
   };
 }
 
@@ -9602,6 +9664,7 @@ function describeWatch(watch: TagWatchInfo): string {
       ? `#${watch.tag}: kept only`
       : `#${watch.tag} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
+    ...(watch.role !== undefined ? [`to role ${watch.role}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(watch.chats !== undefined ? [`chats ${watch.chats.join(", ")}`] : []),
     ...(watch.retention !== undefined
@@ -9645,7 +9708,19 @@ async function restoreTagOverrides($: EngineInterface, bot: string): Promise<str
 }
 
 /** The tag_watch tool: list, add, remove, redirect or reset the watched hashtags. */
+/** A tool input names a session or a role to route to, never both (roles, step 2). */
+function bothTargets(input: Record<string, unknown>): string | undefined {
+  const given = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  return given(input.session) && given(input.role)
+    ? "teleclaude: give session or role, not both (session pins one session; role lets the role's dispatch pick)"
+    : undefined;
+}
+
 async function tagWatch($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  const both = bothTargets(input);
+  if (both !== undefined) {
+    return both;
+  }
   const bot =
     typeof input.bot === "string" && input.bot !== ""
       ? input.bot
@@ -9712,10 +9787,15 @@ async function tagWatch($: EngineInterface, input: Record<string, unknown>): Pro
           ...(Array.isArray(input.chats) && { chats: input.chats }),
           ...(retention !== undefined && { retention }),
           ...(input.priority !== undefined && { priority: input.priority }),
+          // A new session replaces the role the watch named, and a new role its session.
           ...(typeof input.session === "string" &&
             (input.session.trim() === ""
               ? { session: undefined }
-              : { session: input.session.trim() })),
+              : { session: input.session.trim(), role: undefined })),
+          ...(typeof input.role === "string" &&
+            (input.role.trim() === ""
+              ? { role: undefined }
+              : { role: input.role.trim(), session: undefined })),
         }) as NonNullable<PersistedTagOverride["watch"]>,
       };
     } else {
@@ -9750,6 +9830,7 @@ interface TopicWatchInfo {
   events: string[];
   stranger?: { route?: "triage" };
   session?: string;
+  role?: string;
 }
 
 interface TopicWatchesReport {
@@ -9773,6 +9854,7 @@ function persistedTopicWatch(watch: TopicWatchInfo): PersistedTopicWatch {
     ...(watch.model !== undefined && { model: watch.model }),
     from: watch.from,
     ...(watch.session !== undefined && { session: watch.session }),
+    ...(watch.role !== undefined && { role: watch.role }),
     ...(!ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event)) && {
       events: watch.events,
     }),
@@ -9850,6 +9932,7 @@ function describeTopicWatchInfo(watch: TopicWatchInfo): string {
   return [
     `topic ${watch.threadId} of ${watch.chatId} → ${watch.route}${watch.model !== undefined ? ` (${watch.model})` : ""}`,
     ...(watch.session !== undefined ? [`to session ${watch.session}`] : []),
+    ...(watch.role !== undefined ? [`to role ${watch.role}`] : []),
     ...(watch.from === "allowed" ? ["only from people with access"] : []),
     ...(ALL_TOPIC_EVENTS.every((event) => watch.events.includes(event))
       ? []
@@ -9897,6 +9980,10 @@ async function restoreTopicWatches($: EngineInterface, bot: string): Promise<str
 
 /** The topic_watch tool: list, add, remove or reset the watched forum topics. */
 async function topicWatch($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  const both = bothTargets(input);
+  if (both !== undefined) {
+    return both;
+  }
   const bot =
     typeof input.bot === "string" && input.bot !== ""
       ? input.bot
@@ -9963,6 +10050,10 @@ async function topicWatch($: EngineInterface, input: Record<string, unknown>): P
           session:
             typeof input.session === "string" && input.session.trim() !== ""
               ? input.session.trim()
+              : undefined,
+          role:
+            typeof input.role === "string" && input.role.trim() !== ""
+              ? input.role.trim()
               : undefined,
         }) as unknown as PersistedTopicWatch,
       ];
@@ -10068,7 +10159,7 @@ interface IncomingMessage {
   /** Set for someone else's private chat whose `dms:` config gives it a route. */
   dm?: DmDelivery;
   /** Set when it reached this session, the front desk, though meant for another (#225). */
-  meantFor?: { session: string; reason: "not-owner" | "offline" | "handoff" };
+  meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
 }
 
 /**
@@ -10919,6 +11010,9 @@ const TOPIC_KINDS: Record<string, string> = {
 
 /** manage_topics input as an admin action, or why it cannot be one. */
 function topicsAction(input: Record<string, unknown>): Record<string, unknown> | string {
+  if (bothTargets(input) !== undefined) {
+    return "give session or role, not both";
+  }
   const kind = TOPIC_KINDS[String(input.action)];
   if (kind === undefined) {
     return `action must be one of ${Object.keys(TOPIC_KINDS).join(", ")}`;
@@ -10947,6 +11041,10 @@ function topicsAction(input: Record<string, unknown>): Record<string, unknown> |
             session:
               typeof input.session === "string" && input.session.trim() !== ""
                 ? input.session.trim()
+                : undefined,
+            role:
+              typeof input.role === "string" && input.role.trim() !== ""
+                ? input.role.trim()
                 : undefined,
           }),
   });

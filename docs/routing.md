@@ -33,9 +33,14 @@ the General topic of your private chat, groups and topics nobody claimed, comman
 target, and other people's private chats.
 
 - **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The sidecar picks
-  among them, those with usage left first and the least used of them; with none holding it, the
-  oldest attached session stands in. Sessions of other OS users don't take the role by
-  themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
+  among them, those with usage left first and the least used of them. Sessions of other OS users
+  don't take the role by themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
+- **With none holding it:** while no session ever held the role (the sidecar records it, across
+  restarts), a session **stands in**: a generic one with usage left first, then any with usage
+  left, the oldest among equals. Every switch is noted in your Status topic. Once sessions held
+  the role and none holding it is available (all away, or out of their limits), nobody stands in:
+  messages for the front desk are **kept** (see [Kept work](#kept-work)). A bot with one session
+  ignores roles: the lone session is the front desk.
 - **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
   limits. The role never switches back by itself.
 - **By hand:** `/frontdesk` (or `/role lead front-desk`) in a session's own topic moves the role
@@ -67,8 +72,32 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
 - **Which wins:** a person's command beats `--role`, and the latest command wins. The session's
   plugin keeps what a command set and sends it on every attach; the sidecar keeps a copy with the
   session's identity.
-- **What they do so far:** holding `front-desk` makes a session eligible for the front desk.
-  Routing by role (`role:` on routes, each role's dispatch and offline settings) comes next.
+- **What they do:** holding `front-desk` makes a session eligible for the front desk, and a
+  route can name a role instead of a session (`role:`, see [Targets](#targets-which-session-answers)):
+  its work goes to the sessions holding the role, as the role's `dispatch` picks:
+  - `one-active`: one holder takes it all, and keeps it while it is attached and has usage left;
+    then your `/role lead` choice (which lasts across restarts), else the first holder with usage
+    left. Moves are logged.
+  - `all`: every holder gets a copy (messages and watch events; a request that needs one answer,
+    such as a widget request, an app request, a welcome or a guard request, goes to the first).
+  - `first-available`: the first holder (in the order they attached) with usage left.
+  - `round-robin`: the holders with usage left take turns.
+  - `pick`: the role's `pick:` says where the holder is chosen: `deterministic` (a program you
+    write decides, as code-handled commands do; not built yet) or `triage` (a side model call in
+    any available session's plugin; not built yet). Until they are, you are told when the sidecar
+    starts, and it routes as `first-available`. See [Planned](#planned).
+- **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
+  running out of usage limits), the old and the new lead are told, each only while it can take it
+  in, as the front desk's are.
+- **No holder available:** a role nobody ever held has a stand-in take its work (a generic
+  session with usage left, else any with usage left; you are told once per switch). A role that
+  had holders, none attached or all out of their limits, follows its `offline:` (else the bot's
+  `offline:`): `hold` keeps the work for the role ([Kept work](#kept-work)) and gives it,
+  together, to the first holder available again; `front-desk` is the opt-out: the front desk gets
+  it, marked as meant for the role. A role with `offline: front-desk` has no stand-in either.
+- **Generic sessions** get nothing from outside by default: only what reaches them through their
+  own topic, the harness, other sessions, and explicit routes (a route naming them, a reply to
+  their post, their apps' and watches' events). The front desk stays the catch-all.
 - **A role removed from the config** is dropped from the sessions holding it; they and you are
   told when they attach.
 
@@ -100,15 +129,22 @@ Where a setting says how an update is handled, it uses one vocabulary
 
 ### Targets: which session answers
 
-A route's optional `session:` names the session that answers, by its name. Every routable entry
-takes it: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
-routes, welcome messages, guard answers and other people's private chats (`dms:`). Without
-`session:` the front desk answers, except for a watch a session set itself, which stays with that
-session. A deterministic route, and a command the sidecar answers itself, run on the sidecar, so
-`session:` means nothing there.
+A route's optional `session:` names the session that answers, by its name; `role:` names a
+[role](#roles) instead, whose holders answer as its dispatch picks. Every routable entry takes
+them: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
+routes, welcome messages, guard answers and other people's private chats (`dms:`). Without either
+the front desk answers, except for a watch a session set itself, which stays with that session.
+A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
+nothing there.
 
-`session:` alone is enough: the entry keeps its kind's default route. The reference is in
-[Configuration: target sessions](configuration.md#target-sessions).
+A route names a session or a role, never both: the config and the tools refuse both. A `role:`
+must be one the bot's `roles:` defines (or `front-desk`, the front desk itself); otherwise the
+bot's config is invalid, and a session's `tag_watch`, `topic_watch` or `manage_topics` create is
+refused. On a bot with one session, roles change nothing:
+the lone session gets what a `role:` names.
+
+`session:` or `role:` alone is enough: the entry keeps its kind's default route. The reference is
+in [Configuration: target sessions](configuration.md#target-sessions).
 
 ## How an update is routed
 
@@ -128,7 +164,8 @@ From an update arriving to a session or helper getting it:
    1. **Topic:** your message in a session's own topic goes to that session (General and Status:
       the front desk).
    2. **Reply:** a reply to a message a session sent goes to that session.
-   3. **Target:** what a route names a session for with `session:` goes to that session.
+   3. **Target:** what a route names a session for with `session:` goes to that session; what it
+      names a role for with `role:`, to the role's holder as its dispatch picks.
    4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
       that made the buttons, poll, widget or app.
    5. **Watch:** a message delivered for a tag or topic watch goes to the session that set the
@@ -272,7 +309,21 @@ with usage left, and its unanswered messages move with it. With no such session,
 front desk are held until one has room again.
 
 **No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
-desk: messages for it are held until one of yours attaches.
+desk: messages for it are kept until one of yours attaches.
+
+### Kept work
+
+What a role's holders can't take now (the front desk's included) is **kept**: when the role had
+holders and none is available (away, or out of their limits). For each role with kept messages
+you get one action message in the Status topic of your private chat, with the count, edited as it
+changes, and two buttons (yours only):
+
+- **Hand over…** lists the attached sessions; the one you pick gets the kept messages together,
+  marked as meant for the role.
+- **Discard** drops them.
+
+Kept messages also go by themselves, together, to the first holder that is available again.
+They are kept in the bot's store, so a restart keeps them.
 
 ## Examples
 
@@ -307,6 +358,11 @@ Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
-- **Roles:** owner-defined roles per session, routes that name a role instead of a session, and
-  dispatch strategies among a role's holders ([design](design/roles.md),
-  [#255](https://github.com/zmij/teleclaude/issues/255)).
+- **Roles in the wrapper config:** a wrapped session's roles from its config file
+  ([design](design/roles.md), [#255](https://github.com/zmij/teleclaude/issues/255)).
+- **`pick` with `route: deterministic`:** a program you write (a `handler:`, as code-handled
+  [commands](commands.md) have) gets the message and the role's holders and names the holder.
+- **`pick` with `route: triage`:** the sidecar asks the plugin of any available session
+  (attached, within its limits) to choose, as a side model call with the pick's instructions and
+  model (as tag triage runs, mid-turn); no answer in time, an invalid choice or no available
+  session means `first-available`.
