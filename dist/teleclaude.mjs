@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path11) {
-      const ctrl = callVisitor(key, node, visitor, path11);
+    function visit_(key, node, visitor, path13) {
+      const ctrl = callVisitor(key, node, visitor, path13);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path11, ctrl);
-        return visit_(key, ctrl, visitor, path11);
+        replaceNode(key, path13, ctrl);
+        return visit_(key, ctrl, visitor, path13);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path11 = Object.freeze(path11.concat(node));
+          path13 = Object.freeze(path13.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path11);
+            const ci = visit_(i, node.items[i], visitor, path13);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path11 = Object.freeze(path11.concat(node));
-          const ck = visit_("key", node.key, visitor, path11);
+          path13 = Object.freeze(path13.concat(node));
+          const ck = visit_("key", node.key, visitor, path13);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path11);
+          const cv = visit_("value", node.value, visitor, path13);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path11) {
-      const ctrl = await callVisitor(key, node, visitor, path11);
+    async function visitAsync_(key, node, visitor, path13) {
+      const ctrl = await callVisitor(key, node, visitor, path13);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path11, ctrl);
-        return visitAsync_(key, ctrl, visitor, path11);
+        replaceNode(key, path13, ctrl);
+        return visitAsync_(key, ctrl, visitor, path13);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path11 = Object.freeze(path11.concat(node));
+          path13 = Object.freeze(path13.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path11);
+            const ci = await visitAsync_(i, node.items[i], visitor, path13);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path11 = Object.freeze(path11.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path11);
+          path13 = Object.freeze(path13.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path13);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path11);
+          const cv = await visitAsync_("value", node.value, visitor, path13);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path11) {
+    function callVisitor(key, node, visitor, path13) {
       if (typeof visitor === "function")
-        return visitor(key, node, path11);
+        return visitor(key, node, path13);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path11);
+        return visitor.Map?.(key, node, path13);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path11);
+        return visitor.Seq?.(key, node, path13);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path11);
+        return visitor.Pair?.(key, node, path13);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path11);
+        return visitor.Scalar?.(key, node, path13);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path11);
+        return visitor.Alias?.(key, node, path13);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path11, node) {
-      const parent = path11[path11.length - 1];
+    function replaceNode(key, path13, node) {
+      const parent = path13[path13.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path11, value) {
+    function collectionFromPath(schema, path13, value) {
       let v = value;
-      for (let i = path11.length - 1; i >= 0; --i) {
-        const k = path11[i];
+      for (let i = path13.length - 1; i >= 0; --i) {
+        const k = path13[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path11) => path11 == null || typeof path11 === "object" && !!path11[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path11, value) {
-        if (isEmptyPath(path11))
+      addIn(path13, value) {
+        if (isEmptyPath(path13))
           this.add(value);
         else {
-          const [key, ...rest] = path11;
+          const [key, ...rest] = path13;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path11) {
-        const [key, ...rest] = path11;
+      deleteIn(path13) {
+        const [key, ...rest] = path13;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path11, keepScalar) {
-        const [key, ...rest] = path11;
+      getIn(path13, keepScalar) {
+        const [key, ...rest] = path13;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path11) {
-        const [key, ...rest] = path11;
+      hasIn(path13) {
+        const [key, ...rest] = path13;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path11, value) {
-        const [key, ...rest] = path11;
+      setIn(path13, value) {
+        const [key, ...rest] = path13;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path11, value) {
+      addIn(path13, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path11, value);
+          this.contents.addIn(path13, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path11) {
-        if (Collection.isEmptyPath(path11)) {
+      deleteIn(path13) {
+        if (Collection.isEmptyPath(path13)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path11) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path13) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path11, keepScalar) {
-        if (Collection.isEmptyPath(path11))
+      getIn(path13, keepScalar) {
+        if (Collection.isEmptyPath(path13))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path11, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path13, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path11) {
-        if (Collection.isEmptyPath(path11))
+      hasIn(path13) {
+        if (Collection.isEmptyPath(path13))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path11) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path13) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path11, value) {
-        if (Collection.isEmptyPath(path11)) {
+      setIn(path13, value) {
+        if (Collection.isEmptyPath(path13)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path11), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path13), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path11, value);
+          this.contents.setIn(path13, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path11) => {
+    visit.itemAtPath = (cst, path13) => {
       let item = cst;
-      for (const [field, index] of path11) {
+      for (const [field, index] of path13) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path11) => {
-      const parent = visit.itemAtPath(cst, path11.slice(0, -1));
-      const field = path11[path11.length - 1][0];
+    visit.parentCollection = (cst, path13) => {
+      const parent = visit.itemAtPath(cst, path13.slice(0, -1));
+      const field = path13[path13.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path11, item, visitor) {
-      let ctrl = visitor(item, path11);
+    function _visit(path13, item, visitor) {
+      let ctrl = visitor(item, path13);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path11.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path13.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path11);
+            ctrl = ctrl(item, path13);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path11) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path13) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -6508,16 +6508,16 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list2, type) {
-      for (let i = 0; i < list2.length; ++i)
-        if (list2[i].type === type)
+    function includesToken(list3, type) {
+      for (let i = 0; i < list3.length; ++i)
+        if (list3[i].type === type)
           return true;
       return false;
     }
     __name(includesToken, "includesToken");
-    function findNonEmptyIndex(list2) {
-      for (let i = 0; i < list2.length; ++i) {
-        switch (list2[i].type) {
+    function findNonEmptyIndex(list3) {
+      for (let i = 0; i < list3.length; ++i) {
+        switch (list3[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -7542,13 +7542,78 @@ var require_dist = __commonJS({
 // src/wrapper/main.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { accessSync, constants, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { lstat as lstat3, mkdir as mkdir3, readdir as readdir2, readFile as readFile3, rename, rm as rm3, stat as stat4, writeFile } from "node:fs/promises";
+import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
+import { lstat as lstat3, mkdir as mkdir4, readdir as readdir2, readFile as readFile4, rename, rm as rm4, stat as stat4, writeFile as writeFile2 } from "node:fs/promises";
 import { homedir as homedir2, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path10 from "node:path";
+import path12 from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay2 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/shared/cli-launcher.ts
+import {
+  access,
+  chmod,
+  constants,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile
+} from "node:fs/promises";
+import path from "node:path";
+var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
+var RESOLVER = [
+  'const fs = require("fs"), p = require("path"), os = require("os");',
+  'const dir = process.env.CLAUDE_CONFIG_DIR || p.join(os.homedir(), ".claude");',
+  "let found;",
+  "try {",
+  '  const list = JSON.parse(fs.readFileSync(p.join(dir, "plugins", "installed_plugins.json"), "utf8"));',
+  "  for (const [key, value] of Object.entries(list.plugins || {})) {",
+  '    if (!key.startsWith("teleclaude@")) continue;',
+  "    for (const entry of [].concat(value)) {",
+  "      const root = entry && entry.installPath;",
+  '      if (typeof root !== "string" || !fs.existsSync(p.join(root, "dist", "teleclaude.mjs"))) continue;',
+  '      if (found === undefined || entry.scope === "user") found = root;',
+  "    }",
+  "  }",
+  "} catch {}",
+  "if (found === undefined) {",
+  '  console.error("teleclaude: Claude Code has no teleclaude plugin installed with the teleclaude executable (looked in " + p.join(dir, "plugins", "installed_plugins.json") + ")");',
+  "  process.exit(1);",
+  "}",
+  "console.log(found);"
+].join("\n");
+async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK)) {
+  let target;
+  try {
+    target = await resolve(execPath);
+  } catch {
+    return execPath;
+  }
+  for (const dir of (pathList ?? "").split(":")) {
+    if (dir === "" || !path.isAbsolute(dir)) {
+      continue;
+    }
+    const candidate = path.join(dir, "node");
+    if (candidate === target) {
+      continue;
+    }
+    try {
+      await executable(candidate);
+      if (await resolve(candidate) === target) {
+        return candidate;
+      }
+    } catch {
+    }
+  }
+  return execPath;
+}
+__name(stableNodePath, "stableNodePath");
+function launcherPath(home) {
+  return path.join(home, ".local", "bin", "teleclaude");
+}
+__name(launcherPath, "launcherPath");
 
 // src/shared/client.ts
 import { connect } from "node:net";
@@ -7617,9 +7682,9 @@ __name(parseLine, "parseLine");
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile as readFile2, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/identity.ts
@@ -7687,9 +7752,9 @@ function note(message) {
   }
   sink.push(message);
   if (scope !== void 0 && scopedSink !== void 0) {
-    const list2 = scopedSink.get(scope) ?? [];
-    list2.push(message);
-    scopedSink.set(scope, list2);
+    const list3 = scopedSink.get(scope) ?? [];
+    list3.push(message);
+    scopedSink.set(scope, list3);
   }
 }
 __name(note, "note");
@@ -8109,13 +8174,13 @@ function parseAccess(value) {
     return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
-    const list2 = map[key] ?? [];
-    if (!Array.isArray(list2) || list2.length > 200 || !list2.every(
+    const list3 = map[key] ?? [];
+    if (!Array.isArray(list3) || list3.length > 200 || !list3.every(
       (id) => typeof id === "number" && Number.isSafeInteger(id) && (positive ? id > 0 : id < 0)
     )) {
       return `access.${key} must be a list of ${positive ? "Telegram user ids" : "group chat ids (negative)"}`;
     }
-    return list2;
+    return list3;
   }, "ids");
   const users = ids("users", true);
   const chats = ids("chats", false);
@@ -8887,8 +8952,8 @@ __name(isReactionEmoji, "isReactionEmoji");
 
 // src/shared/share.ts
 import { execFile } from "node:child_process";
-import { lstat, open, rm } from "node:fs/promises";
-import path from "node:path";
+import { lstat, open, rm as rm2 } from "node:fs/promises";
+import path2 from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile);
 var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
@@ -8936,7 +9001,7 @@ function sshArgs(ssh, bot) {
 }
 __name(sshArgs, "sshArgs");
 function proofPath(socket, nonce) {
-  return path.join(path.dirname(socket), `.proof-${nonce}`);
+  return path2.join(path2.dirname(socket), `.proof-${nonce}`);
 }
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
@@ -9419,7 +9484,7 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
     const dir = expandHome(map.dir.trim());
-    if (!path2.isAbsolute(dir)) {
+    if (!path3.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
@@ -9506,12 +9571,12 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path2.join(homedir(), ".config");
-  return path2.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path3.join(homedir(), ".config");
+  return path3.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path2.join(path2.dirname(configFile), "managed-bots.yaml");
+  return path3.join(path3.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
@@ -9522,7 +9587,7 @@ async function readPrivate(file, optional) {
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
     }
-    return await readFile(file, "utf8");
+    return await readFile2(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
@@ -9604,9 +9669,9 @@ function warningsFor(config, botName) {
     return [...all];
   }
   const others = /* @__PURE__ */ new Set();
-  for (const [name, list2] of config.botWarnings) {
+  for (const [name, list3] of config.botWarnings) {
     if (name !== botName) {
-      for (const warning of list2) {
+      for (const warning of list3) {
         others.add(warning);
       }
     }
@@ -10006,10 +10071,10 @@ function resolveBot(config, options = {}) {
     return choose(env.TELECLAUDE_BOT, "TELECLAUDE_BOT");
   }
   if (projectDir !== void 0) {
-    const dir = path2.resolve(projectDir);
+    const dir = path3.resolve(projectDir);
     let best;
     for (const candidate of config.projects.keys()) {
-      const contains = dir === candidate || dir.startsWith(candidate + path2.sep);
+      const contains = dir === candidate || dir.startsWith(candidate + path3.sep);
       if (contains && (best === void 0 || candidate.length > best.length)) {
         best = candidate;
       }
@@ -10132,10 +10197,10 @@ function checkHandlerFiles(dir, run3, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run3 !== "string" || run3.trim() === "" || path2.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
+  if (typeof run3 !== "string" || run3.trim() === "" || path3.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path2.join(dir, run3.trim());
+  const file = path3.join(dir, run3.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -10179,16 +10244,16 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path2.isAbsolute(expanded)) {
+  if (path3.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path2.resolve(baseDir, expanded);
+    dir = path3.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
   const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map.access, `${at}.access`);
+  const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
@@ -10221,7 +10286,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run: run3, args }, access, limits };
+  return { handler: { type: "code", dir, run: run3, args }, access: access2, limits };
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
@@ -10229,12 +10294,12 @@ function checkCodeSpec(value, at) {
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path3.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map.access, `${at}.access`);
+  const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
@@ -10243,7 +10308,7 @@ function checkCodeSpec(value, at) {
   }
   return {
     handler: { type: "code", dir: handler.dir, run: run3, args },
-    access,
+    access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
@@ -10260,14 +10325,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path2.isAbsolute(expanded)) {
+  if (path3.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path2.resolve(baseDir, expanded);
+    file = path3.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path2.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path3.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info;
@@ -11156,16 +11221,16 @@ function parseWelcomePhotos(map, where, baseDir) {
   if (map.photo !== void 0 && map.photos !== void 0) {
     throw new ConfigError(`${where}: set photo or photos, not both`);
   }
-  let list2 = [];
+  let list3 = [];
   if (map.photo !== void 0) {
-    list2 = [map.photo];
+    list3 = [map.photo];
   } else if (map.photos !== void 0) {
     if (!Array.isArray(map.photos) || map.photos.length === 0) {
       throw new ConfigError(`${where}.photos must be a list of paths`);
     }
-    list2 = map.photos;
+    list3 = map.photos;
   }
-  return list2.map((photo, i) => {
+  return list3.map((photo, i) => {
     const at = map.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
     const file = resolvePath(photo, at, baseDir);
     let ok = false;
@@ -11780,9 +11845,9 @@ function parseApps(value, where, baseDir) {
       if (title !== void 0 && (typeof title !== "string" || title.trim() === "" || title.length > 64)) {
         throw new ConfigError(`${at}.title must be 1-64 characters`);
       }
-      const access = parseAccess(entry.access);
-      if (typeof access === "object" && "error" in access) {
-        throw new ConfigError(`${at}: ${access.error}`);
+      const access2 = parseAccess(entry.access);
+      if (typeof access2 === "object" && "error" in access2) {
+        throw new ConfigError(`${at}: ${access2.error}`);
       }
       const manifest = entry.manifest === void 0 || entry.manifest === null ? void 0 : parsePermanentManifest(entry.manifest, `${at}.manifest`);
       const files = entry.files === void 0 || entry.files === null ? void 0 : parsePermanentFiles(entry.files, `${at}.files`);
@@ -11791,7 +11856,7 @@ function parseApps(value, where, baseDir) {
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title === "string" && { title: title.trim() },
-        access,
+        access: access2,
         ...manifest !== void 0 && { manifest },
         ...files !== void 0 && { files }
       });
@@ -11940,7 +12005,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path2.join(homedir(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path3.join(homedir(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, invalidBots, where) {
@@ -11954,13 +12019,13 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path2.isAbsolute(expanded)) {
-    return path2.resolve(expanded);
+  if (path3.isAbsolute(expanded)) {
+    return path3.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path2.resolve(baseDir, expanded);
+  return path3.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
@@ -12056,14 +12121,14 @@ function parseRoleTools(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["allow", "deny"], where);
   const rules = /* @__PURE__ */ __name((key) => {
-    const list2 = map[key];
-    if (list2 === void 0 || list2 === null) {
+    const list3 = map[key];
+    if (list3 === void 0 || list3 === null) {
       return [];
     }
-    if (!Array.isArray(list2)) {
+    if (!Array.isArray(list3)) {
       throw new ConfigError(`${where}.${key} must be a list of tool rules`);
     }
-    return list2.map((rule, index) => {
+    return list3.map((rule, index) => {
       if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
         throw new ConfigError(
           `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
@@ -12183,7 +12248,7 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings,
     at,
-    path2.isAbsolute(source) ? path2.dirname(source) : void 0
+    path3.isAbsolute(source) ? path3.dirname(source) : void 0
   );
   let text2;
   try {
@@ -12215,16 +12280,16 @@ function withSettings(entry, where, source, read) {
   return {
     bot: { ...own, ...values },
     keys: new Set(Object.keys(values)),
-    dir: path2.dirname(file)
+    dir: path3.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path2.join(homedir(), dir.slice(1)) : dir;
-  if (!path2.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path3.join(homedir(), dir.slice(1)) : dir;
+  if (!path3.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path2.resolve(expanded);
+  return path3.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 function botList(config) {
@@ -12517,7 +12582,7 @@ var SidecarConnection = class _SidecarConnection {
 };
 
 // src/shared/sidecar.ts
-import { rm as rm2 } from "node:fs/promises";
+import { rm as rm3 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 // src/shared/launcher.ts
@@ -12526,7 +12591,7 @@ import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
 function escapeUnitName(text2) {
   let out = "";
@@ -12562,7 +12627,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path3.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path4.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -12704,33 +12769,33 @@ __name(readFrom, "readFrom");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
+import { chmod as chmod2, lstat as lstat2, mkdir as mkdir2 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path4.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path4.join(tmpdir(), `teleclaude-${uid}`);
+  return path5.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path4.join(dir, `${bot}.sock`);
+  let socket = path5.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path4.join(dir, `${digest}.sock`);
+    socket = path5.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path4.join(dir, `${bot}.lock`),
-    log: path4.join(dir, `${bot}.log`)
+    lock: path5.join(dir, `${bot}.lock`),
+    log: path5.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir(dir, { recursive: true, mode: 448 });
+  await mkdir2(dir, { recursive: true, mode: 448 });
   const info = await lstat2(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
@@ -12740,7 +12805,7 @@ async function ensureRuntimeDir(dir = runtimeDir()) {
     throw new Error(`${dir} belongs to another user`);
   }
   if ((info.mode & 63) !== 0) {
-    await chmod(dir, 448);
+    await chmod2(dir, 448);
   }
   return dir;
 }
@@ -12921,7 +12986,7 @@ async function proveUser(connection, socket, relay2 = false) {
     }
     return principal.user;
   } finally {
-    await rm2(file, { force: true }).catch(() => void 0);
+    await rm3(file, { force: true }).catch(() => void 0);
   }
 }
 __name(proveUser, "proveUser");
@@ -12961,20 +13026,20 @@ __name(connectOrStartSidecar, "connectOrStartSidecar");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path6.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path5.dirname(fromFile);
+  let dir = path6.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path5.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path6.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path5.dirname(dir);
+    dir = path6.dirname(dir);
   }
   return void 0;
 }
@@ -12989,7 +13054,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path6.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -13067,6 +13132,558 @@ function withoutFlags(args, drop) {
 }
 __name(withoutFlags, "withoutFlags");
 
+// src/wrapper/service.ts
+import path7 from "node:path";
+var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
+var SERVICE_MARKER = "written by teleclaude service install";
+var NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function validServiceName(name) {
+  return NAME.test(name);
+}
+__name(validServiceName, "validServiceName");
+function serviceNameOf(folder) {
+  const base = path7.basename(path7.resolve(folder));
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
+  return cleaned === "" ? "session" : cleaned;
+}
+__name(serviceNameOf, "serviceNameOf");
+function systemdUnitName(name) {
+  return `teleclaude-${name}.service`;
+}
+__name(systemdUnitName, "systemdUnitName");
+function systemdUnitPath(home, name) {
+  return path7.join(home, ".config", "systemd", "user", systemdUnitName(name));
+}
+__name(systemdUnitPath, "systemdUnitPath");
+function launchdLabel(name) {
+  return `com.teleclaude.${name}`;
+}
+__name(launchdLabel, "launchdLabel");
+function launchdPlistPath(home, name) {
+  return path7.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
+}
+__name(launchdPlistPath, "launchdPlistPath");
+function launchdLogs(home, name) {
+  const dir = path7.join(home, "Library", "Logs");
+  return {
+    out: path7.join(dir, `teleclaude-${name}.out.log`),
+    err: path7.join(dir, `teleclaude-${name}.err.log`)
+  };
+}
+__name(launchdLogs, "launchdLogs");
+function noNewlines(spec) {
+  const values = [
+    spec.name,
+    spec.description,
+    spec.workingDir,
+    ...spec.command,
+    ...spec.env.flat(),
+    ...spec.logs === void 0 ? [] : [spec.logs.out, spec.logs.err]
+  ];
+  if (values.some((value) => /[\n\r\0]/.test(value))) {
+    throw new Error("a service's paths and arguments can't contain line breaks");
+  }
+}
+__name(noNewlines, "noNewlines");
+function systemdLiteral(value) {
+  return value.replace(/%/g, "%%");
+}
+__name(systemdLiteral, "systemdLiteral");
+function systemdWord(value) {
+  if (/^[A-Za-z0-9_@+=:,./-]+$/.test(value)) {
+    return value;
+  }
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `"${systemdLiteral(escaped).replace(/\$/g, "$$$$")}"`;
+}
+__name(systemdWord, "systemdWord");
+function systemdEnvironment(key, value) {
+  const escaped = `${key}=${value}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `Environment="${systemdLiteral(escaped)}"`;
+}
+__name(systemdEnvironment, "systemdEnvironment");
+function systemdUnit(spec) {
+  noNewlines(spec);
+  return [
+    `# ${SERVICE_MARKER}; \`teleclaude service uninstall ${spec.name}\` removes it`,
+    "[Unit]",
+    `Description=${systemdLiteral(spec.description)}`,
+    "After=network-online.target",
+    "Wants=network-online.target",
+    "",
+    "[Service]",
+    `WorkingDirectory=${systemdLiteral(spec.workingDir)}`,
+    ...spec.env.map(([key, value]) => systemdEnvironment(key, value)),
+    `ExecStart=${spec.command.map(systemdWord).join(" ")}`,
+    // The wrapper exits by itself only when stopped (0) or broken; either way
+    // on-failure is what the tested units use, and `always` would fight `stop`.
+    "Restart=on-failure",
+    "RestartSec=15",
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+    ""
+  ].join("\n");
+}
+__name(systemdUnit, "systemdUnit");
+function xml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+__name(xml, "xml");
+function launchdPlist(spec) {
+  noNewlines(spec);
+  const string = /* @__PURE__ */ __name((value) => `<string>${xml(value)}</string>`, "string");
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    `<!-- ${SERVICE_MARKER}; \`teleclaude service uninstall ${xml(spec.name)}\` removes it -->`,
+    '<plist version="1.0">',
+    "<dict>",
+    "  <key>Label</key>",
+    `  ${string(launchdLabel(spec.name))}`,
+    "  <key>ProgramArguments</key>",
+    "  <array>",
+    ...spec.command.map((word) => `    ${string(word)}`),
+    "  </array>",
+    "  <key>WorkingDirectory</key>",
+    `  ${string(spec.workingDir)}`,
+    "  <key>EnvironmentVariables</key>",
+    "  <dict>",
+    ...spec.env.flatMap(([key, value]) => [`    <key>${xml(key)}</key>`, `    ${string(value)}`]),
+    "  </dict>",
+    "  <key>RunAtLoad</key>",
+    "  <true/>",
+    "  <key>KeepAlive</key>",
+    ...spec.restart === "always" ? ["  <true/>"] : ["  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>"],
+    "  <key>ThrottleInterval</key>",
+    "  <integer>15</integer>"
+  ];
+  if (spec.logs !== void 0) {
+    lines.push(
+      "  <key>StandardOutPath</key>",
+      `  ${string(spec.logs.out)}`,
+      "  <key>StandardErrorPath</key>",
+      `  ${string(spec.logs.err)}`
+    );
+  }
+  lines.push("</dict>", "</plist>", "");
+  return lines.join("\n");
+}
+__name(launchdPlist, "launchdPlist");
+function servicePath(pathList, home, nodeDir, platform) {
+  const pluginsDir = path7.join(home, ".claude", "plugins");
+  const entries = [];
+  const add = /* @__PURE__ */ __name((entry, front = false) => {
+    if (entry === "" || !path7.isAbsolute(entry)) {
+      return;
+    }
+    const normal = path7.resolve(entry);
+    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path7.sep}`)) {
+      return;
+    }
+    if (entries.includes(normal)) {
+      return;
+    }
+    if (front) {
+      entries.unshift(normal);
+    } else {
+      entries.push(normal);
+    }
+  }, "add");
+  for (const entry of (pathList ?? "").split(":")) {
+    add(entry);
+  }
+  add(path7.join(home, ".local", "bin"), true);
+  if (nodeDir !== void 0) {
+    add(nodeDir, true);
+  }
+  const system = platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] : ["/usr/local/bin", "/usr/bin", "/bin"];
+  for (const entry of system) {
+    add(entry);
+  }
+  return entries.join(":");
+}
+__name(servicePath, "servicePath");
+function shellLine(argv) {
+  return argv.map(
+    (word) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`
+  ).join(" ");
+}
+__name(shellLine, "shellLine");
+function teleclaudeCommandOf(options) {
+  const launcher = launcherPath(options.home);
+  if (options.launcherText?.includes(LAUNCHER_MARKER)) {
+    return { ok: true, argv: [launcher] };
+  }
+  const parts = path7.resolve(options.script).split(path7.sep);
+  const cache = parts.findIndex(
+    (part, index) => part === "plugins" && parts[index + 1] === "cache"
+  );
+  if (cache !== -1) {
+    return {
+      ok: false,
+      message: `run /teleclaude install-cli once in a Claude Code session first: it writes ${launcher}, which follows plugin updates; the plugin's own folder changes with each update`
+    };
+  }
+  return { ok: true, argv: [options.nodePath, path7.resolve(options.script)] };
+}
+__name(teleclaudeCommandOf, "teleclaudeCommandOf");
+function managerOf(platform) {
+  return platform === "linux" ? "systemd" : platform === "darwin" ? "launchd" : void 0;
+}
+__name(managerOf, "managerOf");
+async function service(args, deps) {
+  const manager = managerOf(deps.platform);
+  if (manager === void 0) {
+    deps.err(`teleclaude service: ${deps.platform} isn't supported (Linux and macOS are)`);
+    return 1;
+  }
+  switch (args.action) {
+    case "install":
+      return install(args, manager, deps);
+    case "list":
+      return list(manager, deps);
+    case "status":
+    case "restart":
+    case "uninstall": {
+      const name = args.name;
+      const file = serviceFile(manager, deps.home, name);
+      const text2 = await deps.readFile(file);
+      if (text2 === void 0) {
+        deps.err(`teleclaude service: there is no service ${name} (no ${file})`);
+        return 1;
+      }
+      if (!text2.includes(SERVICE_MARKER)) {
+        deps.err(
+          `teleclaude service: ${file} wasn't written by teleclaude service; leaving it alone`
+        );
+        return 1;
+      }
+      if (args.action === "status") {
+        return status(name, manager, deps);
+      }
+      if (args.action === "restart") {
+        return restart(name, manager, deps, args.dryRun);
+      }
+      return uninstall(name, file, manager, deps, args.dryRun);
+    }
+  }
+}
+__name(service, "service");
+function serviceFile(manager, home, name) {
+  return manager === "systemd" ? systemdUnitPath(home, name) : launchdPlistPath(home, name);
+}
+__name(serviceFile, "serviceFile");
+async function buildSpec(args, manager, deps) {
+  const nodeDir = await deps.nodeDir();
+  const env = [
+    ["PATH", servicePath(deps.pathList, deps.home, nodeDir, deps.platform)]
+  ];
+  let workingDir;
+  let command;
+  let name = args.name;
+  let description;
+  if (args.remoteControl) {
+    if (args.config !== void 0) {
+      return { ok: false, message: "--remote-control runs claude, not the wrapper: no --config" };
+    }
+    workingDir = path7.resolve(deps.cwd, args.dir ?? ".");
+    name ??= serviceNameOf(workingDir);
+    const claude = await deps.claudePath();
+    if (claude === void 0) {
+      return {
+        ok: false,
+        message: "claude isn't on PATH or in ~/.local/bin; install Claude Code first"
+      };
+    }
+    command = [claude, "remote-control", "--name", name, ...args.extraArgs];
+    if (args.bot !== void 0) {
+      env.push(["TELECLAUDE_BOT", args.bot]);
+    }
+    description = `teleclaude: ${name} (claude remote-control)`;
+  } else {
+    if (args.config === void 0) {
+      return {
+        ok: false,
+        message: "install needs --config <wrapper config> (or --remote-control)"
+      };
+    }
+    const configFile = path7.resolve(deps.cwd, args.config);
+    let configDir;
+    try {
+      configDir = deps.loadConfig(configFile).dir;
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+    workingDir = path7.resolve(deps.cwd, args.dir ?? configDir ?? path7.dirname(configFile));
+    name ??= serviceNameOf(path7.dirname(configFile));
+    const teleclaude = await deps.teleclaudeCommand();
+    if (!teleclaude.ok) {
+      return { ok: false, message: teleclaude.message };
+    }
+    command = [...teleclaude.argv, "run", "--config", configFile];
+    if (args.bot !== void 0) {
+      command.push("--bot", args.bot);
+    }
+    if (args.extraArgs.length > 0) {
+      command.push("--", ...args.extraArgs);
+    }
+    description = `teleclaude: ${name} (headless wrapper)`;
+  }
+  if (!validServiceName(name)) {
+    return {
+      ok: false,
+      message: `"${name}" can't be a service name: letters, digits, ".", "_" and "-", starting with a letter or digit`
+    };
+  }
+  const spec = {
+    name,
+    description,
+    workingDir,
+    command,
+    env,
+    restart: args.remoteControl ? "on-failure" : "always"
+  };
+  if (manager === "launchd") {
+    spec.logs = launchdLogs(deps.home, name);
+  }
+  return { ok: true, spec };
+}
+__name(buildSpec, "buildSpec");
+async function step(deps, dryRun, program, args, options = {}) {
+  deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([program, ...args])}
+`);
+  if (dryRun) {
+    return { code: 0, stdout: "", stderr: "" };
+  }
+  const result = await deps.run(program, args);
+  if (result.code !== 0 && options.quiet !== true) {
+    const detail = result.stderr.trim() || result.stdout.trim();
+    deps.err(`  failed (exit ${result.code})${detail === "" ? "" : `: ${detail}`}`);
+  }
+  return result;
+}
+__name(step, "step");
+async function install(args, manager, deps) {
+  const built = await buildSpec(args, manager, deps);
+  if (!built.ok) {
+    deps.err(`teleclaude service install: ${built.message}`);
+    return 2;
+  }
+  const { spec } = built;
+  const file = serviceFile(manager, deps.home, spec.name);
+  const existing = await deps.readFile(file);
+  if (existing !== void 0 && !existing.includes(SERVICE_MARKER)) {
+    deps.err(
+      `teleclaude service install: ${file} exists and wasn't written by teleclaude service; leaving it alone`
+    );
+    return 1;
+  }
+  const text2 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
+  if (args.dryRun) {
+    deps.out(`would write ${file}:
+
+${text2}
+`);
+  } else {
+    await deps.writeFile(file, text2);
+    deps.out(`wrote ${file}
+`);
+  }
+  const ok = manager === "systemd" ? await installSystemd(spec, deps, args.dryRun) : await installLaunchd(spec, file, deps, args.dryRun);
+  if (!ok) {
+    return 1;
+  }
+  deps.out(`
+files: ${file}
+`);
+  deps.out(`logs: ${logsHint(spec.name, manager, deps.home)}
+`);
+  deps.out(
+    `${args.dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it
+`
+  );
+  return 0;
+}
+__name(install, "install");
+function logsHint(name, manager, home) {
+  if (manager === "systemd") {
+    return `journalctl --user -u ${systemdUnitName(name)} -f`;
+  }
+  const logs = launchdLogs(home, name);
+  return `tail -f ${shellLine([logs.err])} (stdout: ${logs.out})`;
+}
+__name(logsHint, "logsHint");
+async function installSystemd(spec, deps, dryRun) {
+  const unit = systemdUnitName(spec.name);
+  for (const args of [["daemon-reload"], ["enable", unit], ["restart", unit]]) {
+    const result = await step(deps, dryRun, "systemctl", ["--user", ...args]);
+    if (result.code !== 0) {
+      return false;
+    }
+  }
+  if (!dryRun) {
+    const linger = await deps.run("loginctl", ["show-user", deps.user, "-p", "Linger", "--value"]);
+    if (linger.code === 0 && linger.stdout.trim() !== "yes") {
+      deps.out(
+        `
+Your user services stop when you log out. To keep this one running, once:
+  sudo loginctl enable-linger ${shellLine([deps.user])}
+`
+      );
+    }
+  }
+  return true;
+}
+__name(installSystemd, "installSystemd");
+var BOOTSTRAP_TRIES = 5;
+var BOOTSTRAP_PAUSE_MS = 1e3;
+async function installLaunchd(spec, file, deps, dryRun) {
+  const domain = `gui/${deps.uid}`;
+  const target = `${domain}/${launchdLabel(spec.name)}`;
+  if (spec.logs !== void 0 && !dryRun) {
+    await deps.makeDir(path7.dirname(spec.logs.err));
+  }
+  if (dryRun) {
+    deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
+`);
+  } else if ((await deps.run("launchctl", ["print", target])).code === 0) {
+    await step(deps, dryRun, "launchctl", ["bootout", target]);
+  }
+  let result = { code: 1, stdout: "", stderr: "" };
+  for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
+    if (attempt > 0) {
+      await deps.sleep(BOOTSTRAP_PAUSE_MS);
+    }
+    result = await step(deps, dryRun, "launchctl", ["bootstrap", domain, file], {
+      quiet: attempt < BOOTSTRAP_TRIES - 1
+    });
+    if (result.code === 0) {
+      break;
+    }
+  }
+  if (result.code !== 0) {
+    return false;
+  }
+  return (await step(deps, dryRun, "launchctl", ["kickstart", target])).code === 0;
+}
+__name(installLaunchd, "installLaunchd");
+async function list(manager, deps) {
+  const dir = path7.dirname(serviceFile(manager, deps.home, "x"));
+  const pattern = manager === "systemd" ? /^teleclaude-(.+)\.service$/ : /^com\.teleclaude\.(.+)\.plist$/;
+  const names = [];
+  for (const entry of (await deps.listDir(dir)).sort()) {
+    const match = pattern.exec(entry);
+    if (match === null) {
+      continue;
+    }
+    const text2 = await deps.readFile(path7.join(dir, entry));
+    if (text2?.includes(SERVICE_MARKER)) {
+      names.push(match[1]);
+    }
+  }
+  if (names.length === 0) {
+    deps.out(`no services installed by teleclaude service (in ${dir})
+`);
+    return 0;
+  }
+  for (const name of names) {
+    deps.out(`${name}: ${await stateOf(name, manager, deps)}
+`);
+  }
+  return 0;
+}
+__name(list, "list");
+async function stateOf(name, manager, deps) {
+  if (manager === "systemd") {
+    const result2 = await deps.run("systemctl", ["--user", "is-active", systemdUnitName(name)]);
+    return result2.stdout.trim() || `unknown (exit ${result2.code})`;
+  }
+  const result = await deps.run("launchctl", ["print", `gui/${deps.uid}/${launchdLabel(name)}`]);
+  if (result.code !== 0) {
+    return "not loaded";
+  }
+  const state = /^\s*state = (.+)$/m.exec(result.stdout)?.[1]?.trim();
+  const pid = /^\s*pid = (\d+)$/m.exec(result.stdout)?.[1];
+  return `${state ?? "loaded"}${pid === void 0 ? "" : ` (pid ${pid})`}`;
+}
+__name(stateOf, "stateOf");
+async function status(name, manager, deps) {
+  if (manager === "systemd") {
+    const result = await deps.run("systemctl", [
+      "--user",
+      "status",
+      "--no-pager",
+      "--lines=0",
+      systemdUnitName(name)
+    ]);
+    deps.out(
+      result.stdout.endsWith("\n") || result.stdout === "" ? result.stdout : `${result.stdout}
+`
+    );
+  } else {
+    const target = `gui/${deps.uid}/${launchdLabel(name)}`;
+    const result = await deps.run("launchctl", ["print", target]);
+    if (result.code !== 0) {
+      deps.out(
+        `${name}: not loaded (launchctl bootstrap gui/${deps.uid} ${launchdPlistPath(deps.home, name)})
+`
+      );
+    } else {
+      deps.out(`${name}: ${await stateOf(name, manager, deps)}
+`);
+      for (const key of ["last exit code", "runs"]) {
+        const value = new RegExp(`^\\s*${key} = (.+)$`, "m").exec(result.stdout)?.[1]?.trim();
+        if (value !== void 0) {
+          deps.out(`  ${key}: ${value}
+`);
+        }
+      }
+    }
+  }
+  deps.out(`file: ${serviceFile(manager, deps.home, name)}
+`);
+  deps.out(`logs: ${logsHint(name, manager, deps.home)}
+`);
+  return 0;
+}
+__name(status, "status");
+async function restart(name, manager, deps, dryRun) {
+  const result = manager === "systemd" ? await step(deps, dryRun, "systemctl", ["--user", "restart", systemdUnitName(name)]) : await step(deps, dryRun, "launchctl", [
+    "kickstart",
+    "-k",
+    `gui/${deps.uid}/${launchdLabel(name)}`
+  ]);
+  return result.code === 0 ? 0 : 1;
+}
+__name(restart, "restart");
+async function uninstall(name, file, manager, deps, dryRun) {
+  if (manager === "systemd") {
+    await step(deps, dryRun, "systemctl", ["--user", "disable", "--now", systemdUnitName(name)]);
+  } else {
+    const target = `gui/${deps.uid}/${launchdLabel(name)}`;
+    if (dryRun) {
+      deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
+`);
+    } else if ((await deps.run("launchctl", ["print", target])).code === 0) {
+      await step(deps, dryRun, "launchctl", ["bootout", target]);
+    }
+  }
+  if (dryRun) {
+    deps.out(`would remove ${file}
+`);
+  } else {
+    await deps.removeFile(file);
+    deps.out(`removed ${file}
+`);
+  }
+  if (manager === "systemd") {
+    await step(deps, dryRun, "systemctl", ["--user", "daemon-reload"]);
+  }
+  return 0;
+}
+__name(uninstall, "uninstall");
+
 // src/wrapper/args.ts
 var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
@@ -13091,6 +13708,18 @@ var USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
+  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
+                     [--bot <name>] [--dry-run] [-- <claude arguments>]
+  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
+                     [--bot <name>] [--dry-run] [-- <claude arguments>]
+      Run the session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS) that runs teleclaude run with the config (or claude remote-control)
+      with this shell's PATH, now and at each login. --dry-run prints the file and
+      the commands instead.
+  teleclaude service list
+  teleclaude service status|restart|uninstall <name> [--dry-run]
+      The services installed so: their state and logs, a graceful restart, and
+      removing one (stops it and deletes its unit or plist, nothing else).
   teleclaude --version
   teleclaude --help
 
@@ -13184,6 +13813,63 @@ function parseCredentialArgs(command, rest) {
   return { kind: command, credential };
 }
 __name(parseCredentialArgs, "parseCredentialArgs");
+function parseServiceArgs(rest) {
+  const [action, ...more] = rest;
+  if (action === void 0 || !SERVICE_ACTIONS.includes(action)) {
+    return { kind: "error", message: `service takes ${SERVICE_ACTIONS.join(", ")}` };
+  }
+  const service2 = {
+    action,
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: []
+  };
+  const keys = { "--name": "name", "--config": "config", "--dir": "dir", "--bot": "bot" };
+  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--remote-control"]);
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index];
+    if (arg === "--") {
+      if (service2.action !== "install") {
+        return { kind: "error", message: `service ${action}: claude's arguments are install's` };
+      }
+      service2.extraArgs = more.slice(index + 1);
+      break;
+    }
+    if (!arg.startsWith("-")) {
+      if (service2.name !== void 0 || service2.action === "list") {
+        return { kind: "error", message: `service ${action}: unexpected "${arg}"` };
+      }
+      service2.name = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (installOnly.has(name) && service2.action !== "install") {
+      return { kind: "error", message: `service ${action}: ${name} is install's` };
+    }
+    if (arg === "--dry-run") {
+      service2.dryRun = true;
+      continue;
+    }
+    if (arg === "--remote-control") {
+      service2.remoteControl = true;
+      continue;
+    }
+    if (!(name in keys)) {
+      return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: `service ${action}: ${name} needs a value` };
+    }
+    service2[keys[name]] = value;
+  }
+  if (service2.action !== "install" && service2.action !== "list" && service2.name === void 0) {
+    return { kind: "error", message: `service ${action} takes the service's name` };
+  }
+  return { kind: "service", service: service2 };
+}
+__name(parseServiceArgs, "parseServiceArgs");
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (command === void 0 || command === "--help" || command === "-h" || command === "help") {
@@ -13204,6 +13890,9 @@ function parseArgs(argv) {
   }
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
+  }
+  if (command === "service") {
+    return parseServiceArgs(rest);
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
@@ -13379,9 +14068,9 @@ function parseShareArgs(command, rest) {
     return { kind: "join", join: { bot, socket } };
   }
   const group = options.get("--group");
-  const list2 = /* @__PURE__ */ __name((name) => options.get(name)?.split(",").map((user) => user.trim()).filter(Boolean), "list");
-  const users = list2("--users");
-  const trusted = list2("--trusted");
+  const list3 = /* @__PURE__ */ __name((name) => options.get(name)?.split(",").map((user) => user.trim()).filter(Boolean), "list");
+  const users = list3("--users");
+  const trusted = list3("--trusted");
   return {
     kind: "share",
     share: {
@@ -14153,7 +14842,7 @@ function rateLimitOf(record) {
   if (record.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
     return void 0;
   }
-  const { status, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
+  const { status: status2, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
   const ms = /* @__PURE__ */ __name((seconds) => typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1e3) : void 0, "ms");
   const percent = /* @__PURE__ */ __name((fraction) => Math.round(Math.max(0, fraction) * 1e3) / 10, "percent");
   const windows = [];
@@ -14182,7 +14871,7 @@ function rateLimitOf(record) {
       ...at2 !== void 0 && { resetsAt: at2 }
     });
   }
-  const limited = status === "rejected" && isUsingOverage !== true;
+  const limited = status2 === "rejected" && isUsingOverage !== true;
   const at = ms(resetsAt);
   return {
     windows: windows.slice(0, 8),
@@ -14243,7 +14932,7 @@ function conversationStateOf(value) {
     return {};
   }
   const raw = value;
-  const strings = /* @__PURE__ */ __name((list2) => Array.isArray(list2) ? list2.filter((item) => typeof item === "string") : [], "strings");
+  const strings = /* @__PURE__ */ __name((list3) => Array.isArray(list3) ? list3.filter((item) => typeof item === "string") : [], "strings");
   const out = {
     queue: strings(raw.queue),
     background: strings(raw.background)
@@ -14512,7 +15201,7 @@ var Conversation = class {
     this.#asks = new Asks({
       out: deps.out,
       respond: /* @__PURE__ */ __name((line) => this.#write?.(line), "respond"),
-      enqueue: /* @__PURE__ */ __name((step) => this.#enqueue(step), "enqueue"),
+      enqueue: /* @__PURE__ */ __name((step2) => this.#enqueue(step2), "enqueue"),
       onWaiting: /* @__PURE__ */ __name((waiting) => {
         options.onWaiting?.(waiting);
         if (waiting) {
@@ -14879,9 +15568,9 @@ var Conversation = class {
     }
     const offer = this.#nextOffer++;
     this.#offer = offer;
-    const restart = cut.cut === void 0;
+    const restart2 = cut.cut === void 0;
     const waiting = this.#queue.length;
-    const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart ? "the wrapper restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
+    const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart2 ? "the wrapper restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart2 ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
     const text2 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
     this.#deps.log(
       `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`
@@ -15050,8 +15739,8 @@ var Conversation = class {
     }
     if (turn !== void 0 && !turn.muted) {
       const failed = turn.apiError !== void 0 || record.is_error === true || record.subtype !== "success";
-      const status = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
-      this.#finish(turn, status);
+      const status2 = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
+      this.#finish(turn, status2);
       if (turn.interrupted) {
         this.#retries = 0;
         this.#retryStatusId = void 0;
@@ -15452,7 +16141,7 @@ var Conversation = class {
     return progressHtml(head, turn.entries, turn.tools);
   }
   /** The end of a turn: the progress line becomes a summary; pending lines go out. */
-  #finish(turn, status) {
+  #finish(turn, status2) {
     turn.timer?.cancel();
     turn.timer = void 0;
     turn.typingTimer?.cancel();
@@ -15475,7 +16164,7 @@ var Conversation = class {
     }
     const span = formatSpan(this.#deps.now() - turn.startedAt);
     const summary = progressHtml(
-      `${status} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} \xB7 ${span}`,
+      `${status2} ${turn.tools} tool${turn.tools === 1 ? "" : "s"} \xB7 ${span}`,
       turn.entries,
       turn.tools
     );
@@ -15691,8 +16380,8 @@ var Conversation = class {
       }
     );
   }
-  #enqueue(step) {
-    this.#chain = this.#chain.then(step).catch((error) => {
+  #enqueue(step2) {
+    this.#chain = this.#chain.then(step2).catch((error) => {
       this.#deps.log(`telegram: ${error.message}`);
     });
   }
@@ -15746,12 +16435,12 @@ function parseCredentialInput(text2) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path11) {
-  if (path11 === void 0) {
+function repoOfPath(path13) {
+  if (path13 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path11
+    path13
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -16189,7 +16878,7 @@ var SidecarLink = class {
 
 // src/wrapper/processes.ts
 import { execFile as execFile2 } from "node:child_process";
-import { readdir, readFile as readFile2 } from "node:fs/promises";
+import { readdir, readFile as readFile3 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
 function shellQuote(text2) {
   return `'${text2.replace(/'/g, `'"'"'`)}'`;
@@ -16201,11 +16890,11 @@ function descendants(procs, root) {
     if (proc.pid === proc.ppid) {
       continue;
     }
-    const list2 = children.get(proc.ppid);
-    if (list2 === void 0) {
+    const list3 = children.get(proc.ppid);
+    if (list3 === void 0) {
       children.set(proc.ppid, [proc]);
     } else {
-      list2.push(proc);
+      list3.push(proc);
     }
   }
   const out = [];
@@ -16369,7 +17058,7 @@ function systemProcessTable() {
             continue;
           }
           try {
-            const stat5 = parseProcStat(await readFile2(`/proc/${pid}/stat`, "utf8"));
+            const stat5 = parseProcStat(await readFile3(`/proc/${pid}/stat`, "utf8"));
             if (stat5 !== void 0) {
               out.push({ pid, ...stat5 });
             }
@@ -16380,7 +17069,7 @@ function systemProcessTable() {
       }, "list"),
       args: /* @__PURE__ */ __name(async (pid) => {
         try {
-          const raw = await readFile2(`/proc/${pid}/cmdline`, "utf8");
+          const raw = await readFile3(`/proc/${pid}/cmdline`, "utf8");
           return raw.replace(/\0+$/, "").split("\0").join(" ");
         } catch {
           return void 0;
@@ -16465,8 +17154,8 @@ __name(pipeBoth, "pipeBoth");
 
 // src/wrapper/share.ts
 var import_yaml3 = __toESM(require_dist(), 1);
-import { chmod as chmod2, chown, mkdir as mkdir2, open as open3, stat as stat3 } from "node:fs/promises";
-import path6 from "node:path";
+import { chmod as chmod3, chown, mkdir as mkdir3, open as open3, stat as stat3 } from "node:fs/promises";
+import path8 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -16496,8 +17185,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path6.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path6.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path8.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path8.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -16505,7 +17194,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path6.dirname(socket);
+  const dir = path8.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -16542,7 +17231,7 @@ async function share(args, deps) {
   }
   if (facts === void 0) {
     try {
-      await mkdir2(dir, { recursive: true, mode: 448 });
+      await mkdir3(dir, { recursive: true, mode: 448 });
       facts = await factsOf(dir);
     } catch {
       out(`
@@ -16559,7 +17248,7 @@ async function share(args, deps) {
       await chown(dir, deps.uid, gid);
     }
     if (facts.mode !== SHARE_DIR_MODE) {
-      await chmod2(dir, SHARE_DIR_MODE);
+      await chmod3(dir, SHARE_DIR_MODE);
     }
     facts = await factsOf(dir);
   }
@@ -16572,7 +17261,7 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path6.dirname(dir);
+  const parent = path8.dirname(dir);
   const parentInfo = await stat3(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
@@ -16594,19 +17283,19 @@ async function share(args, deps) {
   } else {
     out("\u2713 the config shares the bot (share:)");
   }
-  const status = await deps.status(bot).catch(() => void 0);
-  if (status === void 0) {
+  const status2 = await deps.status(bot).catch(() => void 0);
+  if (status2 === void 0) {
     todo++;
     out(
       "\n\u2192 The sidecar is not running. Start a session on the bot (or run it as a service): other users can't start it, and a shared sidecar stays up once started."
     );
-  } else if (status.sharedSocket !== socket && status.sharedSocketError !== void 0) {
+  } else if (status2.sharedSocket !== socket && status2.sharedSocketError !== void 0) {
     todo++;
     out(
       `
-\u2192 Shared socket not open: ${status.sharedSocketError}. The sidecar tries again every minute; fix that and it opens by itself.`
+\u2192 Shared socket not open: ${status2.sharedSocketError}. The sidecar tries again every minute; fix that and it opens by itself.`
     );
-  } else if (status.sharedSocket !== socket) {
+  } else if (status2.sharedSocket !== socket) {
     todo++;
     out(
       `
@@ -16658,7 +17347,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path6.isAbsolute(args.socket)) {
+    if (!path8.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -16721,9 +17410,9 @@ async function join(args, deps) {
     out("  whether the sidecar runs (teleclaude share on their side says).");
     return 1;
   }
-  const status = await deps.status(bot).catch(() => void 0);
+  const status2 = await deps.status(bot).catch(() => void 0);
   out(
-    `\u2713 connected as ${user}` + (status?.version === void 0 ? "" : `; the sidecar runs teleclaude ${status.version}`)
+    `\u2713 connected as ${user}` + (status2?.version === void 0 ? "" : `; the sidecar runs teleclaude ${status2.version}`)
   );
   out(`
 Now, in a Claude Code session: /teleclaude connect ${bot.name}`);
@@ -16750,7 +17439,7 @@ function relayCommandFor(bot, command) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text2) {
-  await mkdir2(path6.dirname(file), { recursive: true, mode: 448 });
+  await mkdir3(path8.dirname(file), { recursive: true, mode: 448 });
   const handle = await open3(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -16768,7 +17457,7 @@ function indent(text2) {
 __name(indent, "indent");
 
 // src/wrapper/spawns.ts
-import path7 from "node:path";
+import path9 from "node:path";
 function spawnRecordsOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -16780,7 +17469,7 @@ function spawnRecordsOf(value) {
     }
     const raw = item;
     const { name, cwd, lifetime, roles, created, at } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path7.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path9.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -16823,7 +17512,7 @@ __name(spawnName, "spawnName");
 async function prepareSpawn(spec, context, running, files, now) {
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path7.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path9.join(context.root, candidate))
   );
   let cwd;
   let created = false;
@@ -16832,13 +17521,13 @@ async function prepareSpawn(spec, context, running, files, now) {
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path7.resolve(spec.folder.path);
+      cwd = path9.resolve(spec.folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       break;
     case "root":
-      cwd = path7.join(context.root, name);
+      cwd = path9.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -16915,7 +17604,7 @@ function userMessage(text2) {
 }
 __name(userMessage, "userMessage");
 function rolesEnv(roles) {
-  const entries = [...roles].filter(([, list2]) => list2.length > 0).map(([bot, list2]) => `${bot}=${list2.join(",")}`);
+  const entries = [...roles].filter(([, list3]) => list3.length > 0).map(([bot, list3]) => `${bot}=${list3.join(",")}`);
   return entries.length === 0 ? void 0 : entries.join(";");
 }
 __name(rolesEnv, "rolesEnv");
@@ -17096,21 +17785,21 @@ async function stopAfterTimeout(child, options, deps) {
 __name(stopAfterTimeout, "stopAfterTimeout");
 
 // src/wrapper/upgrade.ts
-import path8 from "node:path";
+import path10 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
 function entryOf(root) {
-  return path8.join(root, "dist", "teleclaude.mjs");
+  return path10.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
-  let list2;
+  let list3;
   try {
-    list2 = JSON.parse(files.read(path8.join(configDir, "plugins", "installed_plugins.json")));
+    list3 = JSON.parse(files.read(path10.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
-  const plugins = list2?.plugins;
+  const plugins = list3?.plugins;
   if (plugins === null || typeof plugins !== "object") {
     return void 0;
   }
@@ -17133,8 +17822,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path8.join(configDir, "plugins", "cache") + path8.sep;
-  return path8.resolve(ownRoot).startsWith(cache);
+  const cache = path10.join(configDir, "plugins", "cache") + path10.sep;
+  return path10.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -17142,7 +17831,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path8.resolve(installed) === path8.resolve(ownRoot)) {
+  if (installed === void 0 || path10.resolve(installed) === path10.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -17151,7 +17840,7 @@ __name(upgradeTarget, "upgradeTarget");
 
 // src/wrapper/wrapper-config.ts
 var import_yaml4 = __toESM(require_dist(), 1);
-import path9 from "node:path";
+import path11 from "node:path";
 var DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var WrapperConfigError = class extends Error {
@@ -17184,13 +17873,13 @@ function parseWrapperConfig(text2, file, home) {
   }
   const top = mapping(raw, "the file", fail);
   known(top, TOP_KEYS, "", fail);
-  const base = path9.dirname(file);
+  const base = path11.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
   }
   if (top["add-dirs"] !== void 0) {
-    config.addDirs = list(top["add-dirs"], "add-dirs", fail).map(
+    config.addDirs = list2(top["add-dirs"], "add-dirs", fail).map(
       (value, index) => place(value, `add-dirs[${index}]`)
     );
   }
@@ -17201,7 +17890,7 @@ function parseWrapperConfig(text2, file, home) {
     const harness = mapping(top.harness, "harness", fail);
     known(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
     if (harness.plugins !== void 0) {
-      config.plugins = list(harness.plugins, "harness.plugins", fail).map(
+      config.plugins = list2(harness.plugins, "harness.plugins", fail).map(
         (value, index) => place(value, `harness.plugins[${index}]`)
       );
     }
@@ -17209,7 +17898,7 @@ function parseWrapperConfig(text2, file, home) {
       config.settings = typeof harness.settings === "string" ? place(harness.settings, "harness.settings") : typeof harness.settings === "object" && harness.settings !== null && !Array.isArray(harness.settings) ? harness.settings : fail("harness.settings must be a path or a mapping of settings");
     }
     if (harness.args !== void 0) {
-      config.args = list(harness.args, "harness.args", fail).map(
+      config.args = list2(harness.args, "harness.args", fail).map(
         (value, index) => typeof value === "number" || typeof value === "boolean" ? String(value) : text_(value, `harness.args[${index}]`, fail)
       );
       const owned = ownedFlag(config.args);
@@ -17221,12 +17910,12 @@ function parseWrapperConfig(text2, file, home) {
       const tools = mapping(harness.tools, "harness.tools", fail);
       known(tools, ["allow", "deny"], "harness.tools.", fail);
       if (tools.allow !== void 0) {
-        config.allowTools = list(tools.allow, "harness.tools.allow", fail).map(
+        config.allowTools = list2(tools.allow, "harness.tools.allow", fail).map(
           (value, index) => text_(value, `harness.tools.allow[${index}]`, fail)
         );
       }
       if (tools.deny !== void 0) {
-        config.denyTools = list(tools.deny, "harness.tools.deny", fail).map(
+        config.denyTools = list2(tools.deny, "harness.tools.deny", fail).map(
           (value, index) => text_(value, `harness.tools.deny[${index}]`, fail)
         );
       }
@@ -17274,7 +17963,7 @@ function parseWrapperConfig(text2, file, home) {
         known(entry, ["roles"], `${where}.`, fail);
         const roles = [];
         if (entry.roles !== void 0) {
-          for (const [index, item] of list(entry.roles, `${where}.roles`, fail).entries()) {
+          for (const [index, item] of list2(entry.roles, `${where}.roles`, fail).entries()) {
             const role = text_(item, `${where}.roles[${index}]`, fail);
             if (!ROLE_NAME.test(role) || role === GENERIC_ROLE) {
               fail(
@@ -17302,7 +17991,7 @@ function findWrapperConfig(given, launchDir, home, read) {
     }
     return parseWrapperConfig(text3, file2, home);
   }
-  const file = path9.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const file = path11.join(launchDir, DEFAULT_WRAPPER_CONFIG);
   const text2 = read(file);
   return text2 === void 0 ? void 0 : parseWrapperConfig(text2, file, home);
 }
@@ -17353,7 +18042,7 @@ function effectiveRun(run3, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path9.join(path9.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path11.join(path11.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent"
     }
   };
@@ -17361,9 +18050,9 @@ function effectiveRun(run3, config, launchDir) {
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path9.join(home, value.slice(1));
+    return path11.join(home, value.slice(1));
   }
-  return path9.resolve(base, value);
+  return path11.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping(value, where, fail) {
@@ -17373,13 +18062,13 @@ function mapping(value, where, fail) {
   return value;
 }
 __name(mapping, "mapping");
-function list(value, where, fail) {
+function list2(value, where, fail) {
   if (!Array.isArray(value)) {
     return fail(`${where} must be a list`);
   }
   return value;
 }
-__name(list, "list");
+__name(list2, "list");
 function text_(value, where, fail) {
   if (typeof value !== "string" || value === "") {
     return fail(`${where} must be a non-empty string`);
@@ -17409,7 +18098,7 @@ var readIfFile = /* @__PURE__ */ __name((file) => {
 }, "readIfFile");
 var isExecutable = /* @__PURE__ */ __name((file) => {
   try {
-    accessSync(file, constants.X_OK);
+    accessSync(file, constants2.X_OK);
     return true;
   } catch {
     return false;
@@ -17502,7 +18191,7 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text2) => createHash2("sha256").update(text2).digest("hex")
   );
-  return path10.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path12.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
 function git(dir, args) {
@@ -17530,25 +18219,25 @@ async function folderState(dir) {
     return "empty";
   }
   const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === void 0 || path10.resolve(top) !== path10.resolve(dir)) {
+  if (top === void 0 || path12.resolve(top) !== path12.resolve(dir)) {
     return "bare";
   }
-  const status = await git(dir, ["status", "--porcelain"]);
+  const status2 = await git(dir, ["status", "--porcelain"]);
   const unpushed = await git(dir, ["log", "--branches", "--not", "--remotes", "--oneline"]);
   const stashed = await git(dir, ["stash", "list"]);
-  if (status === void 0 || unpushed === void 0 || stashed === void 0) {
+  if (status2 === void 0 || unpushed === void 0 || stashed === void 0) {
     return "dirty";
   }
-  return status.trim() === "" && unpushed.trim() === "" && stashed.trim() === "" ? "clean" : "dirty";
+  return status2.trim() === "" && unpushed.trim() === "" && stashed.trim() === "" ? "clean" : "dirty";
 }
 __name(folderState, "folderState");
 var spawnFiles = {
   isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat4(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
   exists: /* @__PURE__ */ __name(async (file) => await lstat3(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
-    await mkdir3(dir, { recursive: true });
+    await mkdir4(dir, { recursive: true });
   }, "mkdir"),
-  remove: /* @__PURE__ */ __name((dir) => rm3(dir, { recursive: true, force: true }), "remove"),
+  remove: /* @__PURE__ */ __name((dir) => rm4(dir, { recursive: true, force: true }), "remove"),
   folderState
 };
 var StateFile = class {
@@ -17566,7 +18255,7 @@ var StateFile = class {
   /** Reads the file once, at start; missing or unreadable: empty. */
   async load() {
     try {
-      const value = JSON.parse(await readFile3(this.#file, "utf8"));
+      const value = JSON.parse(await readFile4(this.#file, "utf8"));
       if (value !== null && typeof value === "object" && !Array.isArray(value)) {
         this.#data = value;
       }
@@ -17603,9 +18292,9 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text2) {
-    await mkdir3(path10.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir4(path12.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
-    await writeFile(temp, text2, { mode: 384 });
+    await writeFile2(temp, text2, { mode: 384 });
     await rename(temp, this.#file);
   }
 };
@@ -17615,7 +18304,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path10.join(homedir2(), ".claude");
+  return given !== void 0 && given !== "" ? given : path12.join(homedir2(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -17646,7 +18335,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path10.join(homedir2(), ".local", "bin", "claude");
+  const local = path12.join(homedir2(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -17690,7 +18379,7 @@ async function runWrapper(run3) {
   const shell = resolveShell(run3);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run3.name ?? (path10.basename(cwd) || "session");
+  const name = run3.name ?? (path12.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay2(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
   const debug = run3.debug ? log : () => {
@@ -17801,13 +18490,13 @@ async function runWrapper(run3) {
     } else if (what.kind === "keep") {
       log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
     }
-    await rm3(stateFile(record.cwd, record.name), { force: true }).catch(() => void 0);
+    await rm4(stateFile(record.cwd, record.name), { force: true }).catch(() => void 0);
   }
   if (revived.length !== records.length) {
     records = revived;
     void keepRecords();
   }
-  const ownRoot = path10.resolve(path10.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path12.resolve(path12.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -18002,6 +18691,8 @@ ${USAGE}
       return gitCredential(parsed.credential, credentialDeps());
     case "github-token":
       return githubToken(parsed.credential, credentialDeps());
+    case "service":
+      return service(parsed.service, serviceDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -18010,9 +18701,9 @@ ${USAGE}
           if (bot.remote?.ssh !== void 0) {
             const connection2 = await connectToBot(bot);
             try {
-              const { status } = await connection2.request({ type: "status", sessionId: "ctl" });
-              const host = status?.sharedVia?.host;
-              return `${status?.sharedAs ?? "?"}${host === void 0 ? "" : `@${host}`} via ssh`;
+              const { status: status2 } = await connection2.request({ type: "status", sessionId: "ctl" });
+              const host = status2?.sharedVia?.host;
+              return `${status2?.sharedAs ?? "?"}${host === void 0 ? "" : `@${host}`} via ssh`;
             } finally {
               connection2.close();
             }
@@ -18034,6 +18725,73 @@ ${USAGE}
   }
 }
 __name(main, "main");
+function serviceDeps() {
+  const home = homedir2();
+  const readText = /* @__PURE__ */ __name(async (file) => {
+    try {
+      return await readFile4(file, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        return void 0;
+      }
+      throw error;
+    }
+  }, "readText");
+  const nodePath = /* @__PURE__ */ __name(() => stableNodePath(process.execPath, process.env.PATH), "nodePath");
+  return {
+    platform: process.platform,
+    home,
+    uid: process.getuid?.() ?? 0,
+    user: userInfo2().username,
+    cwd: process.cwd(),
+    pathList: process.env.PATH,
+    readFile: readText,
+    writeFile: /* @__PURE__ */ __name(async (file, text2) => {
+      await mkdir4(path12.dirname(file), { recursive: true });
+      await writeFile2(file, text2, { mode: 420 });
+    }, "writeFile"),
+    makeDir: /* @__PURE__ */ __name(async (dir) => {
+      await mkdir4(dir, { recursive: true });
+    }, "makeDir"),
+    removeFile: /* @__PURE__ */ __name((file) => rm4(file), "removeFile"),
+    listDir: /* @__PURE__ */ __name(async (dir) => {
+      try {
+        return await readdir2(dir);
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          return [];
+        }
+        throw error;
+      }
+    }, "listDir"),
+    run: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
+      execFile3(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
+        const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
+        resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
+      });
+    }), "run"),
+    sleep: /* @__PURE__ */ __name((ms) => delay2(ms), "sleep"),
+    teleclaudeCommand: /* @__PURE__ */ __name(async () => teleclaudeCommandOf({
+      home,
+      script: fileURLToPath3(import.meta.url),
+      nodePath: await nodePath(),
+      launcherText: await readText(launcherPath(home))
+    }), "teleclaudeCommand"),
+    claudePath: /* @__PURE__ */ __name(async () => {
+      const local = path12.join(home, ".local", "bin", "claude");
+      return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
+    }, "claudePath"),
+    nodeDir: /* @__PURE__ */ __name(async () => path12.dirname(await nodePath()), "nodeDir"),
+    loadConfig: /* @__PURE__ */ __name((file) => {
+      const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
+      return config?.dir === void 0 ? {} : { dir: config.dir };
+    }, "loadConfig"),
+    out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
+    err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
+`), "err")
+  };
+}
+__name(serviceDeps, "serviceDeps");
 function credentialDeps() {
   return {
     env: process.env,

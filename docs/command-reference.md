@@ -1,7 +1,7 @@
 # Command reference
 
-teleclaude's commands come in two sets: `/teleclaude` in Claude Code, and the bot's own Telegram
-commands, which the sidecar answers itself. Your own Telegram commands come from the config and
+teleclaude's commands come in three sets: `/teleclaude` in Claude Code, the `teleclaude`
+executable in a terminal, and the bot's own Telegram commands, which the sidecar answers itself. Your own Telegram commands come from the config and
 from project files; see [Your own Telegram commands](#your-own-telegram-commands).
 
 ## In Claude Code: `/teleclaude`
@@ -37,6 +37,21 @@ Without a bot name the commands use the project's bot (see
 A session can be connected to several bots at once. In a remote-controlled session where the app
 does not list `/teleclaude`, ask the session in plain words ("connect to my bot"): it has tools
 for `connect`, `disconnect`, `restart` and `status`.
+
+## In a terminal: `teleclaude`
+
+The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
+`/teleclaude install-cli`). `teleclaude --help` lists every option.
+
+| Command                                                      | What it does                                                                                                                        |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `teleclaude run [options] [-- <claude arguments>]`           | Run a headless session ([the wrapper](running-as-a-service.md#the-teleclaude-wrapper))                                              |
+| `teleclaude service install --config <file>`                 | Run the wrapper as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service)) |
+| `teleclaude service install --remote-control --dir <folder>` | The same for `claude remote-control`                                                                                                |
+| `teleclaude service list`                                    | The services it installed, with their state                                                                                         |
+| `teleclaude service status\|restart\|uninstall <name>`       | A service's state and logs, a graceful restart, or removing it                                                                      |
+| `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a sidecar with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                       |
+| `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                    |
 
 ## In Telegram: the bot's own commands
 
