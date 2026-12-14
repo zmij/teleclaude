@@ -14,9 +14,9 @@ import type { TopicWatch } from "./topic-watch.js";
  * source/target/item shape here and in the store leaves room for them.
  */
 
-/** What can happen to an issue or a pull request. */
-export type WatchAction = "opened" | "closed" | "reopened" | "merged" | "ready";
-export type WatchItemKind = "issue" | "pr";
+/** What can happen to an issue or a pull request, or to a release (`published`). */
+export type WatchAction = "opened" | "closed" | "reopened" | "merged" | "ready" | "published";
+export type WatchItemKind = "issue" | "pr" | "release";
 
 /** The event names a repository watch may pick (`events:`). */
 export const GITHUB_EVENTS = [
@@ -28,8 +28,18 @@ export const GITHUB_EVENTS = [
   "pr-merged",
   "pr-reopened",
   "pr-ready-for-review",
+  "release-published",
 ] as const;
 export type GithubEventName = (typeof GITHUB_EVENTS)[number];
+
+/**
+ * The events a watch routes when it names none: every issue and pull request
+ * event. Releases are opt-in (`events: [release-published]`), so a watch set up
+ * before they existed neither changes what it posts nor polls more.
+ */
+export const DEFAULT_GITHUB_EVENTS: readonly GithubEventName[] = GITHUB_EVENTS.filter(
+  (name) => name !== "release-published",
+);
 
 /** The name of an event, as `events:` lists it. */
 export function githubEventName(kind: WatchItemKind, action: WatchAction): GithubEventName {
@@ -37,9 +47,13 @@ export function githubEventName(kind: WatchItemKind, action: WatchAction): Githu
 }
 
 /**
- * Something that happened to an issue or a pull request. The title, the
- * author's login and the labels are written by people on GitHub (anyone, for a
- * public repository): data, never instructions.
+ * Something that happened to an issue or a pull request, or a release
+ * published. The title, the author's login, the labels and a release's notes
+ * are written by people on GitHub (anyone, for a public repository): data,
+ * never instructions.
+ *
+ * For a release, `number` is GitHub's id of the release, `title` its name (its
+ * tag when it has none), `tag` its tag and `notes` its notes.
  */
 export interface WatchItemEvent {
   source: "github";
@@ -50,14 +64,20 @@ export interface WatchItemEvent {
   number: number;
   title: string;
   author?: string;
-  /** Its state now. */
-  state: "open" | "closed" | "merged";
+  /** Its state now (a release's is `published`). */
+  state: "open" | "closed" | "merged" | "published";
   /** Why an issue was closed: completed, not_planned, duplicate. */
   stateReason?: string;
   /** A pull request still marked as a draft. */
   draft?: boolean;
   labels: string[];
   url: string;
+  /** A release's tag. */
+  tag?: string;
+  /** A release's notes (markdown, written by people: data). */
+  notes?: string;
+  /** A release marked as a pre-release. */
+  prerelease?: boolean;
   /** When it happened (as GitHub reports it), ms since epoch. */
   at: number;
 }
@@ -125,7 +145,7 @@ export interface RepoWatch extends RouteSpec<Route> {
   repo: string;
   /** Absent means poll. */
   source?: RepoSource;
-  /** The events routed; all of them by default. */
+  /** The events routed; every issue and pull request event by default ({@link DEFAULT_GITHUB_EVENTS}). */
   events: readonly GithubEventName[];
   /** Where a deterministic post goes, and where helpers may post. */
   chat?: number;
@@ -208,9 +228,28 @@ export function isPolled(watch: RepoWatch): boolean {
   return watch.source !== "webhook";
 }
 
-/** Requests an hour the polls of these watches make (webhook repositories make none). */
+/** Whether a watch routes releases, which polling asks GitHub for separately. */
+export function watchesReleases(watch: RepoWatch): boolean {
+  return watch.events.includes("release-published");
+}
+
+/** Whether a watch routes issue or pull request events. */
+export function watchesItems(watch: RepoWatch): boolean {
+  return watch.events.some((name) => name !== "release-published");
+}
+
+/**
+ * Requests an hour the polls of these watches make (webhook repositories make
+ * none): one for issues and pull requests, one for releases, each when wanted.
+ */
 export function githubRequestsPerHour(config: GithubWatchConfig): number {
-  return config.repos.filter(isPolled).length * (3_600_000 / config.intervalMs);
+  const perPoll = config.repos
+    .filter(isPolled)
+    .reduce(
+      (sum, watch) => sum + (watchesItems(watch) ? 1 : 0) + (watchesReleases(watch) ? 1 : 0),
+      0,
+    );
+  return perPoll * (3_600_000 / config.intervalMs);
 }
 
 /** The placeholders a deterministic post may use. */
@@ -226,11 +265,22 @@ export const WATCH_PLACEHOLDERS = [
   "reason",
   "labels",
   "url",
+  "tag",
 ] as const;
 export type WatchPlaceholder = (typeof WATCH_PLACEHOLDERS)[number];
 
 export const DEFAULT_WATCH_TEXT =
   "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+
+/** A release's post when the watch keeps {@link DEFAULT_WATCH_TEXT}. */
+export const DEFAULT_RELEASE_TEXT = "{icon} {repo} {tag} released: {title} ({author})\n{url}";
+
+/** The text of a deterministic post of this event. */
+export function watchTextFor(watch: RepoWatch, event: WatchItemEvent): string {
+  return event.kind === "release" && watch.text === DEFAULT_WATCH_TEXT
+    ? DEFAULT_RELEASE_TEXT
+    : watch.text;
+}
 
 const ICONS: Record<string, string> = {
   "issue-opened": "🆕",
@@ -241,6 +291,7 @@ const ICONS: Record<string, string> = {
   "pr-merged": "🟣",
   "pr-reopened": "🔄",
   "pr-ready-for-review": "👀",
+  "release-published": "🚀",
 };
 
 /** The values of a deterministic post's placeholders. */
@@ -252,7 +303,7 @@ export function watchValues(event: WatchItemEvent): Record<WatchPlaceholder, str
     icon,
     repo: event.repo,
     number: String(event.number),
-    kind: event.kind === "pr" ? "PR" : "issue",
+    kind: event.kind === "pr" ? "PR" : event.kind,
     action: event.action === "ready" ? "ready for review" : event.action,
     title: event.title,
     author: event.author ?? "unknown",
@@ -260,6 +311,7 @@ export function watchValues(event: WatchItemEvent): Record<WatchPlaceholder, str
     reason: event.stateReason?.replaceAll("_", " ") ?? "",
     labels: event.labels.join(", "),
     url: event.url,
+    tag: event.tag ?? "",
   };
 }
 
@@ -270,11 +322,19 @@ export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string 
       ? ""
       : ` in ${watch.chat}${watch.topic !== undefined ? ` topic ${watch.topic}` : ""}`;
   const events =
-    watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
+    watch.events.length === GITHUB_EVENTS.length
+      ? "all events"
+      : sameEvents(watch.events, DEFAULT_GITHUB_EVENTS)
+        ? "issue and PR events"
+        : watch.events.join(", ");
   const how = isPolled(watch) ? `every ${Math.round(intervalMs / 60_000)} min` : "by webhook";
   const target =
     watch.session !== undefined && watch.route !== "deterministic"
       ? ` (session ${watch.session})`
       : "";
   return `github ${watch.repo} → ${watch.route}${target}${where}, ${events}, ${how}`;
+}
+
+function sameEvents(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && b.every((name) => a.includes(name));
 }

@@ -168,7 +168,7 @@ export type PollOutcome =
   | { kind: "not-found" }
   | { kind: "error"; message: string };
 
-const HEADERS = {
+export const HEADERS = {
   accept: "application/vnd.github+json",
   "x-github-api-version": "2022-11-28",
   // GitHub refuses requests without a User-Agent; a generic one, nothing about the user.
@@ -193,51 +193,27 @@ export async function pollGithubRepo(
     cursor?.since === undefined
       ? `${base}&direction=desc`
       : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
-  const headers: Record<string, string> = { ...HEADERS };
-  if (cursor?.etag !== undefined && cursor.url === url) {
-    headers["if-none-match"] = cursor.etag;
-  }
-  let response: HttpResponse;
-  try {
-    response = await http(url, headers);
-  } catch (error) {
-    return { kind: "error", message: (error as Error).message };
-  }
-  if (response.status === 304 && cursor !== undefined) {
-    state.setCursor({ ...cursor, polledAt: now });
+  const answer = await getList(
+    http,
+    url,
+    cursor?.url === url ? cursor.etag : undefined,
+    now,
+    "issues",
+  );
+  if (answer.kind === "not-modified") {
+    if (cursor !== undefined) {
+      state.setCursor({ ...cursor, polledAt: now });
+    }
     return { kind: "ok", events: [], notModified: true };
   }
-  if (response.status === 403 || response.status === 429) {
-    const limited = retryAt(response, now);
-    if (limited !== undefined) {
-      return { kind: "limited", retryAt: limited };
-    }
-    return { kind: "error", message: `GitHub answered ${response.status}` };
+  if (answer.kind !== "list") {
+    return answer;
   }
-  if (response.status === 404 || response.status === 410 || response.status === 451) {
-    return { kind: "not-found" };
-  }
-  if (response.status !== 200) {
-    return { kind: "error", message: `GitHub answered ${response.status}` };
-  }
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    return {
-      kind: "error",
-      message: `GitHub sent an unreadable answer: ${(error as Error).message}`,
-    };
-  }
-  if (!Array.isArray(body)) {
-    return { kind: "error", message: "GitHub sent something other than a list of issues" };
-  }
-  const items = body.map(parseGithubItem).filter((item) => item !== undefined);
-  const etag = response.header("etag");
+  const items = answer.body.map(parseGithubItem).filter((item) => item !== undefined);
+  const etag = answer.etag;
   if (cursor?.since === undefined) {
     // The first look: GitHub's clock (its Date header) starts the cursor.
-    const date = Date.parse(response.header("date") ?? "");
-    const serverNow = Number.isFinite(date) ? date : now;
+    const serverNow = answer.serverNow;
     const since = new Date(serverNow).toISOString().replace(/\.\d{3}Z$/, "Z");
     state.setStates(
       items.map((item) => ({
@@ -278,6 +254,73 @@ export async function pollGithubRepo(
     polledAt: now,
   });
   return { kind: "ok", events };
+}
+
+/** A list GitHub answered, or why it didn't. */
+export type ListAnswer =
+  | { kind: "list"; body: unknown[]; etag?: string; serverNow: number }
+  | { kind: "not-modified" }
+  | Exclude<PollOutcome, { kind: "ok" }>;
+
+/**
+ * One anonymous GET of a list (issues, releases), conditional on `etag` when
+ * given: a 304 is `not-modified`; refusals for the rate limit, missing
+ * repositories and failures come back as a poll's outcome. `serverNow` is
+ * GitHub's clock (its Date header), or `now` without one.
+ */
+export async function getList(
+  http: HttpGet,
+  url: string,
+  etag: string | undefined,
+  now: number,
+  what: string,
+): Promise<ListAnswer> {
+  const headers: Record<string, string> = { ...HEADERS };
+  if (etag !== undefined) {
+    headers["if-none-match"] = etag;
+  }
+  let response: HttpResponse;
+  try {
+    response = await http(url, headers);
+  } catch (error) {
+    return { kind: "error", message: (error as Error).message };
+  }
+  if (response.status === 304 && etag !== undefined) {
+    return { kind: "not-modified" };
+  }
+  if (response.status === 403 || response.status === 429) {
+    const limited = retryAt(response, now);
+    if (limited !== undefined) {
+      return { kind: "limited", retryAt: limited };
+    }
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  if (response.status === 404 || response.status === 410 || response.status === 451) {
+    return { kind: "not-found" };
+  }
+  if (response.status !== 200) {
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    return {
+      kind: "error",
+      message: `GitHub sent an unreadable answer: ${(error as Error).message}`,
+    };
+  }
+  if (!Array.isArray(body)) {
+    return { kind: "error", message: `GitHub sent something other than a list of ${what}` };
+  }
+  const date = Date.parse(response.header("date") ?? "");
+  const responseEtag = response.header("etag");
+  return {
+    kind: "list",
+    body,
+    ...(responseEtag !== undefined && { etag: responseEtag }),
+    serverNow: Number.isFinite(date) ? date : now,
+  };
 }
 
 /**
@@ -359,7 +402,7 @@ export function retryAt(response: HttpResponse, now: number): number | undefined
 }
 
 /** The GitHub webhook events a watch takes; everything else is ignored. */
-export const GITHUB_WEBHOOK_EVENTS: readonly string[] = ["issues", "pull_request"];
+export const GITHUB_WEBHOOK_EVENTS: readonly string[] = ["issues", "pull_request", "release"];
 
 const WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -375,17 +418,16 @@ export function webhookEvent(name: string, payload: unknown): WatchItemEvent | u
     return undefined;
   }
   const body = payload as Record<string, unknown>;
+  if (name === "release") {
+    return releaseWebhookEvent(body);
+  }
   const action =
     name === "pull_request" && body.action === "ready_for_review" ? "ready" : body.action;
   if (action !== "opened" && action !== "closed" && action !== "reopened" && action !== "ready") {
     return undefined;
   }
-  const repository =
-    body.repository !== null && typeof body.repository === "object"
-      ? (body.repository as Record<string, unknown>)
-      : undefined;
-  const fullName = repository?.full_name;
-  if (typeof fullName !== "string" || !WEBHOOK_REPO.test(fullName)) {
+  const fullName = webhookRepo(body);
+  if (fullName === undefined) {
     return undefined;
   }
   let raw: unknown;
@@ -437,4 +479,183 @@ export function webhookEvent(name: string, payload: unknown): WatchItemEvent | u
     url: item.url,
     at,
   };
+}
+
+/** The repository a delivery names (owner/name as GitHub spells it), when it looks like one. */
+function webhookRepo(body: Record<string, unknown>): string | undefined {
+  const repository =
+    body.repository !== null && typeof body.repository === "object"
+      ? (body.repository as Record<string, unknown>)
+      : undefined;
+  const fullName = repository?.full_name;
+  return typeof fullName === "string" && WEBHOOK_REPO.test(fullName) ? fullName : undefined;
+}
+
+/** A `release` delivery: only `published` (a release or a pre-release made public) is an event. */
+function releaseWebhookEvent(body: Record<string, unknown>): WatchItemEvent | undefined {
+  if (body.action !== "published") {
+    return undefined;
+  }
+  const fullName = webhookRepo(body);
+  const release = parseGithubRelease(body.release);
+  if (
+    fullName === undefined ||
+    release === undefined ||
+    release.draft ||
+    release.publishedAt === undefined
+  ) {
+    return undefined;
+  }
+  return releaseEvent(fullName.toLowerCase(), release, release.publishedAt);
+}
+
+/** A release as GitHub lists it, checked; anything else in the answer is ignored. */
+export interface GithubRelease {
+  id: number;
+  tag: string;
+  /** Its name, or its tag when it has none. */
+  name: string;
+  notes: string;
+  author?: string;
+  url: string;
+  draft: boolean;
+  prerelease: boolean;
+  /** When it was published (drafts have no such time). */
+  publishedAt?: number;
+}
+
+/** Release notes kept per event: GitHub allows 125,000 characters; a post needs far fewer. */
+export const MAX_RELEASE_NOTES = 20_000;
+
+/** One entry of the releases list (or a delivery's `release`), or undefined when it doesn't look like one. */
+export function parseGithubRelease(value: unknown): GithubRelease | undefined {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const id = raw.id;
+  if (
+    typeof id !== "number" ||
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    typeof raw.tag_name !== "string" ||
+    raw.tag_name === "" ||
+    typeof raw.html_url !== "string" ||
+    !raw.html_url.startsWith("https://github.com/")
+  ) {
+    return undefined;
+  }
+  const tag = raw.tag_name.slice(0, MAX_TITLE);
+  const author =
+    raw.author !== null && typeof raw.author === "object"
+      ? (raw.author as Record<string, unknown>).login
+      : undefined;
+  const publishedAt = isoTime(raw.published_at);
+  return {
+    id,
+    tag,
+    name: typeof raw.name === "string" && raw.name !== "" ? raw.name.slice(0, MAX_TITLE) : tag,
+    notes: typeof raw.body === "string" ? raw.body.slice(0, MAX_RELEASE_NOTES) : "",
+    ...(typeof author === "string" && { author }),
+    url: raw.html_url,
+    draft: raw.draft === true,
+    prerelease: raw.prerelease === true,
+    ...(publishedAt !== undefined && { publishedAt }),
+  };
+}
+
+/** A release published, as a watch event. */
+export function releaseEvent(repo: string, release: GithubRelease, at: number): WatchItemEvent {
+  return {
+    source: "github",
+    repo,
+    kind: "release",
+    action: "published",
+    number: release.id,
+    title: release.name,
+    ...(release.author !== undefined && { author: release.author }),
+    state: "published",
+    labels: release.prerelease ? ["pre-release"] : [],
+    url: release.url,
+    tag: release.tag,
+    notes: release.notes,
+    ...(release.prerelease && { prerelease: true }),
+    at,
+  };
+}
+
+/** What a repository's release polls last saw. */
+export interface ReleaseCursor {
+  /** ms since epoch: the first look; releases published before it are not news. */
+  baselineAt: number;
+  /** Ids of the releases seen, newest first (published ones only, so a draft made public is news). */
+  seen: number[];
+  /** The last answer's ETag, for a conditional repeat. */
+  etag?: string;
+  polledAt?: number;
+}
+
+/** The releases' state, as the store keeps it. */
+export interface ReleaseState {
+  cursor(): ReleaseCursor | undefined;
+  setCursor(cursor: ReleaseCursor): void;
+}
+
+/** Release ids remembered per repository. */
+export const MAX_SEEN_RELEASES = 200;
+
+/**
+ * Polls one repository's releases once: one request,
+ * `GET /repos/{owner}/{name}/releases?per_page=30`, conditional on the last
+ * ETag. The first look only records what is there; later, a published
+ * release not seen before (and published after the first look) is an event,
+ * the oldest first. Notes, names and logins are data written by people.
+ */
+export async function pollGithubReleases(
+  repo: string,
+  state: ReleaseState,
+  http: HttpGet,
+  now: number,
+  api = GITHUB_API,
+): Promise<PollOutcome> {
+  const cursor = state.cursor();
+  const url = `${api}/repos/${repo}/releases?per_page=30`;
+  const answer = await getList(http, url, cursor?.etag, now, "releases");
+  if (answer.kind === "not-modified") {
+    if (cursor !== undefined) {
+      state.setCursor({ ...cursor, polledAt: now });
+    }
+    return { kind: "ok", events: [], notModified: true };
+  }
+  if (answer.kind !== "list") {
+    return answer;
+  }
+  const published = answer.body
+    .map(parseGithubRelease)
+    .filter((release) => release !== undefined && !release.draft) as GithubRelease[];
+  const ids = published.map((release) => release.id);
+  if (cursor === undefined) {
+    state.setCursor({
+      baselineAt: answer.serverNow,
+      seen: ids.slice(0, MAX_SEEN_RELEASES),
+      ...(answer.etag !== undefined && { etag: answer.etag }),
+      polledAt: now,
+    });
+    return { kind: "ok", events: [], baseline: true };
+  }
+  const seen = new Set(cursor.seen);
+  const events = published
+    .filter(
+      (release) =>
+        !seen.has(release.id) && (release.publishedAt ?? cursor.baselineAt) >= cursor.baselineAt,
+    )
+    .map((release) => releaseEvent(repo, release, release.publishedAt ?? answer.serverNow))
+    .sort((a, b) => a.at - b.at);
+  state.setCursor({
+    baselineAt: cursor.baselineAt,
+    seen: [...new Set([...ids, ...cursor.seen])].slice(0, MAX_SEEN_RELEASES),
+    ...(answer.etag !== undefined && { etag: answer.etag }),
+    polledAt: now,
+  });
+  return { kind: "ok", events };
 }

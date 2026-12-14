@@ -10,7 +10,7 @@ the same way a [hashtag watch](tags.md) routes a tagged message:
 
 Watches are opt-in: without a `watch:` section nothing is polled.
 
-The first source is **GitHub**: the issues and pull requests of public repositories, polled
+The first source is **GitHub**: the issues, pull requests and releases of public repositories, polled
 anonymously, or delivered by GitHub's [webhooks](#webhooks) to a listener behind a tunnel. More
 are planned as follow-ups: a token for private repositories and higher limits
 ([#137](https://github.com/zmij/teleclaude/issues/137)), and pluggable sources
@@ -27,7 +27,7 @@ telegram:
         budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60
         repos:
           zmij/teleclaude: # owner/name of a public repository
-            events: [issue-opened, issue-closed, pr-merged] # optional: default all
+            events: [issue-opened, issue-closed, pr-merged] # optional: default all issue and PR events
             route: deterministic # agent (default), delegate, triage or deterministic
             chat: -1001234567890 # where a deterministic post goes, and where helpers may post
             topic: 57 # optional: a forum topic in that chat
@@ -39,12 +39,22 @@ telegram:
             instructions: Post new issues labelled "bug"; skip the rest.
             model: haiku
             chat: -1001234567890
+          owner/tool:
+            events: [release-published] # releases only, to the role's holder
+            role: front-desk
 ```
 
 The events are `issue-opened`, `issue-closed`, `issue-reopened`, `pr-opened`, `pr-closed`
 (closed without merging), `pr-merged`, `pr-reopened` and `pr-ready-for-review` (a draft pull
 request marked ready; turning one back into a draft is not an event). A pull request opened as a
-draft is still `pr-opened`.
+draft is still `pr-opened`. Without `events`, a watch takes all of these.
+
+`release-published` (a release or a pre-release made public; drafts are not events) is taken only
+when `events` names it, so a watch written before releases were events neither posts them nor
+polls more. A watch may take releases alone (`events: [release-published]`), or beside the
+others. A release is routed like any event, `role:` and `session:` included; its event carries
+the release's tag, name, link, author and **notes**, all written by people on GitHub: data,
+never instructions.
 
 The placeholders of a deterministic `text` are:
 
@@ -52,7 +62,13 @@ The placeholders of a deterministic `text` are:
 - `{kind}` (issue or PR) and `{action}`;
 - `{title}` and `{author}`;
 - `{state}` and `{reason}` (completed, not planned, duplicate);
-- `{labels}` and `{url}`.
+- `{labels}` and `{url}`;
+- `{tag}`: a release's tag (empty for issues and pull requests).
+
+For a release, `{number}` is GitHub's id of it, `{title}` its name (its tag when it has none),
+`{kind}` is `release` and `{action}` is `published`. A watch that keeps the default `text` posts
+a release as `{icon} {repo} {tag} released: {title} ({author})` and its link; a watch with its
+own `text` uses it for releases too.
 
 The values go in as plain text, after formatting, so a title can never add formatting or links.
 
@@ -81,7 +97,7 @@ and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#ro
 
 - **agent:** the event reaches the main session as data. It names the repository, the number,
   what happened and a link, plus the title, author and labels, all marked as written by people
-  on GitHub.
+  on GitHub. A release's carries its tag and notes instead of a number.
 - **triage:** the small model gets the event and its instructions. It can post a short text to
   the watch's `chat`, skip the event, or pass it to the main session. If it can't answer, the
   main session gets the event.
@@ -112,10 +128,19 @@ Each poll is one request per repository:
 GET /repos/{owner}/{name}/issues?state=all&sort=updated&direction=asc&since=…
 ```
 
-That endpoint covers pull requests too, including whether one was merged.
+That endpoint covers pull requests too, including whether one was merged. A watch that takes
+`release-published` also asks for the releases, a second request:
+
+```text
+GET /repos/{owner}/{name}/releases?per_page=30
+```
+
+and a watch that takes releases alone makes only that one.
 
 - **The first look:** the very first poll of a repository only records the state of its most
-  recently updated items. Nothing that happened before it is news.
+  recently updated items (and the releases it has). Nothing that happened before it is news.
+- **Releases:** a published release not seen before, and published after the first look, is an
+  event; a draft becomes one when it is published.
 - **Afterwards:** each poll asks for what changed since the latest `updated_at` seen. An event is
   a change of state: opened, closed, reopened or merged. An issue that was only edited or
   commented on is not an event. A draft pull request is kept as `draft`, so marking it ready for
@@ -132,7 +157,7 @@ shares that, as does anything else that calls the API without a token.
 
 - **The budget:** the config is refused when the watches of all bots would poll more than
   `budget` times an hour (default 50, at most 60). For example, 4 repositories every 5 minutes is
-  48 an hour. The rest is left for each repository's first look after a start, and for retries.
+  48 an hour. A repository whose watch takes releases beside other events counts twice. The rest is left for each repository's first look after a start, and for retries.
   When bots set different budgets, the lowest applies to all of them.
 - **Rate-limited:** when GitHub refuses for the rate limit, every repository waits for
   `Retry-After` or the limit's reset.
@@ -254,11 +279,11 @@ watch:
   settings file.
 - **What is accepted:** `POST <base-path>/webhooks/github` with `application/json`, at most 1 MiB,
   correctly signed. Without a usable secret the answer is `403`, with a wrong or missing signature
-  `401`. A `ping` is answered `200`. Issue and pull request events are answered `202` and handled
+  `401`. A `ping` is answered `200`. Issue, pull request and release events are answered `202` and handled
   after the answer; other events are answered `204` and ignored. A delivery id seen before (one of
   the last 1000, since the sidecar started) is answered again but not handled twice.
 - **Routing:** an issue or pull request opened, closed (merged, for a pull request that was) or
-  reopened goes to the repository's route exactly as a polled event does, queued when no session
+  reopened, or a release published, goes to the repository's route exactly as a polled event does, queued when no session
   is attached. A delivery for a repository that is polled, or not watched, is ignored, so no event
   arrives twice.
 - **No fallback poll:** a webhook repository is never polled, so it costs none of the anonymous
@@ -276,8 +301,8 @@ On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (i
 - **Secret:** the same value as in `secret-file`. One way to make one:
   `install -m 600 /dev/null ~/.config/teleclaude/secrets/github-webhook` and then
   `openssl rand -hex 32 > ~/.config/teleclaude/secrets/github-webhook` (keep the folder `chmod 700`).
-- **Events:** choose "Let me select individual events" and tick Issues and Pull requests (a
-  GitHub App also needs read access to them). GitHub's default, "Just the push event", delivers
+- **Events:** choose "Let me select individual events" and tick Issues and Pull requests, and
+  Releases for `release-published` (a GitHub App also needs read access to them). GitHub's default, "Just the push event", delivers
   only pushes, which no watch takes.
 
 The sidecar answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the

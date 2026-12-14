@@ -120,6 +120,7 @@ import {
 } from "./unknown-keys.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
+  DEFAULT_GITHUB_EVENTS,
   DEFAULT_WATCH_INTERVAL_MS,
   DEFAULT_WATCH_TEXT,
   GITHUB_ANONYMOUS_LIMIT_PER_HOUR,
@@ -3598,7 +3599,7 @@ function parseRepoWatch(
       readInstructions: (v, at) => readInstructionsFile(v, at, baseDir),
     }),
   );
-  let events: GithubEventName[] = [...GITHUB_EVENTS];
+  let events: GithubEventName[] = [...DEFAULT_GITHUB_EVENTS];
   if (map.events !== undefined) {
     if (!Array.isArray(map.events) || map.events.length === 0) {
       throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);

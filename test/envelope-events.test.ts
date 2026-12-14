@@ -295,6 +295,27 @@ const KINDS: [string, ModelEvent][] = [
       TOOLS,
     ),
   ],
+  [
+    "github-event",
+    githubEvent(
+      "tcldbot",
+      {
+        watch: { target: "zmij/teleclaude", route: "agent" },
+        event: {
+          ...githubItem,
+          kind: "release",
+          action: "published",
+          number: 280_000_001,
+          state: "published",
+          labels: [],
+          tag: EVIL,
+          notes: EVIL,
+          url: "https://github.com/zmij/teleclaude/releases/tag/v0.1.400",
+        },
+      },
+      TOOLS,
+    ),
+  ],
   ["github-backlog", githubBacklogEvent("tcldbot", { events: [githubItem], count: 3 })],
   [
     "topic-renamed",

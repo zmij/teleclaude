@@ -76,6 +76,21 @@ github:
     });
   });
 
+  it("takes release-published only when named, routed like the others", () => {
+    const repo = config(`
+github:
+  repos:
+    zmij/teleclaude:
+      role: front-desk
+      events: [release-published]
+`).bots.get("alpha_bot")?.watch?.github?.repos[0];
+    expect(repo).toMatchObject({
+      route: "agent",
+      role: "front-desk",
+      events: ["release-published"],
+    });
+  });
+
   it("takes approve-button on a deterministic watch, and refuses it elsewhere", () => {
     const watch = (route: string) => `
 github:
