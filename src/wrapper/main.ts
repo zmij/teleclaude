@@ -432,12 +432,6 @@ async function runWrapper(run: RunArgs): Promise<number> {
       ...(first !== undefined && { first: spawnPrompt(first.message, first.by) }),
     });
     sessions.set(record.name, running);
-    if (first !== undefined) {
-      void running.link.send(
-        `↳ Spawned by ${first.by.name} (${record.lifetime}), in ${record.cwd}.`,
-        { silent: true },
-      );
-    }
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
