@@ -51,6 +51,7 @@ import {
   type SourceItem,
   sessionMessageEvent,
   sourceBacklogEvent,
+  sourceData,
   sourceEvent,
   telegramBacklogEvent,
   topicChangeEvent,
@@ -12873,6 +12874,7 @@ function describeSourceEvent(
     summary: e.summary,
     ...(e.url !== undefined && { url: e.url }),
     ...(e.fields !== undefined && { fields: e.fields }),
+    ...(sourceData(e) !== undefined && { data: sourceData(e) }),
     at: new Date(e.at).toISOString(),
   };
   const where =

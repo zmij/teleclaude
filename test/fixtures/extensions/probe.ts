@@ -38,10 +38,13 @@ export default defineExtension<ProbeConfig>({
             ? {
                 route: "deterministic",
                 ...(config.chat !== undefined && { chat: config.chat }),
-                text: "{summary} ({color})",
+                text: "{summary} ({color}{shade})",
               }
             : { route: "agent" }
           : undefined,
+      values: (event) => ({
+        shade: typeof event.data?.shade === "string" ? `, ${event.data.shade}` : "",
+      }),
       buttons: async () => [[sdk.buttons.callback("Ack", "ack")]],
     });
     sdk.endpoints.register({

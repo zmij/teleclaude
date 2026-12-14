@@ -100,6 +100,8 @@ export interface SourceItemEvent {
   summary: string;
   url?: string;
   fields?: Record<string, string | number | boolean>;
+  /** The source's own typed fields (its `data`), carried beside these. */
+  [key: string]: unknown;
 }
 
 /** A GitHub item event, or an extension source's. */

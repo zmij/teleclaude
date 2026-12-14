@@ -157,6 +157,13 @@ export interface SourceEvent {
   summary: string;
   url?: string;
   fields?: Record<string, string | number | boolean>;
+  /**
+   * The event's own typed fields (JSON). Sessions get them beside the fields
+   * above, in the event's object (a key of those wins), so a source whose
+   * sessions render its events their own way (GitHub's issues and pull
+   * requests) keeps its shape; `values` sees them for deterministic texts.
+   */
+  data?: Record<string, unknown>;
 }
 
 export interface EventSource {
@@ -216,13 +223,23 @@ export interface AppRouteRequest {
   query: URLSearchParams;
   /** The request body as JSON, when it had one (untrusted). */
   body?: unknown;
+  /** The request's headers, lower-case names (untrusted; e.g. if-none-match). */
+  headers: Record<string, string | undefined>;
   /** Who asks: a Telegram user signed in to the app, if any. */
   person?: { userId: number };
 }
 
+/**
+ * A route's answer: JSON (`json`), or a raw body (`body`, with its
+ * `contentType`). `headers` go with either (ETag, cache-control); a 304 sends
+ * no body. A HEAD request gets the headers only.
+ */
 export interface AppRouteAnswer {
   status: number;
-  json: unknown;
+  json?: unknown;
+  body?: string | Buffer;
+  contentType?: string;
+  headers?: Record<string, string>;
 }
 
 /** A tool for sessions. */

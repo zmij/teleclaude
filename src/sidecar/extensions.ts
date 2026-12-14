@@ -341,7 +341,10 @@ export class ExtensionHost {
       throw new Error(`${extension}: the event source ${sourceName} is taken`);
     }
     this.#sources.add(sourceName);
+    // The source's typed data goes flat beside the common fields (which win),
+    // so its sessions see the event in its own shape.
     const toItem = (event: SourceEvent): SourceItemEvent => ({
+      ...event.data,
       source: sourceName,
       target: event.target,
       at: event.at,
@@ -349,13 +352,17 @@ export class ExtensionHost {
       ...(event.url !== undefined && { url: event.url }),
       ...(event.fields !== undefined && { fields: event.fields }),
     });
-    const fromItem = (item: SourceItemEvent): SourceEvent => ({
-      target: item.target,
-      at: item.at,
-      summary: item.summary,
-      ...(item.url !== undefined && { url: item.url }),
-      ...(item.fields !== undefined && { fields: item.fields }),
-    });
+    const fromItem = (item: SourceItemEvent): SourceEvent => {
+      const { source: _source, target, at, summary, url, fields, ...data } = item;
+      return {
+        target,
+        at,
+        summary,
+        ...(typeof url === "string" && { url }),
+        ...(fields !== undefined && { fields }),
+        ...(Object.keys(data).length > 0 && { data }),
+      };
+    };
     const routed = (watch: SourceWatch, target: string): RoutedWatch => ({
       ...watch,
       target,
