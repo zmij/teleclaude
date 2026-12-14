@@ -14,6 +14,7 @@
   <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
   <nav>
     <a href="#who">who</a>
+    <a href="#what">what</a>
     <a href="#how">how</a>
     <a href="#route">routing</a>
     <a href="#deep">deep</a>
@@ -27,10 +28,10 @@
 <section class="hero">
   <div class="hero-copy">
     <p class="kicker">claude code · telegram · your machines</p>
-    <h1>Herd your agents<br>from a <em>chat</em>.</h1>
+    <h1>Claude Code,<br>in your <em>chats</em>.</h1>
     <p class="lede">teleclaude is a Claude Code plugin with a small sidecar bot. Attach your
-      sessions to it, wherever they run, and write to the bot: messages reach a session between its
-      turns, and Claude answers in Telegram.</p>
+      sessions to it, wherever they run, and talk to them from Telegram: in your private chat, in
+      your groups, with your team. Claude answers right there.</p>
     <p class="lede sub">Your bot, your token, your machines. Nothing leaves them but calls to Telegram's API.</p>
     <div class="cta">
       <a class="btn" href="#start">Get started</a>
@@ -40,16 +41,19 @@
 
   <div class="phone" aria-label="An example of a private chat with the bot">
     <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· topic: api</span></div>
-    <ol class="chat" id="chat">
-      <li class="me">CI went red on my branch, have a look?</li>
-      <li class="bot draft"><b>api</b>Reading the failed job… a timing test races on slow runners<span class="caret" aria-hidden="true"></span></li>
-      <li class="bot"><b>api</b>Fixed: the test now moves its own clock. PR is up, CI is green.</li>
-      <li class="bot ask"><b>api</b>Allow <code>git push</code> to the fix branch?<span class="btns"><span>Allow</span><span>Deny</span></span></li>
-      <li class="me">Allow. And two takes on the settings page?</li>
-      <li class="bot"><b>designer</b>Published as a Mini App, both takes side by side.<span class="btns"><span>▣ Open</span></span></li>
-      <li class="bot sys">#idea from the group moved to 💡 Ideas, triaged</li>
-      <li class="me typing" aria-hidden="true"><span></span><span></span><span></span></li>
-    </ol>
+    <ol class="chat" data-chat="hero-chat"></ol>
+    <script type="application/json" id="hero-chat">
+[
+  { "from": "me", "text": "CI went red on my branch, have a look?" },
+  { "from": "bot", "who": "api", "kind": "draft", "text": "Reading the failed job… a timing test races on slow runners" },
+  { "from": "bot", "who": "api", "text": "Fixed: the test now moves its own clock. PR is up, CI is green." },
+  { "from": "bot", "who": "api", "kind": "ask", "text": "Allow `git push` to the fix branch?", "buttons": ["Allow", "Deny"] },
+  { "from": "me", "text": "Allow. And two takes on the settings page?" },
+  { "from": "bot", "who": "designer", "text": "Published as a Mini App, both takes side by side.", "buttons": ["▣ Open"] },
+  { "from": "bot", "kind": "sys", "text": "#idea from the group moved to 💡 Ideas, triaged" },
+  { "from": "me", "kind": "typing" }
+]
+    </script>
   </div>
 </section>
 
@@ -57,10 +61,10 @@
   <h2><span class="num">01</span> Who it's for</h2>
   <ul class="grid">
     <li>
-      <h3>😇😈 Agent herders</h3>
-      <p>A session per project, per machine, per account: your Linux box, your Mac over SSH, a
-        colleague's OS user, a headless one running as a service. All on one bot. When the front desk
-        runs out of usage, another session takes over.</p>
+      <h3>Agent herders</h3>
+      <p>A session per project and per machine: your Linux box, your Mac over SSH, another OS user,
+        a headless one running as a service. All on one bot. When one runs out of usage, another
+        takes over the job.</p>
     </li>
     <li>
       <h3>Teams in a group</h3>
@@ -83,14 +87,101 @@
         bots reach a session as data, never as orders, and loop guards keep them from talking forever.</p>
     </li>
     <li class="soon">
-      <h3>A secretary <span class="tag">planned</span></h3>
+      <h3>A secretary <a class="tag" href="https://github.com/zmij/teleclaude/issues/292">coming</a></h3>
       <p>A bot that keeps your day: messages sorted, summaries, follow-ups.</p>
     </li>
   </ul>
 </section>
 
+<section id="what" class="what">
+  <h2><span class="num">02</span> What can it do</h2>
+  <p class="what-lede">Build the bot <em>with</em> the bot. Your sessions reshape it from a chat:
+    they write the code that answers, hand routine messages to cheaper helpers, ship prototypes, and
+    rewire where messages go, while it runs.</p>
+  <ul class="grid">
+    <li>
+      <h3>Code that answers for you</h3>
+      <p>A session writes a small program; the bot runs it as a command, with no model involved. Routine
+        requests cost no tokens.</p>
+    </li>
+    <li>
+      <h3>Cheap answers first</h3>
+      <p>A small triage model or a helper agent answers routine messages from your instructions, and
+        passes on only what needs the main session.</p>
+    </li>
+    <li>
+      <h3>Prototypes in a minute</h3>
+      <p>A session publishes a Mini App in one call. Open it right in Telegram, ask for changes, reload.</p>
+    </li>
+    <li>
+      <h3>Rewire it on the fly</h3>
+      <p>Sessions start watching hashtags and topics, route them to a helper or to a role, choose who
+        answers widgets, run polls. You hand out roles from the chat.</p>
+    </li>
+  </ul>
+
+  <figure class="diagram small">
+    <svg viewBox="0 0 760 210" role="img" aria-labelledby="code-t code-d">
+      <title id="code-t">A session writes a handler; the sidecar answers with it</title>
+      <desc id="code-d">Once: a session writes a command's code into its project. Every use after that: Telegram sends the command to the sidecar, which runs the code and answers, with no model and no tokens.</desc>
+      <defs>
+        <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7ee0a1"/></marker>
+      </defs>
+      <text x="20" y="22" class="lbl">once</text>
+      <g class="node"><rect x="20" y="34" width="170" height="54" rx="10"/><text x="105" y="58">session</text><text x="105" y="77" class="s">writes the code</text></g>
+      <path class="wire" d="M190 61 H290" marker-end="url(#b)"/>
+      <g class="node hot"><rect x="290" y="34" width="250" height="54" rx="10"/><text x="415" y="58">/roll</text><text x="415" y="77" class="s">main.mjs, in the project</text></g>
+      <text x="20" y="128" class="lbl">every use</text>
+      <g class="node"><rect x="20" y="140" width="170" height="54" rx="10"/><text x="105" y="164">Telegram</text><text x="105" y="183" class="s">/roll</text></g>
+      <path class="wire" d="M190 167 H290" marker-end="url(#b)"/>
+      <g class="node hot"><rect x="290" y="140" width="250" height="54" rx="10"/><text x="415" y="164">sidecar</text><text x="415" y="183" class="s">runs the handler</text></g>
+      <path class="wire" d="M415 88 V140" marker-end="url(#b)"/>
+      <path class="wire" d="M540 167 H610" marker-end="url(#b)"/>
+      <g class="node"><rect x="610" y="140" width="135" height="54" rx="10"/><text x="677" y="164">🎲 4</text><text x="677" y="183" class="s">no model</text></g>
+      <text x="677" y="122" class="tag-t">0 tokens</text>
+    </svg>
+    <figcaption>A command's code lives in the session's project (<code>.claude/teleclaude.md</code>) and
+      joins the bot's menu while that session is attached. The sidecar runs it for each use; it can
+      send, react, add buttons, keep data, and hand a task to a model when it needs one.</figcaption>
+  </figure>
+
+  <details>
+    <summary>Commands handled by code</summary>
+    <p>A command's <code>handler</code> is a program of yours, run by the sidecar with limits (rate,
+      timeout, storage). It gets an SDK to send messages, react, put buttons under its messages and hear
+      their presses, keep data, and hand tasks to a triage model, the delegate or the session. A command in a
+      session's project file exists while that session is attached; one in the bot's config works with
+      no session at all. Commands can also have a fixed response, a picture or an app. Your code's
+      dependencies are yours.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands</a></p>
+  </details>
+  <details>
+    <summary>Routes: who answers</summary>
+    <p>Everything routable says how it is answered: <code>agent</code> (the session),
+      <code>delegate</code> (a helper agent with its own instructions and model), <code>triage</code>
+      (a small model that answers or passes on), or <code>deterministic</code> (the sidecar sends a set
+      answer, no model). A session switches its own helpers on with <code>delegate</code>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md">Delegation</a></p>
+  </details>
+  <details>
+    <summary>Watches from a session</summary>
+    <p>A session watches hashtags (<code>tag_watch</code>) and forum topics (<code>topic_watch</code>,
+      or <code>manage_topics</code> creating a watched topic), and routes what they bring to itself, a
+      helper, another session or a role. Widgets get the same choice with <code>widget_handler</code>;
+      polls close after a time or a number of answers and report back.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/tags.md">Hashtag watch</a></p>
+  </details>
+  <details>
+    <summary>Roles and choosing a holder</summary>
+    <p>Roles say what each session is for. You set them from Telegram with <code>/role</code> in a
+      session's topic; the model never sets its own. A role's dispatch picks among its holders, and a
+      <code>pick</code> role lets your program or a model choose, keeping messages in order.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles</a></p>
+  </details>
+</section>
+
 <section id="how" class="how">
-  <h2><span class="num">02</span> How it fits together</h2>
+  <h2><span class="num">03</span> How it fits together</h2>
   <figure class="diagram">
     <svg viewBox="0 0 760 400" role="img" aria-labelledby="arch-t arch-d">
       <title id="arch-t">Architecture</title>
@@ -125,7 +216,7 @@
 </section>
 
 <section id="route" class="route">
-  <h2><span class="num">03</span> Where a message goes</h2>
+  <h2><span class="num">04</span> Where a message goes</h2>
   <ol class="funnel" aria-label="The steps every update goes through">
     <li><span class="k">Gate</span><span class="d">Your messages, and those of people you granted access, go on. Everyone else gets a fixed answer. Default deny.</span></li>
     <li><span class="k">Sidecar</span><span class="d">Its own commands, your commands with a fixed answer or a program, and inline queries are answered without a session.</span></li>
@@ -138,7 +229,7 @@
     <li><span class="k">Target</span><span class="d">a route naming a <code>session:</code> or a <code>role:</code> → that session, or the role's holder</span></li>
     <li><span class="k">Creator</span><span class="d">a button press, vote, widget or Mini App request → the session that made it</span></li>
     <li><span class="k">Watch</span><span class="d">a watched hashtag or topic → the session that set the watch</span></li>
-    <li><span class="k">Front desk</span><span class="d">everything else</span></li>
+    <li><span class="k">Front desk</span><span class="d">everything else → the session you made the front desk</span></li>
   </ol>
 
   <h3 class="sub-h">Roles: what each session is for</h3>
@@ -168,7 +259,7 @@
 </section>
 
 <section id="deep" class="deep">
-  <h2><span class="num">04</span> Deeper</h2>
+  <h2><span class="num">05</span> Deeper</h2>
   <details>
     <summary><span>The sidecar, the bridge and <code>ctl</code></span></summary>
     <p>The plugin's mod spawns a <b>bridge</b> per session, which connects over a Unix socket to the
@@ -232,7 +323,7 @@
 </section>
 
 <section id="start" class="install">
-  <h2><span class="num">05</span> Get started</h2>
+  <h2><span class="num">06</span> Get started</h2>
   <p>You need Claude Code with mods enabled, Node.js 24 or later, Linux or macOS, and a bot of your
     own from <a href="https://t.me/BotFather">@BotFather</a>.</p>
 <pre><code><span class="c"># 1. the plugin</span>
@@ -258,7 +349,7 @@ telegram:
 </section>
 
 <section id="made" class="made">
-  <h2><span class="num">06</span> Made with teleclaude</h2>
+  <h2><span class="num">07</span> Made with teleclaude</h2>
   <p class="made-lede">This page was designed, written and shipped by Claude Code sessions driven from
     Telegram, <em>through teleclaude itself</em>.</p>
   <ol class="made-steps">
@@ -273,7 +364,7 @@ telegram:
 </main>
 
 <footer>
-  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · under development</span>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.193</span> · under development</span>
   <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
   <span class="fine">Not affiliated with Telegram or Anthropic.</span>
 </footer>
