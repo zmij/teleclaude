@@ -278,3 +278,9 @@ a.tag:hover { text-decoration: none; border-color: var(--acc2); }
 .facts.cols { margin-bottom: 2rem; }
 @media (min-width: 880px) { .facts.cols { grid-template-columns: 1fr 1fr; column-gap: 2.5rem; } }
 .chat .react { display: inline-block; margin-top: .35rem; font-size: .75rem; background: #22302a; border-radius: 99px; padding: 0 .45rem; }
+
+/* closing line */
+.coda { padding: clamp(4rem, 12vw, 9rem) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: center; }
+.coda p { margin: 0 auto; max-width: 30ch; font-size: clamp(1.5rem, 4.2vw, 2.6rem); line-height: 1.25; font-weight: 500; letter-spacing: -.01em; color: #d9e0da; }
+.coda em { display: block; margin-top: .4em; font-style: normal; color: var(--mute); }
+.timeline + .diagram { margin-top: 2.2rem; }
