@@ -11,7 +11,8 @@
 //       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: cleared, the
 //       bot's default), as its plugin kept them from a person's command, or with --roles-from=launch as
 //       given at launch (`teleclaude run --role`); --was-front: the session was last told it
-//       holds the front desk (told once if it no longer does); --model=<id>: the session's model,
+//       holds the front desk (told once if it no longer does); --leads=<a,b>: the one-active
+//       roles it was last told it leads (told once of each it no longer leads); --model=<id>: the session's model,
 //       for the attribution of its posts (docs/design/fan-out.md)
 //   node ctl.mjs session-model --session <id> --model=<id> [--bot <name>]   (the attached
 //       session's model changed: its posts name the new one)
@@ -297,6 +298,8 @@ const options = {
   // attach: where --roles come from: command (the plugin's, the default) or launch.
   "roles-from": { type: "string" },
   "was-front": { type: "boolean" },
+  // attach: the one-active roles the session was last told it leads (comma-separated).
+  leads: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -515,6 +518,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.takeover === true && { takeover: true }),
         ...attachRoles(),
         ...(values["was-front"] === true && { wasFront: true }),
+        ...(values.leads !== undefined &&
+          values.leads !== "" && { leads: parseRoleList(values.leads) }),
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
       };
     case "session-model":

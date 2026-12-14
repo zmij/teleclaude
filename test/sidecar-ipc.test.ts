@@ -2908,6 +2908,74 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await vi.waitFor(() => expect(leads(a.events)).toContainEqual([true, "the lead left"]));
   });
 
+  /** Closes every connection and starts the sidecar again over the same store. */
+  async function restartSidecar(): Promise<void> {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await start(undefined, { roles: ROLES });
+  }
+
+  it("says nothing to a lead that reattaches to the role it led after a sidecar restart", async () => {
+    await start(undefined, { roles: ROLES });
+    const ids = await two();
+    await ctl({ type: "roles", sessionId: "a", roles: ["lead"] });
+    await server.deliverMessage(inThread("first"), { role: "lead" });
+    await vi.waitFor(() => expect(texts(ids.a.events)).toEqual(["first"]));
+    await restartSidecar();
+    // beta (no role) comes back first, so the role matters when alpha takes it again.
+    const b = await session("b");
+    await attach("b", "beta", ids.beta);
+    const a = await session("a");
+    await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: ids.alpha, name: "alpha" },
+      leads: ["lead"],
+    });
+    await server.deliverMessage(inThread("second"), { role: "lead" });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["second"]));
+    expect(a.events.filter((event) => event.type === "role-lead")).toEqual([]);
+    expect(b.events.filter((event) => event.type === "role-lead")).toEqual([]);
+  });
+
+  it("tells a session that reattaches believing it led a role that it does not, once", async () => {
+    await start(undefined, { roles: ROLES });
+    const ids = await two();
+    await ctl({ type: "roles", sessionId: "a", roles: ["lead"] });
+    await ctl({ type: "roles", sessionId: "b", roles: ["lead"] });
+    await server.deliverMessage(inThread("first"), { role: "lead" });
+    await vi.waitFor(() => expect(texts(ids.a.events)).toEqual(["first"]));
+    await restartSidecar();
+    // beta comes back first and takes the role; alpha was last told it led it.
+    const b = await session("b");
+    await attach("b", "beta", ids.beta);
+    const a = await session("a");
+    await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: ids.alpha, name: "alpha" },
+      leads: ["lead"],
+    });
+    await vi.waitFor(() =>
+      expect(a.events.filter((event) => event.type === "role-lead")).toEqual([
+        {
+          type: "role-lead",
+          lead: false,
+          role: "lead",
+          reason: "the sidecar restarted",
+          to: { session: ids.beta, name: "beta" },
+        },
+      ]),
+    );
+    // Told once: attaching again (already attached) says nothing more.
+    await ctl({ type: "attach", sessionId: "a", identity: { id: ids.alpha, name: "alpha" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(a.events.filter((event) => event.type === "role-lead")).toHaveLength(1);
+    expect(b.events.filter((event) => event.type === "role-lead" && !event.lead)).toEqual([]);
+  });
+
   it("has a stand-in take the work of a role nobody ever held, and tells the owner once (#261)", async () => {
     await start(undefined, { roles: ROLES });
     const { a, b } = await two();

@@ -185,7 +185,11 @@ again (`wasFront`); once the role is settled, a session that believed it held it
 told so once (`front: false`, `reason: "the sidecar restarted"`, with who holds it now). The
 sidecar then keeps what each session believes, and a notice goes out only when it changes that:
 a front desk that reconnects to the role it held (a session restart, or the owner's `/frontdesk`
-choice waiting for it) is told nothing. The
+choice waiting for it) is told nothing. The leads of other `one-active` roles go the same way: the
+plugin remembers the roles its session was last told it leads (per bot) and names them when it
+attaches again (`leads`), so a lead back to a role it led is told nothing, and one that lost a
+lead while the sidecar restarted is told so once (`role-lead`, `lead: false`,
+`reason: "the sidecar restarted"`, with who leads it now). The
 plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
