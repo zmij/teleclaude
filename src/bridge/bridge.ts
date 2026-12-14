@@ -31,6 +31,8 @@ export interface BridgeOptions {
   /** Connects to the sidecar, starting it if needed. */
   connect: () => Promise<SidecarConnection>;
   emit: (output: BridgeOutput) => void;
+  /** Called with each connection once it registered (the periodic facts report over it). */
+  onRegistered?: (connection: SidecarConnection) => void;
   /** Waits between reconnection attempts, growing up to the last value. */
   retryDelaysMs?: readonly number[];
   signal?: AbortSignal;
@@ -59,6 +61,7 @@ export async function runBridge(options: BridgeOptions): Promise<void> {
       connection.onEvent((event) => emit({ type: "event", event }));
       await connection.request({ type: "register", sessionId, label });
       emit({ type: "ready", bot, reconnect: registeredBefore });
+      options.onRegistered?.(connection);
       registeredBefore = true;
       failures = 0;
 

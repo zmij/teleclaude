@@ -1,6 +1,6 @@
 # Session facts, capabilities and tags: design
 
-Status: proposed. Builds on [several sessions on one bot](multi-session.md), [roles](roles.md) and
+Status: step 1 (facts, with the periodic facts) built; the rest proposed. Builds on [several sessions on one bot](multi-session.md), [roles](roles.md) and
 [fan-out](fan-out.md). The **central config**, **bot config**, **wrapper config** and **plugin
 options** are used as defined in the [glossary](../glossary.md).
 
@@ -23,19 +23,21 @@ dispatches by default.
 
 ## Facts: reported on attach
 
-The attach request's identity claim grows a `facts` object. The plugin fills what it can see; the
-wrapper adds what only it knows. Nobody types them.
+**Built.** The attach request's identity claim has a `facts` object. The plugin's ctl (a Node
+process on the session's host, which inherits the harness's environment) fills what it can see;
+the wrapper and `teleclaude service` add what only they know through the environment
+(`TELECLAUDE_WRAPPED`, `TELECLAUDE_SERVICE`). Nobody types them.
 
-| Fact         | Example                                     | Reported by                                                                            |
-| ------------ | ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `os`         | `darwin`, `linux`                           | plugin (`$.process.platform`)                                                          |
-| `arch`       | `arm64`, `x64`                              | plugin                                                                                 |
-| `os-version` | `25.6.0`                                    | plugin                                                                                 |
-| `harness`    | `claude-code 2.1.347`                       | plugin                                                                                 |
-| `mode`       | `interactive`, `headless`, `remote-control` | plugin; `headless` set by the wrapper                                                  |
-| `service`    | `systemd`, `launchd`, none                  | wrapper (`teleclaude service` writes it)                                               |
-| `model`      | the session's current model                 | plugin, on attach and when it changes (as [attribution](fan-out.md#attribution) needs) |
-| `via`        | `ssh`, `shared-socket`, local               | sidecar (it already knows)                                                             |
+| Fact         | Example                                     | Reported by                                                                                            |
+| ------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `os`         | `darwin`, `linux`                           | plugin (ctl: Node's `os.platform()`)                                                                   |
+| `arch`       | `arm64`, `x64`                              | plugin                                                                                                 |
+| `os-version` | `25.6.0`                                    | plugin                                                                                                 |
+| `harness`    | `claude-code 2.1.347`                       | plugin (Claude Code's `AI_AGENT`, else `CLAUDE_CODE_EXECPATH`)                                         |
+| `mode`       | `interactive`, `headless`, `remote-control` | plugin (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`); `headless` set by the wrapper                          |
+| `service`    | `systemd`, `launchd`, none                  | wrapper (`teleclaude service` writes it; else systemd's `INVOCATION_ID`, launchd's `XPC_SERVICE_NAME`) |
+| `model`      | the session's current model                 | plugin, on attach and when it changes (as [attribution](fan-out.md#attribution) needs)                 |
+| `via`        | `ssh`, `shared-socket`, local               | sidecar (it already knows)                                                                             |
 
 `host` and `user` stay where they are. No probes (is `xcodebuild` on PATH?): what an instance has
 is a capability, declared. More facts will come; each is a new key the plugin or wrapper reports.
@@ -45,6 +47,27 @@ is a capability, declared. More facts will come; each is a new key the plugin or
 - **Bounded:** known keys only, short strings, as the identity claim's fields are today.
 - **Metadata, never authentication.** A session could lie about its OS; that only routes work to
   it that it then can't do, and gives it nothing it couldn't already get.
+
+### Periodic facts
+
+**Built.** Facts that change while a session runs, measured on its host by its bridge (a Node
+child of the plugin, so a long count never holds up the session; the wrapper's sessions have one
+too), reported when the bridge registers, when the session attaches and after each measurement:
+
+| Fact      | Example                           | Measured                                                                   |
+| --------- | --------------------------------- | -------------------------------------------------------------------------- |
+| `load`    | `1.52 over 5 min on 8 CPUs (19%)` | `os.loadavg()[1]` and the CPU count, every `facts.every` (default 5m)      |
+| `disk`    | `120.3 GiB free of 500.0 GiB`     | `statfs` of the session's folder, with the load                            |
+| `dirSize` | `3.4 GiB`, or `at least 3.4 GiB`  | a walk of the session's folder, every `facts.dir-size-every` (default 30m) |
+
+- **The folder's size is the expensive one:** an asynchronous walk counting allocated blocks as
+  `du -s` does (hard links once, symbolic links not followed), stopped after
+  `facts.dir-size-budget` (default 1m). Out of time, or with entries it couldn't read, the size is a
+  lower bound, marked so, and the bridge logs why; nothing is skipped silently.
+- **Stored like the other facts:** only the latest of each, with when it was measured, and shown
+  with its age. The sidecar takes them only from the connection that registered the session.
+- **Settings:** `facts:` in the bot's section of the central config (docs/configuration.md); no
+  other limits.
 
 ## Capabilities: per running instance
 
@@ -113,8 +136,10 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 
 ## Steps
 
-1. **Facts on attach:** the identity claim's `facts`, stored per identity (a store step), shown in
-   `sessions` and `status`. The wrapper adds `mode` and `service`.
+1. **Facts on attach (built):** the identity claim's `facts`, stored per identity (a store step),
+   shown in `sessions`, `status` and `info` (`/info` in a session's topic, `/teleclaude info` in a
+   session). The wrapper adds `mode` and `service`. With them, the periodic facts (load, free
+   disk, the folder's size), measured by the bridge.
 2. **Capabilities:** the plugin option and the wrapper config key, reported with the facts; shown
    the same way.
 3. **Tags:** the wrapper config key, the store, `/teleclaude tag`, the `session_tags` tool; shown the

@@ -121,7 +121,7 @@
 //   node ctl.mjs github-token --session <id> [--bot <name>] [--repo=<owner/name>] [--github-app=<name>]
 //       (a GitHub token for the session from the bot's GitHub extension: extensionAnswer.data.token)
 
-import { homedir, hostname, userInfo } from "node:os";
+import { arch, homedir, hostname, platform, release, userInfo } from "node:os";
 import path from "node:path";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { parseAdminAction } from "../shared/admin.js";
@@ -173,6 +173,7 @@ import { parsePermissionAction } from "../shared/permission.js";
 import { pollSpecFromTool } from "../shared/polls.js";
 import { parseProjectFile } from "../shared/project.js";
 import {
+  type AttachedSessionInfo,
   type IdentityClaimInput,
   type KeepUntil,
   PINS_ACTIONS,
@@ -181,6 +182,7 @@ import {
   parseMeter,
   type RequestBody,
   type ResumableBot,
+  type StatusResult,
   USAGE_BYS,
   USAGE_RANGES,
   type UsageBy,
@@ -189,6 +191,7 @@ import {
 import { CUSTOM_EMOJI_ID } from "../shared/reactions.js";
 import { RestartError, restartSidecar } from "../shared/restart.js";
 import { parseRoleList } from "../shared/roles.js";
+import { collectFacts, factLines, factsSummary } from "../shared/session-facts.js";
 import {
   connectToBot,
   delegateSettings,
@@ -347,6 +350,25 @@ function keepUntil(value: string | undefined): KeepUntil {
     return value;
   }
   return { ms: parseDuration(value, "--for") };
+}
+
+/** Each session with its facts on one line (`factsText`), when it has any. */
+function withFactsText(sessions: AttachedSessionInfo[]): AttachedSessionInfo[] {
+  return sessions.map((session) => {
+    const text = session.facts === undefined ? "" : factsSummary(session.facts);
+    return text === "" ? session : { ...session, factsText: text };
+  });
+}
+
+/** A status with this session's facts as lines (`factLines`) and its peers' as text. */
+function statusWithFactsText(status: StatusResult): StatusResult {
+  return {
+    ...status,
+    ...(status.facts !== undefined && { factLines: factLines(status.facts, Date.now()) }),
+    ...(status.attachedSessions !== undefined && {
+      attachedSessions: withFactsText(status.attachedSessions),
+    }),
+  };
 }
 
 const print = (result: Record<string, unknown>): void => {
@@ -1342,6 +1364,13 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
     project: project.slice(0, 512),
     host: hostname().slice(0, 512) || "localhost",
     ...(user !== undefined && { user: user.slice(0, 512) }),
+    // What it is and where it runs, as this host and the harness's environment say.
+    facts: collectFacts({
+      platform: platform(),
+      arch: arch(),
+      release: release(),
+      env: process.env,
+    }),
   };
 }
 
@@ -1659,6 +1688,15 @@ async function main(): Promise<number> {
       ...(body.type === "commands" && { commands: Object.keys(body.commands) }),
       ...(body.type === "status" && configWarnings(target)),
       ...(reply.usage !== undefined && { usageText: formatUsage(reply.usage) }),
+      // The facts as text, for the plugin to show as they are (it formats nothing itself).
+      ...(reply.sessions !== undefined && { sessions: withFactsText(reply.sessions) }),
+      ...(reply.status !== undefined && { status: statusWithFactsText(reply.status) }),
+      ...(reply.sessionFacts !== undefined && {
+        sessionFacts: {
+          ...reply.sessionFacts,
+          lines: factLines(reply.sessionFacts.facts, Date.now()),
+        },
+      }),
     });
     // health exits 0 ok, 1 degraded, 2 down, for scripts.
     return reply.health === undefined ? 0 : healthExitCode(reply.health.status);

@@ -7,6 +7,7 @@ import {
   type Config,
   ConfigError,
   configuredTargets,
+  DEFAULT_FACTS,
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
   dmRoute,
@@ -2155,5 +2156,48 @@ telegram:
 
   it("rejects an invalid usage retention", () => {
     expect(() => parseConfig(withUsage("soon"))).toThrow(/usage-retention must be a duration/);
+  });
+});
+
+describe("facts: how often sessions measure their periodic facts", () => {
+  const MINUTE = 60 * 1000;
+  const withFacts = (value: string) => `
+telegram:
+  a:
+    api-key: "${TOKEN_A}"
+    owner-id: 1
+    facts: ${value}
+  b:
+    remote: { socket: /srv/teleclaude/b.sock }
+    facts: { every: 1m }
+`;
+
+  it("leaves the defaults when unset, and takes each interval as set", () => {
+    expect(parseConfig(twoBots).bots.get("alpha_bot")?.facts).toBeUndefined();
+    expect(DEFAULT_FACTS).toEqual({
+      everyMs: 5 * MINUTE,
+      dirSizeEveryMs: 30 * MINUTE,
+      dirSizeBudgetMs: MINUTE,
+    });
+    const config = parseConfig(
+      withFacts("{ every: 2m, dir-size-every: 1h, dir-size-budget: 90s }"),
+    );
+    expect(config.bots.get("a")?.facts).toEqual({
+      everyMs: 2 * MINUTE,
+      dirSizeEveryMs: 60 * MINUTE,
+      dirSizeBudgetMs: 90 * 1000,
+    });
+    // A remote bot's sessions measure on their own host: the key is theirs too.
+    expect(config.bots.get("b")?.facts).toEqual({ ...DEFAULT_FACTS, everyMs: MINUTE });
+  });
+
+  it("rejects what isn't a short duration, and warns of unknown keys", () => {
+    // The bot's section is invalid: that bot is set aside, the others still run.
+    expect(parseConfig(withFacts("{ every: soon }")).invalidBots?.get("a")).toMatch(
+      /facts.every must be a duration/,
+    );
+    const config = parseConfig(withFacts("{ often: 1m }"));
+    expect(config.bots.get("a")?.facts).toEqual(DEFAULT_FACTS);
+    expect(warningsFor(config).join("\n")).toContain('facts: ignored unknown key "often"');
   });
 });

@@ -100,6 +100,7 @@ import {
   type SessionGuidance,
 } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
+import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
   groupId,
   groupName,
@@ -656,6 +657,10 @@ export interface SessionRecorder {
   roles?(identity: string): StoredRoles | undefined;
   /** Stores an identity's roles; undefined forgets them. */
   setRoles?(identity: string, roles: readonly string[] | undefined, byCommand: boolean): void;
+  /** Stores an identity's latest facts (docs/design/session-metadata.md), replacing the last. */
+  setFacts?(identity: string, facts: SessionFacts, at: number): void;
+  /** An identity's latest stored facts, if any. */
+  facts?(identity: string): SessionFacts | undefined;
   /** Every identity with roles stored. */
   everyRoles?(): { id: string; stored: StoredRoles }[];
   /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
@@ -965,6 +970,13 @@ export class SidecarServer {
   readonly #identities = new Map<string, { id: string; name: string }>();
   /** Each session's model as its plugin last reported it, for attribution (docs/design/fan-out.md). */
   readonly #models = new Map<string, string>();
+  /**
+   * The facts each session reported on its last attach, with when
+   * (docs/design/session-metadata.md), by harness session id.
+   */
+  readonly #reportedFacts = new Map<string, SessionFacts>();
+  /** The periodic facts each registered session's bridge last measured, by harness session id. */
+  readonly #periodicFacts = new Map<string, PeriodicFacts>();
   /**
    * Where each session was handed a message it has not posted in since
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
@@ -4247,6 +4259,13 @@ export class SidecarServer {
       ) {
         this.#recordEnd(sessionId, "dropped");
       }
+      if (
+        sessionId !== undefined &&
+        this.#attachments.bySession(sessionId)?.connection === connection
+      ) {
+        this.#periodicFacts.delete(sessionId);
+        this.#reportedFacts.delete(sessionId);
+      }
       void this.#apply(this.#attachments.unregister(connection));
       for (const pending of [...this.#spawnRequests.values()]) {
         if (pending.connection === connection) {
@@ -4615,6 +4634,68 @@ export class SidecarServer {
     return principal.kind === "shared" && principal.host !== undefined;
   }
 
+  /**
+   * An attached session's facts (docs/design/session-metadata.md): what it
+   * reported on attach, its model as attribution knows it, how it reaches this
+   * sidecar, and its bridge's latest periodic facts. Undefined when it isn't
+   * attached.
+   */
+  factsOf(sessionId: string): SessionFacts | undefined {
+    if (!this.#attachments.canSend(sessionId)) {
+      return undefined;
+    }
+    const model = this.#models.get(sessionId);
+    const via: SessionVia = this.#viaSsh(sessionId)
+      ? "ssh"
+      : this.#otherUser(sessionId) !== undefined
+        ? "shared-socket"
+        : "local";
+    return {
+      ...this.#reportedFacts.get(sessionId),
+      ...(model !== undefined && { model }),
+      via,
+      ...this.#periodicFacts.get(sessionId),
+    };
+  }
+
+  /**
+   * The facts of the session attached under an identity, else the ones its
+   * last attach stored; with its name (for `/info` in its topic).
+   */
+  identityFacts(identity: string): { name: string; facts: SessionFacts } | undefined {
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id !== identity) {
+        continue;
+      }
+      const facts = this.factsOf(sessionId);
+      if (facts !== undefined) {
+        return { name: known.name, facts };
+      }
+    }
+    try {
+      const facts = this.#options.sessions?.facts?.(identity);
+      const name = this.sessionName(identity);
+      return facts === undefined || name === undefined ? undefined : { name, facts };
+    } catch (error) {
+      this.#log(`reading a session's facts failed: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+
+  /** Stores an attached session's facts under its identity; a store that fails is logged. */
+  #storeFacts(sessionId: string): void {
+    const identity = this.#identities.get(sessionId)?.id;
+    const facts = this.factsOf(sessionId);
+    if (identity === undefined || facts === undefined) {
+      return;
+    }
+    try {
+      this.#options.sessions?.setFacts?.(identity, facts, Date.now());
+    } catch (error) {
+      this.#log(`recording a session's facts failed: ${(error as Error).message}`);
+    }
+  }
+
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
   #identityIsUsers(identity: string, user: string): boolean {
     try {
@@ -4892,6 +4973,11 @@ export class SidecarServer {
         if (identity !== undefined) {
           this.#storeRoles(identity.id, roles.set, roles.byCommand);
         }
+        // Its facts (docs/design/session-metadata.md): this report replaces the last.
+        this.#reportedFacts.set(sessionId, {
+          ...(request.identity?.facts ?? {}),
+          reportedAt: Date.now(),
+        });
         // What it believes about the front desk, as its plugin last recorded it; a
         // session already attached keeps what this sidecar last told it.
         if (!already) {
@@ -4913,6 +4999,8 @@ export class SidecarServer {
           // The replaced harness's attachment ended: it was taken over.
           this.#identities.delete(holder.sessionId);
         }
+        // Attached now: its facts are stored under its identity.
+        this.#storeFacts(sessionId);
         if (!already && result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
           this.#recordAttached(sessionId, label, identity?.id, holder?.sessionId);
@@ -5116,6 +5204,28 @@ export class SidecarServer {
           return;
         }
         this.#models.set(sessionId, request.model);
+        this.#storeFacts(sessionId);
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "session-facts": {
+        // Only the session's own bridge, over the connection that registered it.
+        if (this.#attachments.registration(connection)?.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "not-registered",
+            "only the session's bridge reports its facts",
+          );
+          return;
+        }
+        this.#periodicFacts.set(sessionId, {
+          ...this.#periodicFacts.get(sessionId),
+          ...request.facts,
+        });
+        if (this.#attachments.canSend(sessionId)) {
+          this.#storeFacts(sessionId);
+        }
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -5203,6 +5313,10 @@ export class SidecarServer {
             ...extras,
             ...this.#attachments.status(sessionId),
             ...this.#attachedIdentityStatus(sessionId),
+            ...(() => {
+              const facts = this.factsOf(sessionId);
+              return facts === undefined ? {} : { facts };
+            })(),
             ...(this.#attachments.attachedAll().length > 1 && {
               attachedSessions: this.attachedSessions(sessionId),
             }),
@@ -5465,7 +5579,16 @@ export class SidecarServer {
         }
         try {
           const info = await describe(request.chatId);
-          this.#write(connection, { type: "response", id, ok: true, info });
+          // Asked by an attached session: its own facts too.
+          const name = this.#identities.get(sessionId)?.name;
+          const facts = this.factsOf(sessionId);
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            info,
+            ...(name !== undefined && facts !== undefined && { sessionFacts: { name, facts } }),
+          });
         } catch (error) {
           this.#respond(connection, id, "info-failed", error as Error);
         }
@@ -6938,6 +7061,10 @@ export class SidecarServer {
         ...(otherUser !== undefined && { otherUser }),
         ...(this.#viaSsh(attached.sessionId) && { viaSsh: true }),
         ...(this.#wrappers.has(attached.sessionId) && { wrapped: true }),
+        ...(() => {
+          const facts = this.factsOf(attached.sessionId);
+          return facts === undefined ? {} : { facts };
+        })(),
         ...(asking !== undefined && attached.sessionId === asking && { self: true }),
       };
     });

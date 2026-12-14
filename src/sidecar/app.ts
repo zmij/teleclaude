@@ -58,6 +58,7 @@ import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
 import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
+import { factLines } from "../shared/session-facts.js";
 import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
@@ -1702,6 +1703,25 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * `/info` in a session's own topic of the owner's private chat adds that
+   * session's facts (docs/design/session-metadata.md); anywhere else it stays
+   * as it is.
+   */
+  const withSessionFacts = (command: string, message: TgMessage, reply: string): string => {
+    if (command !== "info" || message.chat.id !== bot.ownerId) {
+      return reply;
+    }
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const known = identity === undefined ? undefined : server.identityFacts(identity);
+    if (known === undefined) {
+      return reply;
+    }
+    const lines = factLines(known.facts, now());
+    return `${reply}\n\nThis session (${known.name}):\n${lines.map((line) => `  ${line}`).join("\n")}`;
+  };
+
+  /**
    * `/rename [name]` (#231), the owner's, in a session's own topic of their
    * private chat: names that session (its topic follows); with no name, says
    * the current one. Handled here, it never reaches a session.
@@ -2116,7 +2136,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }),
       },
     });
-    await answerIn(message, reply);
+    await answerIn(message, withSessionFacts(decision.command, message, reply));
     if (decision.command === "status" && message.from?.id === bot.ownerId) {
       await statusBoard?.refresh();
     }

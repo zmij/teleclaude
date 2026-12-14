@@ -6,31 +6,31 @@ from project files; see [Your own Telegram commands](#your-own-telegram-commands
 
 ## In Claude Code: `/teleclaude`
 
-| Command                                                      | What it does                                                                       |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `/teleclaude connect [bot]`                                  | Attach this session to a bot (beside any already attached)                         |
-| `/teleclaude connect [bot] takeover`                         | Attach as the front desk, replacing a live session under the same identity         |
-| `/teleclaude disconnect [bot]`                               | Detach this session; what it set with the bot is dropped                           |
-| `/teleclaude forget [bot]`                                   | Detach and drop this session's identity with the bot, and all it held              |
-| `/teleclaude status [bot]`                                   | The bot, its polling, the attached sessions, transcription                         |
-| `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot                                  |
-| `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again                           |
-| `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md)) |
-| `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                       |
-| `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk      |
-| `/teleclaude role [add\|remove\|lead <role>] [bot]`          | This session's roles on the bot ([Routing](routing.md#roles)); a person's command  |
-| `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity          |
-| `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows                     |
-| `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                          |
-| `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)                           |
-| `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings                       |
-| `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                                      |
-| `/teleclaude transcription models [bot]`                     | The downloaded transcription models and the ones available                         |
-| `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)                            |
-| `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one                            |
-| `/teleclaude bots`                                           | List the configured bots (names only) and the default                              |
-| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` wrapper in `~/.local/bin` (or remove it)                      |
-| `/teleclaude help`                                           | A short usage summary                                                              |
+| Command                                                      | What it does                                                                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `/teleclaude connect [bot]`                                  | Attach this session to a bot (beside any already attached)                                                   |
+| `/teleclaude connect [bot] takeover`                         | Attach as the front desk, replacing a live session under the same identity                                   |
+| `/teleclaude disconnect [bot]`                               | Detach this session; what it set with the bot is dropped                                                     |
+| `/teleclaude forget [bot]`                                   | Detach and drop this session's identity with the bot, and all it held                                        |
+| `/teleclaude status [bot]`                                   | The bot, its polling, the attached sessions, transcription                                                   |
+| `/teleclaude resume [bot]`                                   | Resume polling after another program took the bot                                                            |
+| `/teleclaude restart [bot]`                                  | Restart the bot's sidecar (a new build) and attach again                                                     |
+| `/teleclaude delegate [bot] [mode]`                          | Let triage or a helper agent handle routine messages ([Delegation](delegation.md))                           |
+| `/teleclaude undelegate [bot]`                               | Take the bot's messages back                                                                                 |
+| `/teleclaude offline [bot] [hold\|front-desk\|default]`      | While this session is away: hold its messages, or give them to the front desk                                |
+| `/teleclaude role [add\|remove\|lead <role>] [bot]`          | This session's roles on the bot ([Routing](routing.md#roles)); a person's command                            |
+| `/teleclaude name [name] [bot]`                              | The name this session goes by (its topic follows); kept with its identity                                    |
+| `/teleclaude info [bot]`                                     | The bot's settings, polling, retention and the groups it knows; this session's facts too when it is attached |
+| `/teleclaude logs [bot]`                                     | The sidecar log of the last hour, and its latest warnings                                                    |
+| `/teleclaude doctor [bot]`                                   | Check the setup, with a fix for each problem (every bot)                                                     |
+| `/teleclaude group <id or title> [bot]`                      | The bot's role and admin rights in a group, and its settings                                                 |
+| `/teleclaude transcription status\|install\|uninstall [bot]` | The voice transcription setup                                                                                |
+| `/teleclaude transcription models [bot]`                     | The downloaded transcription models and the ones available                                                   |
+| `/teleclaude transcription download <model> [bot]`           | Download another model (switch with `transcribe.model`)                                                      |
+| `/teleclaude transcription remove-model <model> [bot]`       | Delete a downloaded model other than the configured one                                                      |
+| `/teleclaude bots`                                           | List the configured bots (names only) and the default                                                        |
+| `/teleclaude install-cli [remove]`                           | Put the `teleclaude` wrapper in `~/.local/bin` (or remove it)                                                |
+| `/teleclaude help`                                           | A short usage summary                                                                                        |
 
 Without a bot name the commands use the project's bot (see
 [which bot a session uses](configuration.md#test-server-bots-projects-and-the-default-bot)).
@@ -67,7 +67,7 @@ project file that names one has none of its commands loaded).
 | `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                          |
 | `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                 |
 | `/users`                           | you            | Who has access                                                                                                             |
-| `/info`                            | you            | The bot's settings and its rights in groups                                                                                |
+| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                            |
 | `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                        |
 | `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                           |
 | `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk)) |

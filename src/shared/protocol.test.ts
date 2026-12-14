@@ -161,6 +161,35 @@ describe("parseRequest", () => {
     );
   });
 
+  it("takes the session's facts in the identity claim and in session-facts", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "attach",
+        sessionId: "s",
+        identity: { name: "a", facts: { os: "linux", mode: "headless", newer: "kept out" } },
+      }),
+    ).toMatchObject({ identity: { name: "a", facts: { os: "linux", mode: "headless" } } });
+    expect(() =>
+      parseRequest({
+        id: 2,
+        type: "attach",
+        sessionId: "s",
+        identity: { name: "a", facts: { os: "x".repeat(65) } },
+      }),
+    ).toThrow(/identity.facts.os must be 1-64 characters/);
+    const facts = { load: { avg5: 0.25, cpus: 4, at: 1 } };
+    expect(parseRequest({ id: 3, type: "session-facts", sessionId: "s", facts })).toEqual({
+      id: 3,
+      type: "session-facts",
+      sessionId: "s",
+      facts,
+    });
+    expect(() =>
+      parseRequest({ id: 4, type: "session-facts", sessionId: "s", facts: { load: {} } }),
+    ).toThrow(/facts.load.avg5/);
+  });
+
   it("takes roles on attach and in a roles request, as role names (roles)", () => {
     expect(
       parseRequest({
