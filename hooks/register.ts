@@ -60,6 +60,7 @@ import {
   widgetQueryEvent,
   widgetsReportEvent,
   withRole,
+  withRoleStanding,
 } from "./envelope";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
 import { type Meter, MeterPool, meterArgs } from "./meter";
@@ -71,6 +72,7 @@ import {
   mergeTools,
   readGuidance,
   readRoleInstructions,
+  roleStanding,
   toolVerdict,
 } from "./role-guidance";
 import { restoreSession, type SessionRestoreResult } from "./session-restore";
@@ -1340,6 +1342,18 @@ const handedUnsaid = new Set<string>();
 const pendingGuidance = new Map<string, Guidance | null>();
 /** Whether the guidance changed since the model last read it: the next prompt carries it. */
 let guidanceChanged = false;
+
+/**
+ * The guidance in force for a bot now (#255): what came during a turn wins
+ * over what the model last read; undefined when the bot sent none.
+ */
+function currentGuidance(bot: string): Guidance | undefined {
+  const pending = pendingGuidance.get(bot);
+  if (pending !== undefined) {
+    return pending ?? undefined;
+  }
+  return roleGuidance.get(bot);
+}
 /** Whether the main loop is in a turn: guidance changes wait for its end. */
 let mainTurnRunning = false;
 /** The project file's location (the `projectFile` option), relative to the project or absolute. */
@@ -7384,24 +7398,35 @@ function present(
   // role's instructions the first time (#255); the context block keeps them.
   const role = event.attributes.as_role;
   const bot = event.attributes.bot;
+  // Where the role's instructions are, by the guidance in force now: work
+  // written before the session took the role (a stand-in's) is presented
+  // after, so the sidecar's "not held" may be out of date.
+  const standing =
+    typeof role === "string" && typeof bot === "string"
+      ? roleStanding(currentGuidance(bot), role)
+      : "unknown";
+  const held = standing === "held" || standing === "held-bare";
   const handedKey =
     typeof role === "string" && typeof bot === "string" ? `${bot}\u0000${role}` : undefined;
   const handed =
-    handedKey !== undefined && handedUnsaid.has(handedKey)
+    handedKey !== undefined && handedUnsaid.has(handedKey) && !held
       ? handedRoles.get(String(bot))?.get(String(role))
       : undefined;
-  if (handedKey !== undefined && handed !== undefined) {
+  if (handedKey !== undefined && (handed !== undefined || held)) {
     handedUnsaid.delete(handedKey);
   }
   const handedLine = handed === undefined ? undefined : handedRoleLine(String(role), handed);
   if (promptFormatOption === "envelope") {
+    const placed = withRoleStanding(event, standing);
     const told =
-      handedLine === undefined ? event : { ...event, guidance: [...event.guidance, handedLine] };
+      handedLine === undefined ? placed : { ...placed, guidance: [...placed.guidance, handedLine] };
     return renderEnvelope(told, route, envelopeNote ?? note);
   }
   // A role's work says so in prose too (#255).
   const roled =
-    typeof role === "string" ? `${prose}\n(teleclaude: ${roleGuidanceLine(role)})` : prose;
+    typeof role === "string"
+      ? `${prose}\n(teleclaude: ${roleGuidanceLine(role, standing)})`
+      : prose;
   const marked = handedLine === undefined ? roled : `${roled}\n(teleclaude: ${handedLine})`;
   return note === undefined ? marked : `${marked}\n(teleclaude: ${note}.)`;
 }
