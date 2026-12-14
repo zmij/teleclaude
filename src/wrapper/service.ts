@@ -12,7 +12,7 @@
  * puts anything but PATH (and the bot's name) into the service's environment.
  */
 import path from "node:path";
-import { LAUNCHER_MARKER, launcherPath } from "../shared/cli-launcher.js";
+import { isTransientDir, LAUNCHER_MARKER, launcherPath } from "../shared/cli-launcher.js";
 
 export const SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"] as const;
 export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
@@ -27,6 +27,8 @@ export interface ServiceArgs {
   dir?: string;
   /** --bot: the bot (`teleclaude run --bot`, or TELECLAUDE_BOT for remote control). */
   bot?: string;
+  /** --path: the service's PATH as given, instead of the one made here. */
+  path?: string;
   /** --remote-control: run `claude remote-control` instead of the wrapper. */
   remoteControl: boolean;
   /** --dry-run: print the file and the commands, change nothing. */
@@ -37,6 +39,15 @@ export interface ServiceArgs {
 
 /** The line that marks a unit or plist as written here: only such a file is replaced or removed. */
 export const SERVICE_MARKER = "written by teleclaude service install";
+
+/**
+ * The plist key that marks a launchd agent as ours. Unlike the comment, it survives
+ * an edit with PlistBuddy, plutil or Xcode (launchd ignores keys it doesn't know).
+ */
+export const PLIST_MARKER_KEY = "TeleclaudeService";
+
+/** The same for a systemd unit: an X- key in [Unit], which systemd allows and keeps. */
+export const UNIT_MARKER_KEY = "X-Teleclaude-Service";
 
 /** What the service runs, and how. */
 export interface ServiceSpec {
@@ -138,6 +149,7 @@ export function systemdUnit(spec: ServiceSpec): string {
     `# ${SERVICE_MARKER}; \`teleclaude service uninstall ${spec.name}\` removes it`,
     "[Unit]",
     `Description=${systemdLiteral(spec.description)}`,
+    `${UNIT_MARKER_KEY}=${spec.name}`,
     "After=network-online.target",
     "Wants=network-online.target",
     "",
@@ -175,6 +187,8 @@ export function launchdPlist(spec: ServiceSpec): string {
     `<!-- ${SERVICE_MARKER}; \`teleclaude service uninstall ${xml(spec.name)}\` removes it -->`,
     '<plist version="1.0">',
     "<dict>",
+    `  <key>${PLIST_MARKER_KEY}</key>`,
+    "  <true/>",
     "  <key>Label</key>",
     `  ${string(launchdLabel(spec.name))}`,
     "  <key>ProgramArguments</key>",
@@ -208,50 +222,59 @@ export function launchdPlist(spec: ServiceSpec): string {
   return lines.join("\n");
 }
 
+/** Where the service's PATH may look, besides node's and claude's folders. */
+export function servicePathCandidates(home: string, platform: NodeJS.Platform): string[] {
+  const local = path.join(home, ".local", "bin");
+  return platform === "darwin"
+    ? [local, "/opt/homebrew/bin", "/usr/local/bin"]
+    : [local, "/usr/local/bin"];
+}
+
+/** The system folders every service's PATH ends with. */
+export const SYSTEM_PATH_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
 /**
- * The service's PATH: the installing shell's, without Claude Code's per-session and
- * per-version plugin folders (they change with updates), with node's folder and
- * ~/.local/bin (the launcher, and claude's default place) added when missing, and the
- * system folders at the end when missing.
+ * The service's PATH, made small on purpose rather than copied from the installing
+ * shell (whose PATH holds project tools and per-shell or per-boot folders that are
+ * gone by the service's next start): node's folder and claude's (as found on PATH,
+ * symlinks not resolved, so they follow upgrades), then those of ~/.local/bin,
+ * /opt/homebrew/bin (macOS) and /usr/local/bin that exist, then the system folders.
+ * Per-shell and per-boot folders and Claude Code's plugin folders never go in.
  */
-export function servicePath(
-  pathList: string | undefined,
-  home: string,
-  nodeDir: string | undefined,
-  platform: NodeJS.Platform,
-): string {
-  const pluginsDir = path.join(home, ".claude", "plugins");
+export function servicePath(options: {
+  home: string;
+  platform: NodeJS.Platform;
+  nodeDir: string | undefined;
+  claudeDir: string | undefined;
+  /** Whether a folder exists (only the optional ones are asked about). */
+  exists: (dir: string) => boolean;
+}): string {
+  const pluginsDir = path.join(options.home, ".claude", "plugins");
   const entries: string[] = [];
-  const add = (entry: string, front = false) => {
-    if (entry === "" || !path.isAbsolute(entry)) {
+  const add = (entry: string | undefined) => {
+    if (entry === undefined || entry === "" || !path.isAbsolute(entry)) {
       return;
     }
     const normal = path.resolve(entry);
-    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path.sep}`)) {
+    if (
+      normal === pluginsDir ||
+      normal.startsWith(`${pluginsDir}${path.sep}`) ||
+      isTransientDir(normal) ||
+      entries.includes(normal)
+    ) {
       return;
     }
-    if (entries.includes(normal)) {
-      return;
-    }
-    if (front) {
-      entries.unshift(normal);
-    } else {
-      entries.push(normal);
-    }
+    entries.push(normal);
   };
-  for (const entry of (pathList ?? "").split(":")) {
-    add(entry);
+  add(options.nodeDir);
+  add(options.claudeDir);
+  for (const dir of servicePathCandidates(options.home, options.platform)) {
+    if (options.exists(dir)) {
+      add(dir);
+    }
   }
-  add(path.join(home, ".local", "bin"), true);
-  if (nodeDir !== undefined) {
-    add(nodeDir, true);
-  }
-  const system =
-    platform === "darwin"
-      ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-      : ["/usr/local/bin", "/usr/bin", "/bin"];
-  for (const entry of system) {
-    add(entry);
+  for (const dir of SYSTEM_PATH_DIRS) {
+    add(dir);
   }
   return entries.join(":");
 }
@@ -314,10 +337,12 @@ export interface ServiceDeps {
   uid: number;
   user: string;
   cwd: string;
-  /** The installing shell's PATH. */
-  pathList: string | undefined;
   /** A file's text, or undefined when there is none. */
   readFile: (file: string) => Promise<string | undefined>;
+  /** The last lines of a file (a log), or undefined when there is none. */
+  tailFile: (file: string, lines: number) => Promise<string[] | undefined>;
+  /** Whether a file or folder exists. */
+  exists: (file: string) => Promise<boolean>;
   /** Writes a file, making its folder. */
   writeFile: (file: string, text: string) => Promise<void>;
   makeDir: (dir: string) => Promise<void>;
@@ -330,7 +355,11 @@ export interface ServiceDeps {
   teleclaudeCommand: () => Promise<CommandResolution>;
   /** claude's absolute path, if found. */
   claudePath: () => Promise<string | undefined>;
-  /** The folder of the node that services should use, if known. */
+  /**
+   * The folder of the node that services should use, if known: one that follows
+   * upgrades (a PATH or well-known folder whose node is this one), not the resolved
+   * versioned folder when such a link exists.
+   */
   nodeDir: () => Promise<string | undefined>;
   /** The wrapper config's folder (`dir`), or throws when the file is missing or wrong. */
   loadConfig: (file: string) => { dir?: string };
@@ -338,7 +367,7 @@ export interface ServiceDeps {
   err: (line: string) => void;
 }
 
-type Manager = "systemd" | "launchd";
+export type Manager = "systemd" | "launchd";
 
 function managerOf(platform: NodeJS.Platform): Manager | undefined {
   return platform === "linux" ? "systemd" : platform === "darwin" ? "launchd" : undefined;
@@ -366,10 +395,8 @@ export async function service(args: ServiceArgs, deps: ServiceDeps): Promise<num
         deps.err(`teleclaude service: there is no service ${name} (no ${file})`);
         return 1;
       }
-      if (!text.includes(SERVICE_MARKER)) {
-        deps.err(
-          `teleclaude service: ${file} wasn't written by teleclaude service; leaving it alone`,
-        );
+      if (!isOurs(manager, name, text)) {
+        deps.err(`teleclaude service: ${notOurs(manager, name, file, deps.uid)}`);
         return 1;
       }
       if (args.action === "status") {
@@ -383,6 +410,65 @@ export async function service(args: ServiceArgs, deps: ServiceDeps): Promise<num
   }
 }
 
+/** XML text's entities, as a plist writes them. */
+function unxml(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/** A plist's ProgramArguments, as far as a plain XML plist shows them. */
+function plistProgramArguments(text: string): string[] {
+  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1];
+  if (array === undefined) {
+    return [];
+  }
+  return [...array.matchAll(/<string>([\s\S]*?)<\/string>/g)].map((match) =>
+    unxml(match[1] as string),
+  );
+}
+
+/**
+ * Whether a unit or plist was written by `teleclaude service install`: its comment
+ * line, its marker key (kept by edits that drop comments), or, for a plist from
+ * before the key that lost its comment, its label and a ProgramArguments that runs
+ * teleclaude's wrapper or claude remote-control.
+ */
+export function isOurs(manager: Manager, name: string, text: string): boolean {
+  if (text.includes(SERVICE_MARKER)) {
+    return true;
+  }
+  if (manager === "systemd") {
+    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text);
+  }
+  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text)) {
+    return true;
+  }
+  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text)?.[1];
+  if (label === undefined || unxml(label).trim() !== launchdLabel(name)) {
+    return false;
+  }
+  const argv = plistProgramArguments(text);
+  const program = path.basename(argv[0] ?? "");
+  return (
+    (program === "teleclaude" && argv[1] === "run") ||
+    (path.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run") ||
+    (program === "claude" && argv[1] === "remote-control")
+  );
+}
+
+/** Why a file is left alone, and how to remove it by hand. */
+function notOurs(manager: Manager, name: string, file: string, uid: number): string {
+  const byHand =
+    manager === "systemd"
+      ? `systemctl --user disable --now ${systemdUnitName(name)}; rm ${shellLine([file])}; systemctl --user daemon-reload`
+      : `launchctl bootout gui/${uid}/${launchdLabel(name)}; rm ${shellLine([file])}`;
+  return `${file} wasn't written by teleclaude service; leaving it alone. To remove it by hand: ${byHand}`;
+}
+
 function serviceFile(manager: Manager, home: string, name: string): string {
   return manager === "systemd" ? systemdUnitPath(home, name) : launchdPlistPath(home, name);
 }
@@ -392,10 +478,25 @@ async function buildSpec(
   manager: Manager,
   deps: ServiceDeps,
 ): Promise<{ ok: true; spec: ServiceSpec } | { ok: false; message: string }> {
-  const nodeDir = await deps.nodeDir();
-  const env: [string, string][] = [
-    ["PATH", servicePath(deps.pathList, deps.home, nodeDir, deps.platform)],
-  ];
+  let pathValue = args.path;
+  if (pathValue === undefined) {
+    const nodeDir = await deps.nodeDir();
+    const claude = await deps.claudePath();
+    const existing = new Set<string>();
+    for (const dir of servicePathCandidates(deps.home, deps.platform)) {
+      if (await deps.exists(dir)) {
+        existing.add(dir);
+      }
+    }
+    pathValue = servicePath({
+      home: deps.home,
+      platform: deps.platform,
+      nodeDir,
+      claudeDir: claude === undefined ? undefined : path.dirname(claude),
+      exists: (dir) => existing.has(dir),
+    });
+  }
+  const env: [string, string][] = [["PATH", pathValue]];
   let workingDir: string;
   let command: string[];
   let name = args.name;
@@ -473,9 +574,11 @@ async function step(
   dryRun: boolean,
   program: string,
   args: string[],
-  options: { quiet?: boolean } = {},
+  options: { quiet?: boolean; silent?: boolean } = {},
 ): Promise<RunResult> {
-  deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([program, ...args])}\n`);
+  if (options.silent !== true) {
+    deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([program, ...args])}\n`);
+  }
   if (dryRun) {
     return { code: 0, stdout: "", stderr: "" };
   }
@@ -496,9 +599,9 @@ async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): 
   const { spec } = built;
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
-  if (existing !== undefined && !existing.includes(SERVICE_MARKER)) {
+  if (existing !== undefined && !isOurs(manager, spec.name, existing)) {
     deps.err(
-      `teleclaude service install: ${file} exists and wasn't written by teleclaude service; leaving it alone`,
+      `teleclaude service install: ${file} exists. ${notOurs(manager, spec.name, file, deps.uid)}`,
     );
     return 1;
   }
@@ -517,11 +620,16 @@ async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): 
     return 1;
   }
   deps.out(`\nfiles: ${file}\n`);
+  deps.out(`PATH: ${pathOf(spec)}\n`);
   deps.out(`logs: ${logsHint(spec.name, manager, deps.home)}\n`);
   deps.out(
     `${args.dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it\n`,
   );
   return 0;
+}
+
+function pathOf(spec: ServiceSpec): string {
+  return spec.env.find(([key]) => key === "PATH")?.[1] ?? "";
 }
 
 function logsHint(name: string, manager: Manager, home: string): string {
@@ -580,10 +688,14 @@ async function installLaunchd(
   let result: RunResult = { code: 1, stdout: "", stderr: "" };
   for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
     if (attempt > 0) {
+      deps.out(
+        `launchd is still releasing the old agent; retrying (${attempt}/${BOOTSTRAP_TRIES - 1})\n`,
+      );
       await deps.sleep(BOOTSTRAP_PAUSE_MS);
     }
     result = await step(deps, dryRun, "launchctl", ["bootstrap", domain, file], {
       quiet: attempt < BOOTSTRAP_TRIES - 1,
+      silent: attempt > 0,
     });
     if (result.code === 0) {
       break;
@@ -606,7 +718,7 @@ async function list(manager: Manager, deps: ServiceDeps): Promise<number> {
       continue;
     }
     const text = await deps.readFile(path.join(dir, entry));
-    if (text?.includes(SERVICE_MARKER)) {
+    if (text !== undefined && isOurs(manager, match[1] as string, text)) {
       names.push(match[1] as string);
     }
   }
@@ -665,7 +777,31 @@ async function status(name: string, manager: Manager, deps: ServiceDeps): Promis
   }
   deps.out(`file: ${serviceFile(manager, deps.home, name)}\n`);
   deps.out(`logs: ${logsHint(name, manager, deps.home)}\n`);
+  const lines = await lastLogLines(name, manager, deps);
+  if (lines.length > 0) {
+    deps.out(`\nlast log lines:\n${lines.map((line) => `  ${line}\n`).join("")}`);
+  }
   return 0;
+}
+
+/** How many log lines `status` shows. */
+const STATUS_LOG_LINES = 10;
+
+async function lastLogLines(name: string, manager: Manager, deps: ServiceDeps): Promise<string[]> {
+  if (manager === "systemd") {
+    const result = await deps.run("journalctl", [
+      "--user",
+      "-u",
+      systemdUnitName(name),
+      "-n",
+      String(STATUS_LOG_LINES),
+      "--no-pager",
+      "--quiet",
+    ]);
+    return result.code === 0 ? result.stdout.split("\n").filter((line) => line.trim() !== "") : [];
+  }
+  const lines = await deps.tailFile(launchdLogs(deps.home, name).err, STATUS_LOG_LINES);
+  return (lines ?? []).filter((line) => line.trim() !== "");
 }
 
 async function restart(
@@ -711,6 +847,18 @@ async function uninstall(
   }
   if (manager === "systemd") {
     await step(deps, dryRun, "systemctl", ["--user", "daemon-reload"]);
+    deps.out(`its logs stay in the journal: journalctl --user -u ${systemdUnitName(name)}\n`);
+  } else {
+    const logs = launchdLogs(deps.home, name);
+    const kept: string[] = [];
+    for (const log of [logs.err, logs.out]) {
+      if (await deps.exists(log)) {
+        kept.push(log);
+      }
+    }
+    if (kept.length > 0) {
+      deps.out(`its logs stay; delete them if you like: ${kept.join(", ")}\n`);
+    }
   }
   return 0;
 }

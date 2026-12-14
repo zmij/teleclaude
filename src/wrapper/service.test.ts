@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { LAUNCHER_MARKER } from "../shared/cli-launcher.js";
-import { parseArgs } from "./args.js";
+import { parseArgs, SERVICE_USAGE } from "./args.js";
 import {
+  isOurs,
   launchdPlist,
   type RunResult,
   SERVICE_MARKER,
@@ -60,6 +61,9 @@ describe("the systemd unit", () => {
     );
     expect(unit).toContain("Restart=on-failure\n");
     expect(unit).toContain("WantedBy=default.target\n");
+    expect(unit).toContain(
+      "[Unit]\nDescription=teleclaude: myproject (headless wrapper)\nX-Teleclaude-Service=myproject\n",
+    );
   });
 
   it("escapes systemd's specifiers, variables and quotes", () => {
@@ -93,6 +97,7 @@ describe("the launchd plist", () => {
       "<key>StandardErrorPath</key>\n  <string>/Users/alice/Library/Logs/e.log</string>",
     );
     expect(plist).toContain(SERVICE_MARKER);
+    expect(plist).toContain("<key>TeleclaudeService</key>\n  <true/>");
     // An XML comment can't hold "--".
     expect(/<!--([\s\S]*?)-->/.exec(plist)?.[1]).not.toContain("--");
   });
@@ -105,19 +110,48 @@ describe("the launchd plist", () => {
 });
 
 describe("the service's PATH", () => {
-  it("drops plugin folders, adds node and ~/.local/bin, and keeps the system's", () => {
-    const value = servicePath(
-      `/home/alice/.claude/plugins/cache/teleclaude/teleclaude/0.1.202/bin:/usr/bin:/home/alice/bin:/usr/bin`,
-      HOME,
-      "/home/alice/.local/share/fnm/aliases/default/bin",
-      "linux",
+  it("is node's and claude's folders, the usual ones that exist, and the system's", () => {
+    expect(
+      servicePath({
+        home: HOME,
+        platform: "linux",
+        nodeDir: "/home/alice/.local/share/fnm/aliases/default/bin",
+        claudeDir: "/home/alice/.local/bin",
+        exists: (dir) => dir === "/home/alice/.local/bin",
+      }),
+    ).toBe(
+      "/home/alice/.local/share/fnm/aliases/default/bin:/home/alice/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
     );
-    expect(value).toBe(
-      "/home/alice/.local/share/fnm/aliases/default/bin:/home/alice/.local/bin:/usr/bin:/home/alice/bin:/usr/local/bin:/bin",
-    );
-    expect(servicePath(undefined, "/Users/a", "/opt/homebrew/bin", "darwin")).toBe(
-      "/opt/homebrew/bin:/Users/a/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-    );
+    expect(
+      servicePath({
+        home: "/Users/a",
+        platform: "darwin",
+        nodeDir: "/opt/homebrew/bin",
+        claudeDir: "/Users/a/.local/bin",
+        exists: () => true,
+      }),
+    ).toBe("/opt/homebrew/bin:/Users/a/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+  });
+
+  it("never keeps per-shell, per-boot or plugin folders", () => {
+    expect(
+      servicePath({
+        home: HOME,
+        platform: "linux",
+        nodeDir: "/run/user/1000/fnm_multishells/4242_1700000000000/bin",
+        claudeDir: "/home/alice/.claude/plugins/cache/x/bin",
+        exists: () => false,
+      }),
+    ).toBe("/usr/bin:/bin:/usr/sbin:/sbin");
+    expect(
+      servicePath({
+        home: "/Users/a",
+        platform: "darwin",
+        nodeDir: "/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin",
+        claudeDir: "/private/tmp/x",
+        exists: () => false,
+      }),
+    ).toBe("/usr/bin:/bin:/usr/sbin:/sbin");
   });
 });
 
@@ -187,6 +221,35 @@ describe("parsing", () => {
     });
   });
 
+  it("reads --path", () => {
+    expect(parseArgs(["service", "install", "--config=c", "--path=/a:/b"])).toMatchObject({
+      kind: "service",
+      service: { path: "/a:/b" },
+    });
+    expect(parseArgs(["service", "status", "x", "--path=/a"]).kind).toBe("error");
+  });
+
+  it("answers --help with the service's own usage, and its errors with it too", () => {
+    for (const argv of [
+      ["service", "--help"],
+      ["service", "-h"],
+      ["service", "install", "--help"],
+      ["service", "status", "x", "--help"],
+    ]) {
+      expect(parseArgs(argv)).toEqual({ kind: "help", usage: SERVICE_USAGE });
+    }
+    // After --, --help is claude's.
+    expect(parseArgs(["service", "install", "--config=c", "--", "--help"])).toMatchObject({
+      kind: "service",
+      service: { extraArgs: ["--help"] },
+    });
+    expect(parseArgs(["service"])).toMatchObject({ kind: "error", usage: SERVICE_USAGE });
+    expect(parseArgs(["service", "install", "--bogus"])).toMatchObject({
+      kind: "error",
+      usage: SERVICE_USAGE,
+    });
+  });
+
   it("needs a name for status, restart and uninstall, and keeps install's options to install", () => {
     expect(parseArgs(["service", "status"]).kind).toBe("error");
     expect(parseArgs(["service", "restart", "x", "--config=y"]).kind).toBe("error");
@@ -206,6 +269,8 @@ function fakeSystem(
     files?: Record<string, string>;
     answers?: (line: string) => RunResult | undefined;
     config?: { dir?: string };
+    /** Folders and files that exist besides the files map. */
+    existing?: string[];
   } = {},
 ) {
   const home = platform === "darwin" ? "/Users/alice" : HOME;
@@ -219,8 +284,9 @@ function fakeSystem(
     uid: 501,
     user: "alice",
     cwd: `${home}/src/proj`,
-    pathList: "/usr/bin:/bin",
     readFile: async (file) => files.get(file),
+    tailFile: async (file, lines) => files.get(file)?.split("\n").slice(-lines),
+    exists: async (file) => files.has(file) || (options.existing ?? []).includes(file),
     writeFile: async (file, text) => {
       files.set(file, text);
     },
@@ -285,6 +351,20 @@ describe("install on Linux", () => {
     ]);
     expect(system.output()).toContain("sudo loginctl enable-linger alice");
     expect(system.output()).toContain(`files: ${file}`);
+    // Node's (/usr/bin here) and claude's folders and the system's; ~/.local/bin doesn't exist.
+    expect(unit).toContain(`Environment="PATH=/usr/bin:${HOME}/.local/bin:/bin:/usr/sbin:/sbin"`);
+    expect(system.output()).toContain(`PATH: /usr/bin:${HOME}/.local/bin:/bin:/usr/sbin:/sbin`);
+  });
+
+  it("adds the usual folders that exist, and takes --path as it is", async () => {
+    const system = fakeSystem("linux", { existing: ["/usr/local/bin"] });
+    await service(install(), system.deps);
+    expect([...system.files.values()][0]).toContain(
+      `Environment="PATH=/usr/bin:${HOME}/.local/bin:/usr/local/bin:/bin:/usr/sbin:/sbin"`,
+    );
+    const given = fakeSystem("linux");
+    await service(install({ path: "/opt/node/bin:/usr/bin" }), given.deps);
+    expect([...given.files.values()][0]).toContain('Environment="PATH=/opt/node/bin:/usr/bin"\n');
   });
 
   it("uses the config's dir, --bot and claude's arguments", async () => {
@@ -314,6 +394,9 @@ describe("install on Linux", () => {
     const foreign = fakeSystem("linux", { files: { [file]: "[Service]\n" } });
     expect(await service(install(), foreign.deps)).toBe(1);
     expect(foreign.files.get(file)).toBe("[Service]\n");
+    expect(foreign.errors.join("\n")).toContain(
+      `To remove it by hand: systemctl --user disable --now teleclaude-frontdesk.service; rm ${file}; systemctl --user daemon-reload`,
+    );
 
     const badName = fakeSystem("linux");
     expect(await service(install({ name: "../x" }), badName.deps)).toBe(2);
@@ -377,6 +460,21 @@ describe("install on macOS", () => {
     expect(system.ran.filter((line) => line.startsWith("launchctl bootout"))).toHaveLength(1);
     expect(bootstraps).toBe(3);
     expect(system.errors).toEqual([]);
+    const output = system.output();
+    expect(output.match(/running: launchctl bootstrap/g)).toHaveLength(1);
+    expect(output).toContain("launchd is still releasing the old agent; retrying (1/4)");
+    expect(output).toContain("launchd is still releasing the old agent; retrying (2/4)");
+  });
+
+  it("takes node's folder as found, never a resolved versioned one, and the existing usual ones", async () => {
+    const system = fakeSystem("darwin", {
+      existing: ["/opt/homebrew/bin", "/Users/alice/.local/bin"],
+    });
+    system.deps.nodeDir = async () => "/opt/homebrew/bin";
+    await service(install(), system.deps);
+    expect(system.files.get(plist)).toContain(
+      "<key>PATH</key>\n    <string>/opt/homebrew/bin:/Users/alice/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>",
+    );
   });
 });
 
@@ -429,6 +527,75 @@ describe("list, status, restart and uninstall", () => {
     expect(foreign.ran).toEqual([]);
   });
 
+  it("uninstalls a hand-edited unit by its X- key, and says the journal keeps the logs", async () => {
+    const edited = `[Unit]\nDescription=x\nX-Teleclaude-Service=front\n[Service]\n`;
+    const system = fakeSystem("linux", { files: { [unitFile]: edited } });
+    expect(await service({ ...install(), action: "uninstall", name: "front" }, system.deps)).toBe(
+      0,
+    );
+    expect(system.files.has(unitFile)).toBe(false);
+    expect(system.output()).toContain(
+      "its logs stay in the journal: journalctl --user -u teleclaude-front.service",
+    );
+  });
+
+  it("says which launchd logs uninstall leaves", async () => {
+    const plistFile = "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist";
+    const log = "/Users/alice/Library/Logs/teleclaude-front.err.log";
+    const system = fakeSystem("darwin", {
+      files: { [plistFile]: ours, [log]: "a\n" },
+      answers: (line) =>
+        line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+    });
+    expect(await service({ ...install(), action: "uninstall", name: "front" }, system.deps)).toBe(
+      0,
+    );
+    expect(system.files.has(plistFile)).toBe(false);
+    expect(system.output()).toContain(`its logs stay; delete them if you like: ${log}\n`);
+  });
+
+  it("refuses a foreign plist with the way out by hand", async () => {
+    const plistFile = "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist";
+    const system = fakeSystem("darwin", { files: { [plistFile]: "<plist/>" } });
+    expect(await service({ ...install(), action: "uninstall", name: "front" }, system.deps)).toBe(
+      1,
+    );
+    expect(system.errors.join("\n")).toContain(
+      `To remove it by hand: launchctl bootout gui/501/com.teleclaude.front; rm ${plistFile}`,
+    );
+  });
+
+  it("shows the last log lines in status", async () => {
+    const linux = fakeSystem("linux", {
+      files: { [unitFile]: ours },
+      answers: (line) =>
+        line.startsWith("journalctl")
+          ? { code: 0, stdout: "Dec 14 linked\nDec 14 turn done\n", stderr: "" }
+          : undefined,
+    });
+    expect(await service({ ...install(), action: "status", name: "front" }, linux.deps)).toBe(0);
+    expect(linux.ran).toContain(
+      "journalctl --user -u teleclaude-front.service -n 10 --no-pager --quiet",
+    );
+    expect(linux.output()).toContain("last log lines:\n  Dec 14 linked\n  Dec 14 turn done\n");
+
+    const lines = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join("\n");
+    const mac = fakeSystem("darwin", {
+      files: {
+        "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist": ours,
+        "/Users/alice/Library/Logs/teleclaude-front.err.log": lines,
+      },
+      answers: (line) =>
+        line.startsWith("launchctl print")
+          ? { code: 0, stdout: "\tstate = running\n", stderr: "" }
+          : undefined,
+    });
+    await service({ ...install(), action: "status", name: "front" }, mac.deps);
+    expect(mac.output()).toContain("  line 6\n");
+    expect(mac.output()).toContain("  line 15\n");
+    expect(mac.output()).not.toContain("  line 5\n");
+  });
+
   it("tells where the logs are", async () => {
     const system = fakeSystem("darwin", {
       files: { "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist": ours },
@@ -446,5 +613,50 @@ describe("list, status, restart and uninstall", () => {
   it("refuses other platforms", async () => {
     const system = fakeSystem("win32");
     expect(await service(install(), system.deps)).toBe(1);
+  });
+});
+
+describe("whether a file is ours", () => {
+  const plist = launchdPlist({ ...spec, logs: { out: "/o", err: "/e" } });
+
+  it("knows its comment, and its marker key after an edit drops the comment", () => {
+    expect(isOurs("launchd", "myproject", plist)).toBe(true);
+    // PlistBuddy, plutil and Xcode write the plist again without comments.
+    const edited = plist.replace(/<!--[\s\S]*?-->\n/, "");
+    expect(edited).not.toContain(SERVICE_MARKER);
+    expect(isOurs("launchd", "myproject", edited)).toBe(true);
+    const unit = systemdUnit(spec).replace(/^#.*\n/, "");
+    expect(isOurs("systemd", "myproject", unit)).toBe(true);
+  });
+
+  it("knows a plist from before the key by its label and what it runs", () => {
+    const old = (label: string, argv: string[]) =>
+      `<plist version="1.0">\n<dict>\n\t<key>Label</key>\n\t<string>${label}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n${argv
+        .map((word) => `\t\t<string>${word}</string>\n`)
+        .join("")}\t</array>\n</dict>\n</plist>\n`;
+    expect(
+      isOurs(
+        "launchd",
+        "mac-svc",
+        old("com.teleclaude.mac-svc", ["/Users/a/.local/bin/teleclaude", "run", "--config", "/x"]),
+      ),
+    ).toBe(true);
+    expect(
+      isOurs(
+        "launchd",
+        "mac-svc",
+        old("com.teleclaude.mac-svc", ["/Users/a/.local/bin/claude", "remote-control"]),
+      ),
+    ).toBe(true);
+    expect(
+      isOurs("launchd", "mac-svc", old("com.teleclaude.mac-svc", ["/usr/bin/python3", "x.py"])),
+    ).toBe(false);
+    expect(
+      isOurs(
+        "launchd",
+        "mac-svc",
+        old("com.example.other", ["/Users/a/.local/bin/teleclaude", "run"]),
+      ),
+    ).toBe(false);
   });
 });

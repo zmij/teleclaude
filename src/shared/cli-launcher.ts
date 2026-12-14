@@ -69,18 +69,55 @@ export function launcherScript(nodePath: string): string {
 }
 
 /**
- * The path to write into the launcher for the running node. `process.execPath`
- * is the resolved file, which for a package manager's node is a versioned
- * folder (Homebrew's /opt/homebrew/Cellar/node/25.2.0/bin/node) that an
- * upgrade removes. A `node` on PATH that resolves to the same file (Homebrew's
- * /opt/homebrew/bin/node link) follows upgrades, so it wins; without one the
- * given path stays.
+ * Folders that live only as long as a login, a shell or a boot: fnm's per-shell
+ * `fnm_multishells`, runtime and temporary folders, macOS's per-boot cryptex
+ * mounts. A service must never keep one: it is gone by its next start.
+ */
+export function isTransientDir(dir: string): boolean {
+  const normal = path.resolve(dir);
+  const under = (root: string) => normal === root || normal.startsWith(`${root}/`);
+  return (
+    normal.split("/").includes("fnm_multishells") ||
+    ["/run", "/var/run", "/private/var/run", "/tmp", "/private/tmp", "/var/folders"].some(under) ||
+    ["/private/var/folders", "/System/Volumes/Preboot/Cryptexes"].some(under)
+  );
+}
+
+/**
+ * Folders where a node that follows upgrades usually is, besides PATH: fnm's default
+ * alias, Homebrew's and /usr/local's links, ~/.local/bin. (nvm has no such folder.)
+ */
+export function wellKnownNodeDirs(home: string, env: NodeJS.ProcessEnv = {}): string[] {
+  const fnm = [
+    env.FNM_DIR,
+    path.join(home, ".local", "share", "fnm"),
+    path.join(home, "Library", "Application Support", "fnm"),
+    path.join(home, ".fnm"),
+  ].filter((dir): dir is string => dir !== undefined && dir !== "");
+  return [
+    ...fnm.map((dir) => path.join(dir, "aliases", "default", "bin")),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(home, ".local", "bin"),
+    "/usr/bin",
+  ];
+}
+
+/**
+ * The path to write into a launcher or a service for the running node.
+ * `process.execPath` is the resolved file, which for a package manager's node is
+ * a versioned folder (Homebrew's /opt/homebrew/Cellar/node/25.2.0/bin/node) that
+ * an upgrade removes. A `node` on PATH (as `command -v node` finds it, symlinks
+ * not resolved), else in one of `extraDirs`, that resolves to the same file
+ * follows upgrades, so it wins; per-shell and per-boot folders never do. Without
+ * one the given path stays.
  */
 export async function stableNodePath(
   execPath: string,
   pathList: string | undefined,
   resolve: (file: string) => Promise<string> = realpath,
   executable: (file: string) => Promise<void> = (file) => access(file, constants.X_OK),
+  extraDirs: readonly string[] = [],
 ): Promise<string> {
   let target: string;
   try {
@@ -88,8 +125,8 @@ export async function stableNodePath(
   } catch {
     return execPath;
   }
-  for (const dir of (pathList ?? "").split(":")) {
-    if (dir === "" || !path.isAbsolute(dir)) {
+  for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
+    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
     const candidate = path.join(dir, "node");

@@ -29,18 +29,9 @@ export const USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
-  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--dry-run] [-- <claude arguments>]
-  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
-                     [--bot <name>] [--dry-run] [-- <claude arguments>]
-      Run the session as a service: a systemd user unit (Linux) or a launchd agent
-      (macOS) that runs teleclaude run with the config (or claude remote-control)
-      with this shell's PATH, now and at each login. --dry-run prints the file and
-      the commands instead.
-  teleclaude service list
-  teleclaude service status|restart|uninstall <name> [--dry-run]
-      The services installed so: their state and logs, a graceful restart, and
-      removing one (stops it and deletes its unit or plist, nothing else).
+  teleclaude service install|list|status|restart|uninstall ...
+      Run a session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS); teleclaude service --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -86,10 +77,42 @@ the same flag of the config's harness.args, and the flags the wrapper sets itsel
 --input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
 refused.`;
 
+export const SERVICE_USAGE = `Usage:
+  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+      Run the session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS) that runs teleclaude run with the config (or claude remote-control),
+      now and at each login. Installing again rewrites the file and restarts it.
+  teleclaude service list
+      The services installed so, with their state.
+  teleclaude service status <name>
+      Its state, its file, where its logs are, and their last lines.
+  teleclaude service restart <name> [--dry-run]
+      A graceful restart: the current turn finishes first.
+  teleclaude service uninstall <name> [--dry-run]
+      Stop it and delete its unit or plist, nothing else (its logs stay).
+
+Options of install:
+  --config <path>   the wrapper config (the headless wrapper)
+  --remote-control  run claude remote-control instead of the wrapper (no --config)
+  --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
+                    (default: the config's folder, or --dir's)
+  --dir <folder>    the service's folder (default: the config's dir:, else its folder)
+  --bot <name>      the bot: teleclaude run --bot, or TELECLAUDE_BOT for remote control
+  --path <PATH>     the service's PATH as given (default: node's and claude's folders,
+                    ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
+                    and the system folders; never this shell's whole PATH)
+  --dry-run         print the file and the commands, change nothing
+
+It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
+plist, or an X-Teleclaude-Service line in a unit) and never runs sudo.`;
+
 export type Parsed =
-  | { kind: "help" }
+  | { kind: "help"; usage?: string }
   | { kind: "version" }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; usage?: string }
   | { kind: "run"; run: RunArgs }
   | { kind: "share"; share: ShareArgs }
   | { kind: "join"; join: JoinArgs }
@@ -181,8 +204,17 @@ function parseCredentialArgs(
 /** `service <action> [name] [options] [-- claude arguments]`. */
 function parseServiceArgs(rest: readonly string[]): Parsed {
   const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  const own = more.includes("--") ? more.slice(0, more.indexOf("--")) : more;
+  if (help(action) || own.some(help)) {
+    return { kind: "help", usage: SERVICE_USAGE };
+  }
   if (action === undefined || !(SERVICE_ACTIONS as readonly string[]).includes(action)) {
-    return { kind: "error", message: `service takes ${SERVICE_ACTIONS.join(", ")}` };
+    return {
+      kind: "error",
+      message: `service takes ${SERVICE_ACTIONS.join(", ")}`,
+      usage: SERVICE_USAGE,
+    };
   }
   const service: ServiceArgs = {
     action: action as ServiceAction,
@@ -190,8 +222,14 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     dryRun: false,
     extraArgs: [],
   };
-  const keys = { "--name": "name", "--config": "config", "--dir": "dir", "--bot": "bot" } as const;
-  const installOnly = new Set(["--config", "--dir", "--bot", "--remote-control"]);
+  const keys = {
+    "--name": "name",
+    "--config": "config",
+    "--dir": "dir",
+    "--bot": "bot",
+    "--path": "path",
+  } as const;
+  const installOnly = new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index] as string;
     if (arg === "--") {
@@ -258,7 +296,8 @@ export function parseArgs(argv: readonly string[]): Parsed {
     return parseCredentialArgs(command, rest);
   }
   if (command === "service") {
-    return parseServiceArgs(rest);
+    const parsed = parseServiceArgs(rest);
+    return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };

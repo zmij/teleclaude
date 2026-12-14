@@ -38,13 +38,18 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   name is the config's folder (or `--dir`'s) unless `--name` gives one. It runs the
   `~/.local/bin/teleclaude` launcher, which follows plugin updates, never the plugin's versioned
   folder.
-- **The service's `PATH`** is your shell's at install time, without Claude Code's plugin folders,
-  with node's folder and `~/.local/bin` added. Install from the shell you'd run the session from.
+- **The service's `PATH`** is made small on purpose, not copied from your shell (whose `PATH`
+  holds project tools and per-shell or per-boot folders that are gone by the service's next
+  start): node's folder and claude's, then `~/.local/bin`, `/opt/homebrew/bin` (macOS) and
+  `/usr/local/bin` when they exist, then the system folders. Node's folder is one that follows
+  upgrades: the `node` on your `PATH` (fnm's default alias, Homebrew's `/opt/homebrew/bin`), never
+  the versioned folder it resolves to, nor fnm's per-shell `fnm_multishells`. Install prints the
+  `PATH` it wrote; `--path <PATH>` sets your own instead.
 - **Its folder** is the config's `dir:`, else the config's folder (`--dir` wins). `--bot` goes to
   `teleclaude run --bot` (or `TELECLAUDE_BOT` for remote control); arguments after `--` go to
   claude.
 - **`--dry-run`** prints the file and the commands and changes nothing. Running `install` again
-  rewrites the file and restarts the service.
+  rewrites the file and restarts the service. `teleclaude service --help` lists the options.
 - **No sudo.** On Linux it tells you when your user services stop at logout and prints the
   `sudo loginctl enable-linger` to run once yourself.
 
@@ -52,13 +57,25 @@ Then:
 
 ```sh
 teleclaude service list                # the services it installed, and their state
-teleclaude service status myproject    # state, the file and where the logs are
+teleclaude service status myproject    # state, the file, the logs and their last lines
 teleclaude service restart myproject   # graceful: the current turn finishes first
 teleclaude service uninstall myproject # stops it and deletes its unit or plist
 ```
 
-It only touches files it wrote (they carry a `written by teleclaude service install` line). The
-sections below are the same setups by hand, and what to know about each.
+- **Only its own files.** It touches only files it wrote: they carry a `written by teleclaude
+  service install` comment, and a marker that survives editing: a `TeleclaudeService` key in a
+  plist (PlistBuddy, `plutil` and Xcode drop comments, not keys; launchd ignores the key), an
+  `X-Teleclaude-Service=` line in a unit. You may edit the file by hand and still `install`,
+  `restart` and `uninstall` it. A file without either is left alone, and the error names the way
+  out by hand (`launchctl bootout gui/$(id -u)/<label>` and delete the plist; on Linux
+  `systemctl --user disable --now <unit>`, delete it, `systemctl --user daemon-reload`).
+- **Logs:** on Linux the journal (`journalctl --user -u teleclaude-<name>.service`); on macOS
+  `~/Library/Logs/teleclaude-<name>.err.log`, where the wrapper writes (the `.out.log` stays
+  empty). `uninstall` keeps them and says where they are.
+- **A sidecar restart doesn't restart claude:** the wrapper links to the new sidecar again and the
+  session reattaches within seconds (tested on macOS).
+
+The sections below are the same setups by hand, and what to know about each.
 
 ## 1. Prerequisites
 
@@ -150,7 +167,14 @@ do without asking:
 
 ## 4. Linux: a systemd user service
 
-[`teleclaude service install`](#the-short-way-teleclaude-service) writes and starts this for you.
+The short way is [`teleclaude service install`](#the-short-way-teleclaude-service): it writes the
+unit with a minimal `PATH`, enables it and starts it:
+
+```sh
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml --dry-run  # look first
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml
+```
+
 By hand, create `~/.config/systemd/user/claude-myproject.service`:
 
 ```ini
@@ -429,9 +453,16 @@ See [the design](design/multi-session.md#choosing-the-front-desk).
 
 ## 5. macOS: a launchd agent
 
-[`teleclaude service install`](#the-short-way-teleclaude-service) writes and loads this for you,
-in the shape tested below ([the wrapper on macOS](#the-teleclaude-wrapper-on-macos)). By hand,
-create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the
+The short way is [`teleclaude service install`](#the-short-way-teleclaude-service): it writes the
+plist in the shape tested below ([the wrapper on macOS](#the-teleclaude-wrapper-on-macos)) with a
+minimal `PATH`, loads it and starts it:
+
+```sh
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml --dry-run  # look first
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml
+```
+
+By hand, create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the
 paths with yours; launchd does not expand `~` or variables):
 
 ```xml
@@ -540,13 +571,17 @@ Tested on macOS 26 (Apple Silicon) with Homebrew's node:
   resuming the same session.
 - **Graceful stops:** `bootout` and `kickstart -k` send SIGTERM, so the current turn finishes and
   the session is resumed on the next start.
+- **A sidecar restart** doesn't restart `claude`: the wrapper logs "the link to the sidecar
+  dropped; linking again", then "linked", and the session is attached again within seconds.
 - **Logs:** the wrapper writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
   `tail -f ~/Library/Logs/claude-myproject.err.log`.
 - **No terminal needed:** no `TERM` or `LANG`.
 - **Your user-level hooks load** in the headless session, as in any other (a terminal's Stop hook,
   for example): harmless, but they run.
-- **Not yet tried on macOS:** the wrapper's self-update on a new plugin release, a sidecar restart,
-  and sleep and wake.
+- **Installed with `teleclaude service`:** install, a second install (it unloads the agent and
+  waits for launchd to let go), `status`, `restart` and `uninstall` all tried.
+- **Not yet tried on macOS:** the wrapper's self-update on a new plugin release under launchd, and
+  sleep and wake.
 
 A launch agent runs while you are logged in. Keep the Mac awake for as long as you want to reach
 the session (for example with _Prevent automatic sleeping when the display is off_ on a power
