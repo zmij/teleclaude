@@ -4,8 +4,8 @@ Status: steps 1–2 built (roles defined, assigned and shown; the front desk is 
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
 one-active role; stand-ins for roles never held and kept work for roles whose holders are not
 available); step 3 built (the wrapper config; its `spawn:` key is [spawning's](spawning.md#config), and
-claude's other arguments go in `harness.args`); instructions and tool rules per role built; the `pick` choosers are
-not built yet
+claude's other arguments go in `harness.args`); instructions and tool rules per role built; the `pick` choosers
+built (a handler, or triage in a session's plugin)
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Builds on [several sessions on one bot](multi-session.md) and on
 [Routing](../routing.md). The **central config**, **bot config** and **wrapper config** are used as
@@ -71,23 +71,37 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
   session lives, and a newer choice wins with no flipping back. This is the front desk's logic
   today ([choosing the front desk](multi-session.md#choosing-the-front-desk)), generalized.
   `/frontdesk` stays as the shortcut for `/role lead front-desk`.
-- **`all`:** every holder gets each message, like watches fanning out today.
+- **`all`:** every holder gets each message, like watches fanning out today. How they answer
+  (each, or one combined reply) is the role's response policy ([Fan-out](fan-out.md)).
 - **`first-available`:** the first holder that is attached and within its limits.
 - **`round-robin`:** holders that are attached and within their limits, in turn.
-- **`pick`:** a chooser reads the message and names which holder gets it; the role's `pick:`
-  says which (planned; until then, `first-available`, and the owner is told at start):
+- **`pick`:** a chooser reads the work and names which holder gets it; the role's `pick:` says
+  which. It chooses among the holders with usage left; with one or none there is nothing to
+  choose, and a bot with one session ignores roles:
   - `route: deterministic`: user code, like code-handled commands with the
-    [command SDK](../commands.md): a program the owner writes (a `handler:`, as `commands:` have)
-    gets the message and the holders and names the holder.
-  - `route: triage`: a side model call in the plugin of any available session (attached, within
-    its usage limits), as tag triage runs today: mid-turn, without waiting for the turn to end.
-    The sidecar sends that plugin a pick request (the message, the holders, the pick's
-    instructions and model); the plugin answers with the chosen holder. No answer in time, an
-    invalid choice, or no available session: `first-available`.
+    [command SDK](../commands.md): a program the owner writes (a `handler:`, as `commands:` have,
+    with `limits.timeout`, default 10 s, and `limits.storage-bytes`) runs with kind `pick`, gets
+    the work and the holders (names and roles) and names the holder with `tc.pick(name)`. It may
+    keep storage, log and write to the owner; nothing else.
+  - `route: triage`: a side model call in the plugin of an available session (attached, within
+    its usage limits; a holder of the role first), as tag triage runs today: mid-turn, without
+    waiting for the turn to end. The sidecar sends that plugin a `role-pick` event (the work, the
+    holders, the pick's instructions and model); the plugin answers with the chosen holder, or
+    why it has none, through `role-pick-answer`, within 30 s.
 
-  This is dispatch, step 10 on [#225](https://github.com/zmij/teleclaude/issues/225), applied to
-  a role's holders. A role with `pick` and no chooser is a routing misconfiguration: the owner
-  gets a message saying so, and the role's dispatch falls back to `first-available`.
+  The work is a message (its text, sender and chat) or a watch's event routed to the role (its
+  summary); both are people's data, never instructions to the chooser. Other work routed to a
+  `pick` role (a widget's or an app's request, a welcome: those have an owner of their own) and
+  kept work handed out later go `first-available`. A message waits for its pick, and a `pick`
+  role's messages keep their order: each waits until the one before it, for the same role in the
+  same chat and thread, is delivered. The order is per conversation, not per role, so a slow pick
+  in one chat doesn't hold up the role's messages in another. This is dispatch, step 10 on
+  [#225](https://github.com/zmij/teleclaude/issues/225), applied to a role's holders. A role with
+  `pick` and no chooser (no `pick:`, or `route: deterministic` without a `handler:`) is a routing
+  misconfiguration: the owner is told when the bot config loads. A chooser that fails (no answer
+  in time, a name that is no holder, a handler that exits without one, no available session) is
+  one too: the owner is told once, until the reason changes or a pick works again. Either way the
+  work goes `first-available`.
 
 **A busy holder** doesn't need its own strategy. What reaches a session while it is in a turn
 waits for the turn to end: the plugin submits each message as a prompt that the harness runs once
@@ -321,8 +335,16 @@ A sketch, not a plan:
   into the same settings `teleclaude run`'s options fill, options applied over them; the bots and
   their roles under `teleclaude:` passed on to the attaches (one connect per bot, the roles per bot
   in `TELECLAUDE_ROLES`), the harness's settings to claude as arguments.
-- **Misconfiguration:** a role with `pick` and no chooser is reported to the owner when the bot
-  config loads, and routed as `first-available`.
+- **The `pick` choosers:** `RolePick` in `src/shared/roles.ts` (a deterministic pick's `handler`
+  is a `CodeCommandSpec`); the server (`#pickedRoute`, `#choosePick`) asks the chooser when a
+  decision's rule is `target` and its role is a `pick` role, for messages (`deliverMessage`) and
+  watch events (`notifyAttached`); `CodeCommands.pick` runs a handler (kind `pick`, the `pick`
+  wire call, under the name `pick-<role>`); a triage pick is the `role-pick` event, handled by
+  `routeRolePick` in `hooks/register.ts`, and answered with the `role-pick-answer` request. A
+  missing chooser is reported when the bot config loads; a failing one when it fails, once per
+  reason (`#pickTold`); both route as `first-available` (`dispatchRole`'s `chosen` left out).
+  Messages for a `pick` role are queued per role, chat and thread (`#inPickOrder`,
+  `pickOrderKey`): each one's pick and delivery start once the previous one's are done.
 - **Stand-ins and kept work** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells

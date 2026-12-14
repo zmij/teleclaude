@@ -1403,3 +1403,15 @@ describe("meters", () => {
     );
   });
 });
+
+describe("parseRequest: role-pick-answer", () => {
+  it("takes a holder or an error, never both or neither", () => {
+    const base = { id: 1, type: "role-pick-answer", sessionId: "s", request: "p123" };
+    expect(parseRequest({ ...base, holder: "alpha" })).toEqual({ ...base, holder: "alpha" });
+    expect(parseRequest({ ...base, error: "no answer" })).toEqual({ ...base, error: "no answer" });
+    expect(() => parseRequest(base)).toThrow(/give holder/);
+    expect(() => parseRequest({ ...base, holder: "a", error: "b" })).toThrow(/give holder/);
+    expect(() => parseRequest({ ...base, request: "../x", holder: "a" })).toThrow(/request/);
+    expect(() => parseRequest({ ...base, holder: "" })).toThrow(/holder/);
+  });
+});

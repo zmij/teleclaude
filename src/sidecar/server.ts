@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
@@ -9,7 +10,14 @@ import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
-import type { CommandAnswer } from "../shared/code-commands.js";
+import type {
+  CodeCommandSpec,
+  CommandAnswer,
+  Invocation,
+  PickHolder,
+  PickInvocation,
+  PickWork,
+} from "../shared/code-commands.js";
 import type { CommandConfig } from "../shared/config.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
@@ -83,6 +91,7 @@ import {
   GENERIC_ROLE,
   guidanceFor,
   instructionFiles,
+  PICK_TRIAGE_DEADLINE_MS,
   type RoleDefinition,
   type RolesConfig,
   roleInstructions,
@@ -122,6 +131,7 @@ import {
   type TopicWatch,
   topicKey,
 } from "../shared/topic-watch.js";
+import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
 import {
@@ -139,6 +149,7 @@ import { describeCandidates, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
   offlineSetting,
+  type RouteDecision,
   type RouteTarget,
   widgetTargetSetting,
 } from "./session-routing.js";
@@ -365,6 +376,16 @@ export interface SidecarServerOptions {
   stickers?: (action: StickersAction) => Promise<StickersOutcome>;
   /** Records an answer to a code command's push (#165); throws with why it can't be. */
   commandAnswer?: (answer: { request: string } & CommandAnswer, by?: string) => string;
+  /**
+   * Runs a `pick: { route: deterministic }` role's handler (the owner's code)
+   * and resolves with the holder's name it gives; rejects with why it gave none.
+   */
+  runPick?: (
+    spec: CodeCommandSpec,
+    call: { user: Invocation["user"]; pick: PickInvocation },
+  ) => Promise<string>;
+  /** How long a triage pick waits for its answer (tests shorten it). */
+  pickTriageMs?: number;
   /** Metrics and spans for requests and session events (tests may leave it out). */
   telemetry?: SidecarTelemetry;
   /** The metrics snapshot for `metrics` requests. */
@@ -987,6 +1008,15 @@ export class SidecarServer {
   #keptAnnounced = false;
   /** The stand-in taking each never-held role's work (session id), told to the owner once per switch. */
   readonly #roleStandIns = new Map<string, string>();
+  /** Triage picks waiting for a plugin's answer, by request id. */
+  readonly #pickRequests = new Map<
+    string,
+    { sessionId: string; settle: (answer: { holder?: string; error?: string }) => void }
+  >();
+  /** The last delivery queued per `pick` role and chat, so its messages keep their order. */
+  readonly #pickOrder = new Map<string, Promise<void>>();
+  /** Per `pick` role, the misconfiguration the owner was last told about (cleared once a pick works). */
+  readonly #pickTold = new Map<string, string>();
   /** Wakes the sidecar when an attached session's usage limit lifts. */
   #resetTimer: { at: number; timer: NodeJS.Timeout } | undefined;
 
@@ -1144,6 +1174,9 @@ export class SidecarServer {
     this.#resetTimer = undefined;
     // No renames while shutting down: the wrappers' connections drop with the sidecar.
     this.#closing = true;
+    for (const pending of [...this.#pickRequests.values()]) {
+      pending.settle({ error: "the sidecar stops" });
+    }
     for (const state of this.#topicStatus.values()) {
       clearTimeout(state.timer);
       state.timer = undefined;
@@ -1194,7 +1227,7 @@ export class SidecarServer {
         : undefined;
     const offline = (identity: string): OfflineRule => this.#offlineRule(identity);
     const roleOffline = (role: string): OfflineRule => this.#roleOfflineRule(role);
-    const decision =
+    const first =
       dmTarget !== undefined
         ? // Someone else's private chat a session or role is named for: only that rule.
           decideRoute({ target: dmTarget, offline, roleOffline })
@@ -1207,6 +1240,30 @@ export class SidecarServer {
             offline,
             roleOffline,
           });
+    if (!this.#isPickRoute(first)) {
+      return this.#deliverDecided(message, first);
+    }
+    // A `pick` role's messages wait for its chooser, in order: each waits
+    // for the one before it in the same chat (and thread) to be delivered.
+    const user: Invocation["user"] = {
+      id: message.from.id,
+      ...(message.from.name !== undefined && { name: message.from.name }),
+      ...(message.from.username !== undefined && { username: message.from.username }),
+      access: message.from.access ?? "none",
+    };
+    return this.#inPickOrder(pickOrderKey(first.role, message.chat), async () =>
+      this.#deliverDecided(
+        message,
+        await this.#pickedRoute(first, pickWorkOfMessage(message), user),
+      ),
+    );
+  }
+
+  /** Delivers, holds or keeps a message as its routing decision says. */
+  async #deliverDecided(
+    message: IncomingMessage,
+    decision: RouteDecision<Registration>,
+  ): Promise<boolean> {
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
@@ -1787,30 +1844,248 @@ export class SidecarServer {
   }
 
   /**
-   * The bot config's `pick` roles whose holder can't be chosen as configured:
-   * no `pick:` (nothing says where it is chosen), or `pick: { route: triage }`,
-   * whose model pick is not built yet. They are routed as `first-available`,
-   * and the owner is told once, when the sidecar starts. `route: deterministic`
-   * is the sidecar's own rule, which is `first-available` so far.
+   * The bot config's `pick` roles whose chooser is not configured: no `pick:`
+   * (nothing says where the holder is chosen), or `route: deterministic`
+   * without a `handler:`. They are routed as `first-available`, and the owner
+   * is told once, when the sidecar starts (not again at each message).
    */
   #reportPickRoles(): void {
     const lines: string[] = [];
     for (const [role, definition] of this.#rolesConfig.defined) {
-      if (definition.dispatch !== "pick") {
-        continue;
-      }
-      if (definition.pick === undefined) {
-        lines.push(`${role} has dispatch pick but no pick: saying where its holder is chosen`);
-      } else if (definition.pick.route === "triage") {
-        lines.push(`${role} picks its holder by triage, which is not built yet`);
+      const why = definition.dispatch === "pick" ? pickUnconfigured(definition) : undefined;
+      if (why !== undefined) {
+        this.#pickTold.set(role, why);
+        lines.push(`${role} ${why}`);
       }
     }
     if (lines.length === 0) {
       return;
     }
-    const text = `${lines.join("; ")}: routed as first-available.`;
+    const text = `Routing misconfiguration: ${lines.join("; ")}. Routed as first-available.`;
     this.#log(text);
     void this.#notice("roles", this.#options.ownerChatId, text);
+  }
+
+  /**
+   * A `pick` role's chooser names the holder that takes a piece of its work
+   * (docs/design/roles.md): the owner's handler (`route: deterministic`), or a
+   * small model in an available session's plugin (`route: triage`). Resolves
+   * with the chosen session's id, or undefined when there is nothing to
+   * choose (not a pick role, a lone session, one holder with headroom or none)
+   * or the chooser is not configured or failed: the role is then routed as
+   * `first-available`, and the owner is told what is wrong, once until it
+   * changes or a pick works again.
+   */
+  async #choosePick(
+    role: string,
+    work: PickWork,
+    user?: Invocation["user"],
+  ): Promise<string | undefined> {
+    if (role === FRONT_DESK_ROLE) {
+      return undefined;
+    }
+    const definition = this.roleDefinition(role);
+    if (definition?.dispatch !== "pick") {
+      return undefined;
+    }
+    const all = this.#attachments.attachedAll();
+    if (all.length === 1 && all[0] !== undefined && !this.#roleMatters(all[0])) {
+      return undefined;
+    }
+    const ready = this.#roleHolders(role).filter((holder) => holder.headroom);
+    if (ready.length < 2) {
+      return undefined;
+    }
+    const unconfigured = pickUnconfigured(definition);
+    if (unconfigured !== undefined) {
+      this.#pickFailed(role, unconfigured);
+      return undefined;
+    }
+    const holders: PickHolder[] = ready.map((holder) => ({
+      name: this.#sessionName(holder.id, holder.session),
+      roles: this.#heldBy(holder.id),
+    }));
+    const pick: PickInvocation = { role, holders, work };
+    const chooser = definition.pick;
+    let answer: string;
+    try {
+      if (chooser?.route === "triage") {
+        answer = await this.#triagePick(pick, chooser.instructions, chooser.model);
+      } else {
+        const run = this.#options.runPick;
+        if (chooser?.handler === undefined || run === undefined) {
+          throw new Error("this sidecar runs no pick handlers");
+        }
+        answer = await run(chooser.handler, {
+          user: user ?? { id: 0, access: "none" },
+          pick,
+        });
+      }
+    } catch (error) {
+      this.#pickFailed(
+        role,
+        `could not pick its holder by ${chooser?.route ?? "its pick"}: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
+    const at = holders.findIndex((holder) => holder.name === answer.trim());
+    const chosen = at < 0 ? undefined : ready[at];
+    if (chosen === undefined) {
+      this.#pickFailed(
+        role,
+        `could not pick its holder by ${chooser?.route ?? "its pick"}: it named "${answer.slice(0, 60)}", not one of ${holders.map((h) => h.name).join(", ")}`,
+      );
+      return undefined;
+    }
+    if (this.#pickTold.delete(role)) {
+      this.#log(`role ${role}: its pick works again`);
+    }
+    return chosen.id;
+  }
+
+  /**
+   * A routing decision with a `pick` role's choice in it: work its route sent
+   * to a `pick` role (not a topic's, a reply's or a watch's) goes to the holder
+   * the role's chooser names. Other decisions come back as they are.
+   */
+  async #pickedRoute(
+    decision: RouteDecision<Registration>,
+    work: PickWork,
+    user?: Invocation["user"],
+  ): Promise<RouteDecision<Registration>> {
+    if (!this.#isPickRoute(decision)) {
+      return decision;
+    }
+    const chosen = await this.#choosePick(decision.role, work, user);
+    const target =
+      chosen === undefined ? undefined : this.#roleTarget(decision.role, false, chosen);
+    return target?.session === undefined ? decision : { ...decision, session: target.session };
+  }
+
+  /** Whether a decision sends work to a `pick` role's holder by its route: its chooser names which. */
+  #isPickRoute(decision: RouteDecision<Registration>): decision is Extract<
+    RouteDecision<Registration>,
+    { action: "deliver" }
+  > & {
+    role: string;
+    session: Registration;
+  } {
+    return (
+      decision.action === "deliver" &&
+      decision.rule === "target" &&
+      decision.role !== undefined &&
+      decision.session !== undefined &&
+      this.roleDefinition(decision.role)?.dispatch === "pick"
+    );
+  }
+
+  /**
+   * Runs a `pick` role's message delivery after the ones queued before it
+   * under the same key (the role and the chat), so a message never overtakes
+   * an earlier one waiting for its chooser. The queue is dropped once empty.
+   */
+  #inPickOrder<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const before = this.#pickOrder.get(key) ?? Promise.resolve();
+    const run = before.then(task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pickOrder.set(key, settled);
+    void settled.then(() => {
+      if (this.#pickOrder.get(key) === settled) {
+        this.#pickOrder.delete(key);
+      }
+    });
+    return run;
+  }
+
+  /** A `pick` role fell back to first-available: logged, and the owner told once per reason. */
+  #pickFailed(role: string, why: string): void {
+    this.#log(`role ${role} ${why}; routed as first-available`);
+    if (this.#pickTold.get(role) === why) {
+      return;
+    }
+    this.#pickTold.set(role, why);
+    void this.#notice(
+      "roles",
+      this.#options.ownerChatId,
+      `Routing misconfiguration: ${role} ${why}. Its work goes to the first available holder until its pick works.`,
+    );
+  }
+
+  /**
+   * Asks an available session's plugin (attached, within usage limits; a
+   * holder of the role first) to choose by a small model, as tag triage runs:
+   * it may run while that session is mid-turn. Resolves with the holder's
+   * name; rejects when no session can run it, or no answer comes in time.
+   */
+  #triagePick(pick: PickInvocation, instructions: string, model?: string): Promise<string> {
+    const available = this.#attachments
+      .attachedInOrder()
+      .filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+    const runner =
+      available.find((session) => this.#heldBy(session.sessionId).includes(pick.role)) ??
+      available[0];
+    if (runner === undefined) {
+      return Promise.reject(new Error("no available session to run the triage"));
+    }
+    const waitMs = this.#options.pickTriageMs ?? PICK_TRIAGE_DEADLINE_MS;
+    const request = `p${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.#pickRequests.delete(request)) {
+          reject(
+            new Error(
+              `no answer from ${this.#sessionName(runner.sessionId, runner)} within ${Math.ceil(waitMs / 1000)} s`,
+            ),
+          );
+        }
+      }, waitMs);
+      timer.unref();
+      this.#pickRequests.set(request, {
+        sessionId: runner.sessionId,
+        settle: (answer) => {
+          clearTimeout(timer);
+          this.#pickRequests.delete(request);
+          if (answer.holder !== undefined) {
+            resolve(answer.holder);
+          } else {
+            reject(new Error(answer.error ?? "no choice"));
+          }
+        },
+      });
+      this.#write(runner.connection, {
+        type: "event",
+        event: {
+          type: "role-pick",
+          request,
+          ...pick,
+          instructions,
+          ...(model !== undefined && { model }),
+          deadline: Date.now() + waitMs,
+        },
+      });
+    });
+  }
+
+  /** The attached sessions holding a role, in attach order, with whether each has headroom. */
+  #roleHolders(role: string): RoleHolder<Registration>[] {
+    return (
+      this.#attachments
+        // In attach order: which session is the front desk does not change a role's dispatch.
+        .attachedInOrder()
+        .filter((session) => this.#heldBy(session.sessionId).includes(role))
+        .map((session) => {
+          const identity = this.#identities.get(session.sessionId)?.id;
+          return {
+            id: session.sessionId,
+            ...(identity !== undefined && { identity }),
+            session,
+            headroom: this.#attachments.hasHeadroom(session.sessionId),
+          };
+        })
+    );
   }
 
   /**
@@ -1822,9 +2097,10 @@ export class SidecarServer {
   #routeTarget(
     names: RouteNames | undefined,
     fanOut: boolean,
+    chosen?: string,
   ): RouteTarget<Registration> | undefined {
     if (names?.role !== undefined && names.session === undefined) {
-      return this.#roleTarget(names.role, fanOut);
+      return this.#roleTarget(names.role, fanOut, chosen);
     }
     return this.#namedTarget(names?.session);
   }
@@ -1833,9 +2109,13 @@ export class SidecarServer {
    * A role's holder as its dispatch picks (with the others for `all`), or,
    * with none attached, the role alone (its offline rule applies). The front
    * desk role is the front desk. A bot with one session ignores roles: the
-   * lone session takes it.
+   * lone session takes it. `chosen`: the session a `pick` role's chooser named.
    */
-  #roleTarget(role: string, fanOut: boolean): RouteTarget<Registration> | undefined {
+  #roleTarget(
+    role: string,
+    fanOut: boolean,
+    chosen?: string,
+  ): RouteTarget<Registration> | undefined {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== undefined && !this.#roleMatters(lone)) {
@@ -1848,19 +2128,7 @@ export class SidecarServer {
       const front = this.#attachments.attached;
       return front === undefined ? undefined : { ...this.#sessionTarget(front), role };
     }
-    const holders: RoleHolder<Registration>[] = this.#attachments
-      // In attach order: which session is the front desk does not change a role's dispatch.
-      .attachedInOrder()
-      .filter((session) => this.#heldBy(session.sessionId).includes(role))
-      .map((session) => {
-        const identity = this.#identities.get(session.sessionId)?.id;
-        return {
-          id: session.sessionId,
-          ...(identity !== undefined && { identity }),
-          session,
-          headroom: this.#attachments.hasHeadroom(session.sessionId),
-        };
-      });
+    const holders = this.#roleHolders(role);
     if (holders.length === 0) {
       // Nobody holds it: a role nobody ever held has a stand-in take its work
       // (#261, answer 3); one that had holders keeps it (its offline rule).
@@ -1881,7 +2149,7 @@ export class SidecarServer {
     const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
     const before = this.#roleStates.get(role) ?? {};
     const lead = dispatch === "one-active" ? this.#roleLead(role) : undefined;
-    const result = dispatchRole(dispatch, holders, before, lead);
+    const result = dispatchRole(dispatch, holders, before, lead, chosen);
     this.#roleStates.set(role, result.state);
     if (dispatch === "one-active" && result.state.active !== before.active) {
       this.#roleLeadMoved(
@@ -3152,6 +3420,29 @@ export class SidecarServer {
       });
       return;
     }
+    const work = pickWorkOfEvent(event);
+    if (
+      work !== undefined &&
+      decision.rule === "target" &&
+      decision.role !== undefined &&
+      this.roleDefinition(decision.role)?.dispatch === "pick"
+    ) {
+      // A watch's event for a `pick` role: its chooser names the holder first.
+      void this.#pickedRoute(decision, work).then((picked) => {
+        if (picked.action === "deliver") {
+          this.#sendRoutedEvent(event, picked);
+        }
+      });
+      return;
+    }
+    this.#sendRoutedEvent(event, decision);
+  }
+
+  /** Writes a routed event to the session (and the others of an `all` role) its decision names. */
+  #sendRoutedEvent(
+    event: SessionEvent,
+    decision: Extract<RouteDecision<Registration>, { action: "deliver" }>,
+  ): void {
     // A role's work names the role (#255): its route's, or the front desk's catch-all.
     const routed: RoutedEvent =
       decision.role === undefined ? event : { ...event, asRole: decision.role };
@@ -5381,6 +5672,24 @@ export class SidecarServer {
         }
         return;
       }
+      case "role-pick-answer": {
+        const pending = this.#pickRequests.get(request.request);
+        if (pending === undefined || pending.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "pick-unknown",
+            `request ${request.request} is not waiting for this session's choice: unknown, answered, or too late`,
+          );
+          return;
+        }
+        pending.settle({
+          ...(request.holder !== undefined && { holder: request.holder }),
+          ...(request.error !== undefined && { error: request.error }),
+        });
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "guard-decide": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -6659,6 +6968,69 @@ const FAN_OUT_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "watch-event",
   "topic-watch-event",
 ]);
+
+/** Why a `pick` role's chooser is not configured, if it is not: the owner is told. */
+function pickUnconfigured(definition: RoleDefinition): string | undefined {
+  if (definition.pick === undefined) {
+    return "has dispatch pick but no pick: saying where its holder is chosen";
+  }
+  if (definition.pick.route === "deterministic" && definition.pick.handler === undefined) {
+    return "picks its holder by route deterministic but has no handler: to run";
+  }
+  return undefined;
+}
+
+/**
+ * What a `pick` role's messages keep their order by: the role and the
+ * conversation (the chat, and its thread). Messages in other chats are other
+ * conversations: they don't wait for each other's picks.
+ */
+function pickOrderKey(role: string, chat: ChatRef): string {
+  return `${role}\u0000${chat.id}\u0000${chat.threadId ?? ""}`;
+}
+
+/** A message as a `pick` role's chooser gets it: people's words, data. */
+function pickWorkOfMessage(message: IncomingMessage): PickWork {
+  return {
+    kind: "message",
+    text: message.text,
+    from: {
+      id: message.from.id,
+      ...(message.from.name !== undefined && { name: message.from.name }),
+      ...(message.from.username !== undefined && { username: message.from.username }),
+    },
+    chat: {
+      id: message.chat.id,
+      type: message.chat.type,
+      ...(message.chat.title !== undefined && { title: message.chat.title }),
+    },
+    ...(message.chat.threadId !== undefined && { thread: message.chat.threadId }),
+    ...(message.command !== undefined && { command: message.command.name }),
+  };
+}
+
+/** A watch's event as a `pick` role's chooser gets it (written by people outside: data); only watch events are picked for. */
+function pickWorkOfEvent(event: SessionEvent): PickWork | undefined {
+  if (event.type !== "watch-event") {
+    return undefined;
+  }
+  const watched = event.event;
+  if (isGithubItemEvent(watched)) {
+    const labels = watched.labels.length > 0 ? ` [${watched.labels.join(", ")}]` : "";
+    return {
+      kind: "event",
+      source: "github",
+      summary: `${watched.repo} ${watched.kind} #${watched.number} ${watched.action} (${watched.state}): ${watched.title}${labels}`,
+      url: watched.url,
+    };
+  }
+  return {
+    kind: "event",
+    source: watched.source,
+    summary: `${watched.target}: ${watched.summary}`,
+    ...(watched.url !== undefined && { url: watched.url }),
+  };
+}
 
 function routedNamesOf(event: SessionEvent): RouteNames | undefined {
   switch (event.type) {

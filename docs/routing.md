@@ -82,10 +82,16 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
-  - `pick`: the role's `pick:` says where the holder is chosen: `deterministic` (a program you
-    write decides, as code-handled commands do; not built yet) or `triage` (a side model call in
-    any available session's plugin; not built yet). Until they are, you are told when the sidecar
-    starts, and it routes as `first-available`. See [Planned](#planned).
+  - `pick`: the role's `pick:` says where the holder is chosen among those with usage left:
+    `deterministic` (a program you write gets the work and the holders and names one, as
+    code-handled [commands](commands.md#choosing-a-roles-holder) run) or `triage` (a side model
+    call with the pick's instructions, in the plugin of an available session, a holder first; it
+    runs mid-turn). It chooses for messages and for watch events routed to the role; other work
+    (requests, welcomes, kept work) goes `first-available`. A message waits for its pick, after
+    the earlier messages for the role in the same chat and thread, so they keep their order. With
+    no chooser configured you are told when the sidecar starts; a chooser that fails (no answer
+    in time, a name that is no holder) tells you once, until it works again. Either way the work
+    goes `first-available`.
 - **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
   running out of usage limits), the old and the new lead are told, each only while it can take it
   in, as the front desk's are.
@@ -361,13 +367,10 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
+- **`@all`, multicast and response policies:** `@all` (or `@all:<role>`) fans a message out to
+  every matching session; `session_send` to `role:<name>`; a role's `response:` (`each` or
+  `collect`) for its `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
-- **`pick` with `route: deterministic`:** a program you write (a `handler:`, as code-handled
-  [commands](commands.md) have) gets the message and the role's holders and names the holder.
-- **`pick` with `route: triage`:** the sidecar asks the plugin of any available session
-  (attached, within its limits) to choose, as a side model call with the pick's instructions and
-  model (as tag triage runs, mid-turn); no answer in time, an invalid choice or no available
-  session means `first-available`.

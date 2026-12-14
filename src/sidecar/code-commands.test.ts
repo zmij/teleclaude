@@ -649,4 +649,61 @@ describe("CodeCommands", () => {
       ).rejects.toThrow(/not for this person/);
     });
   });
+
+  describe("pick runs (a pick role's chooser)", () => {
+    const pickCall = {
+      user: { id: FRIEND, access: "group" },
+      pick: {
+        role: "coder",
+        holders: [
+          { name: "alpha", roles: ["coder"] },
+          { name: "beta", roles: ["coder", "reviewer"] },
+        ],
+        work: {
+          kind: "message" as const,
+          text: "review my pull request",
+          from: { id: FRIEND },
+          chat: { id: CHAT, type: "group" },
+        },
+      },
+    };
+
+    it("resolves with the holder the handler names, and keeps its storage under the role", async () => {
+      const chooser = await spec(`
+        const reviewer = inv.pick.holders.find((h) => h.roles.includes("reviewer"));
+        const count = await call("storage", { op: "incr", key: "picks" });
+        const holder = count.result.value === 1 ? reviewer.name : "alpha";
+        await call("pick", { holder: inv.kind === "pick" && inv.command === "pick-coder" ? holder : "wrong" });
+      `);
+      expect(await commands.pick(chooser, pickCall)).toBe("beta");
+      // Its storage lasts between runs: the second one turns to alpha.
+      expect(await commands.pick(chooser, pickCall)).toBe("alpha");
+    });
+
+    it("writes to no chat but the owner's, and rejects when no holder is named", async () => {
+      const chooser = await spec(`
+        const chat = await call("send", { text: "hi" });
+        const owner = await call("send", { text: "picked nobody", to: "owner" });
+        const twice = await call("react", { message: 1 });
+        await call("log", { text: chat.error + " | " + twice.error + " | " + owner.ok });
+      `);
+      await expect(commands.pick(chooser, pickCall)).rejects.toThrow(
+        /ended without naming a holder/,
+      );
+      expect(sent.map((one) => [one.target.chatId, one.text])).toEqual([[OWNER, "picked nobody"]]);
+    });
+
+    it("rejects when the handler takes too long, and refuses pick in a command's run", async () => {
+      const slow = await spec("await new Promise((r) => setTimeout(r, 5000));", {
+        timeoutMs: 300,
+      });
+      await expect(commands.pick(slow, pickCall)).rejects.toThrow(/stopped after/);
+      const command = await spec(`
+        const result = await call("pick", { holder: "alpha" });
+        await call("send", { text: result.error });
+      `);
+      await commands.run("echo", command, call(), target());
+      expect(sent.map((one) => one.text)).toEqual(["pick is for pick runs (kind pick)"]);
+    });
+  });
 });

@@ -10,7 +10,9 @@
  * - `all`: every holder gets a copy.
  * - `first-available`: the first holder that has headroom.
  * - `round-robin`: the holders take turns (those with headroom).
- * - `pick`: a helper chooses; none is configured yet, so as `first-available`.
+ * - `pick`: the holder the role's chooser named (the server asks it first,
+ *   see `chosen`), when it is still one with headroom; else as
+ *   `first-available`.
  *
  * With no holder that has headroom, the first holder takes it anyway: a
  * holder that is out of usage limits still has the role.
@@ -43,12 +45,16 @@ export interface RoleDispatchResult<S> {
   state: RoleState;
 }
 
-/** Picks the holders a role's work goes to. `lead`: the identity the owner chose to lead it. */
+/**
+ * Picks the holders a role's work goes to. `lead`: the identity the owner
+ * chose to lead it; `chosen`: the session id a `pick` role's chooser named.
+ */
 export function dispatchRole<S>(
   dispatch: RoleDispatch,
   holders: readonly RoleHolder<S>[],
   state: RoleState,
   lead?: string,
+  chosen?: string,
 ): RoleDispatchResult<S> {
   if (holders.length === 0) {
     return { to: [], state: dispatch === "one-active" ? {} : state };
@@ -72,8 +78,11 @@ export function dispatchRole<S>(
       const next = pool[(at + 1) % pool.length] as RoleHolder<S>;
       return { to: [next], state: { last: next.id } };
     }
+    case "pick": {
+      const named = chosen === undefined ? undefined : ready.find((h) => h.id === chosen);
+      return { to: [named ?? first], state };
+    }
     default:
-      // first-available, and pick (no helper to choose yet).
       return { to: [first], state };
   }
 }
