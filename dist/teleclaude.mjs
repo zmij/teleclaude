@@ -9752,6 +9752,11 @@ function parseConfigBody(text2, source, managed, options) {
   if (managed !== void 0) {
     mergeManaged(root, managed, managedBy);
   }
+  if (root.github !== void 0) {
+    throw new ConfigError(
+      `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
+    );
+  }
   rejectUnknownKeys(
     root,
     [
@@ -9764,12 +9769,10 @@ function parseConfigBody(text2, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar",
-      "github"
+      "sidecar"
     ],
     source
   );
-  const githubApps = root.github === void 0 || root.github === null ? void 0 : parseGithubRoot(root.github, `${source}: github`);
   const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
@@ -10048,14 +10051,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...(() => {
-            const all = withGithubSection(
-              extensions,
-              watch,
-              webhooks,
-              githubAccess,
-              where,
-              githubApps
-            );
+            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === void 0 ? {} : { extensions: all };
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
@@ -10623,33 +10619,30 @@ function githubAccessOf(legacy, extensions, where) {
     if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
       return {};
     }
+    warnOlderUserAuth(map, section.where);
     return { value: map, at: section.where };
   }
   if (hasLegacy) {
     noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
+    warnOlderUserAuth(legacy, `${where}.github`);
     return { value: legacy, at: `${where}.github` };
   }
   return {};
 }
 __name(githubAccessOf, "githubAccessOf");
-function parseGithubRoot(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["apps"], where);
-  if (map.apps === void 0 || map.apps === null) {
-    return void 0;
+function warnOlderUserAuth(section, where) {
+  if (typeof section !== "object" || section === null) {
+    return;
   }
-  const apps = expectMap2(map.apps, `${where}.apps`);
-  for (const name of Object.keys(apps)) {
-    if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
-      throw new ConfigError(
-        `${where}.apps: ${JSON.stringify(name)} is not an App name (lower-case letters, digits and -)`
-      );
-    }
+  const userAuth = section["user-auth"];
+  if (typeof userAuth === "object" && userAuth !== null && ("client-id" in userAuth || "client-secret-file" in userAuth)) {
+    noteWarning(
+      `${where}.user-auth: client-id and client-secret-file have moved to the App's entry in ${where}.apps (still read; move them)`
+    );
   }
-  return { apps, at: `${where}.apps` };
 }
-__name(parseGithubRoot, "parseGithubRoot");
-function withGithubSection(extensions, watch, webhooks, github, where, apps) {
+__name(warnOlderUserAuth, "warnOlderUserAuth");
+function withGithubSection(extensions, watch, webhooks, github, where) {
   const section = extensions?.find((entry) => entry.name === "github");
   if (section === void 0 && watch?.github === void 0 && webhooks?.github === void 0 && github.value === void 0) {
     return extensions;
@@ -10657,9 +10650,7 @@ function withGithubSection(extensions, watch, webhooks, github, where, apps) {
   const value = {
     ...watch?.github !== void 0 && { watch: watch.github },
     ...webhooks?.github !== void 0 && { webhook: webhooks.github },
-    ...github.value !== void 0 && { access: github.value, accessAt: github.at },
-    // The GitHub Apps of the whole config: the extension takes the ones the bot names.
-    ...github.value !== void 0 && apps !== void 0 && { apps: apps.apps, appsAt: apps.at }
+    ...github.value !== void 0 && { access: github.value, accessAt: github.at }
   };
   return [
     ...(extensions ?? []).filter((entry) => entry !== section),
@@ -13862,7 +13853,9 @@ var USAGE = `Usage:
       sidecar as this account and pass the connection through stdin/stdout.
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
-      session it runs in (the bot owner's own token, or the bot's GitHub App's).
+      session it runs in: an installation token of the bot's GitHub App named by --app
+      (without --app, the first of the bot's Apps installed on the repository), or, on a
+      bot without Apps, the bot's configured token (token-env, token-file or token-command).
       Set it up with: git config credential.https://github.com.helper '!teleclaude
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]

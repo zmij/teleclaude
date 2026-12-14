@@ -474,87 +474,53 @@ An app can read one GitHub repository through a token the bot holds, so a board 
 to GitHub's 60 unauthenticated requests an hour and can read a private repository. The token
 never reaches the page, the model or the logs; the route only reads.
 
-The bot's private `config.yaml` (never a settings file) names the token and the repositories
-apps may read:
+The bot's private `config.yaml` (never a settings file) gives the bot a GitHub App, or a token of
+your own, and the repositories apps may read:
 
 ```yaml
 telegram:
   my_bot:
     extensions:
       github: # the bot's github: before (still read, with a warning)
-        token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
-        # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
+        apps: # the bot's GitHub Apps: the reads use an installation token of the first installed on the repository
+          - name: my-app
+            app-id: 123456
+            key: ~/.config/teleclaude/github-app.pem # chmod 600
+        # or, without an App, a token of your own (one of):
+        # token-file: ~/.config/teleclaude/github-token # chmod 600
+        # token-env: GITHUB_TOKEN
+        # token-command: [/path/to/program, args...] # a program printing a token (no shell, no PATH lookup)
         # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
         repos: [zmij/teleclaude] # required: the only repositories apps may read
 ```
 
-- Use a **fine-grained personal access token**, limited to those repositories, read-only:
-  _Metadata_, _Contents_, _Issues_ and _Pull requests_. Or a GitHub App's installation token
-  through `token-command` (installation tokens last an hour, so keep `token-ttl-minutes` under
-  60): see [A GitHub App instead of a personal token](#a-github-app-instead-of-a-personal-token).
-  A file or variable is read again after a minute; a command's token is kept for its lifetime,
-  and read again early if GitHub refuses it.
+- **An App** (recommended): see [A GitHub App instead of a personal token](#a-github-app-instead-of-a-personal-token).
+- **A token of your own:** a **fine-grained personal access token**, limited to those
+  repositories, read-only: _Metadata_, _Contents_, _Issues_ and _Pull requests_. A file or variable
+  is read again after a minute; a command's token is kept for its lifetime, and read again early
+  if GitHub refuses it.
 - Restart the sidecar after changing it.
 
 ### A GitHub App instead of a personal token
 
 A personal token is tied to your account and expires. A GitHub App's installation token isn't
-tied to anyone and is minted fresh each hour from the app's private key.
-
-The simplest way is to give the bot the App itself (`github.apps` and `extensions.github.app`; see
-[GitHub tokens for sessions](github-tokens.md)): the sidecar then mints the tokens for these reads
-and for sessions, and `token-command` isn't needed. The rest of this section is the other way, a
-token command.
-
-teleclaude ships a small script for that, `scripts/github-app-token.mjs` (no dependencies), which
-prints a token limited to one repository, with every permission the App's installation grants
-unless `--permissions` narrows it.
+tied to anyone and is minted fresh each hour from the app's private key. Give the bot the App
+itself, in its `extensions.github.apps`: the extension mints the tokens for these reads and for
+sessions ([GitHub tokens for sessions](github-tokens.md)); no `token-command` is needed.
 
 1. **Create the app**, or reuse the one for [GitHub sign-in](#github-sign-in): GitHub → Settings
    → Developer settings → GitHub Apps → New GitHub App. For reads it needs _Metadata_, _Issues_
    and _Pull requests_ (read is enough; _Contents_ only if a route reads files). Note its numeric
    **App ID** on the app's page.
 2. **Install it** on the repositories in `repos` (the app's page → Install App → only select
-   repositories). Without an installation GitHub answers 404, and the script says the app is not
-   installed there.
+   repositories). Without an installation GitHub answers 404.
 3. **Generate a private key** (the app's page → Private keys) and keep the `.pem` file where only
-   you can read it: `chmod 600 ~/.config/teleclaude/github-app.pem`. The script refuses a key
-   others may read.
-4. **Copy the script** somewhere stable. The installed plugin's folder changes with every update,
-   so don't point the config into it:
+   you can read it: `chmod 600 ~/.config/teleclaude/github-app.pem`. A key others may read is
+   refused.
+4. **Add it to the bot's `apps`** (`name`, `app-id`, `key`) as above, and restart the sidecar.
 
-   ```sh
-   mkdir -p ~/.config/teleclaude/bin
-   # from the newest installed version of the plugin (or from a checkout: scripts/…)
-   cp "$(ls -d ~/.claude/plugins/cache/teleclaude/teleclaude/*/ | sort -V | tail -1)scripts/github-app-token.mjs" \
-     ~/.config/teleclaude/bin/
-   ```
-
-5. **Check it** by hand (it prints a token, so don't paste the output anywhere):
-   `node ~/.config/teleclaude/bin/github-app-token.mjs 123456 ~/.config/teleclaude/github-app.pem owner/name >/dev/null && echo ok`.
-6. **Point the config at it.** `token-command` runs without a shell and without a `PATH` lookup,
-   so give Node's absolute path (`command -v node`) and absolute paths for the script and the key:
-
-   ```yaml
-   github:
-     token-command:
-       - /usr/local/bin/node
-       - /home/me/.config/teleclaude/bin/github-app-token.mjs
-       - "123456" # the App ID
-       - /home/me/.config/teleclaude/github-app.pem
-       - owner/name # one repository from repos
-     token-ttl-minutes: 50
-     repos: [owner/name]
-   ```
-
-   `--permissions=metadata,issues,pull_requests` after the repository narrows the token: a bare
-   name reads, `name:write` writes (`contents:write`, `pull_requests:write`). The app must have
-   them, or GitHub answers 422. The proxy only ever reads, whatever the token may do; the bot's
-   sessions get this same token (`github_token`) unless the bot names an App. The script prints
-   the token and nothing else; its errors never include the key or a token.
-
-The same app can also serve [GitHub sign-in](#github-sign-in) (`user-auth`), with its client id
-and client secret; the private key is only for these reads.
+The proxy only ever reads, whatever the token may do. The same App can also serve
+[GitHub sign-in](#github-sign-in), with `client-id` and `client-secret-file` on its entry.
 
 The route names one repository, which must also be in the bot's `repos`:
 
@@ -611,22 +577,31 @@ stay in the sidecar, encrypted; the page only learns their login and avatar.
      installation_: off. _Enable Device Flow_: off. _Webhook_: off.
    - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read. Nothing else.
    - Install it on the repositories apps act on (only those).
-2. Generate a client secret and save it in a file (`chmod 600`). No private key is needed.
-3. Add `user-auth` to the bot's `extensions.github` block in `config.yaml` and restart the sidecar:
+2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`).
+3. Put the App in the bot's `extensions.github.apps`, with its `client-id` and
+   `client-secret-file`, add `user-auth` and restart the sidecar:
 
 ```yaml
 telegram:
   my_bot:
     extensions:
       github:
-        token-file: ~/.config/teleclaude/github-token # reads, as above (required)
+        apps:
+          - name: sign-in # the name a page passes as githubApp
+            app-id: 123456
+            key: ~/.config/teleclaude/sign-in-app.pem # chmod 600
+            client-id: Iv23li0123456789abcd # the GitHub App's client id
+            client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
         repos: [zmij/teleclaude]
         user-auth:
-          client-id: Iv23li0123456789abcd # the GitHub App's client id
-          client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
           key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
           actions: [approve] # write actions apps may offer; default none (sign-in only)
 ```
+
+People sign in through one of the bot's Apps that has a `client-id`. Which one is the page's choice
+(`signIn({githubApp: "sign-in"})`, or `githubApp` in the `start` body); with only one such App, it
+is the default. `client-id` and `client-secret-file` written under `user-auth` (the older form) are
+still read, with a warning to move them to the App's entry.
 
 The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
 backups of the database; if it is lost or changed, everyone signs in again.
@@ -644,12 +619,12 @@ either way.
 }
 ```
 
-| Request                  | Answers                                                                     |
-| ------------------------ | --------------------------------------------------------------------------- |
-| `GET me`                 | `{ signedIn, login?, avatar?, canWrite?, expired? }`                        |
-| `POST start`             | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount }` |
-| `POST signout`           | `{ signedIn: false }`; also revokes the app's access on GitHub              |
-| `POST pulls/<n>/approve` | `{ approved: true, login, url? }`; body `{ "sha": the head the page saw }`  |
+| Request                  | Answers                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `GET me`                 | `{ signedIn, login?, avatar?, canWrite?, expired? }`                                                      |
+| `POST start`             | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount, "githubApp"?: the App's name }` |
+| `POST signout`           | `{ signedIn: false }`; also revokes the app's access on GitHub                                            |
+| `POST pulls/<n>/approve` | `{ approved: true, login, url? }`; body `{ "sha": the head the page saw }`                                |
 
 `canWrite` is the person's own push permission on the repository, checked with their token and
 remembered for 5 minutes. Everyone who may open the app may sign in.
@@ -660,7 +635,9 @@ With the client library:
 const gh = app.github("github"); // the route's name
 const me = await gh.me();
 if (!me.signedIn) {
-  signInButton.onclick = () => gh.signIn(); // the page goes to GitHub and comes back signed in
+  // The page goes to GitHub and comes back signed in; githubApp may be left out when the bot
+  // has one App people sign in through.
+  signInButton.onclick = () => gh.signIn({ githubApp: "sign-in" });
 }
 if (gh.lastError) showError(gh.lastError); // denied, expired, mismatch, github or unavailable
 app.events.subscribe(["user"], (event) => {
