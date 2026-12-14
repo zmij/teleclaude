@@ -8616,6 +8616,8 @@ var GithubWatch = class {
   #now;
   #runs = /* @__PURE__ */ new Map();
   #delivered = /* @__PURE__ */ new Map();
+  /** Repositories a delivery came for that no webhook watch takes, logged once each. */
+  #unwatched = /* @__PURE__ */ new Set();
   #timer;
   #pausedUntil = 0;
   #running;
@@ -8672,9 +8674,13 @@ var GithubWatch = class {
     }
     const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
     if (watch === void 0 || isPolled(watch)) {
-      this.#deps.log.debug(
+      const first = !this.#unwatched.has(event.repo) && this.#unwatched.size < 100;
+      if (first) {
+        this.#unwatched.add(event.repo);
+      }
+      this.#deps.log[first ? "info" : "debug"](
         "watch.webhook_ignored",
-        "a delivery for a repository not watched by webhook",
+        watch === void 0 ? "a delivery for a repository no watch takes: ignored" : "a delivery for a polled repository: ignored (its polls report it)",
         { repo: event.repo }
       );
       return "ignored";
@@ -10323,6 +10329,10 @@ var GithubWebhook = class {
   #seen = /* @__PURE__ */ new Set();
   #refused = 0;
   #lastDeliveryAt;
+  /** Issue and pull request deliveries handed to the watch. */
+  #accepted = 0;
+  /** Verified deliveries of other event types, by `X-GitHub-Event`. */
+  #ignored = /* @__PURE__ */ new Map();
   #warnedNoSecret = false;
   #secret;
   /** Why the configured secret can't be used, for status. */
@@ -10392,6 +10402,14 @@ var GithubWebhook = class {
     if (this.#refused > 0) {
       parts.push(`${this.#refused} refused (bad signature)`);
     }
+    if (this.#ignored.size > 0) {
+      const total = [...this.#ignored.values()].reduce((sum, count) => sum + count, 0);
+      const types = [...this.#ignored.keys()].slice(0, 5).join(", ");
+      parts.push(`${total} ignored (${types}): watches take only Issues and Pull requests`);
+      if (this.#accepted === 0) {
+        parts.push("no Issues or Pull requests delivery yet: check the webhook's events on GitHub");
+      }
+    }
     return `GitHub webhook: ${parts.join("; ")}`;
   }
   async #handle(request) {
@@ -10432,7 +10450,7 @@ var GithubWebhook = class {
       return text(200, "pong");
     }
     if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
-      log.debug("webhook.ignored", "a GitHub event no watch takes", { event });
+      this.#ignore(event);
       return { status: 204 };
     }
     let payload;
@@ -10441,6 +10459,7 @@ var GithubWebhook = class {
     } catch {
       return text(400, "unreadable JSON");
     }
+    this.#accepted += 1;
     return {
       ...text(202, "accepted"),
       after: /* @__PURE__ */ __name(async () => {
@@ -10448,6 +10467,23 @@ var GithubWebhook = class {
         await this.#deps.onDelivery(event, payload);
       }, "after")
     };
+  }
+  /** Counts a delivery of an event type no watch takes; logs each type once. */
+  #ignore(event) {
+    const name = /^[a-z_]{1,40}$/.test(event) ? event : "unknown";
+    const seen = this.#ignored.get(name);
+    if (seen === void 0 && this.#ignored.size >= 20) {
+      this.#ignored.set("other", (this.#ignored.get("other") ?? 0) + 1);
+      return;
+    }
+    this.#ignored.set(name, (seen ?? 0) + 1);
+    if (seen === void 0) {
+      this.#deps.log.info(
+        "webhook.ignored",
+        "a GitHub delivery of an event no watch takes: ignored (watches take Issues and Pull requests)",
+        { event: name }
+      );
+    }
   }
   #remember(delivery) {
     this.#seen.add(delivery);
