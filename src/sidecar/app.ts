@@ -981,7 +981,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     text: string,
     threadId: number | undefined,
     by: string,
-    extras: (ButtonsOption & FormattingOption & DeliveryOption) | undefined,
+    extras: (ButtonsOption & FormattingOption & DeliveryOption & ReplyOption) | undefined,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome> => {
     const styled = formatFor(text, extras?.format);
@@ -999,6 +999,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               entities,
               linkPreview,
               silent: extras?.silent,
+              ...(ephemeral === undefined &&
+                extras?.replyTo !== undefined && { replyTo: extras.replyTo }),
             }),
           (reason) => {
             formatFallback = reason;
@@ -4888,6 +4890,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
     },
     ownerChatId: bot.ownerId,
+    fanOuts: store.fanOuts,
     wrapperTopic: (name) => dmTopics.named(name),
     sessionTopics,
     renameWrapperTopic: async (threadId, name) => {

@@ -153,6 +153,7 @@ import {
   recipientsLine,
   skipText,
 } from "./fan-out.js";
+import type { FanOutKeeper } from "./fan-out-store.js";
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
@@ -245,7 +246,7 @@ export interface Messenger {
     chatId: number,
     text: string,
     threadId: number | undefined,
-    extras: ButtonsOption & FormattingOption & DeliveryOption,
+    extras: ButtonsOption & FormattingOption & DeliveryOption & ReplyOption,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome>;
 }
@@ -442,6 +443,8 @@ export interface SidecarServerOptions {
    * it: created on first use; undefined when the owner's chat has no topics.
    */
   wrapperTopic?: (name: string) => Promise<number | undefined>;
+  /** Where the owner's fan-outs are kept (the store); in memory when not given. */
+  fanOuts?: FanOutKeeper;
   /**
    * Threaded DMs per session (#225, step 3): each attached session's own
    * topic in the owner's chat, by identity, and the standing topics there.
@@ -991,7 +994,7 @@ export class SidecarServer {
    */
   readonly #roles = new Map<string, string[]>();
   /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
-  readonly #fanOuts = new FanOuts();
+  readonly #fanOuts: FanOutKeeper;
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -1053,6 +1056,7 @@ export class SidecarServer {
 
   constructor(options: SidecarServerOptions) {
     this.#options = options;
+    this.#fanOuts = options.fanOuts ?? new FanOuts();
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
@@ -1325,6 +1329,11 @@ export class SidecarServer {
    * sessions are skipped, never held: a fan-out is about now.
    */
   async #fanOut(message: IncomingMessage, prefix: FanOutPrefix): Promise<boolean> {
+    if (prefix.text.trim() === "" && message.media === undefined) {
+      // A bare @all does nothing: no copies, no line.
+      this.#log(`fan-out (${prefix.label}): nothing after it, ignored`);
+      return false;
+    }
     const defined = [...this.#rolesConfig.defined.keys()];
     const candidates: FanOutCandidate[] = [];
     const live = new Set<string>();
@@ -1358,11 +1367,8 @@ export class SidecarServer {
         }
       }
     }
-    const empty = prefix.text.trim() === "" && message.media === undefined;
-    const result = empty
-      ? { recipients: [], skipped: [], unknownRoles: [] }
-      : fanOutRecipients(prefix.target, candidates, defined);
-    const line = recipientsLine(result, defined, empty);
+    const result = fanOutRecipients(prefix.target, candidates, defined);
+    const line = recipientsLine(result, defined);
     const threadId = message.chat.threadId;
     if (result.recipients.length > 0) {
       const id = newFanOutId();
@@ -6014,7 +6020,7 @@ export class SidecarServer {
               connection,
               id,
               "send-failed",
-              `no fan-out ${request.fanOut} is known (they are kept for a day, and not across a restart); send to the chat itself`,
+              `no fan-out ${request.fanOut} is known (they go with the bot's retention); send to the chat itself`,
             );
             return;
           }
@@ -6048,10 +6054,13 @@ export class SidecarServer {
         let sent: SendOutcome;
         try {
           const messenger = this.#options.messenger;
+          // An answer in the chat a fan-out came from replies to the owner's @all.
+          const replyTo = toOrigin && request.toUserId === undefined ? fanOut.messageId : undefined;
           const extras = {
             ...buttonsOf(request),
             ...(request.silent === true && { silent: true }),
             ...(request.via !== undefined && { via: request.via }),
+            ...(replyTo !== undefined && { replyTo }),
           };
           if (messenger.sendStyled !== undefined) {
             sent = await messenger.sendStyled(

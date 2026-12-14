@@ -150,22 +150,15 @@ export function skipText(skip: FanOutSkip): string {
 /**
  * The one line the owner gets: who received the fan-out and who was skipped,
  * and why. With no recipient it says so; with an unknown role, which, and the
- * roles the bot defines.
+ * roles the bot defines. (A bare `@all` gets no line: it does nothing.)
  */
-export function recipientsLine(
-  result: FanOutRecipients,
-  definedRoles: readonly string[],
-  empty = false,
-): string {
+export function recipientsLine(result: FanOutRecipients, definedRoles: readonly string[]): string {
   if (result.unknownRoles.length > 0) {
     const roles = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
     return (
       `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. ` +
       `Roles here: ${roles.join(", ")}.`
     );
-  }
-  if (empty) {
-    return "Sent to nobody: there was nothing after the @all.";
   }
   const skipped =
     result.skipped.length === 0 ? "" : ` Skipped: ${result.skipped.map(skipText).join(", ")}.`;
@@ -195,15 +188,9 @@ export interface FanOutRecord {
   at: number;
 }
 
-/** How long a fan-out's answers are routed back to where it came from. */
-export const FAN_OUT_TTL_MS = 24 * 60 * 60 * 1000;
-/** At most this many fan-outs are remembered (the oldest go first). */
-export const FAN_OUT_MAX = 200;
-
 /**
- * The fan-outs the sidecar remembers, in memory: a restart forgets them, and
- * an answer naming a forgotten one is refused with a reason (the session then
- * sends to the chat itself).
+ * Fan-outs kept in memory: for tests, and a sidecar without a store. The
+ * sidecar keeps them in its store (fan-out-store.ts), for the bot's retention.
  */
 export class FanOuts {
   readonly #records = new Map<string, FanOutRecord>();
@@ -214,30 +201,12 @@ export class FanOuts {
   }
 
   add(record: Omit<FanOutRecord, "at">): FanOutRecord {
-    this.#prune();
     const full = { ...record, at: this.#now() };
     this.#records.set(record.id, full);
-    while (this.#records.size > FAN_OUT_MAX) {
-      const oldest = this.#records.keys().next().value;
-      if (oldest === undefined) {
-        break;
-      }
-      this.#records.delete(oldest);
-    }
     return full;
   }
 
   get(id: string): FanOutRecord | undefined {
-    this.#prune();
     return this.#records.get(id);
-  }
-
-  #prune(): void {
-    const now = this.#now();
-    for (const [id, record] of this.#records) {
-      if (now - record.at > FAN_OUT_TTL_MS) {
-        this.#records.delete(id);
-      }
-    }
   }
 }

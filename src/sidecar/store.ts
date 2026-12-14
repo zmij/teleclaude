@@ -36,6 +36,7 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
+import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
@@ -106,7 +107,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = BASELINE_VERSION;
+const SCHEMA_VERSION = 51;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -728,6 +729,8 @@ export class MessageStore {
   /** The sticker sets the bot created. */
   readonly stickers: StickerSetStore;
   readonly stickerStash: StickerStashStore;
+  /** The owner's fan-outs (`@all`): where their answers go. */
+  readonly fanOuts: FanOutStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -749,6 +752,7 @@ export class MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
+    this.fanOuts = new FanOutStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -799,6 +803,10 @@ export class MessageStore {
       upgradeToBaseline(db, version, file);
     }
     // Steps after the baseline go here, each run once: `if (version < N) { ... }`.
+    if (version < 51) {
+      // 50 → 51: the owner's fan-outs (fan-out-store.ts).
+      db.exec(FAN_OUT_SCHEMA);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -2273,6 +2281,7 @@ export class MessageStore {
     this.polls.pruneClosedBefore(before);
     this.admin.pruneBefore(before);
     this.sessions.pruneMadeBefore(before);
+    this.fanOuts.pruneBefore(before);
     return Number(result.changes);
   }
 

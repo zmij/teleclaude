@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   FAN_OUT_ID,
-  FAN_OUT_MAX,
-  FAN_OUT_TTL_MS,
   type FanOutCandidate,
   FanOuts,
   fanOutRecipients,
@@ -111,9 +109,6 @@ describe("fanOutRecipients", () => {
     expect(recipientsLine(result, defined)).toBe(
       "Sent to nobody: no session matches it. Skipped: review (away).",
     );
-    expect(recipientsLine(result, defined, true)).toBe(
-      "Sent to nobody: there was nothing after the @all.",
-    );
   });
 });
 
@@ -123,18 +118,16 @@ describe("FanOuts", () => {
     expect(newFanOutId()).not.toBe(newFanOutId());
   });
 
-  it("forgets fan-outs after a day, and the oldest past the cap", () => {
-    let now = 0;
-    const fanOuts = new FanOuts(() => now);
-    fanOuts.add({ id: "a", chatId: 1, recipients: new Set(["s"]) });
-    now = FAN_OUT_TTL_MS - 1;
-    expect(fanOuts.get("a")?.chatId).toBe(1);
-    now = FAN_OUT_TTL_MS + 1;
-    expect(fanOuts.get("a")).toBeUndefined();
-    for (let i = 0; i <= FAN_OUT_MAX; i += 1) {
-      fanOuts.add({ id: `f${i}`, chatId: i, recipients: new Set() });
-    }
-    expect(fanOuts.get("f0")).toBeUndefined();
-    expect(fanOuts.get(`f${FAN_OUT_MAX}`)?.chatId).toBe(FAN_OUT_MAX);
+  it("keeps fan-outs in memory, with when they were made", () => {
+    const fanOuts = new FanOuts(() => 5);
+    fanOuts.add({ id: "a", chatId: 1, threadId: 7, recipients: new Set(["s"]) });
+    expect(fanOuts.get("a")).toEqual({
+      id: "a",
+      chatId: 1,
+      threadId: 7,
+      recipients: new Set(["s"]),
+      at: 5,
+    });
+    expect(fanOuts.get("b")).toBeUndefined();
   });
 });

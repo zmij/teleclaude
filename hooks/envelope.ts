@@ -473,8 +473,8 @@ export function messageEvent(
     guidance.push(
       "Your owner sent this to several sessions at once (an @all); the fan_out payload names " +
         "who got it and who was skipped. Answer for yourself, not for the " +
-        `others, with ${tools.send} and fan_out set to the fan_out attribute: it posts where the ` +
-        "@all came from. If the text asks for answers elsewhere, send there instead. Answers " +
+        `others, with ${tools.send} and fan_out set to the fan_out attribute: it posts as a ` +
+        "reply to the @all, where it came from. If the text asks for answers elsewhere, send there instead. Answers " +
         "go to that chat only, never to the other sessions.",
     );
   }

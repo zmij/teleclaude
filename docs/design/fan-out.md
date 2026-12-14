@@ -222,8 +222,10 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    attachments and their limits, the recipients line, delivery with the context above (a fan-out
    envelope in the plugin, and the guidance in the `telegram` skill), the fan-out id on `send`, and
    the loop guard. _Built:_ `src/sidecar/fan-out.ts` and `#fanOut` in `src/sidecar/server.ts`.
-   Fan-outs are remembered in memory for a day (at most 200): an answer naming one the sidecar
-   forgot (a restart) is refused with a reason, and the session sends to the chat itself.
+   Each fan-out is kept once in the bot's store (`src/sidecar/fan-out-store.ts`, schema 51: where
+   the `@all` came from and who received it), for the bot's retention; answers naming it are
+   posted as replies to the `@all`. A bare `@all` does nothing. Wrapped sessions get their copy as
+   a teleclaude event on their bridge, like interactive ones.
 2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
    private chat posts outside a session's own topic, and on group answers to the owner's `@all`.
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.

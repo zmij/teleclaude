@@ -1908,7 +1908,7 @@ export const register: Register = (on, options) => {
               type: "string",
               description:
                 "Answers the owner's @all: the fan_out attribute of the message. Without chat_id it " +
-                "goes to the chat and topic the @all came from.",
+                "goes to the chat and topic the @all came from, as a reply to it.",
             },
             notify_reactions: {
               type: "boolean",

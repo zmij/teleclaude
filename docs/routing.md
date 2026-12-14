@@ -351,15 +351,19 @@ sessions at once ([design](design/fan-out.md)):
 | `@all:<a>,<b>` | the holders of any of the roles named, each session once |
 
 - Only yours, and only in your private chat: from anyone else, or in a group, `@all` is ordinary
-  text. It counts only as the first word.
+  text. It counts only as the first word. A bare `@all` (nothing after it) does nothing.
 - The sessions get the text without the prefix, with who else got it, who was skipped and the
-  fan-out's id. One role named: they get it as that role (`as_role`).
+  fan-out's id. One role named: they get it as that role (`as_role`). A session under the
+  [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper) gets it as a teleclaude
+  event, like the others, even when you wrote it in its own topic.
 - Sessions that are away or out of their usage limits are **skipped**, not held: a fan-out is
   about now. A role the bot doesn't define fans out to nobody.
 - You get one quiet line, as a reply to your message: `Sent to 3: coder, design, poc. Skipped:
   review (away), qa (out of usage until 14:00).`
-- **Answers** go where you wrote the `@all` (the chat and topic), unless your text asks for them
-  elsewhere. They are ordinary messages from the bot, never fanned out again.
+- **Answers** come as replies to your `@all`, where you wrote it (the chat and topic), unless your
+  text asks for them elsewhere. They are ordinary messages from the bot, never fanned out again.
+  The sidecar keeps each fan-out once, in its store, for the bot's retention, so answers find
+  their way back after a restart too.
 
 ## Examples
 

@@ -236,11 +236,13 @@ describe("sidecar: fan-out of the owner's @all (docs/design/fan-out.md, step 1)"
       text: "done",
       threadId: 77,
       from: "session",
+      replyTo: 42,
     });
 
-    // Elsewhere, when the session names the chat.
+    // Elsewhere, when the session names the chat: not a reply.
     await ctl({ type: "send", sessionId: "alpha", text: "fyi", fanOut: id, chatId: GROUP });
     expect(messenger.sent.at(-1)).toMatchObject({ chatId: GROUP, text: "fyi" });
+    expect(messenger.sent.at(-1)?.replyTo).toBeUndefined();
 
     await expect(ctl({ type: "send", sessionId: "beta", text: "x", fanOut: id })).rejects.toThrow(
       /was not sent to this session/,
@@ -252,10 +254,26 @@ describe("sidecar: fan-out of the owner's @all (docs/design/fan-out.md, step 1)"
     expect(messages(b.events)).toEqual([]);
   });
 
-  it("says so when nothing follows the @all", async () => {
+  it("does nothing on a bare @all", async () => {
     const a = await session("alpha");
-    await server.deliverMessage(owner("@all"));
-    expect(messenger.sent.at(-1)?.text).toBe("Sent to nobody: there was nothing after the @all.");
+    const before = messenger.sent.length;
+    expect(await server.deliverMessage(owner("@all"))).toBe(false);
+    expect(await server.deliverMessage(owner("  @all:coder  "))).toBe(false);
+    expect(messenger.sent.slice(before)).toEqual([]);
     expect(messages(a.events)).toEqual([]);
+  });
+
+  it("gives a wrapped session its copy as an event on its bridge, even from its own topic", async () => {
+    const a = await session("alpha");
+    const wrapper = await SidecarConnection.connect(socketPath);
+    open.push(wrapper);
+    const wrapped: SessionEvent[] = [];
+    wrapper.onEvent((event) => wrapped.push(event));
+    await wrapper.request({ type: "wrap", sessionId: "alpha", name: "alpha" });
+    // The owner's plain message in the topic goes to the wrapper; an @all to the bridge.
+    await server.deliverMessage(owner("@all report"));
+    await vi.waitFor(() => expect(messages(a.events)).toHaveLength(1));
+    expect(messages(a.events)[0]?.fanOut?.recipients).toEqual(["alpha"]);
+    expect(messages(wrapped)).toEqual([]);
   });
 });
