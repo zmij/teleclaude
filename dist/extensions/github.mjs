@@ -7615,6 +7615,7 @@ var GITHUB_USER_ACTIONS = ["approve"];
 var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
 var DEFAULT_TOKEN_TTL_MINUTES = 50;
 var KEYS = [
+  "app",
   "token-env",
   "token-file",
   "token-command",
@@ -7637,14 +7638,17 @@ function parseGithubAccess(value2, where, resolvePath) {
   const given = ["token-env", "token-file", "token-command"].filter(
     (key) => map[key] !== void 0 && map[key] !== null
   );
-  if (given.length !== 1) {
-    throw new Error(`${where} needs one of token-env, token-file or token-command`);
+  const apps = parseAppNames(map.app, `${where}.app`);
+  if (given.length > 1 || given.length === 0 && apps.length === 0) {
+    throw new Error(`${where} needs one of token-env, token-file or token-command, or an app`);
   }
   if (map["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
     throw new Error(`${where}.token-ttl-minutes is for token-command`);
   }
   let token;
-  if (given[0] === "token-env") {
+  if (given.length === 0) {
+    token = void 0;
+  } else if (given[0] === "token-env") {
     const name = map["token-env"];
     if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
       throw new Error(`${where}.token-env must be the name of an environment variable`);
@@ -7675,8 +7679,8 @@ function parseGithubAccess(value2, where, resolvePath) {
       ttlMs: ttl * 6e4
     };
   }
-  const repos = map.repos;
-  if (!Array.isArray(repos) || repos.length === 0) {
+  const repos = map.repos ?? [];
+  if (!Array.isArray(repos)) {
     throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
   }
   const list = [];
@@ -7690,9 +7694,34 @@ function parseGithubAccess(value2, where, resolvePath) {
     }
   }
   const userAuth = map["user-auth"] === void 0 || map["user-auth"] === null ? void 0 : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath);
-  return { token, repos: list, ...userAuth !== void 0 && { userAuth } };
+  return {
+    ...token !== void 0 && { token },
+    apps,
+    repos: list,
+    ...userAuth !== void 0 && { userAuth }
+  };
 }
 __name(parseGithubAccess, "parseGithubAccess");
+function parseAppNames(value2, where) {
+  if (value2 === void 0 || value2 === null) {
+    return [];
+  }
+  const list = typeof value2 === "string" ? [value2] : value2;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error(`${where} must name a GitHub App of github.apps, or list them`);
+  }
+  const names = [];
+  for (const name of list) {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
+      throw new Error(`${where}: ${JSON.stringify(name)} is not an App name of github.apps`);
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+__name(parseAppNames, "parseAppNames");
 function parseUserAuth(value2, where, resolvePath) {
   if (value2 === null || typeof value2 !== "object" || Array.isArray(value2)) {
     throw new Error(`${where} must be a map`);
@@ -8293,13 +8322,43 @@ function parseGithubSection(section, place) {
       throw new Error(`${at}: the bot's extensions.github.repos doesn't list ${repoWatch.repo}`);
     }
   }
+  const apps = (access?.apps ?? []).map(
+    (name) => parseApp(name, value2.apps?.[name], `${value2.appsAt ?? "github.apps"}.${name}`)
+  );
   return {
     ...value2.watch !== void 0 && { watch: value2.watch },
     ...value2.webhook !== void 0 && { webhook: value2.webhook },
-    ...access !== void 0 && { access }
+    ...access !== void 0 && { access },
+    apps
   };
 }
 __name(parseGithubSection, "parseGithubSection");
+var APP_KEYS = ["app-id", "key"];
+function parseApp(name, value2, where) {
+  if (value2 === void 0 || value2 === null) {
+    throw new Error(`${where}: the bot's extensions.github.app names ${name}, which isn't there`);
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    throw new Error(`${where} must be a map with app-id and key`);
+  }
+  const map = value2;
+  for (const key2 of Object.keys(map)) {
+    if (!APP_KEYS.includes(key2)) {
+      throw new Error(`${where}: unknown ${key2} (${APP_KEYS.join(", ")})`);
+    }
+  }
+  const id = map["app-id"];
+  const appId = typeof id === "number" ? String(id) : id;
+  if (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId)) {
+    throw new Error(`${where}.app-id must be the App's numeric id (on its settings page)`);
+  }
+  const key = map.key;
+  if (typeof key !== "string" || key.trim() === "") {
+    throw new Error(`${where}.key must be the path of the App's private key (.pem)`);
+  }
+  return { name, appId, keyFile: absolutePath(key.trim(), `${where}.key`) };
+}
+__name(parseApp, "parseApp");
 function absolutePath(file, where) {
   const expanded = file === "~" || file.startsWith("~/") ? path.join(homedir(), file.slice(1)) : file;
   if (!path.isAbsolute(expanded)) {
@@ -9263,7 +9322,7 @@ var GithubProxy = class {
     if (cached !== void 0 && now - cached.at < FRESH_MS) {
       return this.#answer(cached, ifNoneMatch);
     }
-    const token = await this.#currentToken();
+    const token = config.token !== void 0 ? await this.#currentToken() : await this.#deps.appToken?.(repo.toLowerCase()).catch(() => void 0);
     if (token === void 0) {
       return fail(503, "unavailable", "the bot's GitHub token couldn't be read");
     }
@@ -9350,6 +9409,10 @@ var GithubProxy = class {
       }
       this.#cache.delete(oldest);
     }
+  }
+  /** The bot's own token, from its token source (none without one). */
+  async ownToken() {
+    return this.#deps.config?.token === void 0 ? void 0 : this.#currentToken();
   }
   async #currentToken() {
     if (this.#token !== void 0 && this.#now() < this.#token.until) {
@@ -9471,6 +9534,345 @@ function runTokenCommand(argv) {
   });
 }
 __name(runTokenCommand, "runTokenCommand");
+
+// extensions/github/session-tokens.ts
+import { createPrivateKey, createSign } from "node:crypto";
+import { readFile as readFile2, stat } from "node:fs/promises";
+var TokenRefusal = class extends Error {
+  static {
+    __name(this, "TokenRefusal");
+  }
+};
+var EXPIRY_MARGIN_MS = 5 * 6e4;
+var INSTALLATION_MS = 10 * 6e4;
+var TIMEOUT_MS2 = 15e3;
+var SessionTokens = class {
+  static {
+    __name(this, "SessionTokens");
+  }
+  #deps;
+  #fetch;
+  #now;
+  #keys = /* @__PURE__ */ new Map();
+  /** `<app> <owner/name>` → where it is installed. */
+  #installations = /* @__PURE__ */ new Map();
+  /** `<app> <installation id> <owner/name>` → its token, narrowed to that repository. */
+  #tokens = /* @__PURE__ */ new Map();
+  #minting = /* @__PURE__ */ new Map();
+  #looking = /* @__PURE__ */ new Map();
+  /** Configured repositories none of the Apps is installed on, as last seen. */
+  #uncovered = /* @__PURE__ */ new Set();
+  constructor(deps) {
+    this.#deps = deps;
+    this.#fetch = deps.fetch ?? fetch;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Whether sessions get App tokens (else the bot's own, when it has one). */
+  get usesApps() {
+    return this.#deps.apps.length > 0;
+  }
+  /** A status line: whom the sessions act as on GitHub. */
+  describe() {
+    if (this.usesApps) {
+      const names = this.#deps.apps.map((app) => app.name).join(", ");
+      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
+      const uncovered = this.#deps.repos.filter((repo) => this.#uncovered.has(repo));
+      if (uncovered.length === 0) {
+        return line;
+      }
+      return `${line}; no App is installed on ${uncovered.join(", ")}: ${this.#deps.ownToken === void 0 ? "sessions get no token there (install the App)" : "sessions get the owner's own token there"}`;
+    }
+    return "sessions get the owner's own GitHub token as it is (github_token, teleclaude git-credential): they act as the owner on GitHub";
+  }
+  /**
+   * A token for `repo` (owner/name; needed with Apps), from `app` when named.
+   * Throws a TokenRefusal saying why there is none.
+   */
+  async token(repo, app) {
+    if (repo !== void 0 && !GITHUB_REPO.test(repo)) {
+      throw new TokenRefusal(`${JSON.stringify(repo)} is not owner/name`);
+    }
+    if (repo !== void 0 && !this.#deps.repos.includes(repo.toLowerCase())) {
+      throw new TokenRefusal(
+        `${repo.toLowerCase()} isn't configured for this bot (its extensions.github.repos${this.#deps.repos.length === 0 ? " lists none" : `: ${this.#deps.repos.join(", ")}`})`
+      );
+    }
+    const apps = this.#deps.apps;
+    if (apps.length === 0) {
+      if (app !== void 0) {
+        throw new TokenRefusal(
+          "this bot uses no GitHub App: sessions get the owner's own token (leave app out)"
+        );
+      }
+      const own2 = await this.#deps.ownToken?.();
+      if (own2 === void 0) {
+        throw new TokenRefusal("the bot's GitHub token couldn't be read (see its status)");
+      }
+      return { token: own2, as: { kind: "personal" } };
+    }
+    if (repo === void 0) {
+      throw new TokenRefusal(
+        "name the repository (owner/name): the bot's GitHub Apps are installed per repository"
+      );
+    }
+    const lower = repo.toLowerCase();
+    const candidates = app === void 0 ? apps : apps.filter((candidate) => candidate.name === app);
+    if (candidates.length === 0) {
+      throw new TokenRefusal(
+        `this bot has no GitHub App ${app} (its Apps: ${apps.map((a) => a.name).join(", ")})`
+      );
+    }
+    for (const candidate of candidates) {
+      const installation = await this.#installation(candidate, lower);
+      if (installation !== void 0) {
+        if (app === void 0) {
+          this.#uncovered.delete(lower);
+        }
+        return this.#mint(candidate, installation, lower);
+      }
+    }
+    const names = candidates.map((a) => a.name).join(", ");
+    const notInstalled = `${candidates.length === 1 ? `the GitHub App ${names} isn't` : `none of the bot's GitHub Apps (${names}) is`} installed on ${lower}`;
+    if (app !== void 0) {
+      throw new TokenRefusal(`${notInstalled}: install it there`);
+    }
+    this.#uncovered.add(lower);
+    const own = await this.#deps.ownToken?.();
+    if (own === void 0) {
+      throw new TokenRefusal(
+        `${notInstalled}, and the bot has no token of its own to fall back to: install the App on ${lower}`
+      );
+    }
+    this.#deps.log?.("github.session_token.fallback", "no App installed: the owner's own token", {
+      repo: lower
+    });
+    return {
+      token: own,
+      as: { kind: "personal" },
+      note: `${notInstalled}, so this is the bot owner's own token: you act as the owner on GitHub there. Install the App on ${lower} to act as the App.`
+    };
+  }
+  /**
+   * Looks up which configured repositories none of the Apps is installed on,
+   * for status. Errors are logged, never thrown.
+   */
+  async checkCoverage() {
+    if (!this.usesApps) {
+      return;
+    }
+    for (const repo of this.#deps.repos) {
+      try {
+        let covered = false;
+        for (const app of this.#deps.apps) {
+          if (await this.#installation(app, repo) !== void 0) {
+            covered = true;
+            break;
+          }
+        }
+        if (covered) {
+          this.#uncovered.delete(repo);
+        } else {
+          this.#uncovered.add(repo);
+        }
+      } catch (error) {
+        this.#deps.log?.("github.session_token.coverage.failed", "couldn't check an App", {
+          repo,
+          error: error.message
+        });
+      }
+    }
+  }
+  /** Where `app` is installed for `repo`; undefined where it isn't. */
+  async #installation(app, repo) {
+    const key = `${app.name} ${repo}`;
+    const known = this.#installations.get(key);
+    if (known !== void 0 && this.#now() - known.at < INSTALLATION_MS) {
+      return known;
+    }
+    const pending = this.#looking.get(key);
+    if (pending !== void 0) {
+      return pending;
+    }
+    const looking = this.#lookUp(app, repo, key).finally(() => {
+      this.#looking.delete(key);
+    });
+    this.#looking.set(key, looking);
+    return looking;
+  }
+  async #lookUp(app, repo, key) {
+    const answer = await this.#call(app, `/repos/${repo}/installation`, void 0, repo);
+    if (answer === void 0) {
+      this.#installations.delete(key);
+      return void 0;
+    }
+    const value2 = answer;
+    if (typeof value2.id !== "number") {
+      throw new TokenRefusal(`GitHub answered without an installation for ${repo}`);
+    }
+    const installation = {
+      id: value2.id,
+      ...typeof value2.account?.login === "string" && { account: value2.account.login },
+      at: this.#now()
+    };
+    this.#installations.set(key, installation);
+    return installation;
+  }
+  async #mint(app, installation, repo) {
+    const key = `${app.name} ${installation.id} ${repo}`;
+    const held = this.#tokens.get(key);
+    if (held !== void 0 && this.#now() < held.until) {
+      const { until: _until, ...token } = held;
+      return token;
+    }
+    const pending = this.#minting.get(key);
+    if (pending !== void 0) {
+      return pending;
+    }
+    const minting = (async () => {
+      const answer = await this.#call(
+        app,
+        `/app/installations/${installation.id}/access_tokens`,
+        "POST",
+        void 0,
+        // Narrowed to the repository asked for (its name, without the owner).
+        { repositories: [repo.slice(repo.indexOf("/") + 1)] }
+      );
+      if (answer === void 0 || typeof answer.token !== "string" || answer.token === "") {
+        throw new TokenRefusal(`GitHub minted no token for the App ${app.name}`);
+      }
+      const expiresAt = typeof answer.expires_at === "string" ? answer.expires_at : void 0;
+      const expires = expiresAt === void 0 ? Number.NaN : Date.parse(expiresAt);
+      const permissions = typeof answer.permissions === "object" && answer.permissions !== null ? Object.fromEntries(
+        Object.entries(answer.permissions).filter(
+          (entry) => typeof entry[1] === "string"
+        )
+      ) : {};
+      const token = {
+        token: new Secret(answer.token),
+        ...expiresAt !== void 0 && { expiresAt },
+        as: {
+          kind: "app",
+          app: app.name,
+          ...installation.account !== void 0 && { account: installation.account },
+          permissions,
+          ...typeof answer.repository_selection === "string" && {
+            repositories: answer.repository_selection
+          }
+        }
+      };
+      const until = Number.isFinite(expires) ? expires - EXPIRY_MARGIN_MS : this.#now() + 50 * 6e4;
+      this.#tokens.set(key, { ...token, until });
+      this.#deps.log?.("github.session_token.minted", "minted a GitHub App token for sessions", {
+        app: app.name,
+        installation: installation.id,
+        repo
+      });
+      return token;
+    })().finally(() => {
+      this.#minting.delete(key);
+    });
+    this.#minting.set(key, minting);
+    return minting;
+  }
+  /**
+   * One request as the App (its JWT); undefined on a 404 of an installation
+   * lookup. Errors name the App and the status, never the key or a token.
+   */
+  async #call(app, path3, method, repo, body) {
+    const jwt = appJwt(app.appId, await this.#key(app), this.#now());
+    let response;
+    try {
+      response = await this.#fetch(new URL(path3, GITHUB_API2), {
+        method: method ?? "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${jwt}`,
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "teleclaude",
+          ...body !== void 0 && { "content-type": "application/json" }
+        },
+        ...body !== void 0 && { body: JSON.stringify(body) }
+      });
+    } catch (error) {
+      throw new TokenRefusal(`GitHub couldn't be reached: ${error.name}`);
+    }
+    if (response.status === 404 && repo !== void 0) {
+      return void 0;
+    }
+    if (!response.ok) {
+      this.#deps.log?.("github.session_token.failed", "GitHub refused the App", {
+        app: app.name,
+        status: response.status
+      });
+      throw new TokenRefusal(
+        response.status === 401 ? `GitHub refused the App ${app.name}'s signature (401): check its app-id, its key and the clock` : `GitHub answered ${response.status} for the App ${app.name}`
+      );
+    }
+    try {
+      return await response.json();
+    } catch {
+      throw new TokenRefusal(`GitHub's answer for the App ${app.name} wasn't JSON`);
+    }
+  }
+  async #key(app) {
+    const known = this.#keys.get(app.keyFile);
+    if (known !== void 0) {
+      return known;
+    }
+    let key;
+    try {
+      key = await (this.#deps.readKey ?? readPrivateKey)(app.keyFile);
+    } catch (error) {
+      throw new TokenRefusal(`the App ${app.name}'s key: ${error.message}`);
+    }
+    this.#keys.set(app.keyFile, key);
+    return key;
+  }
+};
+async function readPrivateKey(file) {
+  let info;
+  try {
+    info = await stat(file);
+  } catch {
+    throw new Error(`cannot read ${file}`);
+  }
+  if (!info.isFile()) {
+    throw new Error(`${file} is not a file`);
+  }
+  if (process.platform !== "win32" && (info.mode & 63) !== 0) {
+    throw new Error(`${file} may be read by others; chmod 600 it`);
+  }
+  try {
+    return createPrivateKey(await readFile2(file));
+  } catch {
+    throw new Error(`${file} is not a PEM private key`);
+  }
+}
+__name(readPrivateKey, "readPrivateKey");
+function appJwt(appId, key, now) {
+  const b64 = /* @__PURE__ */ __name((value2) => Buffer.from(JSON.stringify(value2)).toString("base64url"), "b64");
+  const seconds = Math.floor(now / 1e3);
+  const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({
+    iat: seconds - 60,
+    exp: seconds + 540,
+    iss: appId
+  })}`;
+  return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(key, "base64url")}`;
+}
+__name(appJwt, "appJwt");
+function describeToken(token, repo) {
+  const as = token.as.kind === "personal" ? "the bot owner's own GitHub token: you act as the owner on GitHub" : `an installation token of the GitHub App ${token.as.app}${token.as.account === void 0 ? "" : ` on ${token.as.account}`}: you act as the App's bot on GitHub${Object.keys(token.as.permissions).length === 0 ? "" : ` (permissions: ${Object.entries(token.as.permissions).map(([name, level]) => `${name}:${level}`).join(", ")})`}`;
+  return [
+    `GitHub token${repo === void 0 ? "" : ` for ${repo}`}, ${as}${token.expiresAt === void 0 ? "" : `; it expires at ${token.expiresAt}`}.`,
+    ...token.note === void 0 ? [] : [`Note: ${token.note}`],
+    token.token.reveal(),
+    "",
+    "Use it as GH_TOKEN for gh, or let git get it itself with `teleclaude git-credential` (the teleclaude:extensions skill says how). Keep it out of files, commits, logs and messages."
+  ].join("\n");
+}
+__name(describeToken, "describeToken");
 
 // extensions/github/user-store.ts
 var GITHUB_USERS_SCHEMA = `
@@ -9600,7 +10002,7 @@ import {
   randomBytes as randomBytes3,
   timingSafeEqual
 } from "node:crypto";
-import { mkdir, readFile as readFile2, writeFile } from "node:fs/promises";
+import { mkdir, readFile as readFile3, writeFile } from "node:fs/promises";
 import path2 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API3 = "https://api.github.com";
@@ -9609,7 +10011,7 @@ var REFRESH_AHEAD_MS = 5 * 60 * 1e3;
 var CAN_WRITE_TTL_MS = 5 * 60 * 1e3;
 var MAX_PENDING = 500;
 var MAX_PENDING_PER_USER = 5;
-var TIMEOUT_MS2 = 15e3;
+var TIMEOUT_MS3 = 15e3;
 var SECRET_REREAD_MS = 6e4;
 var KEY_BYTES = 32;
 var WRITE_LIMIT = { count: 10, windowMs: 6e4 };
@@ -9826,7 +10228,7 @@ var GithubUsers = class {
           {
             method: "DELETE",
             redirect: "error",
-            signal: AbortSignal.timeout(TIMEOUT_MS2),
+            signal: AbortSignal.timeout(TIMEOUT_MS3),
             headers: {
               ...apiHeaders(),
               authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
@@ -9921,7 +10323,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL(pullPath, GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        signal: AbortSignal.timeout(TIMEOUT_MS3),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status === 404) {
@@ -9954,7 +10356,7 @@ var GithubUsers = class {
       const response = await this.#fetch(new URL(`${pullPath}/reviews`, GITHUB_API3), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        signal: AbortSignal.timeout(TIMEOUT_MS3),
         headers: {
           ...apiHeaders(),
           authorization: `Bearer ${token.reveal()}`,
@@ -10047,7 +10449,7 @@ var GithubUsers = class {
         new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API3),
         {
           redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS2),
+          signal: AbortSignal.timeout(TIMEOUT_MS3),
           headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
         }
       );
@@ -10079,7 +10481,7 @@ var GithubUsers = class {
       response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        signal: AbortSignal.timeout(TIMEOUT_MS3),
         headers: {
           accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
@@ -10129,7 +10531,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL("/user", GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
+        signal: AbortSignal.timeout(TIMEOUT_MS3),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status !== 200) {
@@ -10208,7 +10610,7 @@ var GithubUsers = class {
       return this.#secret.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile2)(this.#deps.config.clientSecretFile)).toString("utf8").trim();
+      const raw = (await (this.#deps.readFile ?? readFile3)(this.#deps.config.clientSecretFile)).toString("utf8").trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
@@ -10233,7 +10635,7 @@ var GithubUsers = class {
   }
   async #loadKey() {
     const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile2;
+    const read = this.#deps.readFile ?? readFile3;
     try {
       const key2 = await read(file);
       if (key2.length !== KEY_BYTES) {
@@ -10318,7 +10720,7 @@ __name(createKeyFile, "createKeyFile");
 
 // extensions/github/webhook.ts
 import { createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFile as readFile3, stat } from "node:fs/promises";
+import { readFile as readFile4, stat as stat2 } from "node:fs/promises";
 var REMEMBERED_DELIVERIES = 1e3;
 var GithubWebhook = class {
   static {
@@ -10356,14 +10758,14 @@ var GithubWebhook = class {
     }
     const file = github.secretFile;
     try {
-      const info = await stat(file);
+      const info = await stat2(file);
       if (!info.isFile()) {
         throw new Error("it is not a file");
       }
       if ((info.mode & 63) !== 0) {
         throw new Error("group or others can read it; chmod 600 it");
       }
-      const value2 = (await readFile3(file, "utf8")).trim();
+      const value2 = (await readFile4(file, "utf8")).trim();
       if (value2.length < 16) {
         throw new Error("it holds no secret of at least 16 characters");
       }
@@ -10549,18 +10951,35 @@ function githubExtension(options = {}, handle = {}) {
       }
       let source;
       const access = config.access;
+      const logAt = /* @__PURE__ */ __name((event, text2, attributes) => {
+        if (event.endsWith(".failed")) {
+          sdk.log.warn(event, text2, attributes);
+        } else {
+          sdk.log.debug(event, text2, attributes);
+        }
+      }, "logAt");
+      let tokens;
       const proxy = access === void 0 ? void 0 : new GithubProxy({
         config: access,
         ...options.fetch !== void 0 && { fetch: options.fetch },
         ...options.env !== void 0 && { env: options.env },
-        log: /* @__PURE__ */ __name((event, text2, attributes) => {
-          if (event.endsWith(".failed")) {
-            sdk.log.warn(event, text2, attributes);
-          } else {
-            sdk.log.debug(event, text2, attributes);
-          }
-        }, "log")
+        log: logAt,
+        appToken: /* @__PURE__ */ __name(async (repo) => (await tokens?.token(repo))?.token, "appToken")
       });
+      if (proxy !== void 0) {
+        tokens = new SessionTokens({
+          apps: config.apps,
+          repos: access?.repos ?? [],
+          ownToken: /* @__PURE__ */ __name(() => proxy.ownToken(), "ownToken"),
+          ...options.fetch !== void 0 && { fetch: options.fetch },
+          ...options.now !== void 0 && { now: options.now },
+          ...options.readKey !== void 0 && { readKey: options.readKey },
+          log: logAt
+        });
+        handle.tokens = tokens;
+        registerTokenTool(sdk, tokens);
+        void tokens.checkCoverage();
+      }
       let users;
       if (access?.userAuth !== void 0) {
         users = new GithubUsers({
@@ -10729,7 +11148,8 @@ function githubExtension(options = {}, handle = {}) {
         ok: true,
         lines: [
           ...config.webhook !== void 0 ? [webhook.describe()] : [],
-          ...github.describe()
+          ...github.describe(),
+          ...tokens !== void 0 ? [tokens.describe()] : []
         ]
       }));
       watch.start();
@@ -10744,6 +11164,80 @@ function githubExtension(options = {}, handle = {}) {
   });
 }
 __name(githubExtension, "githubExtension");
+var TOKEN_SKILL = [
+  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: the bot owner's own token, or an installation token of the bot's GitHub App (you then act as the App's bot). With an App, name the repository (`repo: owner/name`); `app` picks one of the bot's Apps when several are installed there. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
+  "For git, let it ask teleclaude itself, once per clone (the session must stay attached to the bot):",
+  "```sh\ngit config credential.https://github.com.helper '!teleclaude git-credential --bot=<bot>'\ngit config credential.https://github.com.useHttpPath true\n```",
+  'and for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot> --repo=owner/name)" gh ...`. Without `teleclaude` on PATH, the plugin\'s `bin/teleclaude` works the same.'
+].join("\n\n");
+function registerTokenTool(sdk, tokens) {
+  sdk.tools.register({
+    name: "token",
+    description: "A GitHub token for this session, to push and open pull requests without keys of its own: the bot owner's own token, or an installation token of the bot's GitHub App for the repository (then it acts as the App's bot).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: {
+          type: "string",
+          description: "owner/name: the repository (needed when the bot uses a GitHub App)."
+        },
+        app: {
+          type: "string",
+          description: "One of the bot's GitHub Apps, when several are installed on the repository."
+        }
+      }
+    },
+    handle: /* @__PURE__ */ __name(async (input) => {
+      const asked = parseTokenInput(input);
+      if (typeof asked === "string") {
+        return { text: asked, error: true };
+      }
+      let token;
+      try {
+        token = await tokens.token(asked.repo, asked.app);
+      } catch (error) {
+        if (error instanceof TokenRefusal) {
+          return { text: error.message, error: true };
+        }
+        throw error;
+      }
+      sdk.log.info("session_token.given", "a session got a GitHub token", {
+        kind: token.as.kind,
+        ...token.as.kind === "app" && { app: token.as.app },
+        ...asked.repo !== void 0 && { repo: asked.repo.toLowerCase() }
+      });
+      return {
+        text: describeToken(token, asked.repo?.toLowerCase()),
+        data: {
+          token: token.token.reveal(),
+          ...token.expiresAt !== void 0 && { expiresAt: token.expiresAt },
+          as: token.as.kind === "app" ? { app: token.as.app } : "personal",
+          ...token.note !== void 0 && { note: token.note }
+        }
+      };
+    }, "handle")
+  });
+  sdk.skills.add(TOKEN_SKILL);
+}
+__name(registerTokenTool, "registerTokenTool");
+function parseTokenInput(input) {
+  const value2 = input ?? {};
+  const unknown = Object.keys(value2).filter((key) => key !== "repo" && key !== "app");
+  if (unknown.length > 0) {
+    return `unknown field(s) ${unknown.join(", ")}`;
+  }
+  if (value2.repo !== void 0 && (typeof value2.repo !== "string" || !GITHUB_REPO.test(value2.repo))) {
+    return "repo must be owner/name";
+  }
+  if (value2.app !== void 0 && (typeof value2.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(value2.app))) {
+    return "app must name one of the bot's GitHub Apps";
+  }
+  return {
+    ...typeof value2.repo === "string" && { repo: value2.repo },
+    ...typeof value2.app === "string" && { app: value2.app }
+  };
+}
+__name(parseTokenInput, "parseTokenInput");
 function legacyTarget(data) {
   const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
     data
@@ -10802,6 +11296,7 @@ var github_default = githubExtension();
 export {
   github_default as default,
   githubExtension,
-  parsePostApprove
+  parsePostApprove,
+  parseTokenInput
 };
 //# sourceMappingURL=github.mjs.map

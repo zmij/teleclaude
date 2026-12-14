@@ -25446,10 +25446,12 @@ function parseConfigBody(text4, source, managed, options2) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "sidecar",
+      "github"
     ],
     source
   );
+  const githubApps = root.github === void 0 || root.github === null ? void 0 : parseGithubRoot(root.github, `${source}: github`);
   const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
@@ -25728,7 +25730,14 @@ function parseConfigBody(text4, source, managed, options2) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...(() => {
-            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            const all = withGithubSection(
+              extensions,
+              watch,
+              webhooks,
+              githubAccess,
+              where,
+              githubApps
+            );
             return all === void 0 ? {} : { extensions: all };
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
@@ -26305,7 +26314,24 @@ function githubAccessOf(legacy, extensions, where) {
   return {};
 }
 __name(githubAccessOf, "githubAccessOf");
-function withGithubSection(extensions, watch, webhooks, github, where) {
+function parseGithubRoot(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["apps"], where);
+  if (map.apps === void 0 || map.apps === null) {
+    return void 0;
+  }
+  const apps = expectMap2(map.apps, `${where}.apps`);
+  for (const name of Object.keys(apps)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
+      throw new ConfigError(
+        `${where}.apps: ${JSON.stringify(name)} is not an App name (lower-case letters, digits and -)`
+      );
+    }
+  }
+  return { apps, at: `${where}.apps` };
+}
+__name(parseGithubRoot, "parseGithubRoot");
+function withGithubSection(extensions, watch, webhooks, github, where, apps) {
   const section = extensions?.find((entry) => entry.name === "github");
   if (section === void 0 && watch?.github === void 0 && webhooks?.github === void 0 && github.value === void 0) {
     return extensions;
@@ -26313,7 +26339,9 @@ function withGithubSection(extensions, watch, webhooks, github, where) {
   const value = {
     ...watch?.github !== void 0 && { watch: watch.github },
     ...webhooks?.github !== void 0 && { webhook: webhooks.github },
-    ...github.value !== void 0 && { access: github.value, accessAt: github.at }
+    ...github.value !== void 0 && { access: github.value, accessAt: github.at },
+    // The GitHub Apps of the whole config: the extension takes the ones the bot names.
+    ...github.value !== void 0 && apps !== void 0 && { apps: apps.apps, appsAt: apps.at }
   };
   return [
     ...(extensions ?? []).filter((entry) => entry !== section),
@@ -32017,7 +32045,10 @@ var options = {
   // extension-call: the tool's full name; extension-command: the extension and its line.
   tool: { type: "string" },
   extension: { type: "string" },
-  line: { type: "string" }
+  line: { type: "string" },
+  // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
+  repo: { type: "string" },
+  "github-app": { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -32268,6 +32299,16 @@ async function request(verb, sessionId) {
       }
       return { type: "extension-call", sessionId, tool: values.tool, input };
     }
+    case "github-token":
+      return {
+        type: "extension-call",
+        sessionId,
+        tool: "github_token",
+        input: {
+          ...values.repo !== void 0 && { repo: values.repo },
+          ...values["github-app"] !== void 0 && { app: values["github-app"] }
+        }
+      };
     case "extension-command":
       if (values.extension === void 0) {
         throw new Error("--extension is required");

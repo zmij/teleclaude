@@ -9646,10 +9646,12 @@ function parseConfigBody(text2, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "sidecar",
+      "github"
     ],
     source
   );
+  const githubApps = root.github === void 0 || root.github === null ? void 0 : parseGithubRoot(root.github, `${source}: github`);
   const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
@@ -9928,7 +9930,14 @@ function parseConfigBody(text2, source, managed, options) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...(() => {
-            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            const all = withGithubSection(
+              extensions,
+              watch,
+              webhooks,
+              githubAccess,
+              where,
+              githubApps
+            );
             return all === void 0 ? {} : { extensions: all };
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
@@ -10505,7 +10514,24 @@ function githubAccessOf(legacy, extensions, where) {
   return {};
 }
 __name(githubAccessOf, "githubAccessOf");
-function withGithubSection(extensions, watch, webhooks, github, where) {
+function parseGithubRoot(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["apps"], where);
+  if (map.apps === void 0 || map.apps === null) {
+    return void 0;
+  }
+  const apps = expectMap2(map.apps, `${where}.apps`);
+  for (const name of Object.keys(apps)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
+      throw new ConfigError(
+        `${where}.apps: ${JSON.stringify(name)} is not an App name (lower-case letters, digits and -)`
+      );
+    }
+  }
+  return { apps, at: `${where}.apps` };
+}
+__name(parseGithubRoot, "parseGithubRoot");
+function withGithubSection(extensions, watch, webhooks, github, where, apps) {
   const section = extensions?.find((entry) => entry.name === "github");
   if (section === void 0 && watch?.github === void 0 && webhooks?.github === void 0 && github.value === void 0) {
     return extensions;
@@ -10513,7 +10539,9 @@ function withGithubSection(extensions, watch, webhooks, github, where) {
   const value = {
     ...watch?.github !== void 0 && { watch: watch.github },
     ...webhooks?.github !== void 0 && { webhook: webhooks.github },
-    ...github.value !== void 0 && { access: github.value, accessAt: github.at }
+    ...github.value !== void 0 && { access: github.value, accessAt: github.at },
+    // The GitHub Apps of the whole config: the extension takes the ones the bot names.
+    ...github.value !== void 0 && apps !== void 0 && { apps: apps.apps, appsAt: apps.at }
   };
   return [
     ...(extensions ?? []).filter((entry) => entry !== section),
@@ -13056,6 +13084,13 @@ var USAGE = `Usage:
   teleclaude relay <bot>
       What a session on another host runs here over SSH: connect to the bot's
       sidecar as this account and pass the connection through stdin/stdout.
+  teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
+      A git credential helper: a GitHub token from the bot's GitHub extension for the
+      session it runs in (the bot owner's own token, or the bot's GitHub App's).
+      Set it up with: git config credential.https://github.com.helper '!teleclaude
+      git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
+  teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
+      Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude --version
   teleclaude --help
 
@@ -13112,6 +13147,43 @@ var VALUED = /* @__PURE__ */ new Set([
   "--stall-tool",
   "--role"
 ]);
+function parseCredentialArgs(command, rest) {
+  const credential = {};
+  const keys = {
+    "--bot": "bot",
+    "--repo": "repo",
+    "--app": "app",
+    "--session": "session"
+  };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (!arg.startsWith("-")) {
+      if (command === "git-credential" && credential.operation === void 0) {
+        credential.operation = arg;
+        continue;
+      }
+      return { kind: "error", message: `${command}: unexpected "${arg}"` };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!(name in keys)) {
+      return { kind: "error", message: `${command}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: `${command}: ${name} needs a value` };
+    }
+    credential[keys[name]] = value;
+  }
+  if (command === "git-credential" && credential.operation === void 0) {
+    return {
+      kind: "error",
+      message: "git-credential: git names the operation (get, store or erase)"
+    };
+  }
+  return { kind: command, credential };
+}
+__name(parseCredentialArgs, "parseCredentialArgs");
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (command === void 0 || command === "--help" || command === "-h" || command === "help") {
@@ -13129,6 +13201,9 @@ function parseArgs(argv) {
       return { kind: "error", message: "relay takes the bot's name, and nothing else" };
     }
     return { kind: "relay", bot };
+  }
+  if (command === "git-credential" || command === "github-token") {
+    return parseCredentialArgs(command, rest);
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
@@ -15658,6 +15733,98 @@ function contentBlocks(record) {
 }
 __name(contentBlocks, "contentBlocks");
 
+// src/wrapper/credential.ts
+var TOKEN_TOOL = "github_token";
+function parseCredentialInput(text2) {
+  const attributes = /* @__PURE__ */ new Map();
+  for (const line of text2.split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq > 0) {
+      attributes.set(line.slice(0, eq), line.slice(eq + 1).replace(/\r$/, ""));
+    }
+  }
+  return attributes;
+}
+__name(parseCredentialInput, "parseCredentialInput");
+function repoOfPath(path11) {
+  if (path11 === void 0) {
+    return void 0;
+  }
+  const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
+    path11
+  );
+  return match === null ? void 0 : `${match[1]}/${match[2]}`;
+}
+__name(repoOfPath, "repoOfPath");
+async function tokenOf(args, repo, deps) {
+  const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
+  if (sessionId === void 0 || sessionId === "") {
+    return {
+      problem: "no session: run it in a Claude Code session attached to the bot (or name one with --session)"
+    };
+  }
+  let answer;
+  try {
+    answer = await deps.ask(args.bot, sessionId, {
+      ...repo !== void 0 && { repo },
+      ...args.app !== void 0 && { app: args.app }
+    });
+  } catch (error) {
+    return { problem: error.message };
+  }
+  if (answer.error === true) {
+    return { problem: answer.text };
+  }
+  const token = answer.data?.token;
+  if (typeof token !== "string" || token === "" || /\s/.test(token)) {
+    return { problem: "the bot answered without a token (is its GitHub extension up to date?)" };
+  }
+  const note2 = answer.data?.note;
+  return { token, ...typeof note2 === "string" && note2 !== "" && { note: note2 } };
+}
+__name(tokenOf, "tokenOf");
+async function gitCredential(args, deps) {
+  const input = await deps.readStdin();
+  if (args.operation !== "get") {
+    return 0;
+  }
+  const attributes = parseCredentialInput(input);
+  const host = attributes.get("host")?.toLowerCase();
+  if (attributes.get("protocol") !== "https" || host !== "github.com") {
+    return 0;
+  }
+  const repo = args.repo ?? repoOfPath(attributes.get("path"));
+  const got = await tokenOf(args, repo, deps);
+  if ("problem" in got) {
+    deps.err(
+      `teleclaude git-credential: ${got.problem}${repo === void 0 && attributes.get("path") === void 0 ? " (git sent no repository: git config credential.https://github.com.useHttpPath true)" : ""}`
+    );
+    return 1;
+  }
+  if (got.note !== void 0) {
+    deps.err(`teleclaude git-credential: ${got.note}`);
+  }
+  deps.out(`username=x-access-token
+password=${got.token}
+`);
+  return 0;
+}
+__name(gitCredential, "gitCredential");
+async function githubToken(args, deps) {
+  const got = await tokenOf(args, args.repo, deps);
+  if ("problem" in got) {
+    deps.err(`teleclaude github-token: ${got.problem}`);
+    return 1;
+  }
+  if (got.note !== void 0) {
+    deps.err(`teleclaude github-token: ${got.note}`);
+  }
+  deps.out(`${got.token}
+`);
+  return 0;
+}
+__name(githubToken, "githubToken");
+
 // src/wrapper/link.ts
 function formatOf(options) {
   return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
@@ -17831,6 +17998,10 @@ ${USAGE}
         err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
       });
+    case "git-credential":
+      return gitCredential(parsed.credential, credentialDeps());
+    case "github-token":
+      return githubToken(parsed.credential, credentialDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -17863,6 +18034,48 @@ ${USAGE}
   }
 }
 __name(main, "main");
+function credentialDeps() {
+  return {
+    env: process.env,
+    readStdin: /* @__PURE__ */ __name(async () => {
+      if (process.stdin.isTTY) {
+        return "";
+      }
+      const chunks = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    }, "readStdin"),
+    out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
+    err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
+`), "err"),
+    ask: /* @__PURE__ */ __name(async (bot, sessionId, input) => {
+      const target = await resolveTarget(void 0, bot);
+      let connection;
+      try {
+        connection = await connectToBot(target.bot);
+      } catch (error) {
+        if (error instanceof SidecarError) {
+          throw error;
+        }
+        throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+      }
+      try {
+        const reply = await connection.request({
+          type: "extension-call",
+          sessionId,
+          tool: TOKEN_TOOL,
+          input
+        });
+        return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+      } finally {
+        connection.close();
+      }
+    }, "ask")
+  };
+}
+__name(credentialDeps, "credentialDeps");
 async function shareDeps() {
   const configFile = defaultConfigPath();
   return {
