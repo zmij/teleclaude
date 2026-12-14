@@ -26,6 +26,7 @@ service. Everything that knows a particular service lives in a plugin.
 
 - **A very powerful Mini App.** A plugin is code plus a manifest, like an app. Unlike an app, it
   isn't a web page, and it reaches more of the sidecar: event sources, endpoints, session tools,
+  commands on both sides, a hook into spawning sessions,
   its config section, and its health and status (the [SDK surface](#the-sdk-surface)).
 - **Loaded into the sidecar process.** The sidecar imports the plugin's module when it starts.
   There is no separate plugin process: no sidecar to a sidecar. A plugin runs with the sidecar's
@@ -84,6 +85,27 @@ and the sidecar hands it to the plugin's handler.
 Any session attached to the bot may call them. The only gates are the ones every request already
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate
 trust model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
+
+### Commands
+
+A plugin defines its own **commands**, on both sides:
+
+- **Telegram:** bot commands (`/name`), registered like code commands today
+  ([Commands](../commands.md)). They show in the bot's command menu while the plugin is on, and
+  the reserved names stay refused.
+- **Session:** subcommands of `/teleclaude` (for example `/teleclaude github ...`), which the
+  session's teleclaude plugin passes to the sidecar and the sidecar hands to the plugin.
+
+### Spawning sessions
+
+A plugin may take part in **spawning** new sessions ([#266](https://github.com/zmij/teleclaude/issues/266)):
+
+- ask the sidecar to spawn a session;
+- shape the spawn: for example, the GitHub plugin asks for a new session in a new worktree of
+  the repository, on a branch for an issue or a pull request.
+
+The spawning design itself comes later. This section only records that plugins get a hook into
+it.
 
 ### Buttons
 
