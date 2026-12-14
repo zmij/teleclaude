@@ -2826,6 +2826,30 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       both: { description: "alpha's" },
     });
   });
+
+  it("reports a command two sessions' projects add in status: whose wins, whose is shadowed (#268)", async () => {
+    await start();
+    await two();
+    await ctl({
+      type: "commands",
+      sessionId: "b",
+      commands: { deploy: { description: "beta's" }, both: { description: "beta's" } },
+    } as never);
+    expect(server.commandClashes).toEqual([]);
+    await ctl({
+      type: "commands",
+      sessionId: "a",
+      commands: { both: { description: "alpha's" } },
+    } as never);
+    const clash = {
+      command: "both",
+      winner: { sessionId: "a", name: "alpha" },
+      shadowed: [{ sessionId: "b", name: "beta" }],
+    };
+    expect(server.commandClashes).toEqual([clash]);
+    const reply = await ctl({ type: "status", sessionId: "a" });
+    expect(reply.status?.commandClashes).toEqual([clash]);
+  });
 });
 
 describe("sidecar IPC: choosing the front desk (#225, step 5)", () => {
