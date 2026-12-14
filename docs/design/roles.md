@@ -198,7 +198,7 @@ add-dirs: [~/src/shared-lib] # more folders the session may access
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (today's --claude)
 harness: # the harness's own settings; more to come (TBD)
   plugins: [] # claude's --plugin-dir
-  settings: settings.json # claude's --settings
+  settings: settings.json # claude's --settings: a path, or the settings inline (a mapping)
   tools: { allow: [], deny: [] } # claude's --allowedTools, --disallowedTools
 model: # the model and its settings
   name: opus
@@ -206,23 +206,29 @@ model: # the model and its settings
 spawn: {} # TBD: settings for spawning sibling sessions
 teleclaude: # for starters the bots to attach to and the roles on each; more to follow
   bots:
-    my_bot: { roles: [designer] }
+    my_bot: { roles: [designer] } # the first: the wrapper's own, unless --bot names another
     other_bot: {} # no roles: the bot's default role
 ```
 
 **Precedence:** `teleclaude run`'s options win over the wrapper config for every key, as a rule of
 thumb (the owner's decision), and a person's command wins over both for roles. Arguments after
 `--` count as options: `--model`, `--effort` and `--settings` there replace the config's; folders,
-plugins and tool lists add up.
+plugins and tool lists add up. `harness.settings` is a path or a mapping; a mapping goes to
+`--settings` as JSON, its contents unchecked.
 
 **Paths** starting with `~` are taken from the home folder, other relative ones from the config
 file's folder. **Checked strictly** at start: an unknown key or a value of the wrong kind stops the
 wrapper with a message naming the file and the key; a non-empty `spawn:` is refused until it is
 built.
 
-**One bot per wrapper** for now: a config naming one bot attaches to it, one naming several needs
-`--bot` to choose which; the others are not attached. Attaching one wrapped session to several bots
-is an open point.
+**Every listed bot is attached**, each with its roles: the wrapper writes one `/teleclaude connect
+<bot>` per bot into claude's input, its own bot first, and passes the roles per bot in
+`TELECLAUDE_ROLES` (`bot=role,role;bot=role`; the plugin still takes a bare `role,role` as for
+every bot). The **wrapper's own bot** is `--bot`'s, else the first listed, else the project's:
+the wrapper's own link to the sidecar, and so the session's terminal (the owner's private chat),
+is on that bot only, and the bot config's `wrapper:` settings are its. `--role` replaces the
+config's roles on the wrapper's own bot only. On the other bots the owner's private chat reaches
+the session as plugin events, as for any attached session.
 
 ### Peer sessions
 
@@ -268,9 +274,9 @@ A sketch, not a plan:
   shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` on
   `teleclaude run`, replacing `--front-desk`.
 - **Wrapper config** (`src/wrapper/wrapper-config.ts`): `--config` and `.teleclaude.yaml` read
-  into the same settings `teleclaude run`'s options fill, options applied over them; the bot and
-  its roles under `teleclaude:` passed on to the attach, the harness's settings to claude as
-  arguments.
+  into the same settings `teleclaude run`'s options fill, options applied over them; the bots and
+  their roles under `teleclaude:` passed on to the attaches (one connect per bot, the roles per bot
+  in `TELECLAUDE_ROLES`), the harness's settings to claude as arguments.
 - **Misconfiguration:** a role with `pick` and no chooser is reported to the owner when the bot
   config loads, and routed as `first-available`.
 - **Stand-ins and kept work** (answer 3): `roles_held` in the store (schema 49) is the evidence
@@ -284,5 +290,5 @@ A sketch, not a plan:
 - **The wrapper config's TBD keys:** the harness's settings beyond plugins, a settings file and
   tools (the permission mode, MCP servers, a system prompt, ...), and spawn settings for sibling
   sessions.
-- **Several bots per wrapped session:** the config's `teleclaude.bots` can name several, but the
-  wrapper attaches to one.
+- **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's
+  terminal; whether the others' should be too (one wrapper link per bot) is for the owner to say.

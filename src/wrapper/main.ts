@@ -321,7 +321,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
     }
     throw error;
   }
-  const { cwd, bot, roles } = effective;
+  const { cwd, bot, roles, others } = effective;
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -389,7 +389,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const linking = link.run(linkController.signal);
   const version = readBuild().version;
   log(
-    `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
+    `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
   );
   if (configFile !== undefined) {
     log(`wrapper config: ${configFile}`);
@@ -462,7 +462,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
       cwd,
       ...(bot !== undefined && { bot }),
       name,
-      ...(roles.length > 0 && { roles }),
+      ...(others.length > 0 && { others: others.map((other) => other.bot) }),
+      // Keyed by the bot's name: the project's bot when the wrapper's own is not named.
+      roles: new Map([
+        [target.bot.name, roles],
+        ...others.map((other): [string, string[]] => [other.bot, other.roles]),
+      ]),
       ...(run.permissionMode !== undefined && { permissionMode: run.permissionMode }),
       ...(shell !== undefined && { shell }),
       configArgs: effective.configArgs,

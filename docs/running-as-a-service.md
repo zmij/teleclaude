@@ -214,15 +214,26 @@ add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --a
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
 harness:
   plugins: [~/src/my-plugin] # plugin folders (claude's --plugin-dir)
-  settings: claude-settings.json # a settings file (claude's --settings)
+  settings: claude-settings.json # claude's --settings: a settings file, or the settings inline
   tools: { allow: ["Bash(git *)"], deny: [WebFetch] } # --allowedTools, --disallowedTools
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
 spawn: {} # planned: settings for spawning sibling sessions; must stay empty for now
 teleclaude:
-  bots:
-    my_bot: { roles: [designer] } # the bot to attach to, and the session's roles on it
+  bots: # the bots to attach to, and the session's roles on each
+    my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
+    other_bot: {} # no roles: the bot's default role
+```
+
+`harness.settings` takes a path, or the settings themselves as a mapping, passed to claude as JSON;
+what they hold is claude's business:
+
+```yaml
+harness:
+  settings:
+    permissions: { allow: ["Bash(pnpm *)"] }
+    env: { NODE_OPTIONS: --max-old-space-size=4096 }
 ```
 
 Every key is optional. Paths starting with `~` are taken from your home folder, other relative
@@ -230,12 +241,20 @@ paths from the config file's folder. The file is checked when the wrapper starts
 value of the wrong kind, an unknown effort level or an invalid role stops it with a message naming
 the file and the key (exit code 2).
 
-`teleclaude run`'s options win over the config, key by key: `--bot`, `--role` (all of the config's
-roles for that bot are replaced), `--claude`, and `--model`, `--effort` and `--settings` after
-`--`. Folders, plugins and tool lists add up: claude gets the config's and the ones after `--`.
-The wrapper attaches to one bot: a config naming one bot attaches to it; one naming several needs
-`--bot` to choose (the others are not attached), and `--bot` naming a bot the config doesn't list
-gives the session no roles from it.
+`teleclaude run`'s options win over the config, key by key: `--bot`, `--role`, `--claude`, and
+`--model`, `--effort` and `--settings` after `--`. Folders, plugins and tool lists add up: claude
+gets the config's and the ones after `--`.
+
+The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
+wrapper's own: `--bot` picks it, else it is the first listed (without bots in the config, the
+project's bot). `--role` sets the roles on that bot only, replacing the config's for it; the other
+bots keep the config's. `--bot` naming a bot the config doesn't list makes that one the wrapper's
+own, with `--role`'s roles only, and the listed ones are attached too.
+
+Only the wrapper's own bot is the session's terminal: your private chat with it is where the
+session's turns, drafts, questions and permission requests go, and the bot config's `wrapper:`
+settings are that bot's. On the other bots the session is attached like any other session: your
+private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml

@@ -65,12 +65,17 @@ export interface SupervisorOptions {
   claude: string;
   /** The project folder the session runs in. */
   cwd: string;
-  /** The bot to attach to; the project's default bot when absent. */
+  /** The wrapper's own bot, attached first; the project's default bot when absent. */
   bot?: string;
+  /** More bots the session attaches to, after the wrapper's own (the wrapper config's). */
+  others?: readonly string[];
   /** The session's name: its identity with the bot is kept per project and name (#225). */
   name?: string;
-  /** The session's roles on the bot (`--role`, docs/design/roles.md): TELECLAUDE_ROLES. */
-  roles?: readonly string[];
+  /**
+   * The session's roles on each bot, by the bot's name (`--role`, the wrapper config's
+   * `teleclaude.bots`; docs/design/roles.md): TELECLAUDE_ROLES, see {@link rolesEnv}.
+   */
+  roles?: ReadonlyMap<string, readonly string[]>;
   permissionMode?: string;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
@@ -134,6 +139,17 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
 /** The stdin line of a user message. */
 export function userMessage(text: string): string {
   return JSON.stringify({ type: "user", message: { role: "user", content: text } });
+}
+
+/**
+ * TELECLAUDE_ROLES for the session's roles on each bot: `bot=role,role;bot=role`; bots
+ * without roles are left out. Undefined when no bot has any.
+ */
+export function rolesEnv(roles: ReadonlyMap<string, readonly string[]>): string | undefined {
+  const entries = [...roles]
+    .filter(([, list]) => list.length > 0)
+    .map(([bot, list]) => `${bot}=${list.join(",")}`);
+  return entries.length === 0 ? undefined : entries.join(";");
 }
 
 /** The command that attaches a fresh session to its bot. */
@@ -236,8 +252,9 @@ async function runOnce(
   if (options.name !== undefined) {
     env.TELECLAUDE_NAME = options.name;
   }
-  if (options.roles !== undefined && options.roles.length > 0) {
-    env.TELECLAUDE_ROLES = options.roles.join(",");
+  const roles = options.roles === undefined ? undefined : rolesEnv(options.roles);
+  if (roles !== undefined) {
+    env.TELECLAUDE_ROLES = roles;
   }
   if (options.shell !== undefined) {
     env.SHELL = options.shell;
@@ -251,6 +268,10 @@ async function runOnce(
   // connect also brings the init that confirms the session (#216). It is a
   // local command: no model turn.
   child.write(userMessage(connectCommand(options.bot)));
+  // Then every other bot it is to attach to, each with its own roles.
+  for (const other of options.others ?? []) {
+    child.write(userMessage(connectCommand(other)));
+  }
   deps.hooks?.started?.((line) => child.write(line), {
     connecting: true,
     ...(child.pid !== undefined && { pid: child.pid }),

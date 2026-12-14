@@ -84,6 +84,10 @@ describe("parseWrapperConfig", () => {
     refuses("teleclaude: { bots: [a] }", /teleclaude\.bots must be a mapping/);
     refuses("teleclaude: { bots: { a: { roles: [Designer] } } }", /"Designer" is not a role/);
     refuses("teleclaude: { bots: { a: { roles: [generic] } } }", /"generic" is not a role/);
+    refuses("teleclaude: { bots: { 'a b': } }", /"a b" is not a bot name/);
+    refuses("harness: { settings: [a] }", /harness\.settings must be a path or a mapping/);
+    refuses("harness: { settings: 3 }", /harness\.settings must be a path or a mapping/);
+    refuses("harness: { settings: '' }", /harness\.settings must be a non-empty string/);
     refuses("dir: [unclosed", /^\/etc\/wrap\/proj\.yaml: not valid YAML/);
     expect(() => parse("dri: x")).toThrowError(WrapperConfigError);
   });
@@ -121,11 +125,13 @@ describe("effectiveRun", () => {
       cwd: "/launch",
       bot: "b",
       roles: ["x"],
+      others: [],
       configArgs: [],
     });
     expect(effectiveRun(run(), undefined, "/launch")).toEqual({
       cwd: "/launch",
       roles: [],
+      others: [],
       configArgs: [],
     });
   });
@@ -136,6 +142,7 @@ describe("effectiveRun", () => {
       claude: "/home/u/.local/bin/claude",
       bot: "my_bot",
       roles: ["designer", "reviewer"],
+      others: [],
       configArgs: [
         "--add-dir",
         "/home/u/src/shared-lib",
@@ -183,21 +190,55 @@ describe("effectiveRun", () => {
     expect(effective.configArgs).toContain("--add-dir");
   });
 
-  it("with --bot naming a bot the config doesn't: no roles from the config", () => {
+  it("with --bot naming a bot the config doesn't: that one is the wrapper's, the listed ones attach too", () => {
     expect(effectiveRun(run("--bot", "other"), parse(FULL), "/launch")).toMatchObject({
       bot: "other",
       roles: [],
+      others: [{ bot: "my_bot", roles: ["designer", "reviewer"] }],
     });
   });
 
-  it("needs --bot when the config names several bots", () => {
-    const config = parse("teleclaude: { bots: { a: { roles: [x] }, b: { roles: [y] } } }");
-    expect(() => effectiveRun(run(), config, "/launch")).toThrowError(
-      /teleclaude\.bots names a, b, but the wrapper attaches to one bot: choose it with --bot/,
-    );
+  it("attaches to every listed bot: the first (or --bot's) is the wrapper's own", () => {
+    const config = parse("teleclaude: { bots: { a: { roles: [x] }, b: { roles: [y, z] }, c: } }");
+    expect(effectiveRun(run(), config, "/launch")).toMatchObject({
+      bot: "a",
+      roles: ["x"],
+      others: [
+        { bot: "b", roles: ["y", "z"] },
+        { bot: "c", roles: [] },
+      ],
+    });
     expect(effectiveRun(run("--bot", "b"), config, "/launch")).toMatchObject({
       bot: "b",
-      roles: ["y"],
+      roles: ["y", "z"],
+      others: [
+        { bot: "a", roles: ["x"] },
+        { bot: "c", roles: [] },
+      ],
     });
+    // --role replaces the roles on the wrapper's own bot only.
+    expect(effectiveRun(run("--bot", "b", "--role", "lead"), config, "/launch")).toMatchObject({
+      bot: "b",
+      roles: ["lead"],
+      others: [
+        { bot: "a", roles: ["x"] },
+        { bot: "c", roles: [] },
+      ],
+    });
+  });
+
+  it("passes inline harness settings to claude as JSON", () => {
+    const config = parse(
+      "harness:\n  settings:\n    permissions: { allow: [Read] }\n    env: { A: '1' }\n",
+    );
+    expect(config.settings).toEqual({ permissions: { allow: ["Read"] }, env: { A: "1" } });
+    expect(effectiveRun(run(), config, "/launch").configArgs).toEqual([
+      "--settings",
+      JSON.stringify({ permissions: { allow: ["Read"] }, env: { A: "1" } }),
+    ]);
+    // The command line still wins.
+    expect(effectiveRun(run("--", "--settings", "x.json"), config, "/launch").configArgs).toEqual(
+      [],
+    );
   });
 });

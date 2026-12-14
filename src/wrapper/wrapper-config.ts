@@ -7,6 +7,7 @@
  */
 import path from "node:path";
 import { parse } from "yaml";
+import { BOT_NAME } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { RunArgs } from "./args.js";
 
@@ -28,15 +29,18 @@ export interface WrapperConfig {
   claude?: string;
   /** `harness.plugins`: plugin folders (claude's --plugin-dir). */
   plugins: string[];
-  /** `harness.settings`: a settings file (claude's --settings). */
-  settings?: string;
+  /**
+   * `harness.settings`: claude's --settings, a settings file (its path, resolved) or the
+   * settings themselves (a mapping, passed on as JSON).
+   */
+  settings?: string | Record<string, unknown>;
   /** `harness.tools.allow` / `deny`: claude's --allowedTools / --disallowedTools. */
   allowTools: string[];
   denyTools: string[];
   /** `model.name`, `model.effort`: claude's --model and --effort. */
   model?: string;
   effort?: Effort;
-  /** `teleclaude.bots`: the bots to attach to, with the session's roles on each. */
+  /** `teleclaude.bots`: the bots to attach to, in order, with the session's roles on each. */
   bots: Map<string, { roles: string[] }>;
 }
 
@@ -92,7 +96,15 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
       );
     }
     if (harness.settings !== undefined) {
-      config.settings = place(harness.settings, "harness.settings");
+      // A path, or the settings inline: their contents are claude's business.
+      config.settings =
+        typeof harness.settings === "string"
+          ? place(harness.settings, "harness.settings")
+          : typeof harness.settings === "object" &&
+              harness.settings !== null &&
+              !Array.isArray(harness.settings)
+            ? (harness.settings as Record<string, unknown>)
+            : fail("harness.settings must be a path or a mapping of settings");
     }
     if (harness.tools !== undefined) {
       const tools = mapping(harness.tools, "harness.tools", fail);
@@ -136,6 +148,9 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
       const bots = mapping(teleclaude.bots, "teleclaude.bots", fail);
       for (const [bot, value] of Object.entries(bots)) {
         const where = `teleclaude.bots.${bot}`;
+        if (!BOT_NAME.test(bot)) {
+          fail(`${where}: "${bot}" is not a bot name (letters, digits, _ and -)`);
+        }
         const entry = value === null ? {} : mapping(value, where, fail);
         known(entry, ["roles"], `${where}.`, fail);
         const roles: string[] = [];
@@ -189,16 +204,24 @@ export interface EffectiveRun {
   cwd: string;
   /** The claude executable asked for, if any (else the one on PATH). */
   claude?: string;
-  /** The bot to attach to; undefined: the project's bot. */
+  /**
+   * The wrapper's own bot, whose owner's private chat is the session's terminal: `--bot`,
+   * else the first in `teleclaude.bots`; undefined: the project's bot.
+   */
   bot?: string;
+  /** The session's roles on the wrapper's own bot. */
   roles: string[];
+  /** The other bots the session attaches to, with its roles on each. */
+  others: { bot: string; roles: string[] }[];
   /** claude arguments from the config, ahead of the ones after `--`. */
   configArgs: string[];
 }
 
 /**
  * Merges `teleclaude run`'s options with the wrapper config: the command line wins for
- * every key. The wrapper attaches to one bot; a config naming several needs `--bot`.
+ * every key. The session attaches to every bot in `teleclaude.bots`, and to `--bot`'s;
+ * `--bot` picks the wrapper's own bot (else the first listed), and `--role` replaces the
+ * config's roles on that bot only.
  */
 export function effectiveRun(
   run: RunArgs,
@@ -206,17 +229,13 @@ export function effectiveRun(
   launchDir: string,
 ): EffectiveRun {
   const cwd = config?.dir ?? launchDir;
-  const bots = config === undefined ? [] : [...config.bots.keys()];
-  let bot = run.bot;
-  if (bot === undefined && bots.length === 1) {
-    bot = bots[0];
-  } else if (bot === undefined && bots.length > 1) {
-    throw new WrapperConfigError(
-      `${config?.file}: teleclaude.bots names ${bots.join(", ")}, but the wrapper attaches to one bot: choose it with --bot`,
-    );
-  }
+  const listed = config === undefined ? [] : [...config.bots.entries()];
+  const bot = run.bot ?? listed[0]?.[0];
   const configured = bot === undefined ? undefined : config?.bots.get(bot);
   const roles = run.roles.length > 0 ? run.roles : (configured?.roles ?? []);
+  const others = listed
+    .filter(([name]) => name !== bot)
+    .map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run.claude ?? config?.claude;
   const given = new Set(run.extraArgs.map((arg) => arg.split("=")[0]));
   const configArgs: string[] = [];
@@ -228,7 +247,10 @@ export function effectiveRun(
       configArgs.push("--plugin-dir", dir);
     }
     if (config.settings !== undefined && !given.has("--settings")) {
-      configArgs.push("--settings", config.settings);
+      configArgs.push(
+        "--settings",
+        typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings),
+      );
     }
     if (config.allowTools.length > 0) {
       configArgs.push("--allowedTools", ...config.allowTools);
@@ -248,6 +270,7 @@ export function effectiveRun(
     ...(claude !== undefined && { claude }),
     ...(bot !== undefined && { bot }),
     roles,
+    others,
     configArgs,
   };
 }

@@ -9,6 +9,7 @@ import {
   MAX_FAILED_RESUMES,
   nextBackoff,
   parseOutputLine,
+  rolesEnv,
   type SpawnRequest,
   type SupervisorDeps,
   supervise,
@@ -226,6 +227,21 @@ describe("parseOutputLine", () => {
   });
 });
 
+describe("rolesEnv", () => {
+  it("writes each bot's roles, leaving out bots without any", () => {
+    expect(
+      rolesEnv(
+        new Map([
+          ["a", ["x", "y"]],
+          ["b", []],
+          ["c", ["z"]],
+        ]),
+      ),
+    ).toBe("a=x,y;c=z");
+    expect(rolesEnv(new Map([["a", []]]))).toBeUndefined();
+  });
+});
+
 describe("nextBackoff", () => {
   it("starts at 5 s, doubles to 5 min, and starts over after a healthy run", () => {
     expect(nextBackoff(undefined, 0)).toBe(FIRST_BACKOFF_MS);
@@ -245,7 +261,12 @@ describe("supervise", () => {
         ...base,
         bot: "my_bot",
         name: "api",
-        roles: ["front-desk", "designer"],
+        others: ["side_bot", "plain_bot"],
+        roles: new Map([
+          ["my_bot", ["front-desk", "designer"]],
+          ["side_bot", ["reviewer"]],
+          ["plain_bot", []],
+        ]),
         shell: "/bin/bash",
         signal: controller.signal,
       },
@@ -256,13 +277,18 @@ describe("supervise", () => {
     expect(first.request.env).toEqual({
       TELECLAUDE_BOT: "my_bot",
       TELECLAUDE_NAME: "api",
-      TELECLAUDE_ROLES: "front-desk,designer",
+      TELECLAUDE_ROLES: "my_bot=front-desk,designer;side_bot=reviewer",
       SHELL: "/bin/bash",
       TELECLAUDE_WRAPPED: "1",
     });
     expect(first.request.cwd).toBe("/proj");
     expect(first.request.argv).not.toContain("--resume");
-    expect(first.written).toEqual([userMessage("/teleclaude connect my_bot")]);
+    const connects = [
+      userMessage("/teleclaude connect my_bot"),
+      userMessage("/teleclaude connect side_bot"),
+      userMessage("/teleclaude connect plain_bot"),
+    ];
+    expect(first.written).toEqual(connects);
 
     first.emit({ type: "system", subtype: "init", session_id: "sess-1" });
     first.emit({ type: "assistant", message: { content: "secret text" } });
@@ -280,7 +306,7 @@ describe("supervise", () => {
     const second = await secondStarted;
     expect(second.request.argv.slice(-2)).toEqual(["--resume", "sess-1"]);
     // A resumed session prints nothing until its first input: it connects too (#216).
-    expect(second.written).toEqual([userMessage("/teleclaude connect my_bot")]);
+    expect(second.written).toEqual(connects);
 
     controller.abort();
     expect(second.inputEnded).toBe(true);
