@@ -15,13 +15,14 @@ describe("parseArgs", () => {
         "run",
         "--bot",
         "test:my_bot",
-        "--permission-mode=acceptEdits",
         "--claude",
         "/opt/claude",
         "--stop-timeout",
         "90",
         "--debug",
         "--",
+        "--permission-mode",
+        "auto",
         "--model",
         "opus",
         "--bot",
@@ -30,13 +31,12 @@ describe("parseArgs", () => {
       kind: "run",
       run: {
         bot: "test:my_bot",
-        permissionMode: "acceptEdits",
         claude: "/opt/claude",
         stopTimeoutMs: 90_000,
         keepShell: false,
         roles: [],
         debug: true,
-        extraArgs: ["--model", "opus", "--bot"],
+        extraArgs: ["--permission-mode", "auto", "--model", "opus", "--bot"],
       },
     });
   });
@@ -107,6 +107,34 @@ describe("parseArgs", () => {
       kind: "error",
       message: "--stall-tool takes a duration such as 90s, 2m or 1h",
     });
+  });
+
+  it("has no --permission-mode of its own: claude's flags go after --", () => {
+    expect(parseArgs(["run", "--permission-mode", "auto"])).toMatchObject({
+      kind: "error",
+      message: expect.stringContaining("after --"),
+    });
+  });
+
+  it("refuses after -- the flags the wrapper sets itself", () => {
+    for (const flag of [
+      "-p",
+      "--output-format=json",
+      "--verbose",
+      "--resume",
+      "-c",
+      "--session-id",
+    ]) {
+      expect(parseArgs(["run", "--", "--model", "x", flag])).toMatchObject({
+        kind: "error",
+        message: expect.stringContaining(`${flag.split("=")[0]} can't go to claude after --`),
+      });
+    }
+    expect(parseArgs(["run", "--", "--permission-prompt-tool", "mcp__x__y"])).toMatchObject({
+      kind: "error",
+    });
+    // A value that looks like one is still a value.
+    expect(parseArgs(["run", "--", "--max-turns", "-1"])).toMatchObject({ kind: "run" });
   });
 
   it("refuses unknown commands, unknown options and missing values", () => {

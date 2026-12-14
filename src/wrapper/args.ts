@@ -1,6 +1,7 @@
 /** The `teleclaude` command line, parsed without side effects. */
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import { ownedFlag } from "./harness-args.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
@@ -24,12 +25,12 @@ export const USAGE = `Usage:
 
 Options of run:
   --config <path>           the wrapper config: the session's folder, claude's settings and
-                            the bots with the session's roles (default: .teleclaude.yaml in
-                            this folder, when there is one); these options win over it
+                            arguments, and the bots with the session's roles (default:
+                            .teleclaude.yaml in this folder, when there is one); these
+                            options win over it
   --bot <name>              the wrapper's own bot, whose owner's chat is the terminal; the
                             session attaches to the config's other bots too (default: the
                             config's first bot, else the project's bot)
-  --permission-mode <mode>  claude's --permission-mode (default: claude's own)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
   --keep-shell              keep this process's SHELL instead
@@ -58,7 +59,11 @@ The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
 come back, and /stop (or Stop under the draft) interrupts the current turn.
 
-Arguments after -- go to claude as they are.`;
+Arguments after -- go to claude as they are, e.g. teleclaude run -- --permission-mode auto.
+They and the wrapper config's are claude's only arguments: a flag given after -- replaces
+the same flag of the config's harness.args, and the flags the wrapper sets itself (-p,
+--input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
+refused.`;
 
 export type Parsed =
   | { kind: "help" }
@@ -73,7 +78,6 @@ export interface RunArgs {
   /** --config: the wrapper config's path, as given. */
   config?: string;
   bot?: string;
-  permissionMode?: string;
   claude?: string;
   /** A SHELL to set; with keepShell, none is set. */
   shell?: string;
@@ -99,7 +103,6 @@ export interface RunArgs {
 const VALUED = new Set([
   "--config",
   "--bot",
-  "--permission-mode",
   "--claude",
   "--shell",
   "--stop-timeout",
@@ -136,6 +139,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
     const arg = rest[index] as string;
     if (arg === "--") {
       run.extraArgs = rest.slice(index + 1);
+      const owned = ownedFlag(run.extraArgs);
+      if (owned !== undefined) {
+        return {
+          kind: "error",
+          message: `${owned.flag} can't go to claude after --: ${owned.reason}`,
+        };
+      }
       break;
     }
     if (arg === "--help" || arg === "-h") {
@@ -182,9 +192,6 @@ export function parseArgs(argv: readonly string[]): Parsed {
         break;
       case "--bot":
         run.bot = value;
-        break;
-      case "--permission-mode":
-        run.permissionMode = value;
         break;
       case "--claude":
         run.claude = value;

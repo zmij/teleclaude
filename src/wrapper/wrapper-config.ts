@@ -10,6 +10,7 @@ import { parse } from "yaml";
 import { BOT_NAME } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { RunArgs } from "./args.js";
+import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
 
 /** The file read when `--config` is not given, in the launch folder. */
 export const DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
@@ -37,6 +38,11 @@ export interface WrapperConfig {
   /** `harness.tools.allow` / `deny`: claude's --allowedTools / --disallowedTools. */
   allowTools: string[];
   denyTools: string[];
+  /**
+   * `harness.args`: claude's arguments as they are, after the ones the keys above give; a
+   * flag given after `--` replaces the same flag here.
+   */
+  args: string[];
   /** `model.name`, `model.effort`: claude's --model and --effort. */
   model?: string;
   effort?: Effort;
@@ -65,6 +71,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
     plugins: [],
     allowTools: [],
     denyTools: [],
+    args: [],
     bots: new Map(),
   };
   if (raw === null || raw === undefined) {
@@ -89,7 +96,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
   }
   if (top.harness !== undefined) {
     const harness = mapping(top.harness, "harness", fail);
-    known(harness, ["plugins", "settings", "tools"], "harness.", fail);
+    known(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
     if (harness.plugins !== undefined) {
       config.plugins = list(harness.plugins, "harness.plugins", fail).map((value, index) =>
         place(value, `harness.plugins[${index}]`),
@@ -105,6 +112,17 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
               !Array.isArray(harness.settings)
             ? (harness.settings as Record<string, unknown>)
             : fail("harness.settings must be a path or a mapping of settings");
+    }
+    if (harness.args !== undefined) {
+      config.args = list(harness.args, "harness.args", fail).map((value, index) =>
+        typeof value === "number" || typeof value === "boolean"
+          ? String(value)
+          : text_(value, `harness.args[${index}]`, fail),
+      );
+      const owned = ownedFlag(config.args);
+      if (owned !== undefined) {
+        fail(`harness.args: ${owned.flag} can't go to claude here: ${owned.reason}`);
+      }
     }
     if (harness.tools !== undefined) {
       const tools = mapping(harness.tools, "harness.tools", fail);
@@ -213,7 +231,11 @@ export interface EffectiveRun {
   roles: string[];
   /** The other bots the session attaches to, with its roles on each. */
   others: { bot: string; roles: string[] }[];
-  /** claude arguments from the config, ahead of the ones after `--`. */
+  /**
+   * claude arguments from the config, ahead of the ones after `--`: the keys' (a list key's
+   * add up with the same flag after `--`, a single value's gives way to it), then
+   * `harness.args` without the flags given after `--`.
+   */
   configArgs: string[];
 }
 
@@ -237,7 +259,7 @@ export function effectiveRun(
     .filter(([name]) => name !== bot)
     .map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run.claude ?? config?.claude;
-  const given = new Set(run.extraArgs.map((arg) => arg.split("=")[0]));
+  const given = flagNames(run.extraArgs);
   const configArgs: string[] = [];
   if (config !== undefined) {
     for (const dir of config.addDirs) {
@@ -264,6 +286,7 @@ export function effectiveRun(
     if (config.effort !== undefined && !given.has("--effort")) {
       configArgs.push("--effort", config.effort);
     }
+    configArgs.push(...withoutFlags(config.args, given));
   }
   return {
     cwd,
