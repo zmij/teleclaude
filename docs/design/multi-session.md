@@ -639,13 +639,9 @@ a protocol for other harnesses.
   with its topic coming back online, or at once when it has no topic of its own. `hold: false`
   refuses instead. The `offline: front-desk` rule does not apply: another session's message is
   not the front desk's to answer.
-- **Loops:** each sending session (by identity) may send 20 messages to other sessions in any
-  10 minutes; past that the send is refused (`rate-limited`) with how long to wait and a hint
-  that two sessions answering each other should stop and ask the owner. It is the same for the
-  owner's sessions and other users': nothing marks a reply as part of an exchange (a session
-  answers with a plain send), so a hop count could be dodged by not naming the message answered;
-  the window bounds any loop whatever the sessions do, at a rate a working exchange stays under.
-  The guidance tells the sessions not to answer just to acknowledge.
+- **Loops:** there is no send limit (an early sliding window of 20 sends in 10 minutes was
+  dropped). The guidance tells the sessions not to answer just to acknowledge, so two sessions
+  don't keep answering each other.
 - **Not yet:** the MCP server for sessions without the plugin (a stdio server speaking the same
   request through `ctl`); a session without the plugin has no bridge to receive on either, so
   both halves come together, later.

@@ -49547,8 +49547,6 @@ function dispatchRole(dispatch, holders, state, lead) {
 __name(dispatchRole, "dispatchRole");
 
 // src/sidecar/session-messages.ts
-var SESSION_MESSAGE_LIMIT = 20;
-var SESSION_MESSAGE_WINDOW_MS = 10 * 6e4;
 var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function resolvePeer(to, attached, away, knownIdentity) {
   const wanted = to.trim();
@@ -49603,34 +49601,6 @@ function describeCandidates(list) {
   ).join(", ");
 }
 __name(describeCandidates, "describeCandidates");
-var SendWindow = class {
-  constructor(limit = SESSION_MESSAGE_LIMIT, windowMs = SESSION_MESSAGE_WINDOW_MS) {
-    this.limit = limit;
-    this.windowMs = windowMs;
-  }
-  limit;
-  windowMs;
-  static {
-    __name(this, "SendWindow");
-  }
-  #sent = /* @__PURE__ */ new Map();
-  /**
-   * Counts a send by `sender` at `now` when the window has room: undefined
-   * then; else how long until it has room again (ms), counting nothing.
-   */
-  admit(sender, now) {
-    const since = now - this.windowMs;
-    const recent = (this.#sent.get(sender) ?? []).filter((at) => at > since);
-    if (recent.length >= this.limit) {
-      this.#sent.set(sender, recent);
-      const oldest = recent[0] ?? now;
-      return Math.max(1, oldest + this.windowMs - now);
-    }
-    recent.push(now);
-    this.#sent.set(sender, recent);
-    return void 0;
-  }
-};
 
 // src/sidecar/session-routing.ts
 var ORDER = [
@@ -50017,7 +49987,6 @@ var SidecarServer = class {
   /** Identities whose topic got the "offline, held" reply since they went away. */
   #offlineTold = /* @__PURE__ */ new Set();
   /** How many messages each session sent others lately (#225, step 11), by identity. */
-  #peerWindow = new SendWindow();
   /** Messages held for detached sessions, by identity, when there is no store. */
   #heldInMemory = /* @__PURE__ */ new Map();
   /**
@@ -54459,17 +54428,6 @@ var SidecarServer = class {
     }
     if (found.kind === "away" && request.hold === false) {
       fail(`${found.target.name} is away, and the message was not to be held`);
-      return;
-    }
-    const wait = this.#peerWindow.admit(self?.id ?? sessionId, Date.now());
-    if (wait !== void 0) {
-      this.#log(`session ${sessionId}: too many messages to other sessions; refused`);
-      this.#respond(
-        connection,
-        id,
-        "rate-limited",
-        `this session sent ${SESSION_MESSAGE_LIMIT} messages to other sessions in the last ${SESSION_MESSAGE_WINDOW_MS / 6e4} minutes; wait ${Math.ceil(wait / 1e3)} s. If two sessions are answering each other, stop and ask the owner.`
-      );
       return;
     }
     const event = {
