@@ -7557,12 +7557,20 @@ var GITHUB_EVENTS = [
   "pr-closed",
   "pr-merged",
   "pr-reopened",
-  "pr-ready-for-review"
+  "pr-ready-for-review",
+  "release-published"
 ];
+var DEFAULT_GITHUB_EVENTS = GITHUB_EVENTS.filter(
+  (name) => name !== "release-published"
+);
 function githubEventName(kind, action) {
   return action === "ready" ? "pr-ready-for-review" : `${kind}-${action}`;
 }
 __name(githubEventName, "githubEventName");
+function watchForEvent(watch, name) {
+  return watch.byEvent?.[name] ?? watch;
+}
+__name(watchForEvent, "watchForEvent");
 function wantsApproveButton(watch, event) {
   return watch.approveButton !== void 0 && event.kind === "pr" && event.state === "open" && event.draft !== true && (event.action === "opened" || event.action === "ready");
 }
@@ -7573,6 +7581,20 @@ function isPolled(watch) {
   return watch.source !== "webhook";
 }
 __name(isPolled, "isPolled");
+function watchesReleases(watch) {
+  return watch.events.includes("release-published");
+}
+__name(watchesReleases, "watchesReleases");
+function watchesItems(watch) {
+  return watch.events.some((name) => name !== "release-published");
+}
+__name(watchesItems, "watchesItems");
+var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
+var DEFAULT_RELEASE_TEXT = "{icon} {repo} {tag} released: {title} ({author})\n{url}";
+function watchTextFor(watch, event) {
+  return event.kind === "release" && watch.text === DEFAULT_WATCH_TEXT ? DEFAULT_RELEASE_TEXT : watch.text;
+}
+__name(watchTextFor, "watchTextFor");
 var ICONS = {
   "issue-opened": "\u{1F195}",
   "issue-closed": "\u2705",
@@ -7581,7 +7603,8 @@ var ICONS = {
   "pr-closed": "\u{1F6AB}",
   "pr-merged": "\u{1F7E3}",
   "pr-reopened": "\u{1F504}",
-  "pr-ready-for-review": "\u{1F440}"
+  "pr-ready-for-review": "\u{1F440}",
+  "release-published": "\u{1F680}"
 };
 function watchValues(event) {
   const name = githubEventName(event.kind, event.action);
@@ -7590,25 +7613,37 @@ function watchValues(event) {
     icon,
     repo: event.repo,
     number: String(event.number),
-    kind: event.kind === "pr" ? "PR" : "issue",
+    kind: event.kind === "pr" ? "PR" : event.kind,
     action: event.action === "ready" ? "ready for review" : event.action,
     title: event.title,
     author: event.author ?? "unknown",
     state: event.state,
     reason: event.stateReason?.replaceAll("_", " ") ?? "",
     labels: event.labels.join(", "),
-    url: event.url
+    url: event.url,
+    tag: event.tag ?? ""
   };
 }
 __name(watchValues, "watchValues");
 function describeRepoWatch(watch, intervalMs) {
-  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
-  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
+  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : sameEvents(watch.events, DEFAULT_GITHUB_EVENTS) ? "issue and PR events" : watch.events.join(", ");
   const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
-  const target = watch.session !== void 0 && watch.route !== "deterministic" ? ` (session ${watch.session})` : "";
-  return `github ${watch.repo} \u2192 ${watch.route}${target}${where}, ${events}, ${how}`;
+  const own = Object.entries(watch.byEvent ?? {}).map(
+    ([name, routed]) => `; ${name} \u2192 ${describeRoute(routed)}`
+  );
+  return `github ${watch.repo} \u2192 ${describeRoute(watch)}, ${events}, ${how}${own.join("")}`;
 }
 __name(describeRepoWatch, "describeRepoWatch");
+function describeRoute(watch) {
+  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
+  const target = watch.route === "deterministic" ? "" : watch.session !== void 0 ? ` (session ${watch.session})` : watch.role !== void 0 ? ` (role ${watch.role})` : "";
+  return `${watch.route}${target}${where}`;
+}
+__name(describeRoute, "describeRoute");
+function sameEvents(a, b) {
+  return a.length === b.length && b.every((name) => a.includes(name));
+}
+__name(sameEvents, "sameEvents");
 
 // extensions/github/access.ts
 var GITHUB_USER_ACTIONS = ["approve"];
@@ -8365,7 +8400,8 @@ function watchApproveOf(github, item) {
   if (event === null || typeof event !== "object" || typeof event.repo !== "string") {
     return void 0;
   }
-  const watch = github?.repos.find((repo) => repo.repo === event.repo);
+  const entry = github?.repos.find((repo) => repo.repo === event.repo);
+  const watch = entry !== void 0 && typeof event.kind === "string" && typeof event.action === "string" ? watchForEvent(entry, githubEventName(event.kind, event.action)) : entry;
   return watch?.approveButton !== void 0 && typeof event.number === "number" && wantsApproveButton(watch, event) ? { repo: event.repo, pr: event.number, app: watch.approveButton.app } : void 0;
 }
 __name(watchApproveOf, "watchApproveOf");
@@ -8392,7 +8428,11 @@ import path from "node:path";
 function parseGithubSection(section, place) {
   const value2 = section ?? {};
   const access = value2.access === void 0 ? void 0 : parseGithubAccess(value2.access, value2.accessAt ?? place.where, absolutePath);
-  for (const repoWatch of value2.watch?.repos ?? []) {
+  const watches = (value2.watch?.repos ?? []).flatMap((entry) => [
+    entry,
+    ...Object.values(entry.byEvent ?? {})
+  ]);
+  for (const repoWatch of watches) {
     if (repoWatch.approveButton === void 0) {
       continue;
     }
@@ -8497,50 +8537,26 @@ async function pollGithubRepo(repo, state, http, now, api = GITHUB_API) {
   const cursor = state.cursor();
   const base = `${api}/repos/${repo}/issues?state=all&sort=updated&per_page=100`;
   const url = cursor?.since === void 0 ? `${base}&direction=desc` : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
-  const headers = { ...HEADERS };
-  if (cursor?.etag !== void 0 && cursor.url === url) {
-    headers["if-none-match"] = cursor.etag;
-  }
-  let response;
-  try {
-    response = await http(url, headers);
-  } catch (error) {
-    return { kind: "error", message: error.message };
-  }
-  if (response.status === 304 && cursor !== void 0) {
-    state.setCursor({ ...cursor, polledAt: now });
+  const answer = await getList(
+    http,
+    url,
+    cursor?.url === url ? cursor.etag : void 0,
+    now,
+    "issues"
+  );
+  if (answer.kind === "not-modified") {
+    if (cursor !== void 0) {
+      state.setCursor({ ...cursor, polledAt: now });
+    }
     return { kind: "ok", events: [], notModified: true };
   }
-  if (response.status === 403 || response.status === 429) {
-    const limited = retryAt(response, now);
-    if (limited !== void 0) {
-      return { kind: "limited", retryAt: limited };
-    }
-    return { kind: "error", message: `GitHub answered ${response.status}` };
+  if (answer.kind !== "list") {
+    return answer;
   }
-  if (response.status === 404 || response.status === 410 || response.status === 451) {
-    return { kind: "not-found" };
-  }
-  if (response.status !== 200) {
-    return { kind: "error", message: `GitHub answered ${response.status}` };
-  }
-  let body;
-  try {
-    body = await response.json();
-  } catch (error) {
-    return {
-      kind: "error",
-      message: `GitHub sent an unreadable answer: ${error.message}`
-    };
-  }
-  if (!Array.isArray(body)) {
-    return { kind: "error", message: "GitHub sent something other than a list of issues" };
-  }
-  const items = body.map(parseGithubItem).filter((item) => item !== void 0);
-  const etag = response.header("etag");
+  const items = answer.body.map(parseGithubItem).filter((item) => item !== void 0);
+  const etag = answer.etag;
   if (cursor?.since === void 0) {
-    const date = Date.parse(response.header("date") ?? "");
-    const serverNow = Number.isFinite(date) ? date : now;
+    const serverNow = answer.serverNow;
     const since = new Date(serverNow).toISOString().replace(/\.\d{3}Z$/, "Z");
     state.setStates(
       items.map((item) => ({
@@ -8583,6 +8599,55 @@ async function pollGithubRepo(repo, state, http, now, api = GITHUB_API) {
   return { kind: "ok", events };
 }
 __name(pollGithubRepo, "pollGithubRepo");
+async function getList(http, url, etag, now, what) {
+  const headers = { ...HEADERS };
+  if (etag !== void 0) {
+    headers["if-none-match"] = etag;
+  }
+  let response;
+  try {
+    response = await http(url, headers);
+  } catch (error) {
+    return { kind: "error", message: error.message };
+  }
+  if (response.status === 304 && etag !== void 0) {
+    return { kind: "not-modified" };
+  }
+  if (response.status === 403 || response.status === 429) {
+    const limited = retryAt(response, now);
+    if (limited !== void 0) {
+      return { kind: "limited", retryAt: limited };
+    }
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  if (response.status === 404 || response.status === 410 || response.status === 451) {
+    return { kind: "not-found" };
+  }
+  if (response.status !== 200) {
+    return { kind: "error", message: `GitHub answered ${response.status}` };
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch (error) {
+    return {
+      kind: "error",
+      message: `GitHub sent an unreadable answer: ${error.message}`
+    };
+  }
+  if (!Array.isArray(body)) {
+    return { kind: "error", message: `GitHub sent something other than a list of ${what}` };
+  }
+  const date = Date.parse(response.header("date") ?? "");
+  const responseEtag = response.header("etag");
+  return {
+    kind: "list",
+    body,
+    ...responseEtag !== void 0 && { etag: responseEtag },
+    serverNow: Number.isFinite(date) ? date : now
+  };
+}
+__name(getList, "getList");
 function changesOf(repo, item, before, baselineAt, sinceMs) {
   const event = /* @__PURE__ */ __name((action, at) => ({
     source: "github",
@@ -8632,20 +8697,22 @@ function retryAt(response, now) {
   return void 0;
 }
 __name(retryAt, "retryAt");
-var GITHUB_WEBHOOK_EVENTS = ["issues", "pull_request"];
+var GITHUB_WEBHOOK_EVENTS = ["issues", "pull_request", "release"];
 var WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function webhookEvent(name, payload) {
   if (payload === null || typeof payload !== "object") {
     return void 0;
   }
   const body = payload;
+  if (name === "release") {
+    return releaseWebhookEvent(body);
+  }
   const action = name === "pull_request" && body.action === "ready_for_review" ? "ready" : body.action;
   if (action !== "opened" && action !== "closed" && action !== "reopened" && action !== "ready") {
     return void 0;
   }
-  const repository = body.repository !== null && typeof body.repository === "object" ? body.repository : void 0;
-  const fullName = repository?.full_name;
-  if (typeof fullName !== "string" || !WEBHOOK_REPO.test(fullName)) {
+  const fullName = webhookRepo(body);
+  if (fullName === void 0) {
     return void 0;
   }
   let raw;
@@ -8688,6 +8755,107 @@ function webhookEvent(name, payload) {
   };
 }
 __name(webhookEvent, "webhookEvent");
+function webhookRepo(body) {
+  const repository = body.repository !== null && typeof body.repository === "object" ? body.repository : void 0;
+  const fullName = repository?.full_name;
+  return typeof fullName === "string" && WEBHOOK_REPO.test(fullName) ? fullName : void 0;
+}
+__name(webhookRepo, "webhookRepo");
+function releaseWebhookEvent(body) {
+  if (body.action !== "published") {
+    return void 0;
+  }
+  const fullName = webhookRepo(body);
+  const release = parseGithubRelease(body.release);
+  if (fullName === void 0 || release === void 0 || release.draft || release.publishedAt === void 0) {
+    return void 0;
+  }
+  return releaseEvent(fullName.toLowerCase(), release, release.publishedAt);
+}
+__name(releaseWebhookEvent, "releaseWebhookEvent");
+var MAX_RELEASE_NOTES = 2e4;
+function parseGithubRelease(value2) {
+  if (value2 === null || typeof value2 !== "object") {
+    return void 0;
+  }
+  const raw = value2;
+  const id = raw.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || typeof raw.tag_name !== "string" || raw.tag_name === "" || typeof raw.html_url !== "string" || !raw.html_url.startsWith("https://github.com/")) {
+    return void 0;
+  }
+  const tag = raw.tag_name.slice(0, MAX_TITLE);
+  const author = raw.author !== null && typeof raw.author === "object" ? raw.author.login : void 0;
+  const publishedAt = isoTime(raw.published_at);
+  return {
+    id,
+    tag,
+    name: typeof raw.name === "string" && raw.name !== "" ? raw.name.slice(0, MAX_TITLE) : tag,
+    notes: typeof raw.body === "string" ? raw.body.slice(0, MAX_RELEASE_NOTES) : "",
+    ...typeof author === "string" && { author },
+    url: raw.html_url,
+    draft: raw.draft === true,
+    prerelease: raw.prerelease === true,
+    ...publishedAt !== void 0 && { publishedAt }
+  };
+}
+__name(parseGithubRelease, "parseGithubRelease");
+function releaseEvent(repo, release, at) {
+  return {
+    source: "github",
+    repo,
+    kind: "release",
+    action: "published",
+    number: release.id,
+    title: release.name,
+    ...release.author !== void 0 && { author: release.author },
+    state: "published",
+    labels: release.prerelease ? ["pre-release"] : [],
+    url: release.url,
+    tag: release.tag,
+    notes: release.notes,
+    ...release.prerelease && { prerelease: true },
+    at
+  };
+}
+__name(releaseEvent, "releaseEvent");
+var MAX_SEEN_RELEASES = 200;
+async function pollGithubReleases(repo, state, http, now, api = GITHUB_API) {
+  const cursor = state.cursor();
+  const url = `${api}/repos/${repo}/releases?per_page=30`;
+  const answer = await getList(http, url, cursor?.etag, now, "releases");
+  if (answer.kind === "not-modified") {
+    if (cursor !== void 0) {
+      state.setCursor({ ...cursor, polledAt: now });
+    }
+    return { kind: "ok", events: [], notModified: true };
+  }
+  if (answer.kind !== "list") {
+    return answer;
+  }
+  const published = answer.body.map(parseGithubRelease).filter((release) => release !== void 0 && !release.draft);
+  const ids = published.map((release) => release.id);
+  if (cursor === void 0) {
+    state.setCursor({
+      baselineAt: answer.serverNow,
+      seen: ids.slice(0, MAX_SEEN_RELEASES),
+      ...answer.etag !== void 0 && { etag: answer.etag },
+      polledAt: now
+    });
+    return { kind: "ok", events: [], baseline: true };
+  }
+  const seen = new Set(cursor.seen);
+  const events = published.filter(
+    (release) => !seen.has(release.id) && (release.publishedAt ?? cursor.baselineAt) >= cursor.baselineAt
+  ).map((release) => releaseEvent(repo, release, release.publishedAt ?? answer.serverNow)).sort((a, b) => a.at - b.at);
+  state.setCursor({
+    baselineAt: cursor.baselineAt,
+    seen: [.../* @__PURE__ */ new Set([...ids, ...cursor.seen])].slice(0, MAX_SEEN_RELEASES),
+    ...answer.etag !== void 0 && { etag: answer.etag },
+    polledAt: now
+  });
+  return { kind: "ok", events };
+}
+__name(pollGithubReleases, "pollGithubReleases");
 
 // extensions/github/watch.ts
 var MAX_WATCH_BACKOFF_MS = 60 * 60 * 1e3;
@@ -8697,7 +8865,7 @@ function sourceEventOf(event) {
   return {
     target: event.repo,
     at: event.at,
-    summary: `${event.kind === "pr" ? "pull request" : "issue"} #${event.number} ${event.action}: ${event.title}`,
+    summary: event.kind === "release" ? `release ${event.tag ?? event.title} published: ${event.title}` : `${event.kind === "pr" ? "pull request" : "issue"} #${event.number} ${event.action}: ${event.title}`,
     url: event.url,
     data: { ...event }
   };
@@ -8705,10 +8873,14 @@ function sourceEventOf(event) {
 __name(sourceEventOf, "sourceEventOf");
 function itemOf(event) {
   const data = event.data;
-  return data !== void 0 && typeof data.repo === "string" && typeof data.number === "number" && (data.kind === "issue" || data.kind === "pr") && typeof data.action === "string" ? { ...data, source: "github" } : void 0;
+  return data !== void 0 && typeof data.repo === "string" && typeof data.number === "number" && (data.kind === "issue" || data.kind === "pr" || data.kind === "release") && typeof data.action === "string" ? {
+    ...data,
+    ...typeof data.url !== "string" && { url: event.url ?? "" },
+    source: "github"
+  } : void 0;
 }
 __name(itemOf, "itemOf");
-function sourceWatchOf(watch) {
+function sourceWatchOf(watch, item) {
   return {
     route: watch.route,
     ...watch.delegate !== void 0 && { delegate: watch.delegate },
@@ -8717,7 +8889,7 @@ function sourceWatchOf(watch) {
     ...watch.role !== void 0 && { role: watch.role },
     ...watch.chat !== void 0 && { chat: watch.chat },
     ...watch.topic !== void 0 && { topic: watch.topic },
-    text: watch.text,
+    text: item === void 0 ? watch.text : watchTextFor(watch, item),
     ...watch.format !== void 0 && { format: watch.format }
   };
 }
@@ -8750,7 +8922,7 @@ var GithubWatch = class {
     if (item === void 0 || watch === void 0 || !watch.events.includes(githubEventName(item.kind, item.action))) {
       return void 0;
     }
-    return watch;
+    return watchForEvent(watch, githubEventName(item.kind, item.action));
   }
   /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
   start() {
@@ -8777,7 +8949,7 @@ var GithubWatch = class {
   }
   /**
    * A verified GitHub webhook delivery (its X-GitHub-Event and parsed body):
-   * routed when it is an issue or pull request event for a repository this
+   * routed when it is an issue, pull request or release event for a repository this
    * bot watches with `source: webhook`, ignored otherwise (a polled
    * repository's events come from its polls, so none arrives twice).
    */
@@ -8862,11 +9034,19 @@ var GithubWatch = class {
       }, "setStates")
     };
   }
-  /** Forgets the cursors and items of repositories no longer watched. */
+  /** A repository's release cursor, in the extension's storage. */
+  releaseState(repo) {
+    const storage = this.#deps.storage;
+    return {
+      cursor: /* @__PURE__ */ __name(() => storage.get(`releases:${repo}`), "cursor"),
+      setCursor: /* @__PURE__ */ __name((cursor) => storage.set(`releases:${repo}`, cursor), "setCursor")
+    };
+  }
+  /** Forgets the cursors, items and releases of repositories no longer watched. */
   #forgetOthers(repos) {
     const keep = new Set(repos);
     const storage = this.#deps.storage;
-    for (const prefix of ["cursor:", "items:"]) {
+    for (const prefix of ["cursor:", "items:", "releases:"]) {
       for (const key of storage.keys(prefix)) {
         if (!keep.has(key.slice(prefix.length))) {
           storage.delete(key);
@@ -8874,15 +9054,34 @@ var GithubWatch = class {
       }
     }
   }
+  /**
+   * Polls a repository: its issues and pull requests, then its releases, each
+   * when the watch routes them. A refusal stops the rest until the next poll.
+   */
   async #pollRepo(watch, intervalMs, run2) {
     const repo = watch.repo;
-    const outcome = await pollGithubRepo(
-      repo,
-      this.repoState(repo),
-      this.#deps.http,
-      this.#now(),
-      this.#deps.api ?? GITHUB_API
-    );
+    const api = this.#deps.api ?? GITHUB_API;
+    const polls = [];
+    if (watchesItems(watch)) {
+      polls.push({
+        what: "a repository",
+        poll: /* @__PURE__ */ __name(() => pollGithubRepo(repo, this.repoState(repo), this.#deps.http, this.#now(), api), "poll")
+      });
+    }
+    if (watchesReleases(watch)) {
+      polls.push({
+        what: "a repository's releases",
+        poll: /* @__PURE__ */ __name(() => pollGithubReleases(repo, this.releaseState(repo), this.#deps.http, this.#now(), api), "poll")
+      });
+    }
+    for (const { what, poll } of polls) {
+      if (!await this.#settle(repo, what, await poll(), intervalMs, run2)) {
+        return;
+      }
+    }
+  }
+  /** Acts on one poll's outcome; false when it failed (and the next try is set). */
+  async #settle(repo, what, outcome, intervalMs, run2) {
     const now = this.#now();
     const log = this.#deps.log;
     switch (outcome.kind) {
@@ -8892,14 +9091,14 @@ var GithubWatch = class {
         run2.nextAt = now + intervalMs;
         delete run2.note;
         if (outcome.baseline === true) {
-          log.info("watch.baseline", "first look at a repository: earlier changes are not news", {
+          log.info("watch.baseline", `first look at ${what}: earlier changes are not news`, {
             repo
           });
         }
         for (const event of outcome.events) {
           await this.#emit(event);
         }
-        return;
+        return true;
       }
       case "limited":
         this.#pausedUntil = outcome.retryAt;
@@ -8909,13 +9108,13 @@ var GithubWatch = class {
           repo,
           retry_at: outcome.retryAt
         });
-        return;
+        return false;
       case "not-found":
         run2.failures += 1;
         run2.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
         run2.note = "not found (only public repositories can be watched without a token)";
         log.warn("watch.not_found", "a watched repository is missing or private", { repo });
-        return;
+        return false;
       case "error": {
         run2.failures += 1;
         const wait = Math.min(intervalMs * 2 ** run2.failures, MAX_WATCH_BACKOFF_MS);
@@ -8926,7 +9125,7 @@ var GithubWatch = class {
           error: outcome.message,
           retry_in_ms: wait
         });
-        return;
+        return false;
       }
     }
   }
@@ -9243,6 +9442,7 @@ var REPO_WATCH_KEYS = [
   "approve-button",
   ...ROUTE_SPEC_KEYS
 ];
+var EVENT_ROUTE_KEYS = REPO_WATCH_KEYS.filter((key) => key !== "source" && key !== "events");
 var DEFAULT_WRAPPER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
@@ -11243,7 +11443,7 @@ function githubExtension(options = {}, handle = {}) {
         name: "github",
         watchFor: /* @__PURE__ */ __name((repo, event) => {
           const found = github.watchFor(repo, event);
-          return found === void 0 ? void 0 : sourceWatchOf(found);
+          return found === void 0 ? void 0 : sourceWatchOf(found, itemOf(event));
         }, "watchFor"),
         values: /* @__PURE__ */ __name((event) => {
           const item = itemOf(event);

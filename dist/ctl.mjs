@@ -24676,8 +24676,12 @@ var GITHUB_EVENTS = [
   "pr-closed",
   "pr-merged",
   "pr-reopened",
-  "pr-ready-for-review"
+  "pr-ready-for-review",
+  "release-published"
 ];
+var DEFAULT_GITHUB_EVENTS = GITHUB_EVENTS.filter(
+  (name) => name !== "release-published"
+);
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
@@ -24686,8 +24690,20 @@ function isPolled(watch) {
   return watch.source !== "webhook";
 }
 __name(isPolled, "isPolled");
+function watchesReleases(watch) {
+  return watch.events.includes("release-published");
+}
+__name(watchesReleases, "watchesReleases");
+function watchesItems(watch) {
+  return watch.events.some((name) => name !== "release-published");
+}
+__name(watchesItems, "watchesItems");
 function githubRequestsPerHour(config) {
-  return config.repos.filter(isPolled).length * (36e5 / config.intervalMs);
+  const perPoll = config.repos.filter(isPolled).reduce(
+    (sum, watch) => sum + (watchesItems(watch) ? 1 : 0) + (watchesReleases(watch) ? 1 : 0),
+    0
+  );
+  return perPoll * (36e5 / config.intervalMs);
 }
 __name(githubRequestsPerHour, "githubRequestsPerHour");
 var WATCH_PLACEHOLDERS = [
@@ -24701,7 +24717,8 @@ var WATCH_PLACEHOLDERS = [
   "state",
   "reason",
   "labels",
-  "url"
+  "url",
+  "tag"
 ];
 var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
 
@@ -25560,7 +25577,10 @@ function parseConfigBody(text4, source, managed, options2) {
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         const githubAccess = githubAccessOf(bot.github, extensions, where);
-        for (const repoWatch of watch?.github?.repos ?? []) {
+        for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
+          entry,
+          ...Object.values(entry.byEvent ?? {})
+        ])) {
           if (repoWatch.approveButton !== void 0 && apps === void 0) {
             throw new ConfigError(
               `${where}.watch.github.repos.${repoWatch.repo}.approve-button: Approve buttons need apps: configured for this bot`
@@ -27357,13 +27377,18 @@ function parseRepoWatch(repo, map, where, baseDir) {
       readInstructions: /* @__PURE__ */ __name((v, at) => readInstructionsFile(v, at, baseDir), "readInstructions")
     })
   );
-  let events = [...GITHUB_EVENTS];
+  let events = [...DEFAULT_GITHUB_EVENTS];
+  let byEvent;
+  const isEventMap = map.events !== null && typeof map.events === "object" && !Array.isArray(map.events);
   if (map.events !== void 0) {
-    if (!Array.isArray(map.events) || map.events.length === 0) {
-      throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);
+    const listed = isEventMap ? Object.keys(map.events) : map.events;
+    if (!Array.isArray(map.events) && !isEventMap || listed.length === 0) {
+      throw new ConfigError(
+        `${where}.events must list events (or map them to their own routes): ${GITHUB_EVENTS.join(", ")}`
+      );
     }
     events = [];
-    for (const event of map.events) {
+    for (const event of listed) {
       if (!GITHUB_EVENTS.includes(event)) {
         throw new ConfigError(
           `${where}.events: unknown event ${String(event)}; known: ${GITHUB_EVENTS.join(", ")}`
@@ -27372,6 +27397,23 @@ function parseRepoWatch(repo, map, where, baseDir) {
       if (!events.includes(event)) {
         events.push(event);
       }
+    }
+  }
+  if (isEventMap) {
+    for (const [event, value] of Object.entries(map.events)) {
+      const at = `${where}.events.${event}`;
+      const own = value === null ? {} : expectMap2(value, at);
+      if (Object.keys(own).length === 0) {
+        continue;
+      }
+      rejectUnknownKeys(own, EVENT_ROUTE_KEYS, at);
+      byEvent ??= {};
+      byEvent[event] = parseRepoWatch(
+        repo,
+        { ...eventRouteBase(map, own), ...own, events: [event] },
+        at,
+        baseDir
+      );
     }
   }
   const chat = map.chat;
@@ -27436,10 +27478,43 @@ function parseRepoWatch(repo, map, where, baseDir) {
     ...typeof topic === "number" && { topic },
     text: text4.trim(),
     ...format !== void 0 && { format },
-    ...approveButton !== void 0 && { approveButton }
+    ...approveButton !== void 0 && { approveButton },
+    ...byEvent !== void 0 && { byEvent }
   };
 }
 __name(parseRepoWatch, "parseRepoWatch");
+var EVENT_ROUTE_KEYS = REPO_WATCH_KEYS.filter((key) => key !== "source" && key !== "events");
+var ROUTE_DEFINITION_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model"
+];
+function eventRouteBase(entry, own) {
+  const base = { ...entry };
+  delete base.events;
+  const drop = /* @__PURE__ */ __name((keys) => {
+    for (const key of keys) {
+      delete base[key];
+    }
+  }, "drop");
+  if ("role" in own || "session" in own) {
+    drop(["role", "session"]);
+  }
+  if (ROUTE_DEFINITION_KEYS.some((key) => key in own)) {
+    drop(ROUTE_DEFINITION_KEYS);
+  }
+  if ("chat" in own) {
+    drop(["topic"]);
+  }
+  if ((own.route ?? base.route ?? "agent") !== "deterministic") {
+    drop(["text", "format", "approve-button"]);
+  }
+  return base;
+}
+__name(eventRouteBase, "eventRouteBase");
 var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
 function parseWebhooks(value, where) {

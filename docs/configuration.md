@@ -430,7 +430,7 @@ telegram:
         budget: 50 # optional: requests an hour all bots' polls may use; default 50, at most 60 (GitHub's limit without a token)
         repos:
           owner/name: # each: route agent (default), delegate, triage or deterministic, as for tags
-            events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged, pr-ready-for-review; default all
+            events: [issue-opened, pr-merged] # optional: issue-/pr- opened, closed, reopened; pr-merged, pr-ready-for-review; default all of these; release-published only when named (a second request per poll). Or a map giving events their own route: { pr-merged: {}, release-published: { role: front-desk } } (docs/watch.md#an-events-own-route)
             # session: coder # optional: for agent, delegate and triage, the session it goes to, by name; default the front desk
             route: deterministic
             chat: -1001234567890 # where a deterministic post goes (required for it), and where helpers may post
