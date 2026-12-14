@@ -55,6 +55,13 @@ import {
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { ROLE_NAME, type SessionGuidance } from "./roles.js";
+import {
+  parseSpawnSpec,
+  parseSpawnStarted,
+  type SpawnEvent,
+  type SpawnResult,
+  type SpawnSpec,
+} from "./spawn.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -532,6 +539,11 @@ export type SessionEvent =
   | AppRequestEvent
   | CommandRequestEvent
   | RolePickEvent
+  /**
+   * A session asked for a new one (docs/design/spawning.md): only to a
+   * wrapper's link, which answers with `spawn-answer` before the deadline.
+   */
+  | SpawnEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -746,6 +758,25 @@ type RequestKind =
       to: string;
       text: string;
       hold?: boolean;
+    }
+  /**
+   * Start a new session (docs/design/spawning.md): carried to a wrapper,
+   * which starts and supervises it. `wrapper` names the wrapped session whose
+   * wrapper should take it; else the asker's own wrapper, else the only one.
+   * Only an attached session asks.
+   */
+  | { id: number; type: "spawn"; sessionId: string; wrapper?: string; spec: SpawnSpec }
+  /**
+   * A wrapper's answer to a `spawn` event: what it started, or why it did not.
+   * Only on the link of the wrapper the event went to.
+   */
+  | {
+      id: number;
+      type: "spawn-answer";
+      sessionId: string;
+      request: string;
+      started?: Omit<SpawnResult, "wrapper">;
+      error?: string;
     }
   /**
    * The owner hands what is held for one session to another (#225): both by
@@ -1785,7 +1816,11 @@ export type ErrorCode =
   | "transfer-failed"
   /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
   | "session-send-failed"
-  | "handoff-failed";
+  | "handoff-failed"
+  /** A spawn was refused (no wrapper to take it) or the wrapper could not start it. */
+  | "spawn-failed"
+  /** A spawn answer to a request that is not waiting for it (unknown, answered, too late). */
+  | "spawn-unknown";
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
@@ -2101,6 +2136,8 @@ export type Response =
       /** On a session-send: delivered or held. */
       sessionSend?: SessionSendResult;
       handoff?: HandoffResult;
+      /** On a spawn: what the wrapper started. */
+      spawn?: SpawnResult;
       info?: InfoResult;
       history?: HistoryResult;
       count?: HistoryCount;
@@ -2621,6 +2658,46 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("hold must be a boolean");
       }
       return { id, type, sessionId, to: to.trim(), text, ...(hold === false && { hold }) };
+    }
+    case "spawn": {
+      const { wrapper } = record;
+      if (
+        wrapper !== undefined &&
+        (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128)
+      ) {
+        throw new ProtocolError("wrapper must name a wrapped session: its name or identity");
+      }
+      try {
+        return {
+          id,
+          type,
+          sessionId,
+          ...(typeof wrapper === "string" && { wrapper: wrapper.trim() }),
+          spec: parseSpawnSpec(record.spec),
+        };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
+    case "spawn-answer": {
+      const { request, started, error } = record;
+      if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
+        throw new ProtocolError("request must be the id of a spawn event");
+      }
+      if ((started === undefined) === (error === undefined)) {
+        throw new ProtocolError("give started (what started) or error (why nothing did)");
+      }
+      if (error !== undefined) {
+        if (typeof error !== "string" || error.trim() === "" || error.length > 1000) {
+          throw new ProtocolError("error must be a non-empty text (up to 1000 characters)");
+        }
+        return { id, type, sessionId, request, error };
+      }
+      try {
+        return { id, type, sessionId, request, started: parseSpawnStarted(started) };
+      } catch (failure) {
+        throw new ProtocolError((failure as Error).message);
+      }
     }
     case "handoff": {
       const { from, to } = record;

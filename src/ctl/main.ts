@@ -186,6 +186,7 @@ import {
   resolveTarget,
   widgetSettings,
 } from "../shared/sidecar.js";
+import { parseSpawnSpec } from "../shared/spawn.js";
 import { parseStickersAction } from "../shared/stickers.js";
 import { defaultTelemetryDir } from "../shared/telemetry/files.js";
 import { renderPrometheus } from "../shared/telemetry/metrics.js";
@@ -285,6 +286,11 @@ const options = {
   "was-front": { type: "boolean" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
+  // absolute path) and whether it is revived (persistent or transient); --name, --roles too.
+  wrapper: { type: "string" },
+  folder: { type: "string" },
+  lifetime: { type: "string" },
   // handoff: the session whose held messages go (#225); --target names where.
   "from-session": { type: "string" },
   // extension-call: the tool's full name; extension-command: the extension and its line.
@@ -930,6 +936,27 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         to: values.target,
         text,
         ...(values.hold === false && { hold: false }),
+      };
+    }
+    case "spawn": {
+      // A new session, started by a wrapper (docs/design/spawning.md); its first message on stdin.
+      const message = await readStdin();
+      const where = values.folder ?? "root";
+      const folder =
+        where === "same" || where === "root"
+          ? { kind: where }
+          : { kind: "path" as const, path: path.resolve(sessionProject(), where) };
+      return {
+        type: "spawn",
+        sessionId,
+        ...(values.wrapper !== undefined && { wrapper: values.wrapper }),
+        spec: parseSpawnSpec({
+          folder,
+          ...(values.name !== undefined && { name: values.name }),
+          ...(values.roles !== undefined && { roles: parseRoleList(values.roles) }),
+          ...(message.trim() !== "" && { message }),
+          ...(values.lifetime !== undefined && { lifetime: values.lifetime }),
+        }),
       };
     }
     case "handoff": {

@@ -7,8 +7,10 @@ import {
   envelopeAttributes,
   messageEnvelope,
   renderEnvelope,
+  roleGuidanceLine,
   safeJson,
   withRole,
+  withRoleStanding,
 } from "../hooks/envelope.js";
 
 const TOOLS: EnvelopeTools = {
@@ -178,6 +180,35 @@ describe("the role a message came through (#255)", () => {
     // Nothing, or not a role's name: unchanged.
     expect(withRole(event, { type: "button-press" })).toBe(event);
     expect(withRole(event, { asRole: 'x" onload="y' })).toBe(event);
+  });
+
+  it("says where the role's instructions are, by the session's standing", () => {
+    // Never claims the role has no instructions unless the plugin knows so.
+    expect(roleGuidanceLine("dev")).not.toMatch(/none there|gave the role none/);
+    expect(roleGuidanceLine("dev")).toMatch(/if any, under "As the dev role"/);
+    const held = roleGuidanceLine("dev", "held");
+    expect(held).toMatch(/under "As the dev role" in teleclaude's instructions\.$/);
+    expect(held).not.toMatch(/no instructions|does not hold/);
+    expect(roleGuidanceLine("dev", "held-bare")).toMatch(/no instructions of its own/);
+    expect(roleGuidanceLine("dev", "handed")).toMatch(/does not hold the role/);
+  });
+
+  it("replaces the generic role line with the one for the session's standing", () => {
+    const event = withRole(
+      {
+        source: "github",
+        kind: "github-event",
+        attributes: { bot: "b" },
+        guidance: ["data"],
+        payload: {},
+      },
+      { asRole: "dev" },
+    );
+    const placed = withRoleStanding(event, "held");
+    expect(placed.guidance).toEqual(["data", roleGuidanceLine("dev", "held")]);
+    expect(withRoleStanding(event, "unknown")).toBe(event);
+    const plain = { ...event, attributes: { bot: "b" } };
+    expect(withRoleStanding(plain, "held")).toBe(plain);
   });
 
   it("has none when no role routed it", () => {

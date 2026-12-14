@@ -3,8 +3,8 @@
 Status: steps 1–2 built (roles defined, assigned and shown; the front desk is a role; routing by
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
 one-active role; stand-ins for roles never held and kept work for roles whose holders are not
-available); step 3 built (the wrapper config, but for spawn settings; claude's other arguments go in
-`harness.args`); instructions and tool rules per role built; the `pick` choosers built
+available); step 3 built (the wrapper config, with spawn settings from [spawning](spawning.md#config); claude's other
+arguments go in `harness.args`); instructions and tool rules per role built; the `pick` choosers built
 (a handler, or triage in a session's plugin)
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Builds on [several sessions on one bot](multi-session.md) and on
@@ -238,7 +238,7 @@ pushed to the plugin, which stores it, so its copy stays the latest.
 
 ### Wrapper config
 
-Built, but for the keys marked TBD below; the user's guide is in
+Built, but for `spawn:`, which [spawning](spawning.md#config) defines; the user's guide is in
 [running as a service](../running-as-a-service.md#the-wrapper-config).
 
 The wrapper config is a file that lives wherever the user wants: under `~/.config/`, or committed
@@ -259,7 +259,7 @@ harness: # the harness's own settings
 model: # the model and its settings
   name: opus
   effort: high
-spawn: {} # TBD: settings for spawning sibling sessions
+spawn: { root: ~/work/spawns, default: persistent } # spawning (spawning.md#config)
 teleclaude: # for starters the bots to attach to and the roles on each; more to follow
   bots:
     my_bot: { roles: [designer] } # the first: the wrapper's own, unless --bot names another
@@ -276,8 +276,7 @@ the wrapper sets itself are refused in both. `harness.settings` is a path or a m
 
 **Paths** starting with `~` are taken from the home folder, other relative ones from the config
 file's folder. **Checked strictly** at start: an unknown key or a value of the wrong kind stops the
-wrapper with a message naming the file and the key; a non-empty `spawn:` is refused until it is
-built.
+wrapper with a message naming the file and the key.
 
 **Every listed bot is attached**, each with its roles: the wrapper writes one `/teleclaude connect
 <bot>` per bot into claude's input, its own bot first, and passes the roles per bot in
@@ -352,7 +351,12 @@ A sketch, not a plan:
 
 ## Open points
 
-- **The wrapper config's TBD keys:** spawn settings for sibling sessions. Any other claude
-  argument (the permission mode, MCP servers, ...) goes in `harness.args`.
-- **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's
-  terminal; whether the others' should be too (one wrapper link per bot) is for the owner to say.
+None at the moment. Resolved:
+
+- **The wrapper config's spawn keys** are built, defined by [spawning](spawning.md#config) (`spawn.root`,
+  `spawn.default`; a spawn inherits its wrapper's config). Any other claude argument (the
+  permission mode, MCP servers, ...) goes in `harness.args`.
+- **The terminal with several bots** (decided, planned: [#287](https://github.com/zmij/teleclaude/issues/287)): a wrapper attached to
+  several bots gets a terminal in the owner's private chat of each of them, not only its own
+  bot's: one wrapper link per bot, each bot's `wrapper:` settings for its own terminal, and a
+  permission prompt sent to every terminal, decided by the first answer.

@@ -115,16 +115,52 @@ export interface ModelEvent {
  * the session gets something a helper could not handle) joins the guidance.
  */
 /**
+ * Where a role's instructions are for the session that got its work (#255):
+ * `held` with instructions of its own, `held-bare` without (the owner gave the
+ * role none), `handed` when the session does not hold the role (they come with
+ * its work), `unknown` until the plugin knows which.
+ */
+export type RoleStanding = "held" | "held-bare" | "handed" | "unknown";
+
+/**
  * The line that tells the model a role routed what it got (#255), and where
  * that role's instructions are: the context block's heading carries the same
  * marker.
  */
-export function roleGuidanceLine(role: string): string {
-  return (
-    `It came to you as the ${role} role (as_role): handle it as that role's work, by the owner's ` +
-    `instructions for it under "As the ${role} role" in teleclaude's instructions (none there: the ` +
-    "owner gave the role none). Without the role, its instructions come with its first work here."
-  );
+export function roleGuidanceLine(role: string, standing: RoleStanding = "unknown"): string {
+  const routed = `It came to you as the ${role} role (as_role): handle it as that role's work`;
+  const heading = `"As the ${role} role" in teleclaude's instructions`;
+  switch (standing) {
+    case "held":
+      return `${routed}, by the owner's instructions for it under ${heading}.`;
+    case "held-bare":
+      return `${routed}. The owner gave the role no instructions of its own.`;
+    case "handed":
+      return (
+        `${routed}. This session does not hold the role: the owner's instructions for it, if ` +
+        `any, come with this work and stay under ${heading}.`
+      );
+    default:
+      return `${routed}, by the owner's instructions for it, if any, under ${heading}.`;
+  }
+}
+
+/**
+ * An event's role line, told where the role's instructions are (#255): the
+ * line `withRole` (or a message's role) added is replaced by the one for the
+ * session's standing.
+ */
+export function withRoleStanding(event: ModelEvent, standing: RoleStanding): ModelEvent {
+  const role = event.attributes.as_role;
+  if (typeof role !== "string" || standing === "unknown") {
+    return event;
+  }
+  const generic = roleGuidanceLine(role);
+  if (!event.guidance.includes(generic)) {
+    return event;
+  }
+  const told = roleGuidanceLine(role, standing);
+  return { ...event, guidance: event.guidance.map((line) => (line === generic ? told : line)) };
 }
 
 /**

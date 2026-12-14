@@ -288,6 +288,12 @@ the owner's own; files follow the same rule.
   `via_ssh` means it runs on another host (its files are not on this machine).
   Answer with `session_send` to the sender's identity, only when there is something to say:
   two sessions acknowledging each other loop.
+- `spawn` starts a new session for a piece of work, run by a wrapper (`teleclaude run`) with its
+  harness, model and bots, in its own topic: your own wrapper when you run under one, else the one
+  you name in `wrapper` (or the only one). `folder` is `root` (a new folder, the default), `same`
+  (the wrapper's) or an existing absolute path; `message` is its first input, marked as your words;
+  `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. Follow up with
+  `session_send` to its name.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role

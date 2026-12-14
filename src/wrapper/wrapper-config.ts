@@ -9,6 +9,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { BOT_NAME } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
 
@@ -48,6 +49,10 @@ export interface WrapperConfig {
   effort?: Effort;
   /** `teleclaude.bots`: the bots to attach to, in order, with the session's roles on each. */
   bots: Map<string, { roles: string[] }>;
+  /** `spawn.root`: where spawned sessions get their new folders (docs/design/spawning.md). */
+  spawnRoot?: string;
+  /** `spawn.default`: a spawn's lifetime when the request names none. */
+  spawnDefault?: SpawnLifetime;
 }
 
 export class WrapperConfigError extends Error {}
@@ -155,8 +160,16 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
   }
   if (top.spawn !== undefined) {
     const spawn = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
-    if (Object.keys(spawn).length > 0) {
-      fail("spawn: is planned, not built yet: leave it empty");
+    known(spawn, ["root", "default"], "spawn.", fail);
+    if (spawn.root !== undefined) {
+      config.spawnRoot = place(spawn.root, "spawn.root");
+    }
+    if (spawn.default !== undefined) {
+      const lifetime = text_(spawn.default, "spawn.default", fail);
+      if (!(SPAWN_LIFETIMES as readonly string[]).includes(lifetime)) {
+        fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
+      }
+      config.spawnDefault = lifetime as SpawnLifetime;
     }
   }
   if (top.teleclaude !== undefined) {
@@ -237,6 +250,12 @@ export interface EffectiveRun {
    * `harness.args` without the flags given after `--`.
    */
   configArgs: string[];
+  /**
+   * Spawning (docs/design/spawning.md): the folder new spawned sessions get their folders
+   * under (`spawn.root`, else `spawns` next to the session's folder), and a spawn's
+   * lifetime when the request names none (`spawn.default`, else persistent).
+   */
+  spawn: { root: string; lifetime: SpawnLifetime };
 }
 
 /**
@@ -295,6 +314,10 @@ export function effectiveRun(
     roles,
     others,
     configArgs,
+    spawn: {
+      root: config?.spawnRoot ?? path.join(path.dirname(cwd), "spawns"),
+      lifetime: config?.spawnDefault ?? "persistent",
+    },
   };
 }
 
