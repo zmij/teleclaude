@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
-import { SESSION_MESSAGE_LIMIT } from "../src/sidecar/session-messages.js";
 import { MessageStore } from "../src/sidecar/store.js";
 
 /**
@@ -178,19 +177,5 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     expect(messages(back)[0]).toMatchObject({ text: "later", held: true });
     // Taken, not delivered again.
     expect(store.sessions.takeHeld(b.identity)).toEqual([]);
-  });
-
-  it("limits how many messages a session sends others in a short time", async () => {
-    await attach("a", "teleclaude");
-    const b = await attach("b", "poc");
-    for (let i = 0; i < SESSION_MESSAGE_LIMIT; i++) {
-      await ctl({ type: "session-send", sessionId: "a", to: "poc", text: `n${i}` });
-    }
-    const over = await refusal(ctl({ type: "session-send", sessionId: "a", to: "poc", text: "x" }));
-    expect(over.code).toBe("rate-limited");
-    expect(over.message).toMatch(/ask the owner/);
-    await vi.waitFor(() => expect(messages(b)).toHaveLength(SESSION_MESSAGE_LIMIT));
-    // The other session still may answer.
-    await ctl({ type: "session-send", sessionId: "b", to: "teleclaude", text: "stop" });
   });
 });

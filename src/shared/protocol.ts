@@ -1747,9 +1747,7 @@ export type ErrorCode =
   | "transfer-failed"
   /** A message to another session was refused: unknown or ambiguous target, or away with no hold. */
   | "session-send-failed"
-  | "handoff-failed"
-  /** Too many messages to other sessions in a short time (a loop between sessions, likely). */
-  | "rate-limited";
+  | "handoff-failed";
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
