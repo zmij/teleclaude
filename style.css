@@ -176,3 +176,15 @@ details p a::after { content: " ↗"; }
 footer .fine { flex-basis: 100%; opacity: .75; }
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
 @media (max-width: 720px) { .top nav { gap: .9rem; } .top nav a:not(:last-child):not([href="#start"]) { display: none; } }
+
+/* made with teleclaude */
+.made { border-top: 1px solid var(--acc); }
+.made-lede { font-size: clamp(1.15rem, 2.6vw, 1.5rem); line-height: 1.4; max-width: 44rem; margin: 0 0 2rem; }
+.made-lede em { font-style: normal; color: var(--acc); }
+.made-steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; counter-reset: m; }
+@media (min-width: 640px) { .made-steps { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .made-steps { grid-template-columns: repeat(3, 1fr); } }
+.made-steps li { counter-increment: m; background: var(--bg); padding: 1.2rem 1.4rem; display: flex; flex-direction: column; gap: .3rem; }
+.made-steps li::before { content: counter(m, decimal-leading-zero); font-family: var(--mono); font-size: .75rem; color: var(--mute); }
+.made-steps .k { font-family: var(--mono); color: var(--acc); font-weight: 600; }
+.made-steps .d { color: #b8c2bb; font-size: .93rem; }
