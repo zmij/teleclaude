@@ -104,6 +104,8 @@ export class GithubWatch {
   readonly #now: () => number;
   readonly #runs = new Map<string, RepoRun>();
   readonly #delivered = new Map<string, number>();
+  /** Repositories a delivery came for that no webhook watch takes, logged once each. */
+  readonly #unwatched = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
   #pausedUntil = 0;
   #running: Promise<void> | undefined;
@@ -170,9 +172,16 @@ export class GithubWatch {
     }
     const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
     if (watch === undefined || isPolled(watch)) {
-      this.#deps.log.debug(
+      // Once per repository at info, so a webhook on the wrong repository shows in the log.
+      const first = !this.#unwatched.has(event.repo) && this.#unwatched.size < 100;
+      if (first) {
+        this.#unwatched.add(event.repo);
+      }
+      this.#deps.log[first ? "info" : "debug"](
         "watch.webhook_ignored",
-        "a delivery for a repository not watched by webhook",
+        watch === undefined
+          ? "a delivery for a repository no watch takes: ignored"
+          : "a delivery for a polled repository: ignored (its polls report it)",
         { repo: event.repo },
       );
       return "ignored";

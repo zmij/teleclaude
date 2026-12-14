@@ -355,6 +355,51 @@ describe("GitHub's webhook endpoint", () => {
     expect(delivered[0]).toMatchObject({ event: { kind: "pr", action: "merged", number: 7 } });
   });
 
+  it("says in status when only events no watch takes arrive, such as pushes", async () => {
+    const { post, delivered, settle, server } = await setup();
+    const push = { "x-github-event": "push", "x-hub-signature-256": sign("{}") };
+    expect((await post("{}", push)).status).toBe(204);
+    expect((await post("{}", push)).status).toBe(204);
+    expect(
+      (await post("{}", { "x-github-event": "check_suite", "x-hub-signature-256": sign("{}") }))
+        .status,
+    ).toBe(204);
+    // A delivery came, but none a watch takes: status must not look healthy.
+    expect(server.describe()).toContain("last GitHub delivery 0 min ago");
+    expect(server.describe()).toContain(
+      "3 ignored (push, check_suite): watches take only Issues and Pull requests",
+    );
+    expect(server.describe()).toContain(
+      "no Issues or Pull requests delivery yet: check the webhook's events on GitHub",
+    );
+    // Logged once per event type, at info.
+    expect(logs.filter((line) => line.includes('"webhook.ignored"'))).toHaveLength(2);
+    // Once a pull request event comes, the hint goes; the count stays.
+    const body = JSON.stringify(pullPayload("closed", true));
+    expect(
+      (await post(body, { "x-github-event": "pull_request", "x-hub-signature-256": sign(body) }))
+        .status,
+    ).toBe(202);
+    await settle();
+    expect(delivered).toHaveLength(1);
+    expect(server.describe()).toContain("3 ignored (push, check_suite)");
+    expect(server.describe()).not.toContain("no Issues or Pull requests delivery yet");
+  });
+
+  it("logs a delivery for a repository no watch takes once", async () => {
+    const { post, delivered, settle } = await setup();
+    const other = JSON.stringify(issuePayload("opened"))
+      .replace("Zmij/Teleclaude", "someone/else")
+      .replace("zmij/teleclaude", "someone/else");
+    await post(other, { "x-hub-signature-256": sign(other) });
+    await post(other, { "x-hub-signature-256": sign(other) });
+    await settle();
+    expect(delivered).toHaveLength(0);
+    expect(
+      logs.filter((line) => line.includes('"watch.webhook_ignored"') && line.includes('"info"')),
+    ).toHaveLength(1);
+  });
+
   it("leaves events of a polled repository to its polls", async () => {
     const { post, delivered, settle } = await setup({ source: "poll" });
     expect((await post(JSON.stringify(issuePayload("opened")))).status).toBe(202);
