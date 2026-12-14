@@ -24,6 +24,7 @@ import {
   type BotsOutcome,
   type ButtonsOption,
   type ChatRef,
+  type CommandClash,
   type ContactsKind,
   type ContactsResult,
   type Delegation,
@@ -3409,6 +3410,32 @@ export class SidecarServer {
     return merged;
   }
 
+  /**
+   * Telegram command names two or more attached sessions' projects add: the
+   * session whose command wins (the front desk's, else the one attached first,
+   * as {@link attachedCommands} merges) and the sessions whose are shadowed.
+   */
+  get commandClashes(): CommandClash[] {
+    const holders = new Map<string, { sessionId: string; name: string }[]>();
+    for (const session of this.#attachments.attachedAll()) {
+      for (const command of Object.keys(this.#commands.get(session.sessionId) ?? {})) {
+        const list = holders.get(command) ?? [];
+        list.push({
+          sessionId: session.sessionId,
+          name: this.#sessionName(session.sessionId, session),
+        });
+        holders.set(command, list);
+      }
+    }
+    const clashes: CommandClash[] = [];
+    for (const [command, [winner, ...shadowed]] of holders) {
+      if (winner !== undefined && shadowed.length > 0) {
+        clashes.push({ command, winner, shadowed });
+      }
+    }
+    return clashes.sort((a, b) => a.command.localeCompare(b.command));
+  }
+
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
     this.#markRolesHeld();
@@ -4410,6 +4437,10 @@ export class SidecarServer {
               }),
             ...(polling !== undefined && { polling: polling.active }),
             ...(unknownTargets.length > 0 && { unknownTargets }),
+            ...(() => {
+              const commandClashes = this.commandClashes;
+              return commandClashes.length > 0 ? { commandClashes } : {};
+            })(),
             ...(this.attachedDelegation !== undefined && { delegation: this.attachedDelegation }),
             ...(this.tagWatches.length > 0 && {
               tags: {

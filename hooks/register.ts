@@ -881,6 +881,12 @@ interface CtlResult {
     sharedTrustedUsers?: string[];
     /** Session names routes give that no session goes by (#225). */
     unknownTargets?: string[];
+    /** Command names several attached sessions' projects add: whose wins, whose are shadowed. */
+    commandClashes?: {
+      command: string;
+      winner: { sessionId: string; name: string };
+      shadowed: { sessionId: string; name: string }[];
+    }[];
     connections?: number;
     sessions?: number;
   };
@@ -9623,6 +9629,11 @@ function describeStatus(
   if (status?.unknownTargets !== undefined && status.unknownTargets.length > 0) {
     lines.push(
       `⚠ Routes name session(s) no session goes by: ${status.unknownTargets.join(", ")}. What they route goes where it would without session: (rename a session, or fix the route).`,
+    );
+  }
+  for (const clash of status?.commandClashes ?? []) {
+    lines.push(
+      `Command /${clash.command} is in several sessions' projects: ${clash.winner.name}'s answers (the front desk's, else the session attached first); ${clash.shadowed.map((s) => `${s.name}'s`).join(", ")} ${clash.shadowed.length === 1 ? "is" : "are"} shadowed.`,
     );
   }
   if (status?.setupMode === true) {

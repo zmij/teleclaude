@@ -1774,6 +1774,16 @@ export interface AttachedSessionInfo {
   viaSsh?: boolean;
 }
 
+/** A command name several attached sessions' projects add (`status.commandClashes`). */
+export interface CommandClash {
+  /** The command's name, without the slash. */
+  command: string;
+  /** The session whose command answers: the front desk's, else the one attached first. */
+  winner: { sessionId: string; name: string };
+  /** The sessions whose command of that name is shadowed, in attach order. */
+  shadowed: { sessionId: string; name: string }[];
+}
+
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
@@ -1794,6 +1804,11 @@ export interface StatusResult {
    * no session goes by (#225): what they name goes where it would without one.
    */
   unknownTargets?: string[];
+  /**
+   * Command names two or more attached sessions' projects add (#268): whose
+   * wins (the front desk's, else the one attached first) and whose are shadowed.
+   */
+  commandClashes?: CommandClash[];
   /** No owner-id configured: the bot only tells people their id; sessions can't attach. */
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */

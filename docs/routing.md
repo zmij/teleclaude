@@ -239,9 +239,8 @@ other command: **without `session:`, a project command goes to the front desk**,
 session whose project declared it, unless you type it in that session's own topic. Give a project
 command `session: <the session's name>` to send it there from anywhere. When two attached
 sessions declare the same name, the front desk's wins; when neither is the front desk, the
-session that attached first wins (that `/teleclaude status` mentions the clash is decided but not
-built yet); a project command replaces a configured
-one of the same name.
+session that attached first wins, and `/teleclaude status` names the command, whose version
+answers and whose is shadowed. A project command replaces a configured one of the same name.
 
 ### What a session knows about a command
 
