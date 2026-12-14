@@ -2392,12 +2392,51 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       identity: { id: ids.alpha, name: "alpha" },
       wasFront: true,
     });
+    // beta comes back too: the role matters now, and still nothing changed for alpha.
+    const b = await session("b");
+    await attach("b", "beta", ids.beta);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.attachedSessions().find((s) => s.frontDesk)?.name).toBe("alpha");
+    expect(a.events.filter((event) => event.type === "front-desk")).toEqual([]);
+    expect(b.events.filter((event) => event.type === "front-desk")).toEqual([]);
+  });
+
+  it("does not tell the front desk it took the role again each time it reconnects to it", async () => {
+    await start();
+    const { a, b, alpha, beta } = await two();
+    // The owner makes beta the front desk: beta is told it took it, alpha that it lost it.
+    await server.makeFrontDesk(beta);
     await vi.waitFor(() =>
-      expect(a.events.filter((event) => event.type === "front-desk")).toHaveLength(1),
+      expect(b.events.filter((event) => event.type === "front-desk")).toMatchObject([
+        { front: true },
+      ]),
     );
-    expect(a.events.filter((event) => event.type === "front-desk")[0]).toMatchObject({
-      front: true,
-    });
+    const alphaBefore = a.events.filter((event) => event.type === "front-desk");
+    expect(alphaBefore).toMatchObject([{ front: false, to: { session: beta } }]);
+    for (let round = 1; round <= 3; round++) {
+      // beta's session restarts: it drops, and the role waits for it (the owner's choice).
+      b.bridge.close();
+      await vi.waitFor(() => expect(server.sessions).toBe(1));
+      // It comes back by itself, last told it holds the role, and gets it back.
+      const again = await session("b");
+      await ctl({
+        type: "attach",
+        sessionId: "b",
+        identity: { id: beta, name: "beta" },
+        ifUnattached: true,
+        wasFront: true,
+      });
+      await vi.waitFor(() =>
+        expect(server.attachedSessions().find((s) => s.frontDesk)?.name).toBe("beta"),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Nothing changed for beta: it held the role when it left and holds it again.
+      expect(again.events.filter((event) => event.type === "front-desk")).toEqual([]);
+      b.bridge = again.bridge;
+      // Nor for alpha, which never held it meanwhile.
+      expect(a.events.filter((event) => event.type === "front-desk")).toEqual(alphaBefore);
+    }
+    expect(alpha).not.toBe(beta);
   });
 
   it("names every session by its identity in the log when the sidecar closes", async () => {

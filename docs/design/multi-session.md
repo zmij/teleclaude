@@ -183,6 +183,9 @@ time), as after a sidecar restart. A restarted sidecar does not know who held th
 so the plugin remembers what its session was last told (per bot) and says so when it attaches
 again (`wasFront`); once the role is settled, a session that believed it held it and does not is
 told so once (`front: false`, `reason: "the sidecar restarted"`, with who holds it now). The
+sidecar then keeps what each session believes, and a notice goes out only when it changes that:
+a front desk that reconnects to the role it held (a session restart, or the owner's `/frontdesk`
+choice waiting for it) is told nothing. The
 plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
