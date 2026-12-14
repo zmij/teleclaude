@@ -7642,6 +7642,27 @@ async function stableNodePath(execPath, pathList, resolve = realpath, executable
   return execPath;
 }
 __name(stableNodePath, "stableNodePath");
+async function reexecNodePath(execPath, pathList, extraDirs = [], resolve = realpath, executable = (file) => access(file, constants.X_OK)) {
+  const stable = await stableNodePath(execPath, pathList, resolve, executable, extraDirs);
+  try {
+    await executable(stable);
+    return { node: stable, replaced: false };
+  } catch {
+  }
+  for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
+    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
+      continue;
+    }
+    const candidate = path.join(dir, "node");
+    try {
+      await executable(candidate);
+      return { node: candidate, replaced: true };
+    } catch {
+    }
+  }
+  return { node: execPath, replaced: false };
+}
+__name(reexecNodePath, "reexecNodePath");
 function launcherPath(home) {
   return path.join(home, ".local", "bin", "teleclaude");
 }
@@ -18487,14 +18508,22 @@ async function restartOn(root) {
   const entry = entryOf(root);
   const args = [entry, ...process.argv.slice(2)];
   const env = { ...process.env, [UPDATED_FROM_ENV]: readBuild().version };
+  const { node, replaced } = await reexecNodePath(
+    process.execPath,
+    process.env.PATH,
+    wellKnownNodeDirs(homedir2(), process.env)
+  );
+  if (replaced) {
+    log(`${process.execPath} is gone; running ${entry} with ${node}`);
+  }
   if (typeof process.execve === "function") {
     try {
-      process.execve(process.execPath, [process.execPath, ...args], env);
+      process.execve(node, [node, ...args], env);
     } catch (error) {
       log(`could not run ${entry} in place: ${error.message}; running it as a child`);
     }
   }
-  const child = spawn2(process.execPath, args, { env, stdio: "inherit" });
+  const child = spawn2(node, args, { env, stdio: "inherit" });
   const pass = /* @__PURE__ */ __name((signal) => () => child.kill(signal), "pass");
   process.on("SIGTERM", pass("SIGTERM"));
   process.on("SIGINT", pass("SIGINT"));
