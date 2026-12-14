@@ -276,7 +276,9 @@ On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (i
 - **Secret:** the same value as in `secret-file`. One way to make one:
   `install -m 600 /dev/null ~/.config/teleclaude/secrets/github-webhook` and then
   `openssl rand -hex 32 > ~/.config/teleclaude/secrets/github-webhook` (keep the folder `chmod 700`).
-- **Events:** Issues and Pull requests (a GitHub App also needs read access to them).
+- **Events:** choose "Let me select individual events" and tick Issues and Pull requests (a
+  GitHub App also needs read access to them). GitHub's default, "Just the push event", delivers
+  only pushes, which no watch takes.
 
 The sidecar answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the
 last delivery.
@@ -286,7 +288,10 @@ last delivery.
 `/teleclaude status` lists each watch with its route, events and interval (or "by webhook"), and
 how it's doing: last polled, last delivery, rate-limited, failing, or not found. With a listener,
 its first line says where it listens, when the last GitHub delivery came, and how many were
-refused for a bad signature. It also shows how many events are queued for
+refused for a bad signature. Deliveries of other event types (pushes, checks) are ignored and
+counted by type; while no Issues or Pull requests delivery has come, status says to check the
+webhook's events on GitHub. A delivery for a repository no watch takes is logged once
+(`watch.webhook_ignored`). It also shows how many events are queued for
 the next session, and how many were dropped because the queue was full.
 
 The log records each event's repository, number, event and route (`watch.delivered`,

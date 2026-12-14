@@ -20,7 +20,10 @@ import { GITHUB_WEBHOOK_EVENTS } from "./poll.js";
  * - JSON only (415);
  * - a delivery id seen before is answered and not handled again;
  * - `ping` answers 200; issue and pull request events answer 202 and are
- *   handled after the answer; anything else is answered 204 and ignored.
+ *   handled after the answer; anything else is answered 204 and ignored, but
+ *   counted by event type and logged once per type, and status says so. A
+ *   webhook left on GitHub's default ("Just the push event") delivers only
+ *   pushes, which no watch takes: status shows that instead of looking healthy.
  *
  * Bodies are never logged: titles and texts are written by people on GitHub.
  */
@@ -45,6 +48,10 @@ export class GithubWebhook {
   readonly #seen = new Set<string>();
   #refused = 0;
   #lastDeliveryAt: number | undefined;
+  /** Issue and pull request deliveries handed to the watch. */
+  #accepted = 0;
+  /** Verified deliveries of other event types, by `X-GitHub-Event`. */
+  readonly #ignored = new Map<string, number>();
   #warnedNoSecret = false;
   #secret: Secret | undefined;
   /** Why the configured secret can't be used, for status. */
@@ -121,6 +128,14 @@ export class GithubWebhook {
     if (this.#refused > 0) {
       parts.push(`${this.#refused} refused (bad signature)`);
     }
+    if (this.#ignored.size > 0) {
+      const total = [...this.#ignored.values()].reduce((sum, count) => sum + count, 0);
+      const types = [...this.#ignored.keys()].slice(0, 5).join(", ");
+      parts.push(`${total} ignored (${types}): watches take only Issues and Pull requests`);
+      if (this.#accepted === 0) {
+        parts.push("no Issues or Pull requests delivery yet: check the webhook's events on GitHub");
+      }
+    }
     return `GitHub webhook: ${parts.join("; ")}`;
   }
 
@@ -162,7 +177,7 @@ export class GithubWebhook {
       return text(200, "pong");
     }
     if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
-      log.debug("webhook.ignored", "a GitHub event no watch takes", { event });
+      this.#ignore(event);
       return { status: 204 };
     }
     let payload: unknown;
@@ -171,6 +186,7 @@ export class GithubWebhook {
     } catch {
       return text(400, "unreadable JSON");
     }
+    this.#accepted += 1;
     return {
       ...text(202, "accepted"),
       after: async () => {
@@ -178,6 +194,25 @@ export class GithubWebhook {
         await this.#deps.onDelivery(event, payload);
       },
     };
+  }
+
+  /** Counts a delivery of an event type no watch takes; logs each type once. */
+  #ignore(event: string): void {
+    // The header is external input: keep the name short and plain for status and logs.
+    const name = /^[a-z_]{1,40}$/.test(event) ? event : "unknown";
+    const seen = this.#ignored.get(name);
+    if (seen === undefined && this.#ignored.size >= 20) {
+      this.#ignored.set("other", (this.#ignored.get("other") ?? 0) + 1);
+      return;
+    }
+    this.#ignored.set(name, (seen ?? 0) + 1);
+    if (seen === undefined) {
+      this.#deps.log.info(
+        "webhook.ignored",
+        "a GitHub delivery of an event no watch takes: ignored (watches take Issues and Pull requests)",
+        { event: name },
+      );
+    }
   }
 
   #remember(delivery: string): void {
