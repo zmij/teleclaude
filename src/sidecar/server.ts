@@ -135,13 +135,7 @@ import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
-import {
-  describeCandidates,
-  resolvePeer,
-  SESSION_MESSAGE_LIMIT,
-  SESSION_MESSAGE_WINDOW_MS,
-  SendWindow,
-} from "./session-messages.js";
+import { describeCandidates, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
   offlineSetting,
@@ -931,7 +925,6 @@ export class SidecarServer {
   /** Identities whose topic got the "offline, held" reply since they went away. */
   readonly #offlineTold = new Set<string>();
   /** How many messages each session sent others lately (#225, step 11), by identity. */
-  readonly #peerWindow = new SendWindow();
   /** Messages held for detached sessions, by identity, when there is no store. */
   readonly #heldInMemory = new Map<string, string[]>();
   /**
@@ -5894,18 +5887,6 @@ export class SidecarServer {
     }
     if (found.kind === "away" && request.hold === false) {
       fail(`${found.target.name} is away, and the message was not to be held`);
-      return;
-    }
-    const wait = this.#peerWindow.admit(self?.id ?? sessionId, Date.now());
-    if (wait !== undefined) {
-      this.#log(`session ${sessionId}: too many messages to other sessions; refused`);
-      this.#respond(
-        connection,
-        id,
-        "rate-limited",
-        `this session sent ${SESSION_MESSAGE_LIMIT} messages to other sessions in the last ${SESSION_MESSAGE_WINDOW_MS / 60_000} minutes; ` +
-          `wait ${Math.ceil(wait / 1000)} s. If two sessions are answering each other, stop and ask the owner.`,
-      );
       return;
     }
     const event: SessionEvent = {

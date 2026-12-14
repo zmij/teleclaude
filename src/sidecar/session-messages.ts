@@ -1,25 +1,14 @@
 /**
  * Messages between a bot's sessions (#225, step 11): which session a
- * `session-send` names, and how often a session may send.
+ * `session-send` names.
  *
  * A session names another by its identity (a UUID) or by its name, when
  * exactly one session goes by it. Attached sessions come first; a session
  * that is away can still be named, by identity or by the name of its own
  * topic, and then gets the message when it attaches again.
- *
- * Two sessions that answer each other can loop: each answer is a turn, and
- * nothing in the turn knows the exchange started as a loop. So every sender
- * gets a small sliding window, whoever it is (the owner's sessions and other
- * OS users' alike): enough for a working exchange, too little for a loop to
- * run for long.
  */
 
 export { MAX_SESSION_MESSAGE } from "../shared/protocol.js";
-
-/** Messages one session may send others in {@link SESSION_MESSAGE_WINDOW_MS}. */
-export const SESSION_MESSAGE_LIMIT = 20;
-/** The sliding window of the send limit. */
-export const SESSION_MESSAGE_WINDOW_MS = 10 * 60_000;
 
 /** A session a message can go to. */
 export interface PeerCandidate {
@@ -106,31 +95,4 @@ export function describeCandidates(list: readonly PeerCandidate[]): string {
       session.identity === undefined ? session.name : `${session.name} (${session.identity})`,
     )
     .join(", ");
-}
-
-/** A sliding window per sender: at most `limit` sends in `windowMs`. */
-export class SendWindow {
-  readonly #sent = new Map<string, number[]>();
-
-  constructor(
-    readonly limit = SESSION_MESSAGE_LIMIT,
-    readonly windowMs = SESSION_MESSAGE_WINDOW_MS,
-  ) {}
-
-  /**
-   * Counts a send by `sender` at `now` when the window has room: undefined
-   * then; else how long until it has room again (ms), counting nothing.
-   */
-  admit(sender: string, now: number): number | undefined {
-    const since = now - this.windowMs;
-    const recent = (this.#sent.get(sender) ?? []).filter((at) => at > since);
-    if (recent.length >= this.limit) {
-      this.#sent.set(sender, recent);
-      const oldest = recent[0] ?? now;
-      return Math.max(1, oldest + this.windowMs - now);
-    }
-    recent.push(now);
-    this.#sent.set(sender, recent);
-    return undefined;
-  }
 }

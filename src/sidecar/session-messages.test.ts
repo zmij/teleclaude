@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCandidates, resolvePeer, SendWindow } from "./session-messages.js";
+import { describeCandidates, resolvePeer } from "./session-messages.js";
 
 const A = "0195f3a0-0000-7000-8000-00000000000a";
 const B = "0195f3a0-0000-7000-8000-00000000000b";
@@ -51,20 +51,5 @@ describe("resolvePeer", () => {
     expect(resolvePeer("0195f3a0-0000-7000-8000-000000000999", attached, away).kind).toBe(
       "unknown",
     );
-  });
-});
-
-describe("SendWindow", () => {
-  it("lets a sender through up to the limit in the window, then says how long to wait", () => {
-    const window = new SendWindow(3, 1000);
-    expect(window.admit("a", 0)).toBeUndefined();
-    expect(window.admit("a", 100)).toBeUndefined();
-    expect(window.admit("a", 200)).toBeUndefined();
-    expect(window.admit("a", 300)).toBe(700);
-    // Another sender has its own window.
-    expect(window.admit("b", 300)).toBeUndefined();
-    // A refused send is not counted: room again once the oldest leaves the window.
-    expect(window.admit("a", 1001)).toBeUndefined();
-    expect(window.admit("a", 1050)).toBe(50);
   });
 });
