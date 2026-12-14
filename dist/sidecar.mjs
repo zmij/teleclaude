@@ -50463,6 +50463,14 @@ var SidecarServer = class {
    */
   #frontDeskChoice = null;
   /**
+   * What each attached session was last told about the front desk, by
+   * session id: `true` when it believes it holds the role. Taken from the
+   * attach (`wasFront`, the plugin's own record, which outlives a reconnect
+   * and a sidecar restart), then kept by the notices this sidecar sends, so a
+   * notice goes out only when it changes what the session believes.
+   */
+  #frontBelief = /* @__PURE__ */ new Map();
+  /**
    * The roles set for each attached session, by session id (docs/design/roles.md);
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
@@ -50979,12 +50987,16 @@ var SidecarServer = class {
       ...to !== void 0 && { to }
     };
     if (before !== void 0 && before.sessionId !== current?.sessionId && this.#attachments.hasHeadroom(before.sessionId)) {
+      this.#frontBelief.set(before.sessionId, false);
       this.#write(before.connection, {
         type: "event",
         event: { type: "front-desk", front: false, ...moved }
       });
     }
-    if (current !== void 0 && (previous !== void 0 || this.#roleMatters(current))) {
+    if (current !== void 0 && (previous !== void 0 || this.#roleMatters(current)) && // A session that already believes it holds the role (it held it when it
+    // left, and is back to it) is told nothing: nothing changed for it.
+    this.#frontBelief.get(current.sessionId) !== true) {
+      this.#frontBelief.set(current.sessionId, true);
       this.#write(current.connection, {
         type: "event",
         event: { type: "front-desk", front: true, ...moved }
@@ -51000,9 +51012,10 @@ var SidecarServer = class {
   #correctStaleFront(sessionId) {
     const session = this.#attachments.attachedSession(sessionId);
     const current = this.#attachments.attached;
-    if (session === void 0 || current?.sessionId === sessionId || !this.#attachments.hasHeadroom(sessionId)) {
+    if (session === void 0 || this.#frontBelief.get(sessionId) !== true || current?.sessionId === sessionId || !this.#attachments.hasHeadroom(sessionId)) {
       return;
     }
+    this.#frontBelief.set(sessionId, false);
     const to = current === void 0 ? void 0 : {
       session: this.#identityOf(current.sessionId),
       name: this.#sessionName(current.sessionId, current)
@@ -53692,6 +53705,9 @@ var SidecarServer = class {
         if (identity !== void 0) {
           this.#storeRoles(identity.id, roles.set, roles.byCommand);
         }
+        if (!already) {
+          this.#frontBelief.set(sessionId, request.wasFront === true);
+        }
         const capable = this.#frontDeskCapable(roles.set);
         const result = this.#attachments.attach(sessionId, {
           ...!deliberate && { ifUnattached: true },
@@ -53741,9 +53757,7 @@ var SidecarServer = class {
           );
           await this.#apply(restored.effects);
         }
-        if (request.wasFront === true) {
-          this.#correctStaleFront(sessionId);
-        }
+        this.#correctStaleFront(sessionId);
         if (identity !== void 0 && this.#options.sessionTopics?.known(identity.id) === void 0) {
           const session = this.#attachments.attachedSession(sessionId);
           if (session !== void 0 && this.#identities.get(sessionId)?.id === identity.id) {
