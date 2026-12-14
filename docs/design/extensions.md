@@ -118,12 +118,11 @@ An extension defines its own **commands**, on both sides:
 An extension may take part in **spawning** new sessions
 ([#266](https://github.com/zmij/teleclaude/issues/266)):
 
-- ask the sidecar to spawn a session;
+- ask for a spawn, which the sidecar carries to a wrapper (only a wrapper spawns);
 - shape the spawn: for example, the GitHub extension asks for a new session in a new worktree of the
   repository, on a branch for an issue or a pull request.
 
-The spawning design itself comes later. This section only records that extensions get a hook into
-it.
+See [Spawning sessions](spawning.md).
 
 ### Buttons
 
