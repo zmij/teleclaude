@@ -121,6 +121,9 @@ sessions the tools. Code a sidecar loads is an [extension](#extension), not a pl
 **Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is
 built in, and `generic` means none. People set them, never a model: `/role` in Telegram,
 `/teleclaude role` in a session, `--role` for a wrapped session ([Routing](routing.md#roles)).
+A role's definition can carry **instructions** (what its holders are told) and **tool rules**
+(`allow`, `deny`); the bot config's bot-wide instructions go to every session on the bot
+([Configuration](configuration.md#roles)).
 
 **Route.** How an update is answered: `agent`, `triage`, `delegate` or `deterministic`
 ([Routing](routing.md#routes-how-something-is-answered)). In Mini Apps a **route** is also an
@@ -150,6 +153,10 @@ side.
 
 **Target** (session or role). The session a route names with `session:`, or the role it names
 with `role:`, whose holders answer as the role's dispatch picks.
+
+**Tool rules.** A role's `tools:` in the bot config: `deny` rules its holders' calls never pass,
+`allow` rules they pass without being asked; in Claude Code's permission rule syntax
+([Configuration](configuration.md#roles)).
 
 **Topic.** A forum topic in a group, or a topic in a private chat with the bot (Telegram's
 threaded mode). Your private chat has General, Status and a topic per session.

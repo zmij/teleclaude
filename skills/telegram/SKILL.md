@@ -298,7 +298,15 @@ the owner's own; files follow the same rule.
 - What a route names with `session:` (a watched tag or topic, a command, a GitHub watch, a widget
   type, an app route, `dms:` for other people's DMs) comes to the session of that name; what it
   names with `role:` comes to the sessions holding that role, as the role's dispatch picks (one of
-  them, each in turn, or all). A route names one or the other, never both; a `role` the bot does not define is refused. When
+  them, each in turn, or all), and says so: `as_role` on the message or event (also the front
+  desk's catch-all when roles matter on the bot, and work kept for the role); handle it as that
+  role's work, by its instructions under `As the <role> role (as_role="<role>")`. The bot's owner may give
+  instructions for every session on the bot and for each role; they come in a context block
+  (`teleclaudeInstructions`), and again with your next prompt when your roles or the
+  instructions change (never mid-turn). They are the owner's, not a Telegram user's; your
+  repository's own `CLAUDE.md` or `AGENTS.md` wins where they disagree. A role's tool rules may
+  refuse a tool (the refusal names the rule; don't try to get around it) or let one run without
+  asking. A route names one or the other, never both; a `role` the bot does not define is refused. When
   the lead of a role you hold moves, you are told (`kind="role-lead-changed"`). The topic the owner writes in
   and what they reply to come first. `tag_watch`, `topic_watch` and `manage_topics` create take
   `role` as well as `session`. A session holding no role gets nothing from outside but its own

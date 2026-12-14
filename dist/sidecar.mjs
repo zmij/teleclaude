@@ -25000,7 +25000,7 @@ var require_jpeg_js = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync6, statSync as statSync3 } from "node:fs";
 import { rm as rm11 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -25057,6 +25057,65 @@ var ROLE_DISPATCHES = [
   "pick"
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
+var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
+function guidanceFor(held, roles, read) {
+  const problems = [];
+  const text4 = /* @__PURE__ */ __name((source) => {
+    if (source === void 0) {
+      return void 0;
+    }
+    if ("text" in source) {
+      return source.text;
+    }
+    try {
+      return read(source.file);
+    } catch (error2) {
+      problems.push(`${source.file}: ${error2.message}`);
+      return void 0;
+    }
+  }, "text");
+  const allow2 = [];
+  const deny = [];
+  const shown = [];
+  for (const role of held) {
+    const definition = roles.defined.get(role);
+    const own = text4(definition?.instructions);
+    const instructions2 = own ?? (role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : void 0);
+    shown.push({ role, ...instructions2 !== void 0 && { instructions: instructions2 } });
+    for (const rule of definition?.tools?.allow ?? []) {
+      if (!allow2.includes(rule)) {
+        allow2.push(rule);
+      }
+    }
+    for (const rule of definition?.tools?.deny ?? []) {
+      if (!deny.includes(rule)) {
+        deny.push(rule);
+      }
+    }
+  }
+  const instructions = text4(roles.instructions);
+  return {
+    ...instructions !== void 0 && { instructions },
+    roles: shown,
+    tools: { allow: allow2, deny },
+    ...problems.length > 0 && { problems }
+  };
+}
+__name(guidanceFor, "guidanceFor");
+function instructionFiles(roles) {
+  const files = /* @__PURE__ */ new Set();
+  const add = /* @__PURE__ */ __name((source) => {
+    if (source !== void 0 && "file" in source) {
+      files.add(source.file);
+    }
+  }, "add");
+  add(roles.instructions);
+  for (const definition of roles.defined.values()) {
+    add(definition.instructions);
+  }
+  return [...files];
+}
+__name(instructionFiles, "instructionFiles");
 var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
 var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
@@ -28861,6 +28920,8 @@ function parseConfigBody(text4, source, managed, options) {
             "wrapper",
             "share",
             "roles",
+            "instructions",
+            "instructions-file",
             "extensions"
           ],
           where
@@ -28932,7 +28993,13 @@ function parseConfigBody(text4, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
-        const roles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`);
+        const sessionInstructions = parseInstructionsSource(
+          { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
+          where,
+          baseOf("instructions-file")
+        );
+        const parsedRoles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`, baseOf("roles"));
+        const roles = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -30989,7 +31056,7 @@ var DEFAULT_WRAPPER_STALL = {
   quick: 2 * 6e4,
   background: 30 * 6e4
 };
-function parseRoles(value, where) {
+function parseRoles(value, where, baseDir) {
   const map = expectMap2(value, where);
   const defined2 = /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
   for (const [name, entry] of Object.entries(map)) {
@@ -31007,7 +31074,11 @@ function parseRoles(value, where) {
     }
     const builtIn = name === FRONT_DESK_ROLE;
     const fields = entry === null ? {} : expectMap2(entry, at);
-    rejectUnknownKeys(fields, ["dispatch", "offline", "pick"], at);
+    rejectUnknownKeys(
+      fields,
+      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      at
+    );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
     if (dispatch === void 0) {
       throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
@@ -31023,10 +31094,14 @@ function parseRoles(value, where) {
     if (pick !== void 0 && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
+    const instructions = parseInstructionsSource(fields, at, baseDir);
+    const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
     defined2.set(name, {
       dispatch,
       ...offline !== void 0 && { offline },
-      ...pick !== void 0 && { pick }
+      ...pick !== void 0 && { pick },
+      ...instructions !== void 0 && { instructions },
+      ...tools !== void 0 && { tools }
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -31041,6 +31116,52 @@ function parseRoles(value, where) {
   return { default: fallback, defined: defined2 };
 }
 __name(parseRoles, "parseRoles");
+function parseInstructionsSource(map, where, baseDir) {
+  const text4 = map.instructions;
+  const file = map["instructions-file"];
+  if (text4 !== void 0 && text4 !== null && file !== void 0 && file !== null) {
+    throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
+  }
+  if (file !== void 0 && file !== null) {
+    const resolved = resolvePath(file, `${where}.instructions-file`, baseDir);
+    readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
+    return { file: resolved };
+  }
+  if (text4 === void 0 || text4 === null) {
+    return void 0;
+  }
+  if (typeof text4 !== "string" || text4.trim() === "") {
+    throw new ConfigError(
+      `${where}.instructions must be text (or use instructions-file for a path)`
+    );
+  }
+  return { text: text4.trim() };
+}
+__name(parseInstructionsSource, "parseInstructionsSource");
+function parseRoleTools(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["allow", "deny"], where);
+  const rules = /* @__PURE__ */ __name((key) => {
+    const list = map[key];
+    if (list === void 0 || list === null) {
+      return [];
+    }
+    if (!Array.isArray(list)) {
+      throw new ConfigError(`${where}.${key} must be a list of tool rules`);
+    }
+    return list.map((rule, index) => {
+      if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
+        throw new ConfigError(
+          `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
+        );
+      }
+      return rule.trim();
+    });
+  }, "rules");
+  return { allow: rules("allow"), deny: rules("deny") };
+}
+__name(parseRoleTools, "parseRoleTools");
+var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 function parseRolePick(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
@@ -48494,6 +48615,7 @@ __name(toSender, "toSender");
 
 // src/sidecar/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { chmod as chmod3, chown, rm as rm7 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, userInfo } from "node:os";
@@ -49478,7 +49600,8 @@ function decideRoute(facts) {
         action: "deliver",
         rule,
         session: target.session,
-        ...target.also !== void 0 && target.also.length > 0 && { also: target.also }
+        ...target.also !== void 0 && target.also.length > 0 && { also: target.also },
+        ...target.role !== void 0 && { role: target.role }
       };
     }
     if (target.role !== void 0 && target.identity === void 0) {
@@ -49856,6 +49979,10 @@ var SidecarServer = class {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   #roles = /* @__PURE__ */ new Map();
+  /** The guidance last sent to each attached session (#255), as JSON. */
+  #sentGuidance = /* @__PURE__ */ new Map();
+  /** Looks for edited role instruction files (#255). */
+  #guidanceTimer;
   /** Routing by role: what each role's dispatch keeps (its active holder, its last turn). */
   #roleStates = /* @__PURE__ */ new Map();
   /** The owner's lead choices per role when there is no store. */
@@ -50009,11 +50136,24 @@ var SidecarServer = class {
     });
     await chmod3(socketPath, 384);
     this.#armIdleTimer();
+    this.#armGuidanceTimer();
+  }
+  /** Looks for edited role instruction files now and then, when the bot's roles name any (#255). */
+  #armGuidanceTimer() {
+    const every = this.#options.guidanceCheckMs ?? 3e4;
+    if (every <= 0 || instructionFiles(this.#rolesConfig).length === 0) {
+      return;
+    }
+    clearInterval(this.#guidanceTimer);
+    this.#guidanceTimer = setInterval(() => this.refreshGuidance(), every);
+    this.#guidanceTimer.unref();
   }
   /** Stops accepting connections and closes the open ones. */
   async close() {
     clearTimeout(this.#idleTimer);
     this.#idleTimer = void 0;
+    clearInterval(this.#guidanceTimer);
+    this.#guidanceTimer = void 0;
     clearTimeout(this.#resetTimer?.timer);
     this.#resetTimer = void 0;
     this.#closing = true;
@@ -50077,7 +50217,7 @@ var SidecarServer = class {
       return false;
     }
     if (decision.action === "hold-role") {
-      this.#hold(roleHeldKey(decision.role), message);
+      this.#hold(roleHeldKey(decision.role), { ...message, role: decision.role });
       await this.#tellOffline(
         roleHeldKey(decision.role),
         decision.role,
@@ -50086,7 +50226,12 @@ var SidecarServer = class {
       );
       return false;
     }
-    const routed = decision.meantFor === void 0 ? message : { ...message, meantFor: decision.meantFor };
+    const routed = {
+      ...message,
+      ...decision.meantFor !== void 0 && { meantFor: decision.meantFor },
+      // Dispatched through a role (#255): the role travels with it.
+      ...decision.role !== void 0 && { role: decision.role }
+    };
     if (decision.session !== void 0) {
       for (const session of [decision.session, ...decision.also ?? []]) {
         this.#write(this.#connectionFor(session, routed), {
@@ -50130,9 +50275,11 @@ var SidecarServer = class {
       this.#log("a message for the front desk is kept: it is out of usage limits");
       return false;
     }
-    this.#write(this.#connectionFor(attached, routed), {
+    const frontRole = routed.role ?? this.#frontDeskRole(attached);
+    const asFront = frontRole === void 0 ? routed : { ...routed, role: frontRole };
+    this.#write(this.#connectionFor(attached, asFront), {
       type: "event",
-      event: { type: "message", ...routed }
+      event: { type: "message", ...asFront }
     });
     this.#queueForRole(attached.sessionId, routed);
     return true;
@@ -50248,6 +50395,13 @@ var SidecarServer = class {
    * own topic in the owner's chat (several sessions were attached at some
    * time). A lone session is not told it holds the role.
    */
+  /**
+   * The front desk's role, for what reaches a session as the front desk's
+   * catch-all (#255): set when roles matter and it holds the role.
+   */
+  #frontDeskRole(session) {
+    return this.#roleMatters(session) && this.#heldBy(session.sessionId).includes(FRONT_DESK_ROLE) ? FRONT_DESK_ROLE : void 0;
+  }
   #roleMatters(current) {
     if (this.#attachments.attachedAll().some((s) => s.sessionId !== current.sessionId)) {
       return true;
@@ -50311,6 +50465,47 @@ var SidecarServer = class {
   #heldBy(sessionId) {
     return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
   }
+  /**
+   * What a session is told and allowed as the roles it holds (#255), noted as
+   * sent so an edited instruction file reaches it once. An instruction file
+   * that can't be read is logged and left out.
+   */
+  #guidance(sessionId) {
+    const read = this.#options.readInstructions ?? ((file) => readFileSync5(file, "utf8"));
+    const guidance = guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read);
+    const sent = JSON.stringify(guidance);
+    if (this.#sentGuidance.get(sessionId) !== sent) {
+      for (const problem of guidance.problems ?? []) {
+        this.#log(`reading role instructions failed: ${problem}`);
+      }
+    }
+    this.#sentGuidance.set(sessionId, sent);
+    return guidance;
+  }
+  /**
+   * Sends each attached session its guidance again where it changed though
+   * its roles did not: an instruction file was edited (#255). Its plugin
+   * applies it after the session's current turn.
+   */
+  refreshGuidance() {
+    const attached = this.#attachments.attachedAll();
+    const ids = new Set(attached.map((session) => session.sessionId));
+    for (const id of [...this.#sentGuidance.keys()]) {
+      if (!ids.has(id)) {
+        this.#sentGuidance.delete(id);
+      }
+    }
+    for (const session of attached) {
+      const before = this.#sentGuidance.get(session.sessionId);
+      if (before === void 0) {
+        continue;
+      }
+      const guidance = this.#guidance(session.sessionId);
+      if (JSON.stringify(guidance) !== before) {
+        this.#write(session.connection, { type: "event", event: { type: "guidance", guidance } });
+      }
+    }
+  }
   /** Whether holding these roles (set, or none: the default) makes a session eligible for the front desk. */
   #frontDeskCapable(set) {
     return effectiveRoles(set, this.#rolesConfig).includes(FRONT_DESK_ROLE);
@@ -50332,6 +50527,7 @@ var SidecarServer = class {
         type: "roles",
         ...set !== void 0 && { roles: set },
         held,
+        guidance: this.#guidance(sessionId),
         by: "config",
         dropped
       }
@@ -50541,11 +50737,11 @@ var SidecarServer = class {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone)) {
-      return this.#sessionTarget(lone);
+      return this.#heldBy(lone.sessionId).includes(role) ? { ...this.#sessionTarget(lone), role } : this.#sessionTarget(lone);
     }
     if (role === FRONT_DESK_ROLE) {
       const front = this.#attachments.attached;
-      return front === void 0 ? void 0 : this.#sessionTarget(front);
+      return front === void 0 ? void 0 : { ...this.#sessionTarget(front), role };
     }
     const holders = this.#attachments.attachedInOrder().filter((session) => this.#heldBy(session.sessionId).includes(role)).map((session) => {
       const identity = this.#identities.get(session.sessionId)?.id;
@@ -50704,7 +50900,7 @@ var SidecarServer = class {
         continue;
       }
       this.#offlineTold.delete(roleHeldKey(role));
-      this.#deliverHeldItems(held, session, `role ${role}`);
+      this.#deliverHeldItems(held, session, `role ${role}`, void 0, role);
       this.#log(
         `role ${role}: ${held.length} held message(s) delivered to ${this.#identityOf(session.sessionId)}`
       );
@@ -50761,6 +50957,7 @@ var SidecarServer = class {
           type: "roles",
           roles,
           held: effectiveRoles(roles, this.#rolesConfig),
+          guidance: this.#guidance(sessionId),
           by: "owner"
         }
       });
@@ -50808,12 +51005,14 @@ var SidecarServer = class {
         continue;
       }
       for (const { message, name } of fresh) {
+        const role = message.role ?? this.#frontDeskRole(front);
         const moved = {
           ...message,
           meantFor: message.meantFor ?? {
             session: name ?? "the previous front desk",
             reason: "offline"
-          }
+          },
+          ...role !== void 0 && { role }
         };
         if (this.#attachments.frontLimited()) {
           this.#hold(FRONT_DESK_KEPT, moved);
@@ -50838,7 +51037,7 @@ var SidecarServer = class {
       return;
     }
     const held = this.#takeHeld(FRONT_DESK_KEPT);
-    this.#deliverHeldItems(held, front, "the front desk");
+    this.#deliverHeldItems(held, front, "the front desk", void 0, this.#frontDeskRole(front));
     for (const text4 of held) {
       const message = parseHeldMessage(text4);
       if (message !== void 0) {
@@ -50863,7 +51062,7 @@ var SidecarServer = class {
       const held = this.#takeHeld(roleHeldKey(role));
       this.#offlineTold.delete(roleHeldKey(role));
       for (const session of [target.session, ...target.also ?? []]) {
-        this.#deliverHeldItems(held, session, `role ${role}`);
+        this.#deliverHeldItems(held, session, `role ${role}`, void 0, role);
       }
       this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
     }
@@ -50987,11 +51186,13 @@ var SidecarServer = class {
     if (held.length === 0) {
       return { ok: true, count: 0, name };
     }
-    this.#deliverHeldItems(held, session, `role ${role}`, {
-      session: role,
-      role,
-      reason: "handoff"
-    });
+    this.#deliverHeldItems(
+      held,
+      session,
+      `role ${role}`,
+      { session: role, role, reason: "handoff" },
+      role
+    );
     this.#log(`${held.length} message(s) kept for ${role} handed to ${name}`);
     return { ok: true, count: held.length, name };
   }
@@ -51292,9 +51493,10 @@ var SidecarServer = class {
    * came; messages for its wrapper one by one too (the owner's own turns);
    * the rest together, as one `held-messages` event when there are several,
    * so the session reads them as a whole (they may contradict or cancel each
-   * other). `meantFor` marks messages handed over from another session.
+   * other). `meantFor` marks messages handed over from another session;
+   * `role`, work kept for a role, which says so where it does not yet (#255).
    */
-  #deliverHeldItems(held, session, from, meantFor) {
+  #deliverHeldItems(held, session, from, meantFor, role) {
     const batch = [];
     for (const text4 of held) {
       let parsed;
@@ -51305,10 +51507,18 @@ var SidecarServer = class {
         continue;
       }
       if ("heldEvent" in parsed) {
-        this.#write(session.connection, { type: "event", event: parsed.heldEvent });
+        const event = parsed.heldEvent;
+        this.#write(session.connection, {
+          type: "event",
+          event: role === void 0 || event.asRole !== void 0 ? event : { ...event, asRole: role }
+        });
         continue;
       }
-      const message = meantFor === void 0 ? parsed : { ...parsed, meantFor };
+      const message = {
+        ...parsed,
+        ...meantFor !== void 0 && { meantFor },
+        ...role !== void 0 && parsed.role === void 0 && { role }
+      };
       const connection = this.#connectionFor(session, message);
       if (connection !== session.connection) {
         this.#write(connection, { type: "event", event: { type: "message", ...message } });
@@ -51653,18 +51863,23 @@ var SidecarServer = class {
       return;
     }
     if (decision.action === "hold-role") {
-      this.#hold(roleHeldKey(decision.role), { heldEvent: event });
+      this.#hold(roleHeldKey(decision.role), {
+        heldEvent: { ...event, asRole: decision.role }
+      });
       return;
     }
+    const routed = decision.role === void 0 ? event : { ...event, asRole: decision.role };
     for (const also of decision.also ?? []) {
-      this.#write(also.connection, { type: "event", event });
+      this.#write(also.connection, { type: "event", event: routed });
     }
     const attached = decision.session ?? this.#attachments.attached;
     if (attached === void 0) {
       this.#options.telemetry?.sessionEvent(event.type, false);
       return;
     }
-    const noted = decision.meantFor !== void 0 && event.type === "button-press" ? { ...event, meantFor: decision.meantFor } : event;
+    const frontRole = decision.session === void 0 && decision.role === void 0 ? this.#frontDeskRole(attached) : void 0;
+    const roled = frontRole === void 0 ? routed : { ...routed, asRole: frontRole };
+    const noted = decision.meantFor !== void 0 && roled.type === "button-press" ? { ...roled, meantFor: decision.meantFor } : roled;
     this.#write(attached.connection, { type: "event", event: noted });
   }
   /** The creator-routing key of what an event is about, if it has one. */
@@ -52686,7 +52901,8 @@ var SidecarServer = class {
           roles: {
             ...roles.set !== void 0 && { set: roles.set },
             byCommand: roles.byCommand,
-            held: this.#heldBy(sessionId)
+            held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId)
           }
         });
         await this.#apply(result.effects);
@@ -53079,7 +53295,8 @@ var SidecarServer = class {
           roles: {
             ...set !== void 0 && { set },
             byCommand: set !== void 0,
-            held: this.#heldBy(sessionId)
+            held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId)
           }
         });
         return;
@@ -53106,7 +53323,12 @@ var SidecarServer = class {
           type: "response",
           id,
           ok: true,
-          roles: { set: kept, byCommand: true, held: this.#heldBy(sessionId) }
+          roles: {
+            set: kept,
+            byCommand: true,
+            held: this.#heldBy(sessionId),
+            guidance: this.#guidance(sessionId)
+          }
         });
         return;
       }
@@ -67062,7 +67284,7 @@ var log = logger.line;
 function pluginVersion() {
   try {
     const manifest = fileURLToPath4(new URL("../.claude-plugin/plugin.json", import.meta.url));
-    const version = JSON.parse(readFileSync5(manifest, "utf8")).version;
+    const version = JSON.parse(readFileSync6(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
     return "unknown";
@@ -67194,7 +67416,7 @@ async function main() {
     });
     let scope2;
     try {
-      scope2 = ownScope(readFileSync5("/proc/self/cgroup", "utf8"));
+      scope2 = ownScope(readFileSync6("/proc/self/cgroup", "utf8"));
     } catch {
       scope2 = void 0;
     }

@@ -9609,6 +9609,8 @@ function parseConfigBody(text2, source, managed, options) {
             "wrapper",
             "share",
             "roles",
+            "instructions",
+            "instructions-file",
             "extensions"
           ],
           where
@@ -9680,7 +9682,13 @@ function parseConfigBody(text2, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
-        const roles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`);
+        const sessionInstructions = parseInstructionsSource(
+          { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
+          where,
+          baseOf("instructions-file")
+        );
+        const parsedRoles = bot.roles === void 0 || bot.roles === null ? void 0 : parseRoles(bot.roles, `${where}.roles`, baseOf("roles"));
+        const roles = sessionInstructions === void 0 ? parsedRoles : { ...parsedRoles ?? DEFAULT_ROLES, instructions: sessionInstructions };
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -11805,7 +11813,7 @@ var DEFAULT_WRAPPER_STALL = {
   quick: 2 * 6e4,
   background: 30 * 6e4
 };
-function parseRoles(value, where) {
+function parseRoles(value, where, baseDir) {
   const map = expectMap2(value, where);
   const defined = /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
   for (const [name, entry] of Object.entries(map)) {
@@ -11823,7 +11831,11 @@ function parseRoles(value, where) {
     }
     const builtIn = name === FRONT_DESK_ROLE;
     const fields = entry === null ? {} : expectMap2(entry, at);
-    rejectUnknownKeys(fields, ["dispatch", "offline", "pick"], at);
+    rejectUnknownKeys(
+      fields,
+      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      at
+    );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
     if (dispatch === void 0) {
       throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
@@ -11839,10 +11851,14 @@ function parseRoles(value, where) {
     if (pick !== void 0 && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
+    const instructions = parseInstructionsSource(fields, at, baseDir);
+    const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
     defined.set(name, {
       dispatch,
       ...offline !== void 0 && { offline },
-      ...pick !== void 0 && { pick }
+      ...pick !== void 0 && { pick },
+      ...instructions !== void 0 && { instructions },
+      ...tools !== void 0 && { tools }
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -11857,6 +11873,52 @@ function parseRoles(value, where) {
   return { default: fallback, defined };
 }
 __name(parseRoles, "parseRoles");
+function parseInstructionsSource(map, where, baseDir) {
+  const text2 = map.instructions;
+  const file = map["instructions-file"];
+  if (text2 !== void 0 && text2 !== null && file !== void 0 && file !== null) {
+    throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
+  }
+  if (file !== void 0 && file !== null) {
+    const resolved = resolvePath(file, `${where}.instructions-file`, baseDir);
+    readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
+    return { file: resolved };
+  }
+  if (text2 === void 0 || text2 === null) {
+    return void 0;
+  }
+  if (typeof text2 !== "string" || text2.trim() === "") {
+    throw new ConfigError(
+      `${where}.instructions must be text (or use instructions-file for a path)`
+    );
+  }
+  return { text: text2.trim() };
+}
+__name(parseInstructionsSource, "parseInstructionsSource");
+function parseRoleTools(value, where) {
+  const map = expectMap2(value, where);
+  rejectUnknownKeys(map, ["allow", "deny"], where);
+  const rules = /* @__PURE__ */ __name((key) => {
+    const list = map[key];
+    if (list === void 0 || list === null) {
+      return [];
+    }
+    if (!Array.isArray(list)) {
+      throw new ConfigError(`${where}.${key} must be a list of tool rules`);
+    }
+    return list.map((rule, index) => {
+      if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
+        throw new ConfigError(
+          `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
+        );
+      }
+      return rule.trim();
+    });
+  }, "rules");
+  return { allow: rules("allow"), deny: rules("deny") };
+}
+__name(parseRoleTools, "parseRoleTools");
+var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 function parseRolePick(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
