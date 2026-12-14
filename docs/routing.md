@@ -361,6 +361,9 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
+- **`@all`, multicast and response policies:** `@all` (or `@all:<role>`) fans a message out to
+  every matching session; `session_send` to `role:<name>`; a role's `response:` (`each` or
+  `collect`) for its `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

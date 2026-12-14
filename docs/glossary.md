@@ -56,6 +56,10 @@ service, such as GitHub. It extends what sessions and Telegram can do through
 **Extension tool.** A tool an extension registers for sessions. Any session attached to a bot
 that has the extension on sees it as an MCP tool, next to teleclaude's own (designed).
 
+**Fan-out.** `@all` (or `@all:<role>`) at the start of the owner's message: every matching session
+that is available gets it (designed; see [Fan-out](design/fan-out.md)). A session reaching a
+role's holders, or a list of sessions, with `session_send` is a **multicast**.
+
 **Front desk.** The one attached session that gets whatever no rule routes to a particular
 session. See [Routing](routing.md#the-front-desk). Not the same as the **main session**.
 
@@ -117,6 +121,10 @@ sessions the tools. Code a sidecar loads is an [extension](#extension), not a pl
   ([Sharing a sidecar](multi-user-and-hosts.md));
 - a **session on another host**: a session that dials in over SSH, shown "via ssh"
   ([Other hosts](multi-user-and-hosts.md#other-hosts)).
+
+**Response policy.** A role's `response:`: how its holders answer what reaches all of them, each
+(`each`) or in one combined reply (`collect`) (designed; see
+[Fan-out](design/fan-out.md#response-policies)).
 
 **Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is
 built in, and `generic` means none. People set them, never a model: `/role` in Telegram,
