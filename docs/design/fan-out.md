@@ -232,11 +232,6 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
 
 ## Open questions
 
-- **Multicast and the inter-session rate window.** Today each session may send 20 messages to
-  other sessions in any 10 minutes. The window came with `session_send`
-  ([#225](https://github.com/zmij/teleclaude/issues/225) step 11) as a loop guard the owner never
-  decided on. How a multicast counts against it (once, or once per recipient) waits for the
-  owner's call on the window itself.
 - **Attribution in other people's private chats.** Read with the rules above, nothing there is
   prefixed. When several sessions post in one person's chat (the `dms:` session, a session the
   owner told to post there), should their posts be prefixed as in the owner's chat?
