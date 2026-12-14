@@ -111,7 +111,12 @@ import {
   type TagWatch,
 } from "./tags.js";
 import { TOPIC_EVENTS, type TopicEventName, type TopicWatch } from "./topic-watch.js";
-import { checkUnknownKeys, collectUnknownKeys, noteWarning } from "./unknown-keys.js";
+import {
+  checkUnknownKeys,
+  collectUnknownKeys,
+  noteWarning,
+  setWarningScope,
+} from "./unknown-keys.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
@@ -963,6 +968,11 @@ export interface Config {
    */
   warnings?: readonly string[];
   /**
+   * The {@link warnings} about one bot's own section, by its canonical name:
+   * a bot's status shows the config's warnings except other bots' own.
+   */
+  botWarnings?: ReadonlyMap<string, readonly string[]>;
+  /**
    * Bots whose own section is invalid (canonical name → the error, which
    * never includes secret values): set aside, so the other bots still load.
    */
@@ -1107,6 +1117,27 @@ function mergeManaged(
 }
 
 /**
+ * The config's warnings that concern `botName`: all of them but the ones about
+ * another bot's own section (each bot's status shows its own and the shared ones).
+ * Without a name, all of them.
+ */
+export function warningsFor(config: Config, botName?: string): string[] {
+  const all = config.warnings ?? [];
+  if (botName === undefined || config.botWarnings === undefined) {
+    return [...all];
+  }
+  const others = new Set<string>();
+  for (const [name, list] of config.botWarnings) {
+    if (name !== botName) {
+      for (const warning of list) {
+        others.add(warning);
+      }
+    }
+  }
+  return all.filter((warning) => !others.has(warning));
+}
+
+/**
  * Parses and validates config text, plus a managed-bots file's text if given.
  * Error messages never include secret values.
  */
@@ -1116,10 +1147,12 @@ export function parseConfig(
   managed?: { text: string; source: string },
   options: ParseOptions = {},
 ): Config {
-  const { value, warnings } = collectUnknownKeys(() =>
+  const { value, warnings, scoped } = collectUnknownKeys(() =>
     parseConfigBody(text, source, managed, options),
   );
-  return warnings.length === 0 ? value : { ...value, warnings };
+  return warnings.length === 0
+    ? value
+    : { ...value, warnings, ...(scoped.size > 0 && { botWarnings: scoped }) };
 }
 
 function parseConfigBody(
@@ -1190,6 +1223,8 @@ function parseConfigBody(
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       const canonical = canonicalBotName(environment, name);
+      // Warnings about this bot's own section show in its status only.
+      const outerScope = setWarningScope(canonical);
       // A bot whose own section is invalid is set aside: the other bots still load.
       try {
         if (!BOT_NAME.test(name)) {
@@ -1546,6 +1581,8 @@ function parseConfigBody(
           throw error;
         }
         invalidBots.set(canonical, error.message);
+      } finally {
+        setWarningScope(outerScope);
       }
     }
   }

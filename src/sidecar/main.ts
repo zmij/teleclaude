@@ -14,7 +14,7 @@ import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { defaultConfigPath, invalidBotError, loadConfig } from "../shared/config.js";
+import { defaultConfigPath, invalidBotError, loadConfig, warningsFor } from "../shared/config.js";
 import { detachFromParent } from "../shared/detach.js";
 import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import { ownScope } from "../shared/scope.js";
@@ -151,7 +151,7 @@ async function main(): Promise<number> {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
-  for (const warning of config.warnings ?? []) {
+  for (const warning of warningsFor(config, bot.name)) {
     logger.warn("config.unknown-key", warning);
   }
   // Sibling bots set aside as invalid don't stop this one; they are noted.

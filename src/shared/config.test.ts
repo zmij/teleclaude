@@ -18,6 +18,7 @@ import {
   parseTagWatch,
   resolveBot,
   Secret,
+  warningsFor,
 } from "./config.js";
 
 // Fake tokens in the shape BotFather issues.
@@ -185,6 +186,20 @@ projects:
       'config: telegram-test.t: ignored unknown key "retnetion" (did you mean "retention"?)',
     ]);
     expect(parseConfig(twoBots).warnings).toBeUndefined();
+  });
+
+  it("shows a warning about a bot's own section to that bot only, and shared ones to all", () => {
+    const config = parseConfig(
+      `${twoBots}\nbots: {}\ntelegram-test:\n  t:\n    api-key: "${TOKEN_B}"\n    owner-id: 1\n    quantum: { on: true }`,
+    );
+    const shared = 'config: ignored unknown key "bots" (written for a newer teleclaude?)';
+    const own =
+      'config: telegram-test.t: ignored unknown key "quantum" (written for a newer teleclaude?)';
+    expect(warningsFor(config, "test:t")).toEqual([shared, own]);
+    expect(warningsFor(config, "alpha_bot")).toEqual([shared]);
+    expect(warningsFor(config, "beta-bot")).toEqual([shared]);
+    // Without a bot (doctor over all bots): every warning.
+    expect(warningsFor(config)).toEqual([shared, own]);
   });
 
   it("never puts a token in an error message", () => {
