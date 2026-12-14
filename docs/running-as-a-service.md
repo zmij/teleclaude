@@ -265,6 +265,7 @@ Only the wrapper's own bot is the session's terminal: your private chat with it 
 session's turns, drafts, questions and permission requests go, and the bot config's `wrapper:`
 settings are that bot's. On the other bots the session is attached like any other session: your
 private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
+(Planned: a terminal in every attached bot's private chat, [#287](https://github.com/zmij/teleclaude/issues/287).)
 
 #### Spawned sessions
 

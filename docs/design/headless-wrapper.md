@@ -272,7 +272,9 @@ the config for one run.
 wrapper config's first, else the project's), and that bot's owner chat is the terminal. The
 session itself can attach to any number of bots: the wrapper writes a `/teleclaude connect <bot>`
 for each bot in the wrapper config, its own first; on the others it is an ordinary attached
-session. Several sessions sharing one bot (a topic each) came with
+session. Planned ([#287](https://github.com/zmij/teleclaude/issues/287), the owner's decision): every attached bot's owner chat becomes a
+terminal too, one wrapper link per bot, each with its bot's `wrapper:` settings; a permission
+prompt goes to all of them and the first answer decides. Several sessions sharing one bot (a topic each) came with
 [#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
 `--role <role>` (repeatable) sets the roles on the wrapper's own bot, the wrapper config the ones
 on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it

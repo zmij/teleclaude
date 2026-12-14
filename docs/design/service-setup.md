@@ -67,9 +67,13 @@ filesystem; the Telegram calls go through the existing fake `TelegramPort`.
 or agent, status/update/uninstall. Independent of the wrapper's phases; the setup offers the
 wrapper once it exists.
 
-## Open questions
+## Decided questions
 
-1. **Setup's form:** a Node script shipped with releases (needs Node first, which the plugin needs
-   anyway), or a shell one-liner that installs Node too?
+1. **Setup's form:** a Node script shipped with releases (the owner's decision). It needs Node
+   first, which the plugin needs anyway.
 2. **Several projects:** decided in [the wrapper's design](headless-wrapper.md#decided-questions):
    one bot per wrapped session, so the setup makes one unit and one bot per project.
+
+## Open questions
+
+None at the moment.
