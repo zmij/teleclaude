@@ -233,7 +233,9 @@ general design of extensions.
   repository, the first in the bot's list wins, unless the session asks for a specific App. A
   session can list the Apps bound to its bot and ask for a token from a specific one.
 - **Identity per role** comes later: an App bound to a role, through the extension's own config
-  keyed by role. For now, all the sessions on a bot share its identity.
+  keyed by role (deterministic, unlike a role instruction). The SDK tells the extension the roles
+  of the session that calls it. Once a binding is in place, a session's request that names no App
+  uses the App bound to the session's role. For now, all the sessions on a bot share its identity.
 - **Sign-in** for people (the board, the Approve button) uses the App the user chooses. The board
   app is an optional example; a user may build an app of their own instead.
 
