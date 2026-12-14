@@ -46,6 +46,13 @@ describe("dispatchRole", () => {
     expect(ids(dispatchRole("first-available", [holder("a", false)], {}).to)).toEqual(["a"]);
   });
 
+  it("pick: the holder its chooser named, while it has headroom; else the first", () => {
+    const holders = [holder("a"), holder("b"), holder("c", false)];
+    expect(ids(dispatchRole("pick", holders, {}, undefined, "b").to)).toEqual(["b"]);
+    expect(ids(dispatchRole("pick", holders, {}, undefined, "c").to)).toEqual(["a"]);
+    expect(ids(dispatchRole("pick", holders, {}, undefined, "gone").to)).toEqual(["a"]);
+  });
+
   it("round-robin: takes turns among those with headroom", () => {
     const holders = [holder("a"), holder("b"), holder("c", false)];
     let state = {};

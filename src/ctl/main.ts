@@ -998,6 +998,27 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.by !== undefined && { by: values.by }),
       };
     }
+    case "role-pick-answer": {
+      // A triage pick's choice: {request, holder} or {request, error} on stdin (model output stays off argv).
+      let answer: { request?: unknown; holder?: unknown; error?: unknown };
+      try {
+        answer = JSON.parse(await readStdin());
+      } catch {
+        throw new Error(
+          'role-pick-answer reads JSON on stdin, such as {"request":"p…","holder":"alpha"}',
+        );
+      }
+      if (typeof answer !== "object" || answer === null || typeof answer.request !== "string") {
+        throw new Error("role-pick-answer needs the request's id");
+      }
+      return {
+        type: "role-pick-answer",
+        sessionId,
+        request: answer.request,
+        ...(typeof answer.holder === "string" && { holder: answer.holder }),
+        ...(typeof answer.error === "string" && { error: answer.error }),
+      };
+    }
     case "guard-decide": {
       // The triage model's decision on a join request the guard handed over; the reason on stdin.
       const reason = await readStdin();

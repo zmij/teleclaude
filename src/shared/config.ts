@@ -61,6 +61,7 @@ import {
   FRONT_DESK_ROLE,
   GENERIC_ROLE,
   type InstructionsSource,
+  PICK_DEADLINE_MS,
   ROLE_DISPATCHES,
   ROLE_NAME,
   ROLE_OFFLINES,
@@ -4186,7 +4187,8 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
     ) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
-    const pick = fields.pick === undefined ? undefined : parseRolePick(fields.pick, `${at}.pick`);
+    const pick =
+      fields.pick === undefined ? undefined : parseRolePick(fields.pick, `${at}.pick`, baseDir);
     if (pick !== undefined && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
@@ -4275,17 +4277,27 @@ const TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 
 /**
  * A `pick` role's `pick:`: the route that chooses its holder, in the shared
- * route vocabulary: `deterministic` (the sidecar, by its rules) or `triage`
- * (a model, with instructions and an optional model, as a triage route).
+ * route vocabulary: `deterministic` (the owner's code: a `handler:` as a code
+ * command's, with `limits.timeout` and `limits.storage-bytes`) or `triage` (a
+ * model, with instructions and an optional model, as a triage route). A
+ * deterministic pick without a handler parses: it is reported to the owner
+ * and routed as `first-available`.
  */
-function parseRolePick(value: unknown, where: string): RolePick {
+function parseRolePick(value: unknown, where: string, baseDir: string | undefined): RolePick {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
+  rejectUnknownKeys(map, ["route", "triage", "instructions", "model", "handler", "limits"], where);
   if (map.route === undefined) {
     throw new ConfigError(`${where}.route is required: deterministic or triage`);
   }
+  const { handler, limits, ...routeFields } = map;
+  if ((handler !== undefined || limits !== undefined) && map.route !== "deterministic") {
+    throw new ConfigError(`${where}: handler and limits are for route deterministic`);
+  }
+  if (map.route === "deterministic" && handler === undefined && limits !== undefined) {
+    throw new ConfigError(`${where}.limits: limits are for a handler`);
+  }
   const spec = asConfigError(() =>
-    parseRouteSpec(map, where, {
+    parseRouteSpec(routeFields, where, {
       allowed: ["deterministic", "triage"],
       default: "deterministic",
       refused: {
@@ -4298,7 +4310,23 @@ function parseRolePick(value: unknown, where: string): RolePick {
     }),
   );
   if (spec.route === "deterministic") {
-    return { route: "deterministic" };
+    if (handler === undefined) {
+      return { route: "deterministic" };
+    }
+    if (limits !== undefined && expectMap(limits, `${where}.limits`).rate !== undefined) {
+      throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
+    }
+    const code = parseCodeCommand({ handler, limits }, where, baseDir);
+    const timeout =
+      limits !== undefined && expectMap(limits, `${where}.limits`).timeout !== undefined;
+    return {
+      route: "deterministic",
+      handler: {
+        ...code,
+        access: "owner",
+        limits: { ...code.limits, ...(timeout ? {} : { timeoutMs: PICK_DEADLINE_MS }) },
+      },
+    };
   }
   const definition = spec.triage as RouteDefinition;
   return {

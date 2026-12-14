@@ -19,6 +19,16 @@
  *     inlineChosen: async (tc) => { ... },         // someone posted a result
  *   });
  *
+ * A `pick` role's chooser (docs/design/roles.md) names the holder that takes
+ * a piece of the role's work:
+ *
+ *   await run({
+ *     pick: async (tc) => {
+ *       const { holders, work } = tc.invocation.pick;
+ *       await tc.pick(holders[0].name);
+ *     },
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -30,10 +40,23 @@ import type {
   InlineInvocation,
   Invocation,
   InvocationKind,
+  PickHolder,
+  PickInvocation,
+  PickWork,
   PushTarget,
 } from "../shared/code-commands.js";
 
-export type { ChatAction, CommandAnswer, InlineInvocation, Invocation, InvocationKind, PushTarget };
+export type {
+  ChatAction,
+  CommandAnswer,
+  InlineInvocation,
+  Invocation,
+  InvocationKind,
+  PickHolder,
+  PickInvocation,
+  PickWork,
+  PushTarget,
+};
 
 /**
  * A button under a posted inline result: a link, or `switchInline`, which
@@ -205,6 +228,12 @@ export interface Client {
   inline: {
     answer(results: InlineResult[], options?: InlineAnswerOptions): Promise<{ results: number }>;
   };
+  /**
+   * Pick runs (kind pick): names the holder (by its name, one of
+   * `invocation.pick.holders`) that takes the role's work, once. Pick runs
+   * name no chat: only storage, log and owner.send work besides.
+   */
+  pick(holder: string): Promise<void>;
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /** Stops listening to the sidecar, so the process can end. */
@@ -322,6 +351,9 @@ export function connect(
         answer: (results, options = {}) =>
           call("inline", { op: "answer", results, ...options }) as Promise<{ results: number }>,
       },
+      pick: async (holder) => {
+        await call("pick", { holder });
+      },
       call,
       close: () => {
         closed = true;
@@ -346,6 +378,8 @@ export interface Handlers {
   inline?: Handler;
   /** Someone posted one of the inline results (`invocation.inline.result` is its id). */
   inlineChosen?: Handler;
+  /** A `pick` role's work to route: name its holder with `tc.pick`. */
+  pick?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -353,6 +387,7 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   button: "button",
   inline: "inline",
   "inline-chosen": "inlineChosen",
+  pick: "pick",
 };
 
 /**

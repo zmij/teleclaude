@@ -4,6 +4,8 @@
  * `generic` means no role; `front-desk` is built in.
  */
 
+import type { CodeCommandSpec } from "./code-commands.js";
+
 /** No role: a session holding no other role is generic. */
 export const GENERIC_ROLE = "generic";
 
@@ -30,13 +32,20 @@ export type RoleOffline = "hold" | "front-desk";
 export const ROLE_OFFLINES: readonly RoleOffline[] = ["hold", "front-desk"];
 
 /**
- * Where a `pick` role's holder is chosen (`pick:`): on the sidecar by its own
- * rules (`deterministic`), or by a small model (`triage`, with its
- * instructions and model, as a triage route has).
+ * Where a `pick` role's holder is chosen (`pick:`): by the owner's code
+ * (`deterministic`: a `handler:`, run as a code command's is), or by a small
+ * model in an available session's plugin (`triage`, with its instructions and
+ * model, as a triage route has). A deterministic pick without a handler is a
+ * misconfiguration: the role is routed as `first-available`.
  */
 export type RolePick =
-  | { route: "deterministic" }
+  | { route: "deterministic"; handler?: CodeCommandSpec }
   | { route: "triage"; instructions: string; model?: string };
+
+/** How long a deterministic pick's handler has, unless its `limits.timeout` says otherwise. */
+export const PICK_DEADLINE_MS = 10_000;
+/** How long a triage pick has: a model call in a session's plugin. */
+export const PICK_TRIAGE_DEADLINE_MS = 30_000;
 
 /**
  * Instructions for sessions (#255): short text in the config (`instructions`),
