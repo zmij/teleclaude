@@ -225,7 +225,7 @@ harness:
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
-spawn: {} # planned: settings for spawning sibling sessions; must stay empty for now
+spawn: {} # planned (docs/design/spawning.md); must stay empty for now
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
