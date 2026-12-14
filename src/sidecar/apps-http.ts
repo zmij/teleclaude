@@ -774,7 +774,16 @@ export class AppsHttp {
         return;
       }
       const asked = method === "HEAD" ? "GET" : method;
-      if (asked !== route.method && route.handler.type !== "github-user") {
+      // An extension's route type answers every method it lists.
+      const extensionMethods =
+        route.handler.type === "extension"
+          ? this.#apps.extensionRoutes?.types().get(route.handler.routeType)?.methods
+          : undefined;
+      if (
+        asked !== route.method &&
+        route.handler.type !== "github-user" &&
+        !(extensionMethods?.includes(asked as "GET" | "POST") ?? false)
+      ) {
         json(res, 405, headers, error("bad_request", `${name} answers ${route.method}`));
         return;
       }
@@ -1272,10 +1281,32 @@ export class AppsHttp {
         method: req.method === "HEAD" ? "GET" : (req.method ?? "GET"),
         path: restPath,
         query: queryOf(req),
+        headers: Object.fromEntries(
+          Object.entries(req.headers).map(([key, value]) => [
+            key,
+            Array.isArray(value) ? value.join(", ") : value,
+          ]),
+        ),
         ...(body !== undefined && { body }),
         ...(person.userId !== undefined && { person: { userId: person.userId } }),
       });
-      json(res, answer.status, headers, answer.json);
+      if (answer.status === 304) {
+        res.writeHead(304, { ...headers, ...answer.headers });
+        res.end();
+        return;
+      }
+      if (answer.body === undefined) {
+        json(res, answer.status, headers, answer.json ?? null, answer.headers);
+        return;
+      }
+      const raw = typeof answer.body === "string" ? Buffer.from(answer.body) : answer.body;
+      res.writeHead(answer.status, {
+        ...headers,
+        ...answer.headers,
+        "content-type": answer.contentType ?? "application/octet-stream",
+        "content-length": String(raw.length),
+      });
+      res.end(req.method === "HEAD" ? undefined : raw);
     } catch (cause) {
       this.#apps.events.warn("apps.extension_route_failed", "an extension route failed", {
         app: app.id,

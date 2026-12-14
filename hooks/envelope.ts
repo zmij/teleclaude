@@ -1090,6 +1090,14 @@ export interface SourceItem {
   summary: string;
   url?: string;
   fields?: Record<string, string | number | boolean>;
+  /** The source's own typed fields, beside these. */
+  [key: string]: unknown;
+}
+
+/** An extension source event's own typed fields: whatever is beside the common ones. */
+export function sourceData(event: SourceItem): Record<string, unknown> | undefined {
+  const { source: _s, target: _t, at: _a, summary: _m, url: _u, fields: _f, ...data } = event;
+  return Object.keys(data).length > 0 ? data : undefined;
 }
 
 /** An event of a source an extension registered, watched by the bot. */
@@ -1123,6 +1131,7 @@ export function sourceEvent(
       summary: e.summary,
       url: e.url,
       fields: e.fields,
+      data: sourceData(e),
       at: iso(e.at),
     }),
   };

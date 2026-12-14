@@ -191,11 +191,25 @@ describe("ExtensionHost", () => {
       },
     ]);
     attached = false;
-    await probe.feed?.emit({ target: "watched", at: 2000, summary: "while away" });
+    await probe.feed?.emit({
+      target: "watched",
+      at: 2000,
+      summary: "while away",
+      data: { repo: "a/b", number: 7, summary: "not this one" },
+    });
     expect(probe.feed?.queue("watched").queued).toBe(1);
     attached = true;
     await router.flushQueue();
     expect(delivered).toHaveLength(2);
+    // Its typed data goes along, flat beside the common fields (which win), queued or not.
+    expect((delivered[1] as WatchSessionEvent).event).toEqual({
+      source: "probe-feed",
+      target: "watched",
+      at: 2000,
+      summary: "while away",
+      repo: "a/b",
+      number: 7,
+    });
     expect(probe.feed?.queue("watched").queued).toBe(0);
     await extensions.stop();
   });
@@ -207,9 +221,14 @@ describe("ExtensionHost", () => {
       at: 1000,
       summary: "built",
       fields: { color: "green" },
+      data: { shade: "dark" },
     });
     expect(posts).toEqual([
-      { chatId: -100, text: "built (green)", extra: [[{ text: "Ack", data: "x:probe:ack" }]] },
+      {
+        chatId: -100,
+        text: "built (green, dark)",
+        extra: [[{ text: "Ack", data: "x:probe:ack" }]],
+      },
     ]);
     expect(extensionKeyboard(posts[0]?.extra as never)).toEqual({
       inline_keyboard: [[{ text: "Ack", callback_data: "x:probe:ack" }]],

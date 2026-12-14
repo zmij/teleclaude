@@ -11,7 +11,13 @@ import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
-import { AppsError, AppsService, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
+import {
+  AppsError,
+  AppsService,
+  type ExtensionRoutes,
+  type LinkDelivery,
+  type SharedLinkPost,
+} from "./apps-service.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -85,6 +91,7 @@ async function harness(
   config: Partial<AppsConfig> = {},
   github?: GithubProxy,
   githubUsers?: (store: MessageStore, root: string) => GithubUsers,
+  extensionRoutes?: ExtensionRoutes,
 ): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "apps-"));
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
@@ -147,6 +154,7 @@ async function harness(
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     ...(github !== undefined && { github }),
     ...(githubUsers !== undefined && { githubUsers: githubUsers(store, root) }),
+    ...(extensionRoutes !== undefined && { extensionRoutes }),
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -661,6 +669,61 @@ describe("routes", () => {
       (await fetch(`${h.base}/tlc/apps/demo/_tc/api/nope`, { headers: { cookie } })).status,
     ).toBe(404);
     expect((await fetch(`${h.base}/tlc/apps/demo/_tc/api/diff`)).status).toBe(401);
+  });
+});
+
+describe("extension route types", () => {
+  it("answers JSON, raw bodies with their headers, and 304", async () => {
+    const asked: { path: string[]; match?: string; method: string }[] = [];
+    const routes: ExtensionRoutes = {
+      types: () => new Map([["echo", { methods: ["GET", "POST"], check: () => [] }]]),
+      handle: async (_type, request) => {
+        const match = request.headers["if-none-match"];
+        asked.push({
+          path: request.path,
+          method: request.method,
+          ...(match !== undefined && { match }),
+        });
+        if (request.path[0] === "json") {
+          return { status: 200, json: { body: request.body ?? null } };
+        }
+        if (match === '"v1"') {
+          return { status: 304, headers: { etag: '"v1"' } };
+        }
+        return {
+          status: 200,
+          body: "raw text",
+          contentType: "text/plain",
+          headers: { etag: '"v1"' },
+        };
+      },
+    };
+    await teardown();
+    h = await harness({}, undefined, undefined, routes);
+    const manifest = JSON.stringify({ routes: { ext: { handler: { type: "echo" } } } });
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
+    const cookie = await enter("board");
+    const raw = await fetch(`${h.base}/tlc/apps/board/_tc/api/ext/file`, { headers: { cookie } });
+    expect(raw.status).toBe(200);
+    expect(raw.headers.get("content-type")).toBe("text/plain");
+    expect(raw.headers.get("etag")).toBe('"v1"');
+    expect(await raw.text()).toBe("raw text");
+    const again = await fetch(`${h.base}/tlc/apps/board/_tc/api/ext/file`, {
+      headers: { cookie, "if-none-match": '"v1"' },
+    });
+    expect(again.status).toBe(304);
+    const posted = await fetch(`${h.base}/tlc/apps/board/_tc/api/ext/json`, {
+      method: "POST",
+      headers: { cookie, origin: ORIGIN, "x-teleclaude": "1", "content-type": "application/json" },
+      body: JSON.stringify({ a: 1 }),
+    });
+    expect(posted.status).toBe(200);
+    expect(await posted.json()).toEqual({ body: { a: 1 } });
+    expect(asked).toEqual([
+      { path: ["file"], method: "GET" },
+      { path: ["file"], method: "GET", match: '"v1"' },
+      { path: ["json"], method: "POST" },
+    ]);
   });
 });
 
