@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { Secret } from "../../src/shared/config.js";
-import type { GithubAccessConfig, GithubTokenSource } from "../../src/shared/github-access.js";
+import type { GithubAccessConfig, GithubTokenSource } from "./access.js";
 
 /** The GitHub API's origin: the only host the proxy ever asks. */
 export const GITHUB_API = "https://api.github.com";

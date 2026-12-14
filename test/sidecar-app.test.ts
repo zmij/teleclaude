@@ -8118,6 +8118,7 @@ lines.on("line", async (line) => {
       watch: BotConfig["watch"],
       startDelayMs = 0,
       watchHttp: HttpGet = http,
+      access?: Record<string, unknown>,
     ) {
       await sidecar.stop();
       // Past the first look already: the poll right after start reports what is new.
@@ -8140,7 +8141,13 @@ lines.on("line", async (line) => {
           ...bot,
           ...(watch !== undefined && {
             watch,
-            extensions: [{ name: "github", value: { watch: watch.github }, where: "test" }],
+            extensions: [
+              {
+                name: "github",
+                value: { watch: watch.github, ...(access !== undefined && { access }) },
+                where: "test",
+              },
+            ],
           }),
         },
         telegram,
@@ -8259,6 +8266,16 @@ lines.on("line", async (line) => {
         },
         0,
         async () => ({ status: 200, header: () => undefined, json: async () => [pull] }),
+        {
+          "token-env": "GH",
+          repos: ["a/b"],
+          "user-auth": {
+            "client-id": "Iv23liFAKEFAKE00",
+            "client-secret-file": "/nonexistent/secret",
+            "key-file": "/nonexistent/key",
+            actions: ["approve"],
+          },
+        },
       );
       // This bot has no apps, so no Approve button: the post still goes out, without buttons.
       await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));

@@ -15,7 +15,6 @@ import type {
 } from "../extension-sdk/index.js";
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
-import type { GithubAccessConfig } from "../shared/github-access.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
@@ -97,7 +96,8 @@ let h: Harness;
 
 /** The GitHub extension, on for the harness's bot: its access, and what replaces GitHub. */
 interface GithubOn {
-  access: (root: string) => GithubAccessConfig;
+  /** The access as written in the config (`extensions.github`). */
+  access: (root: string) => Record<string, unknown>;
   options: (root: string) => GithubExtensionOptions;
 }
 
@@ -932,7 +932,7 @@ describe("github routes", () => {
     h = await harness(
       {},
       {
-        access: () => ({ token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] }),
+        access: () => ({ "token-env": "GH", repos: ["zmij/teleclaude"] }),
         options: () => ({
           env: { GH: TOKEN },
           fetch: (async (input: string | URL | Request, init?: RequestInit) => {
@@ -1008,12 +1008,12 @@ describe("github-user routes", () => {
       {},
       {
         access: (root) => ({
-          token: { kind: "env", name: "GH" },
+          "token-env": "GH",
           repos: ["zmij/teleclaude"],
-          userAuth: {
-            clientId: "Iv23liFAKEFAKE00",
-            clientSecretFile: path.join(root, "gh-secret"),
-            keyFile: path.join(root, "gh-key"),
+          "user-auth": {
+            "client-id": "Iv23liFAKEFAKE00",
+            "client-secret-file": path.join(root, "gh-secret"),
+            "key-file": path.join(root, "gh-key"),
             actions,
           },
         }),

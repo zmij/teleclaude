@@ -21,7 +21,7 @@ import {
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Secret } from "../../src/shared/config.js";
-import type { GithubUserAuthConfig } from "../../src/shared/github-access.js";
+import type { GithubUserAuthConfig } from "./access.js";
 import type { GithubLinkState, GithubUserRow, GithubUserStore } from "./user-store.js";
 
 /** GitHub's web origin (sign-in, token exchange) and API origin: the only hosts asked. */

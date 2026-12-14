@@ -20,9 +20,10 @@ The extension is on for a bot when one of these is present in that bot's config:
 `extensions.github` (or `github:`), `watch.github` or `webhooks.github`. A mistake in
 `extensions.github` turns only the extension off, shown in status and doctor.
 
-These keys are the extension's config section: the extension reads and validates them through the
-SDK instead of `src/shared/config.ts`. The rules that span bots, such as the anonymous budget
-shared by all bots' polls, stay as they are.
+These keys are the extension's config section. The extension parses `extensions.github` itself
+(`config.ts`), with the checks that tie it to `approve-button` on watches. `watch.github` and
+`webhooks.github` are parsed with the rest of `watch:` and `webhooks:`, since their routes are the
+core's and the anonymous budget is shared by all bots' polls; they reach the extension parsed.
 
 ## Tools
 

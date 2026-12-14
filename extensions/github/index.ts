@@ -4,34 +4,22 @@ import {
   type EventSource,
   type ExtensionDefinition,
 } from "../../src/extension-sdk/index.js";
-import { GITHUB_REPO, type GithubAccessConfig } from "../../src/shared/github-access.js";
-import { type GithubWatchConfig, watchValues } from "../../src/shared/watch.js";
+import { watchValues } from "../../src/shared/watch.js";
+import { GITHUB_REPO } from "./access.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
+import { type GithubConfig, parseGithubSection } from "./config.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers } from "./users.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
-import { GithubWebhook, type GithubWebhookConfig } from "./webhook.js";
+import { GithubWebhook } from "./webhook.js";
 
 /**
  * The GitHub extension (README.md): repository watches, polled or by
  * webhook, on its `github` event source.
  */
-
-/**
- * Its config section: the access (`extensions.github`, or the old bot-level
- * `github:`), and the watch and webhook keys, which stay where they are in the
- * bot's config (`watch.github`, `webhooks.github`). The core hands them over
- * as parsed; `error` when the access was wrong, which turns the extension off.
- */
-export interface GithubSection {
-  watch?: GithubWatchConfig;
-  webhook?: GithubWebhookConfig;
-  access?: GithubAccessConfig;
-  error?: string;
-}
 
 /** What tests replace: nothing reaches GitHub there. */
 export interface GithubExtensionOptions {
@@ -63,25 +51,15 @@ export interface GithubExtensionHandle {
 export function githubExtension(
   options: GithubExtensionOptions = {},
   handle: GithubExtensionHandle = {},
-): ExtensionDefinition<GithubSection> {
+): ExtensionDefinition<GithubConfig> {
   let watch: GithubWatch | undefined;
   let usersDb: DatabaseSync | undefined;
   let sweep: NodeJS.Timeout | undefined;
-  return defineExtension<GithubSection>({
+  return defineExtension<GithubConfig>({
     name: "github",
     description:
       "GitHub repository watches and webhooks, Mini App routes, sign-ins and Approve buttons.",
-    parseConfig: (section) => {
-      const value = (section ?? {}) as GithubSection;
-      if (value.error !== undefined) {
-        throw new Error(value.error);
-      }
-      return {
-        ...(value.access !== undefined && { access: value.access }),
-        ...(value.watch !== undefined && { watch: value.watch }),
-        ...(value.webhook !== undefined && { webhook: value.webhook }),
-      };
-    },
+    parseConfig: parseGithubSection,
     activate: async (sdk) => {
       const config = sdk.config;
       let source: EventSource | undefined;

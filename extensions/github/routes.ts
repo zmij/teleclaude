@@ -20,7 +20,7 @@ import type {
   AppRouteRequest,
   AppRouteTypeDefinition,
 } from "../../src/extension-sdk/index.js";
-import { GITHUB_REPO } from "../../src/shared/github-access.js";
+import { GITHUB_REPO } from "./access.js";
 import type { ApproveButtons } from "./approve.js";
 import type { GithubProxy } from "./proxy.js";
 import type { ApproveFailure, GithubUsers } from "./users.js";

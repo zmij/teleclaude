@@ -99,13 +99,14 @@ describe("the GitHub watch", () => {
           name: "github",
           value: {
             watch: watch.github,
+            // As written in the config: the extension parses it.
             access: {
-              token: { kind: "env", name: "GH" },
+              "token-env": "GH",
               repos: ["a/b"],
-              userAuth: {
-                clientId: "Iv23liFAKEFAKE00",
-                clientSecretFile: path.join(dir, "secret"),
-                keyFile: path.join(dir, "key"),
+              "user-auth": {
+                "client-id": "Iv23liFAKEFAKE00",
+                "client-secret-file": path.join(dir, "secret"),
+                "key-file": path.join(dir, "key"),
                 actions: ["approve"],
               },
             },

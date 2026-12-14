@@ -85,7 +85,7 @@ github:
       chat: -100123
       approve-button: { app: github-board }
 `;
-    // Without apps and github.user-auth the bot can't make the button.
+    // Without apps the bot can't make the button.
     expect(() => config(watch("deterministic"))).toThrow(/Approve buttons need apps/);
     expect(() => config(watch("agent"))).toThrow(/route must be deterministic/);
     expect(() => config(watch("deterministic").replace("github-board", "B"))).toThrow(
@@ -97,27 +97,12 @@ github:
         watch("deterministic").replace("{ app: github-board }", "{ app: github-board, x: 1 }"),
       ),
     ).toThrow(/Approve buttons need apps/);
+    // What the button needs of GitHub the extension checks (extensions/github/config.test.ts).
     const apps = `    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
     apps: { public-url: https://wip.example.test/tlc }
 `;
-    const github = (auth: string, repos = "zmij/teleclaude") => `    github:
-      token-env: GH
-      repos: [${repos}]
-${auth}`;
-    const userAuth = (actions: string) =>
-      `      user-auth: { client-id: Iv23liFAKEFAKE00, client-secret-file: /a, key-file: /b${actions} }
-`;
-    expect(() => config(watch("deterministic"), apps)).toThrow(/actions: \[approve\]/);
-    expect(() => config(watch("deterministic"), apps + github(userAuth("")))).toThrow(
-      /actions: \[approve\]/,
-    );
-    expect(() =>
-      config(watch("deterministic"), apps + github(userAuth(", actions: [approve]"), "a/b")),
-    ).toThrow(/doesn't list zmij\/teleclaude/);
-    const repo = config(
-      watch("deterministic"),
-      apps + github(userAuth(", actions: [approve]")),
-    ).bots.get("alpha_bot")?.watch?.github?.repos[0];
+    const repo = config(watch("deterministic"), apps).bots.get("alpha_bot")?.watch?.github
+      ?.repos[0];
     expect(repo?.approveButton).toEqual({ app: "github-board" });
   });
 

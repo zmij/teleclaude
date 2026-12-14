@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GithubAccessConfig } from "../../src/shared/github-access.js";
+import type { GithubAccessConfig } from "./access.js";
 import { allowedPath, checkQuery, FRESH_MS, GithubProxy } from "./proxy.js";
 
 const TOKEN = "ghp_fake_token_for_tests_only_0123456789";
