@@ -3953,20 +3953,23 @@ export const register: Register = (on, options) => {
       await $.tool.register({
         name: SPAWN_TOOL,
         description:
-          "Start a new Claude session for a piece of work: a teleclaude wrapper (a session run " +
-          "by `teleclaude`) starts it and keeps it running, with its own topic on the bot. It " +
-          "runs with the wrapper's harness, model and bots. Only wrappers spawn: from a wrapped " +
+          "Start a new interactive Claude session for the user, only when the user asks for " +
+          'one (e.g. "do this big job in another session"): spawning is the user\'s act, and ' +
+          "you carry it out for them. Not for passing your own work to another session. A " +
+          "teleclaude wrapper (a session run by `teleclaude`) starts it and keeps it running, " +
+          "with its own topic on the bot, the wrapper's harness, model and bots. From a wrapped " +
           "session its own wrapper takes it; else name one (see the sessions tool). Persistent " +
           "spawns (the default, unless the wrapper's config says otherwise) come back when the " +
-          "wrapper restarts; transient ones do not. Message it later with session_send.",
+          "wrapper restarts; transient ones do not.",
         inputSchema: {
           type: "object",
           properties: {
             message: {
               type: "string",
               description:
-                "Its first input: the work to do (at most 16000 characters). It reaches the new " +
-                "session marked as this session's words.",
+                "Its first input: the user's request, stated as the user's (quote their words " +
+                "where you can; at most 16000 characters). The new session gets it as the " +
+                "user's request.",
             },
             name: {
               type: "string",

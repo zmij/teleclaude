@@ -223,6 +223,11 @@ export const BOT_COMMANDS = {
       "This session's roles (in a session's own topic): /role, /role add|remove|lead <role>",
     ownerOnly: true,
   },
+  spawn: {
+    description:
+      "Start a new session in a wrapper: /spawn <name> [folder], its first message on the next lines",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 

@@ -58,10 +58,14 @@ project file that names one has none of its commands loaded).
 | `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                |
 | `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                            |
 | `/handoff <to>`                    | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions))                      |
+| `/spawn <name> [folder]`           | you            | Start a new session in a wrapper ([Running as a service](running-as-a-service.md#spawned-sessions))                        |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
-(or `<from> -> <to>` for names with spaces).
+(or `<from> -> <to>` for names with spaces). `/spawn` in a wrapped session's own topic goes to that
+session's wrapper; elsewhere to the only wrapper running, and with several it is refused. Its
+folder is a new one under the wrapper's spawn root when left out, `.` for the wrapper's own, or an
+absolute path; lines after the first are the new session's first message.
 
 Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), `/stop` in the
 wrapped session's own chat or topic interrupts its current turn. That is the wrapper's, not the

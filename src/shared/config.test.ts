@@ -1365,6 +1365,7 @@ describe("commands", () => {
     "frontdesk",
     "rename",
     "handoff",
+    "spawn",
   ])("refuses /%s: the sidecar answers it itself", (name) => {
     expect(() => parseConfig(withCommands(`      ${name}: { description: x }\n`))).toThrow(
       new RegExp(`commands\\.${name}: /${name} is one of teleclaude's own commands`),

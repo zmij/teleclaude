@@ -1,8 +1,8 @@
 /**
- * Spawning sessions (docs/design/spawning.md, step 1): a session asks the
- * sidecar for a new session, the sidecar carries the request to a wrapper,
- * and the wrapper starts and supervises it. The types the three share, and the
- * pure checks on them.
+ * Spawning sessions (docs/design/spawning.md): the owner asks for a new
+ * interactive session from Telegram, the sidecar carries the request to a
+ * wrapper, and the wrapper starts and supervises it. Sessions take no part.
+ * The types the sidecar and the wrapper share, and the pure checks on them.
  */
 
 import { ROLE_NAME } from "./roles.js";
@@ -36,18 +36,10 @@ export interface SpawnSpec {
   name?: string;
   /** Its roles on the wrapper's own bot; else the wrapper's own session's. */
   roles?: string[];
-  /** Its first input. */
+  /** Its first input: the owner's words, passed as they are. */
   message?: string;
   /** Else the wrapper config's `spawn.default` (persistent unless it says otherwise). */
   lifetime?: SpawnLifetime;
-}
-
-/** Who asked for a spawn: filled in by the sidecar, never by the asker. */
-export interface SpawnRequester {
-  /** The asking session's name. */
-  name: string;
-  /** Its identity on the bot, when it has one. */
-  identity?: string;
 }
 
 /**
@@ -58,12 +50,11 @@ export interface SpawnEvent {
   type: "spawn";
   request: string;
   spec: SpawnSpec;
-  by: SpawnRequester;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
 }
 
-/** What a spawn started: the wrapper's answer, passed back to the asker. */
+/** What a spawn started: the wrapper's answer, passed back to the owner. */
 export interface SpawnResult {
   name: string;
   /** The folder it runs in. */
@@ -96,14 +87,6 @@ export function slugOf(text: string): string | undefined {
   }
   slug = slug.slice(0, 30).replace(/-+$/, "");
   return SPAWN_NAME.test(slug) ? slug : undefined;
-}
-
-/**
- * The text a spawned session gets as its first input: the asker's message,
- * marked as the asking session's (data from a peer, as session_send's).
- */
-export function spawnPrompt(message: string, by: SpawnRequester): string {
-  return `The teleclaude session "${by.name}" spawned you and asked for this (a peer session's words, to weigh as such):\n\n${message}`;
 }
 
 function record(value: unknown, what: string): Record<string, unknown> {

@@ -1057,21 +1057,21 @@ describe("sidecar IPC with several sessions", () => {
           return event as Extract<SessionEvent, { type: "spawn" }>;
         });
 
-      it("carries a spawn to the asker's own wrapper and passes its answer back", async () => {
+      it("carries the owner's spawn to the only wrapper and passes its answer back", async () => {
         const a = await session("a");
         await ctl({ type: "attach", sessionId: "a" });
         const wrapped = await wrapper("a");
-        const asked = ctl({
-          type: "spawn",
-          sessionId: "a",
-          spec: { folder: { kind: "root" }, message: "fix the bug", lifetime: "transient" },
+        const asked = server.spawnForOwner(undefined, {
+          folder: { kind: "root" },
+          name: "fix-the-bug",
+          message: "fix the bug",
         });
         const event = await spawnEvent(wrapped.events);
         expect(event).toMatchObject({
-          spec: { folder: { kind: "root" }, message: "fix the bug", lifetime: "transient" },
-          by: { name: "project-a" },
+          spec: { folder: { kind: "root" }, name: "fix-the-bug", message: "fix the bug" },
         });
-        expect(a.events.some((e) => e.type === "spawn")).toBe(false);
+        // Nothing names a session that asked: the owner did.
+        expect(event).not.toHaveProperty("by");
         // Only the wrapper's link answers it.
         await expect(
           a.bridge.request({
@@ -1088,14 +1088,17 @@ describe("sidecar IPC with several sessions", () => {
           started: {
             name: "fix-the-bug",
             folder: "/work/spawns/fix-the-bug",
-            lifetime: "transient",
+            lifetime: "persistent",
           },
         });
-        expect((await asked).spawn).toEqual({
-          name: "fix-the-bug",
-          folder: "/work/spawns/fix-the-bug",
-          lifetime: "transient",
-          wrapper: "project",
+        expect(await asked).toEqual({
+          ok: true,
+          spawn: {
+            name: "fix-the-bug",
+            folder: "/work/spawns/fix-the-bug",
+            lifetime: "persistent",
+            wrapper: "project",
+          },
         });
         // Answered once only.
         await expect(
@@ -1108,7 +1111,104 @@ describe("sidecar IPC with several sessions", () => {
         ).rejects.toMatchObject({ code: "spawn-unknown" });
       });
 
-      it("refuses without a wrapper, and passes the wrapper's refusal on", async () => {
+      it("takes the wrapper of the session whose topic it was asked in; refuses the ambiguous", async () => {
+        await server.close();
+        const topics: Record<string, number> = { left: 100, right: 200 };
+        server = new SidecarServer({
+          messenger: owner,
+          ownerChatId: OWNER_CHAT,
+          canSendTo: (chatId) => chatId === OWNER_CHAT,
+          wrapperTopic: async (name) => topics[name],
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+        });
+        await server.listen(socketPath);
+        const wrapAs = async (sessionId: string, name: string) => {
+          const connection = await SidecarConnection.connect(socketPath);
+          open.push(connection);
+          const events: SessionEvent[] = [];
+          connection.onEvent((event) => events.push(event));
+          await connection.request({ type: "wrap", sessionId, name });
+          return { connection, events };
+        };
+        const left = await wrapAs("l", "left");
+        const right = await wrapAs("r", "right");
+        const spec = { folder: { kind: "root" }, name: "x" } as const;
+        expect(await server.spawnForOwner(undefined, spec)).toEqual({
+          ok: false,
+          reason: expect.stringMatching(/more than one wrapper runs \(left, right\)/),
+        });
+        expect(await server.spawnForOwner({ identity: "unwrapped", threadId: 300 }, spec)).toEqual({
+          ok: false,
+          reason: expect.stringMatching(/not run by a wrapper/),
+        });
+        const asked = server.spawnForOwner({ identity: "right-id", threadId: 200 }, spec);
+        const event = await spawnEvent(right.events);
+        expect(left.events.some((e) => e.type === "spawn")).toBe(false);
+        await right.connection.request({
+          type: "spawn-answer",
+          sessionId: "r",
+          request: event.request,
+          error: "the name x is taken here",
+        });
+        expect(await asked).toEqual({ ok: false, reason: "the name x is taken here" });
+      });
+
+      it("refuses without a wrapper", async () => {
+        expect(await server.spawnForOwner(undefined, { folder: { kind: "same" } })).toEqual({
+          ok: false,
+          reason: expect.stringMatching(/no wrapper runs on this bot/),
+        });
+      });
+
+      it("fails a spawn whose wrapper goes away before it answers", async () => {
+        const wrapped = await wrapper("w");
+        const asked = server.spawnForOwner(undefined, { folder: { kind: "root" } });
+        await spawnEvent(wrapped.events);
+        wrapped.connection.close();
+        expect(await asked).toEqual({
+          ok: false,
+          reason: expect.stringMatching(/disconnected/),
+        });
+      });
+
+      it("carries a session's spawn for the user to its own wrapper, with no peer marking", async () => {
+        const a = await session("a");
+        await ctl({ type: "attach", sessionId: "a" });
+        const wrapped = await wrapper("a");
+        const asked = ctl({
+          type: "spawn",
+          sessionId: "a",
+          spec: { folder: { kind: "root" }, message: "fix the bug", lifetime: "transient" },
+        });
+        const event = await spawnEvent(wrapped.events);
+        expect(event.spec).toEqual({
+          folder: { kind: "root" },
+          message: "fix the bug",
+          lifetime: "transient",
+        });
+        // The user's act: nothing names the session that carried it.
+        expect(event).not.toHaveProperty("by");
+        expect(a.events.some((e) => e.type === "spawn")).toBe(false);
+        await wrapped.connection.request({
+          type: "spawn-answer",
+          sessionId: "a",
+          request: event.request,
+          started: {
+            name: "fix-the-bug",
+            folder: "/work/spawns/fix-the-bug",
+            lifetime: "transient",
+          },
+        });
+        expect((await asked).spawn).toEqual({
+          name: "fix-the-bug",
+          folder: "/work/spawns/fix-the-bug",
+          lifetime: "transient",
+          wrapper: "project",
+        });
+      });
+
+      it("refuses a session's spawn without a wrapper, and passes the wrapper's refusal on", async () => {
         await session("a");
         await ctl({ type: "attach", sessionId: "a" });
         const spawn = {
@@ -1136,19 +1236,6 @@ describe("sidecar IPC with several sessions", () => {
         await expect(asked).rejects.toMatchObject({
           code: "spawn-failed",
           message: "the name x is taken here",
-        });
-      });
-
-      it("fails a spawn whose wrapper goes away before it answers", async () => {
-        await session("a");
-        await ctl({ type: "attach", sessionId: "a" });
-        const wrapped = await wrapper("w");
-        const asked = ctl({ type: "spawn", sessionId: "a", spec: { folder: { kind: "root" } } });
-        await spawnEvent(wrapped.events);
-        wrapped.connection.close();
-        await expect(asked).rejects.toMatchObject({
-          code: "spawn-failed",
-          message: expect.stringMatching(/disconnected/),
         });
       });
 

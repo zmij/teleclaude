@@ -11,6 +11,7 @@ import {
   type UsageBy,
   type UsageRange,
 } from "../shared/protocol.js";
+import { parseSpawnSpec, type SpawnSpec } from "../shared/spawn.js";
 import { formatUsage } from "../shared/usage.js";
 import { ago } from "./health.js";
 import {
@@ -125,6 +126,46 @@ export async function answerCommand(
     case "role":
       // The sidecar's app answers it in a session's own topic (#255); anywhere else, this.
       return ROLE_USAGE;
+    case "spawn":
+      // The sidecar's app answers it in the owner's private chat; anywhere else, this.
+      return SPAWN_USAGE;
+  }
+}
+
+export const SPAWN_USAGE =
+  "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a " +
+  "wrapper (teleclaude): in a session's own topic, that session's wrapper starts it; elsewhere, " +
+  "the only wrapper running. The folder is a new one under the wrapper's spawn root when left " +
+  "out, . for the wrapper's own folder, or an absolute path. Lines after the first are the new " +
+  "session's first message.";
+
+/**
+ * What /spawn asks for: `<name> [folder]` on its first line, and the lines
+ * after it, if any, as the new session's first message (the owner's words, as
+ * they are). The folder is left out (a new one under the wrapper's root), `.`
+ * (the wrapper's own) or an absolute path.
+ */
+export function parseSpawnArgs(args: string): { spec: SpawnSpec } | { error: string } {
+  const newline = args.indexOf("\n");
+  const head = (newline === -1 ? args : args.slice(0, newline)).trim();
+  const message = newline === -1 ? "" : args.slice(newline + 1).trim();
+  const words = head.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0 || words.length > 2) {
+    return { error: SPAWN_USAGE };
+  }
+  const [name, where] = words;
+  const folder =
+    where === undefined
+      ? { kind: "root" }
+      : where === "."
+        ? { kind: "same" }
+        : { kind: "path", path: where };
+  try {
+    return {
+      spec: parseSpawnSpec({ folder, name, ...(message !== "" && { message }) }),
+    };
+  } catch (error) {
+    return { error: `Not spawned: ${(error as Error).message}.` };
   }
 }
 

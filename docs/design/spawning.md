@@ -1,26 +1,33 @@
 # Spawning sessions: design
 
-Status: step 1 built (a wrapper spawns, from a request; see [Steps](#steps)), the rest designed
+Status: step 1 built (a wrapper spawns on the user's request; see [Steps](#steps)), the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the headless wrapper](headless-wrapper.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **wrapper**, **wrapper config**, **bot
 config** and the other words are used as defined in the [glossary](../glossary.md).
 
 Today a session runs because someone started it: an interactive `claude` with the plugin, or a
-wrapper (`teleclaude run`) as a service. **Spawning** lets the owner, a session or an extension
-start another session from Telegram: in the same folder, in a new one, or in an existing worktree,
-optionally continuing a conversation that was there before.
+wrapper (`teleclaude run`) as a service. **Spawning** is the user's deliberate act of creating a
+new interactive session: in the same folder, in a new one, or in an existing worktree, optionally
+continuing a conversation that was there before. A wrapper starts it. The user asks with `/spawn`
+in Telegram, or asks a session, which helps them spawn.
 
 ## Who spawns
 
 - **Only a wrapper spawns.** A wrapper starts and supervises the spawned session the way it
   supervises its own: headless `claude`, resumed when it exits, its answers in its own topic.
   The sidecar never runs a harness; it carries spawn requests to a wrapper.
-- **An interactive session never spawns.** To get another interactive session, start one and
-  attach it to the bot, as today.
+- **It is the user's act.** A session can help: when the user asks it for a new session ("do this
+  big job in another session"), it spawns one with the `spawn` tool. It formulates the first
+  message as the user's request, quoting them where it can, and the new session gets it as the
+  owner's request, not as another session's data. The session uses the tool only when the user
+  asks for a new session.
+- **Not subagent routing.** A session passing a piece of its own work to another session (a head
+  session delegating, as with subagents) is a different scenario, not built here; spawning across
+  OS users or hosts for that is a later, separate discussion.
 - **Who may ask:**
   - the owner, from Telegram, with `/spawn`;
-  - a session, through a tool;
+  - a session, through the `spawn` tool, for the user who asked it;
   - an extension, through the SDK hook ([below](#the-extension-hook)).
 - **No gate for now.** Each of those passes only the checks it already passes: the owner is the
   owner, a session is an attached session, and an extension is loaded for the bot. The request's
@@ -30,12 +37,13 @@ optionally continuing a conversation that was there before.
 
 ## Which wrapper takes a request
 
-- **From a session's thread:** that session's wrapper, unless the request names another. `/spawn`
-  there opens the [wizard](#the-wizard) with the current wrapper already selected.
+- **From a session's thread:** that session's wrapper. `/spawn` there opens the
+  [wizard](#the-wizard) with the current wrapper already selected; in the thread of a session no
+  wrapper runs, it is refused.
 - **From General** (or anywhere outside a session's thread): the wizard starts by choosing the
-  wrapper, and skips that step when only one wrapper can spawn.
-- **From a session outside any wrapper** (an interactive session asking through the tool): the full
-  wizard, put to the owner.
+  wrapper, and skips that step when only one wrapper can spawn. An ambiguous request is refused.
+- **From a session's tool:** the wrapper the request names, else the session's own, else the only
+  one; with several and none named it is refused.
 
 **Every wrapper takes spawns.** A wrapper with no `spawn:` key uses the defaults ([Config](#config));
 there is no gate. When no wrapper is attached, `/spawn` says so.
@@ -52,12 +60,12 @@ steps (to be polished later):
    ([Continuing a session](#continuing-a-session)).
 4. **Lifetime:** persistent or transient ([Lifetime](#lifetime)).
 5. **Roles:** the spawned session's roles, by default the wrapper's.
-6. **First message:** optional, sent to the new session as its first input.
+6. **First message:** optional, the owner's words, sent to the new session as they are as its
+   first input.
 7. **Name:** the wizard suggests one ([Naming](#naming)), and the owner can type another.
 
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
-extension fills in what it knows, and the wizard asks the owner for the rest only when the request
-comes from a session outside any wrapper.
+extension fills in what it knows.
 
 ## Naming
 
@@ -151,9 +159,9 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
 
 ## Steps
 
-1. **A wrapper spawns, from a request:** the spawn request in the sidecar, carried to a wrapper; the
-   wrapper starts and supervises the new session in the same, a root or an explicit folder; the
-   session tool; persistent and transient; `spawn:` in the wrapper config.
+1. **A wrapper spawns, on the user's request:** a minimal `/spawn <name> [folder]` and the session
+   tool, carried by the sidecar to a wrapper; the wrapper starts and supervises the new session in
+   the same, a root or an explicit folder; persistent and transient; `spawn:` in the wrapper config.
 2. **The wizard and cleanup:** `/spawn` with reply keyboards and naming, `/spawns`, `/spawn end`,
    `/spawn clean`, `/clear`; continuing an earlier session in a reused folder.
 3. **Streaming several sessions:** the fair share of the chat's rate budget.
@@ -161,21 +169,29 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
 
 ### Step 1, as built
 
-- **The request:** a session asks with the `spawn` tool (`ctl spawn`, the `spawn` request). The
-  sidecar picks the wrapper: the one the request names (by name or identity), else the asker's own,
-  else the only one attached; with several and none named it refuses (the wizard chooses, step 2).
-  It carries a `spawn` event to that wrapper's link and passes the wrapper's `spawn-answer` back,
-  or fails after 30 s. Nothing is gated: any attached session may ask, another OS user's too
-  (`share.users` and `share.trusted` are the only gates). The wrapper runs as its own user and
-  makes folders under its own root; the sidecar writes into no one's folders. The handler marks
-  where trust gating goes ([#258](https://github.com/zmij/teleclaude/issues/258)).
-- **The folder:** `same`, `root` (the default: `<spawn.root>/<name>`, made by the wrapper, refused
-  when it is there already) or an absolute path, which must exist.
+- **The owner's request:** `/spawn <name> [folder]` in their private chat with the bot; the lines
+  after the first, if any, are the new session's first message. In a session's own topic, that
+  session's wrapper takes it (refused when no wrapper runs it); elsewhere, the only wrapper
+  attached; with several it is refused (the wizard chooses, step 2).
+- **A session's request, for the user:** the `spawn` tool (`ctl spawn`, the `spawn` request), used
+  when the user asks the session for a new session. The sidecar picks the wrapper: the one the
+  request names (by name or identity), else the asker's own, else the only one attached; with
+  several and none named it refuses. Any attached session may ask, another OS user's too
+  (`share.users` and `share.trusted` are the only gates).
+- **Carrying it:** the sidecar sends a `spawn` event to the wrapper's link and passes the wrapper's
+  `spawn-answer` back, or fails after 30 s. The event names no asking session: either way it is the
+  user's spawn. The wrapper runs as its own user and makes folders under its own root; the sidecar
+  writes into no one's folders. The handler marks where trust gating goes
+  ([#258](https://github.com/zmij/teleclaude/issues/258)).
+- **The folder:** `root` (the default: `<spawn.root>/<name>`, made by the wrapper, refused when it
+  is there already), `same` (the wrapper's own; `.` in `/spawn`) or an absolute path, which must
+  exist. `/spawn` takes the wrapper's `spawn.default` lifetime; the tool may name one.
 - **The name:** the one asked for (refused when the wrapper runs a session by it), else a slug of the
   first message, else `spawn-N`; a made-up one gets `-2`, `-3`... when taken.
 - **The session:** run like the wrapper's own, with its harness, model, bots and config arguments,
-  its own state file, link and topic; the request may set its roles on the wrapper's own bot.
-  Its first message is marked as the asking session's words (a peer's, as with `session_send`).
+  its own state file, link and topic; the tool may set its roles on the wrapper's own bot, else
+  it takes the wrapper's own session's. Its first message is the user's request, passed as it is:
+  the owner's words from `/spawn`, or the request the session formulated for them.
 - **Records:** the wrapper keeps its spawns in its own state file. On start it revives the
   persistent ones; a transient one ends, and its folder is removed only when the wrapper made it
   and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).

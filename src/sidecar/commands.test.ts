@@ -2,7 +2,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { answerCommand, type CommandContext, parseHandoffArgs } from "./commands.js";
+import {
+  answerCommand,
+  type CommandContext,
+  parseHandoffArgs,
+  parseSpawnArgs,
+  SPAWN_USAGE,
+} from "./commands.js";
 import type { TgMessage, TgUser } from "./routing.js";
 import { MessageStore } from "./store.js";
 
@@ -302,5 +308,34 @@ describe("parseHandoffArgs (#225)", () => {
     expect(parseHandoffArgs("")).toBeUndefined();
     expect(parseHandoffArgs("a b c")).toBeUndefined();
     expect(parseHandoffArgs("-> b")).toBeUndefined();
+  });
+});
+
+describe("parseSpawnArgs", () => {
+  it("reads <name> [folder], and the lines after as the first message", () => {
+    expect(parseSpawnArgs("helper")).toEqual({
+      spec: { folder: { kind: "root" }, name: "helper" },
+    });
+    expect(parseSpawnArgs("helper .")).toEqual({
+      spec: { folder: { kind: "same" }, name: "helper" },
+    });
+    expect(parseSpawnArgs("helper /work/x\n  Fix CI.\nThen tell me.")).toEqual({
+      spec: {
+        folder: { kind: "path", path: "/work/x" },
+        name: "helper",
+        message: "Fix CI.\nThen tell me.",
+      },
+    });
+  });
+
+  it("refuses a bad line with the usage, and a bad name or folder with the reason", () => {
+    expect(parseSpawnArgs("")).toEqual({ error: SPAWN_USAGE });
+    expect(parseSpawnArgs("a b c")).toEqual({ error: SPAWN_USAGE });
+    expect(parseSpawnArgs("Helper")).toEqual({
+      error: expect.stringMatching(/^Not spawned: name must be lowercase/),
+    });
+    expect(parseSpawnArgs("helper work/x")).toEqual({
+      error: expect.stringMatching(/^Not spawned: folder.path must be an absolute path/),
+    });
   });
 });

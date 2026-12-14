@@ -86,6 +86,7 @@ import {
   answerCommand,
   HANDOFF_USAGE,
   parseHandoffArgs,
+  parseSpawnArgs,
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
@@ -1745,6 +1746,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * `/spawn <name> [folder]`, the owner's, in their private chat
+   * (docs/design/spawning.md): a wrapper starts a new interactive session. In
+   * a session's own topic, that session's wrapper; elsewhere, the only one.
+   * Lines after the first are its first message, the owner's words.
+   */
+  const spawnCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseSpawnArgs(args);
+    if ("error" in parsed) {
+      await answerIn(message, parsed.error);
+      return;
+    }
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const here =
+      threadId === undefined || identity === undefined ? undefined : { identity, threadId };
+    const result = await server.spawnForOwner(here, parsed.spec);
+    await answerIn(
+      message,
+      result.ok
+        ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}, run by ${result.spawn.wrapper}'s wrapper.`
+        : `Not spawned: ${result.reason}.`,
+    );
+  };
+
+  /**
    * The owner renamed a session's own topic in Telegram (#231): the session
    * takes the new name (without the status mark); a name that can't be taken
    * is answered in the topic, and the topic gets its name back.
@@ -1941,6 +1967,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await handoffCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "spawn" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      // Not awaited: the wrapper may take seconds to answer, and the chat goes on meanwhile.
+      void spawnCommand(message, decision.args).catch((error: unknown) =>
+        log(`/spawn failed: ${(error as Error).message}`),
+      );
       return;
     }
     const recent =

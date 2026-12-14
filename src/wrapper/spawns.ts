@@ -9,7 +9,6 @@ import {
   SPAWN_LIFETIMES,
   SPAWN_NAME,
   type SpawnLifetime,
-  type SpawnRequester,
   type SpawnSpec,
   slugOf,
 } from "../shared/spawn.js";
@@ -24,8 +23,6 @@ export interface SpawnRecord {
   roles?: string[];
   /** Whether the wrapper made its folder (under the root): only those are ever removed. */
   created: boolean;
-  /** The session that asked for it. */
-  by: string;
   /** When it was spawned (ISO). */
   at: string;
 }
@@ -85,7 +82,8 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       continue;
     }
     const raw = item as Record<string, unknown>;
-    const { name, cwd, lifetime, roles, created, by, at } = raw;
+    // Records of 0.1.195 also carry `by` (the session that asked): ignored.
+    const { name, cwd, lifetime, roles, created, at } = raw;
     if (
       typeof name !== "string" ||
       !SPAWN_NAME.test(name) ||
@@ -102,7 +100,6 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       ...(Array.isArray(roles) &&
         roles.every((role) => typeof role === "string") && { roles: roles as string[] }),
       created: created === true,
-      by: typeof by === "string" ? by : "?",
       at: typeof at === "string" ? at : "",
     });
   }
@@ -150,7 +147,6 @@ export async function spawnName(
  */
 export async function prepareSpawn(
   spec: SpawnSpec,
-  by: SpawnRequester,
   context: SpawnContext,
   running: ReadonlySet<string>,
   files: SpawnFiles,
@@ -191,7 +187,6 @@ export async function prepareSpawn(
       lifetime: spec.lifetime ?? context.lifetime,
       ...(spec.roles !== undefined && { roles: spec.roles }),
       created,
-      by: by.name,
       at: now.toISOString(),
     },
     ...(spec.message !== undefined && { message: spec.message }),

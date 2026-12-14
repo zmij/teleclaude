@@ -114,7 +114,7 @@ import {
   thisHostName,
   userName,
 } from "../shared/share.js";
-import { SPAWN_ANSWER_MS, type SpawnResult } from "../shared/spawn.js";
+import { SPAWN_ANSWER_MS, type SpawnResult, type SpawnSpec } from "../shared/spawn.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
   applyTagOverrides,
@@ -6181,17 +6181,10 @@ export class SidecarServer {
   }
 
   /**
-   * A message from one of the bot's sessions to another (#225, step 11). The
-   * sender must be attached; the target is named by identity or name. An
-   * attached target gets it as an event now; one that is away gets it when it
-   * attaches again (held like the owner's messages), unless the sender asked
-   * for no hold. Every sender has a small sliding window, so two sessions
-   * answering each other can't loop for long.
-   */
-  /**
-   * Carries a spawn request to a wrapper (docs/design/spawning.md, step 1):
-   * the one named, else the asker's own, else the only one there is. Waits for
-   * the wrapper's answer and passes it back.
+   * A session's spawn, for the user who asked it for a new session
+   * (docs/design/spawning.md): the wrapper named, else the asker's own, else the
+   * only one; with several and none named it is refused. The first message is
+   * the user's request, delivered as theirs.
    */
   async #spawn(
     connection: ConnectionId,
@@ -6202,27 +6195,119 @@ export class SidecarServer {
       this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
       return;
     }
-    const fail = (message: string): void => this.#respond(connection, id, "spawn-failed", message);
-    const wrappers = [...this.#wrappers].map(([wrapped, wrapper]) => ({
+    const wrappers = this.#spawnWrappers();
+    const describe = (): string =>
+      wrappers.length === 0 ? "none" : wrappers.map((wrapper) => wrapper.name).join(", ");
+    let chosen: (typeof wrappers)[number] | undefined;
+    let refusal: string | undefined;
+    if (request.wrapper !== undefined) {
+      const named = request.wrapper;
+      const matches = wrappers.filter(
+        (wrapper) => wrapper.identity === named || wrapper.name === named,
+      );
+      if (matches.length === 1) {
+        chosen = matches[0];
+      } else {
+        refusal =
+          matches.length === 0
+            ? `no wrapped session ${JSON.stringify(named)}; wrapped: ${describe()}`
+            : `more than one wrapped session is called ${JSON.stringify(named)}; name it by identity`;
+      }
+    } else {
+      chosen =
+        wrappers.find((wrapper) => wrapper.wrapped === sessionId) ??
+        (wrappers.length === 1 ? wrappers[0] : undefined);
+      if (chosen === undefined) {
+        refusal =
+          wrappers.length === 0
+            ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions"
+            : `more than one wrapper runs; name one with wrapper: ${describe()}`;
+      }
+    }
+    if (chosen === undefined) {
+      this.#respond(connection, id, "spawn-failed", refusal ?? "no wrapper to start it");
+      return;
+    }
+    const self = this.#identities.get(sessionId);
+    const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
+    const result = await this.#carrySpawn(chosen, request.spec, via);
+    if (!result.ok) {
+      this.#respond(connection, id, "spawn-failed", result.reason);
+      return;
+    }
+    this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
+  }
+
+  /**
+   * The owner's spawn (docs/design/spawning.md): carries it to a wrapper and
+   * waits for its answer. `here` is the session's own topic the owner asked
+   * in: that session's wrapper takes it. Else the only wrapper there is; with
+   * several, choosing is the wizard's (step 2), so it is refused.
+   */
+  async spawnForOwner(
+    here: { identity: string; threadId: number } | undefined,
+    spec: SpawnSpec,
+  ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
+    const wrappers = this.#spawnWrappers();
+    let chosen: (typeof wrappers)[number] | undefined;
+    if (here !== undefined) {
+      chosen = wrappers.find(
+        (wrapper) => wrapper.identity === here.identity || wrapper.threadId === here.threadId,
+      );
+      if (chosen === undefined) {
+        return {
+          ok: false,
+          reason: "this session is not run by a wrapper (teleclaude), and only a wrapper spawns",
+        };
+      }
+    } else if (wrappers.length === 1) {
+      chosen = wrappers[0];
+    } else {
+      return {
+        ok: false,
+        reason:
+          wrappers.length === 0
+            ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions"
+            : `more than one wrapper runs (${wrappers.map((wrapper) => wrapper.name).join(", ")}); send /spawn in the topic of the session whose wrapper should start it`,
+      };
+    }
+    if (chosen === undefined) {
+      return { ok: false, reason: "no wrapper to start it" };
+    }
+    return this.#carrySpawn(chosen, spec, "the owner");
+  }
+
+  /** The wrapped sessions, with their wrappers and identities: where a spawn can go. */
+  #spawnWrappers(): {
+    wrapped: string;
+    connection: ConnectionId;
+    threadId?: number;
+    name: string;
+    identity: string | undefined;
+  }[] {
+    return [...this.#wrappers].map(([wrapped, wrapper]) => ({
       wrapped,
       ...wrapper,
       identity: this.#identities.get(wrapped)?.id,
     }));
-    const chosen = this.#spawnWrapper(request, wrappers, fail);
-    if (chosen === undefined) {
-      return;
-    }
-    // Trust gating goes here later (#258; the owner's decision on #266): which sessions may
-    // spawn, through which wrapper, and where. Nothing is gated yet: any attached session
-    // passes, other OS users' too (share.users and share.trusted are the only gates). The
-    // wrapper runs as its own user and makes folders under its own root; the sidecar
-    // writes nothing into anyone's folders.
-    const self = this.#identities.get(sessionId);
-    const attached = this.#attachments.attachedSession(sessionId);
-    const by = {
-      name: self?.name ?? this.#sessionName(sessionId, attached),
-      ...(self !== undefined && { identity: self.id }),
-    };
+  }
+
+  /**
+   * Carries a spawn to the wrapper chosen for it and waits for its answer. A
+   * spawn is the owner's act (docs/design/spawning.md), whether they asked
+   * with /spawn or a session asked for them: `via` only names who carried it,
+   * for the log.
+   */
+  async #carrySpawn(
+    target: { connection: ConnectionId; name: string },
+    spec: SpawnSpec,
+    via: string,
+  ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
+    // Trust gating goes here later (#258; the owner's decision on #266): which spawns go
+    // through which wrapper, and where. Nothing is gated yet: the owner asks, or an attached
+    // session asks for them (other OS users' sessions too: share.users and share.trusted are
+    // the only gates). The wrapper runs as its own user and makes folders under its own
+    // root; the sidecar writes nothing into anyone's folders.
     const waitMs = this.#options.spawnAnswerMs ?? SPAWN_ANSWER_MS;
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const answer = await new Promise<{
@@ -6232,85 +6317,39 @@ export class SidecarServer {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
           resolve({
-            error: `no answer from ${chosen.name}'s wrapper within ${Math.ceil(waitMs / 1000)} s`,
+            error: `no answer from ${target.name}'s wrapper within ${Math.ceil(waitMs / 1000)} s`,
           });
         }
       }, waitMs);
       timer.unref();
       this.#spawnRequests.set(spawnId, {
-        connection: chosen.connection,
+        connection: target.connection,
         settle: (result) => {
           clearTimeout(timer);
           this.#spawnRequests.delete(spawnId);
           resolve(result);
         },
       });
-      this.#write(chosen.connection, {
+      this.#write(target.connection, {
         type: "event",
-        event: {
-          type: "spawn",
-          request: spawnId,
-          spec: request.spec,
-          by,
-          deadline: Date.now() + waitMs,
-        },
+        event: { type: "spawn", request: spawnId, spec, deadline: Date.now() + waitMs },
       });
     });
     if (answer.started === undefined) {
-      fail(answer.error ?? "the wrapper started nothing");
-      return;
+      return { ok: false, reason: answer.error ?? "the wrapper started nothing" };
     }
-    this.#log(`${by.name} spawned ${answer.started.name} through ${chosen.name}'s wrapper`);
-    this.#write(connection, {
-      type: "response",
-      id,
-      ok: true,
-      spawn: { ...answer.started, wrapper: chosen.name },
-    });
+    this.#log(`${via} spawned ${answer.started.name} through ${target.name}'s wrapper`);
+    return { ok: true, spawn: { ...answer.started, wrapper: target.name } };
   }
 
-  /** The wrapper a spawn goes to; undefined (and `fail` told why) when there is none to choose. */
-  #spawnWrapper<W extends { wrapped: string; name: string; identity: string | undefined }>(
-    request: Extract<Request, { type: "spawn" }>,
-    wrappers: W[],
-    fail: (message: string) => void,
-  ): W | undefined {
-    const { sessionId } = request;
-    const describe = (): string =>
-      wrappers.length === 0 ? "none" : wrappers.map((wrapper) => wrapper.name).join(", ");
-    let chosen: W | undefined;
-    if (request.wrapper !== undefined) {
-      const named = request.wrapper;
-      const matches = wrappers.filter(
-        (wrapper) => wrapper.identity === named || wrapper.name === named,
-      );
-      if (matches.length !== 1) {
-        fail(
-          matches.length === 0
-            ? `no wrapped session ${JSON.stringify(named)}; wrapped: ${describe()}`
-            : `more than one wrapped session is called ${JSON.stringify(named)}; name it by identity`,
-        );
-        return;
-      }
-      chosen = matches[0];
-    } else {
-      // The asker's own wrapper first; else the only one. Choosing among
-      // several is the wizard's (spawning.md, step 2).
-      chosen =
-        wrappers.find((wrapper) => wrapper.wrapped === sessionId) ??
-        (wrappers.length === 1 ? wrappers[0] : undefined);
-      if (chosen === undefined) {
-        fail(
-          wrappers.length === 0
-            ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions"
-            : `more than one wrapper runs; name one with wrapper: ${describe()}`,
-        );
-        return;
-      }
-    }
-    return chosen;
-  }
-
+  /**
+   * A message from one of the bot's sessions to another (#225, step 11). The
+   * sender must be attached; the target is named by identity or name. An
+   * attached target gets it as an event now; one that is away gets it when it
+   * attaches again (held like the owner's messages), unless the sender asked
+   * for no hold. Every sender has a small sliding window, so two sessions
+   * answering each other can't loop for long.
+   */
   #sessionSend(
     connection: ConnectionId,
     request: Extract<Request, { type: "session-send" }>,
