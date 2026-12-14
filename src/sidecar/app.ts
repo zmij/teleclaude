@@ -80,6 +80,7 @@ import {
 import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
+import { withAttribution } from "./attribution.js";
 import { BoostService } from "./boosts.js";
 import { CodeCommands } from "./code-commands.js";
 import { CommandTopics } from "./command-topics.js";
@@ -136,6 +137,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import {
+  type AttributionOption,
   type DraftRequest,
   type ForwardRequest,
   frontDeskLimitWarning,
@@ -983,10 +985,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     text: string,
     threadId: number | undefined,
     by: string,
-    extras: (ButtonsOption & FormattingOption & DeliveryOption & ReplyOption) | undefined,
+    extras:
+      | (ButtonsOption & FormattingOption & DeliveryOption & ReplyOption & AttributionOption)
+      | undefined,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome> => {
-    const styled = formatFor(text, extras?.format);
+    const plain = formatFor(text, extras?.format);
+    // A session's post outside its own place starts with who wrote it (docs/design/fan-out.md).
+    const styled = { ...plain, formatted: withAttribution(plain.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = (ephemeral: EphemeralSend | undefined): Promise<number[]> =>
@@ -1156,7 +1162,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       removeButtons?: boolean;
       format?: TextFormat;
       linkPreview?: FormattingOption["linkPreview"];
-    } & ButtonsOption,
+    } & ButtonsOption &
+      AttributionOption,
   ): Promise<OwnMessageOutcome> => {
     const { own, name } = ownOrFail(chatId, request);
     const ephemeral = own.ephemeralId !== undefined;
@@ -1168,7 +1175,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
       : { chat_id: chatId, message_id: own.messageId };
     const source = request.text ?? request.caption;
-    const styled = source === undefined ? undefined : formatFor(source, request.format);
+    const formatted = source === undefined ? undefined : formatFor(source, request.format);
+    // An attributed post keeps its attribution line through an edit.
+    const styled =
+      formatted === undefined
+        ? undefined
+        : { ...formatted, formatted: withAttribution(formatted.formatted, request.attribution) };
     let formatFallback = styled?.fallback;
     if (request.text !== undefined && (styled?.formatted.text.length ?? 0) > 4096) {
       throw new Error("the new text is longer than one Telegram message (4096 characters)");
@@ -5107,9 +5119,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     media: {
       download: (request) => downloadMedia(store, telegram, request),
       send: async (original) => {
-        // A formatted caption goes out as plain text plus entities.
-        const captioned =
+        // A formatted caption goes out as plain text plus entities, after the
+        // attribution line when the post gets one (docs/design/fan-out.md).
+        const source =
           original.caption === undefined ? undefined : formatFor(original.caption, original.format);
+        // A sticker takes no caption, so it goes without the line.
+        const captioned =
+          original.attribution === undefined ||
+          original.files.some((file) => file.kind === "sticker")
+            ? source
+            : {
+                ...source,
+                formatted: withAttribution(
+                  source?.formatted ?? { text: "", entities: [] },
+                  original.attribution,
+                ),
+              };
         let formatFallback = captioned?.fallback;
         const request =
           captioned === undefined ? original : { ...original, caption: captioned.formatted.text };

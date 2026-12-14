@@ -148,6 +148,7 @@ import {
   type FrontDeskPicker,
   type Registration,
 } from "./attachment.js";
+import { attributionLine, withAttributionPlain } from "./attribution.js";
 import {
   type FanOutCandidate,
   type FanOutPrefix,
@@ -219,6 +220,11 @@ export interface ReplyOption {
   replyTo?: number;
 }
 
+/** The attribution line a post starts with, in italics (docs/design/fan-out.md). */
+export interface AttributionOption {
+  attribution?: string;
+}
+
 /**
  * Sends Telegram messages: on behalf of the attached session, or the
  * sidecar's own notices. Returns the sent message ids.
@@ -251,7 +257,7 @@ export interface Messenger {
     chatId: number,
     text: string,
     threadId: number | undefined,
-    extras: ButtonsOption & FormattingOption & DeliveryOption & ReplyOption,
+    extras: ButtonsOption & FormattingOption & DeliveryOption & ReplyOption & AttributionOption,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome>;
 }
@@ -281,7 +287,10 @@ export interface DraftRequest {
 
 /** Edits and deletes of the bot's own messages (never anyone else's). */
 export interface OwnMessages {
-  edit(chatId: number, request: Extract<Request, { type: "edit" }>): Promise<OwnMessageOutcome>;
+  edit(
+    chatId: number,
+    request: Extract<Request, { type: "edit" }> & AttributionOption,
+  ): Promise<OwnMessageOutcome>;
   delete(
     chatId: number,
     request: Extract<Request, { type: "delete-own" }>,
@@ -539,7 +548,7 @@ export interface SidecarServerOptions {
   /** Downloads and sends media; requests are checked for attachment and chat first. */
   media?: {
     download(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
-    send(request: SendMediaRequest & { chatId: number }): Promise<SendOutcome>;
+    send(request: SendMediaRequest & { chatId: number } & AttributionOption): Promise<SendOutcome>;
   };
   /** Transcribes a stored voice note (or video note), or returns its stored transcript. */
   transcribe?: (request: TranscribeRequest & { chatId: number }) => Promise<TranscribeResult>;
@@ -954,6 +963,15 @@ export class SidecarServer {
   readonly #commands = new Map<string, Record<string, CommandConfig>>();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   readonly #identities = new Map<string, { id: string; name: string }>();
+  /** Each session's model as its plugin last reported it, for attribution (docs/design/fan-out.md). */
+  readonly #models = new Map<string, string>();
+  /**
+   * Where each session was handed a message it has not posted in since
+   * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
+   */
+  readonly #deliveredTo = new Map<string, Set<string>>();
+  /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
+  readonly #attributed = new Map<string, string>();
   /**
    * The identities of sessions whose attachment just ended: kept until the
    * notices about it are made (the front-desk move names the old front desk
@@ -3355,6 +3373,107 @@ export class SidecarServer {
    * The thread a session's message to the owner's chat goes to when it names
    * none (#225, step 3): its own topic, when it has one.
    */
+  /**
+   * The attribution line a session's post starts with, if it gets one
+   * (docs/design/fan-out.md, "Attribution"):
+   *
+   * - in the owner's private chat, every post outside the session's own
+   *   topic (General, another session's topic, Status); none in its own
+   *   topic, nor while it has no topic there (one session: no topics);
+   * - in groups, only answers to the owner's `@all`;
+   * - never in other people's private chats, nor ephemeral posts.
+   *
+   * `reply` for a post that answers a message: a fan-out answer, or one
+   * where the session was handed a message since it last posted there.
+   */
+  #attributionFor(
+    sessionId: string,
+    chatId: number,
+    threadId: number | undefined,
+    post: { answersFanOut: boolean; ephemeral: boolean },
+  ): string | undefined {
+    const answered = this.#takeDelivered(sessionId, chatId, threadId);
+    if (post.ephemeral) {
+      return undefined;
+    }
+    if (chatId === this.#options.ownerChatId) {
+      const identity = this.#identities.get(sessionId)?.id;
+      const own = identity === undefined ? undefined : this.#options.sessionTopics?.known(identity);
+      if (own === undefined || threadId === own) {
+        return undefined;
+      }
+    } else if (!(chatId < 0 && post.answersFanOut)) {
+      return undefined;
+    }
+    return attributionLine(
+      this.#sessionName(sessionId),
+      this.#models.get(sessionId),
+      post.answersFanOut || answered,
+    );
+  }
+
+  /** Notes where a message was handed to a session (see #deliveredTo). */
+  #noteDelivered(connection: ConnectionId, event: RoutedEvent): void {
+    const messages =
+      event.type === "message" ? [event] : event.type === "held-messages" ? event.messages : [];
+    if (messages.length === 0) {
+      return;
+    }
+    const sessionId =
+      this.#attachments.registration(connection)?.sessionId ?? this.#wrapperSession(connection);
+    if (sessionId === undefined) {
+      return;
+    }
+    let places = this.#deliveredTo.get(sessionId);
+    if (places === undefined) {
+      places = new Set();
+      this.#deliveredTo.set(sessionId, places);
+    }
+    for (const message of messages) {
+      places.add(placeKey(message.chat.id, message.chat.threadId));
+    }
+    // Bounded: the oldest places go first.
+    while (places.size > MAX_DELIVERED_PLACES) {
+      const oldest = places.values().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      places.delete(oldest);
+    }
+  }
+
+  /** Whether the session was handed a message in a place since it last posted there; forgets it. */
+  #takeDelivered(sessionId: string, chatId: number, threadId: number | undefined): boolean {
+    return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId, threadId)) ?? false;
+  }
+
+  /** The session whose wrapper a connection is, if it is one. */
+  #wrapperSession(connection: ConnectionId): string | undefined {
+    for (const [sessionId, wrapper] of this.#wrappers) {
+      if (wrapper.connection === connection) {
+        return sessionId;
+      }
+    }
+    return undefined;
+  }
+
+  /** Remembers the attribution of sent posts, so an edit keeps it. */
+  #noteAttributed(chatId: number, messageIds: number[], attribution: string | undefined): void {
+    if (attribution === undefined) {
+      return;
+    }
+    for (const messageId of messageIds) {
+      this.#attributed.set(createdKey(chatId, messageId), attribution);
+    }
+    while (this.#attributed.size > MAX_ATTRIBUTED) {
+      const oldest = this.#attributed.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.#attributed.delete(oldest);
+    }
+  }
+
   #ownThread(
     sessionId: string,
     chatId: number,
@@ -4681,6 +4800,9 @@ export class SidecarServer {
         return;
       }
       case "attach": {
+        if (request.model !== undefined) {
+          this.#models.set(sessionId, request.model);
+        }
         const resume = request.resume === true;
         const already = this.#attachments.canSend(sessionId);
         // The identity it would attach under, if the store knows it (nothing written yet).
@@ -4964,6 +5086,16 @@ export class SidecarServer {
         }
         const { ok: _ok, ...handoff } = result;
         this.#write(connection, { type: "response", id, ok: true, handoff });
+        return;
+      }
+      case "session-model": {
+        // A session reports only its own model; it only labels its posts.
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        this.#models.set(sessionId, request.model);
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "rename": {
@@ -5728,12 +5860,18 @@ export class SidecarServer {
                   ...(file.kind !== undefined && { kind: file.kind }),
                 },
           );
+          const attribution = this.#attributionFor(sessionId, chatId, threadId, {
+            answersFanOut: false,
+            ephemeral: request.toUserId !== undefined,
+          });
           const sent = await media.send({
             ...request,
             files,
             chatId,
             ...(threadId !== undefined && { threadId }),
+            ...(attribution !== undefined && { attribution }),
           });
+          this.#noteAttributed(chatId, sent.messageIds, attribution);
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
@@ -6092,10 +6230,15 @@ export class SidecarServer {
           ? (request.threadId ?? fanOut.threadId)
           : this.#ownThread(sessionId, chatId, request);
         let sent: SendOutcome;
+        let attribution: string | undefined;
         try {
           const messenger = this.#options.messenger;
           // An answer in the chat a fan-out came from replies to the owner's @all.
           const replyTo = toOrigin && request.toUserId === undefined ? fanOut.messageId : undefined;
+          attribution = this.#attributionFor(sessionId, chatId, threadId, {
+            answersFanOut: toOrigin,
+            ephemeral: request.toUserId !== undefined,
+          });
           const extras = {
             ...buttonsOf(request),
             ...(request.silent === true && { silent: true }),
@@ -6112,6 +6255,7 @@ export class SidecarServer {
                 ...(request.format !== undefined && { format: request.format }),
                 ...(request.linkPreview !== undefined && { linkPreview: request.linkPreview }),
                 ...(request.pin === true && { pin: true }),
+                ...(attribution !== undefined && { attribution }),
               },
               request.toUserId === undefined
                 ? undefined
@@ -6128,13 +6272,20 @@ export class SidecarServer {
             );
           } else {
             sent = {
-              messageIds: await messenger.send(chatId, request.text, threadId, "session", extras),
+              messageIds: await messenger.send(
+                chatId,
+                withAttributionPlain(request.text, attribution),
+                threadId,
+                "session",
+                extras,
+              ),
             };
           }
         } catch (error) {
           this.#respond(connection, id, "send-failed", error as Error);
           return;
         }
+        this.#noteAttributed(chatId, sent.messageIds, attribution);
         // Reactions are only on public messages (ephemeral ones take none).
         if (request.notifyReactions === true) {
           for (const messageId of sent.messageIds) {
@@ -6308,9 +6459,16 @@ export class SidecarServer {
           return;
         }
         try {
+          const attribution =
+            request.type === "edit" && request.messageId !== undefined
+              ? this.#attributed.get(createdKey(chatId, request.messageId))
+              : undefined;
           const outcome =
             request.type === "edit"
-              ? await own.edit(chatId, request)
+              ? await own.edit(chatId, {
+                  ...request,
+                  ...(attribution !== undefined && { attribution }),
+                })
               : await own.delete(chatId, request);
           this.#write(connection, { type: "response", id, ok: true, own: outcome });
         } catch (error) {
@@ -7220,6 +7378,7 @@ export class SidecarServer {
 
   #write(connection: ConnectionId, message: ServerMessage): void {
     if (message.type === "event") {
+      this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
     }
@@ -7395,6 +7554,17 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
 }
 
 /**
+/** The places a session was handed messages in that it keeps (see #deliveredTo). */
+const MAX_DELIVERED_PLACES = 64;
+
+/** The attributed posts whose line an edit keeps (see #attributed). */
+const MAX_ATTRIBUTED = 2000;
+
+/** A chat and thread, as one key. */
+function placeKey(chatId: number, threadId: number | undefined): string {
+  return `${chatId}:${threadId ?? ""}`;
+}
+
 /** Events that wait only moments: never held for an away target (#225). */
 const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "widget-query",
