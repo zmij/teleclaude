@@ -76,7 +76,6 @@ export interface SupervisorOptions {
    * `teleclaude.bots`; docs/design/roles.md): TELECLAUDE_ROLES, see {@link rolesEnv}.
    */
   roles?: ReadonlyMap<string, readonly string[]>;
-  permissionMode?: string;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
   /** Added to claude's system prompt (`--append-system-prompt`). */
@@ -90,7 +89,7 @@ export interface SupervisorOptions {
   promptOnStdio?: boolean;
   /** Arguments from the wrapper config (--add-dir, --model, ...), ahead of extraArgs. */
   configArgs?: string[];
-  /** More arguments for claude, after the wrapper's own. */
+  /** More arguments for claude, after the wrapper's own: the ones after `--`. */
   extraArgs?: string[];
   /** How long a stop waits for the current turn before ending claude. */
   stopTimeoutMs?: number;
@@ -127,7 +126,6 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     "--verbose",
     ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
     ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),
-    ...(options.permissionMode !== undefined ? ["--permission-mode", options.permissionMode] : []),
     ...(resume !== undefined ? ["--resume", resume] : []),
     ...(options.appendSystemPrompt !== undefined
       ? ["--append-system-prompt", options.appendSystemPrompt]

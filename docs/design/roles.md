@@ -3,8 +3,8 @@
 Status: steps 1–2 built (roles defined, assigned and shown; the front desk is a role; routing by
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
 one-active role; stand-ins for roles never held and kept work for roles whose holders are not
-available); step 3 built (the wrapper config, but for its TBD keys: spawn settings and the
-harness's settings beyond plugins, a settings file, tools and the model); the `pick` choosers are
+available); step 3 built (the wrapper config, but for spawn settings; claude's other arguments go in
+`harness.args`); the `pick` choosers are
 not built yet
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Instructions and tool permissions per role come
@@ -196,10 +196,11 @@ to a repository of their own. Its path is passed with `--config <path>`, named l
 dir: ~/src/project # the session's working folder; default: the current one
 add-dirs: [~/src/shared-lib] # more folders the session may access
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (today's --claude)
-harness: # the harness's own settings; more to come (TBD)
+harness: # the harness's own settings
   plugins: [] # claude's --plugin-dir
   settings: settings.json # claude's --settings: a path, or the settings inline (a mapping)
   tools: { allow: [], deny: [] } # claude's --allowedTools, --disallowedTools
+  args: [] # claude's other arguments, as they are (e.g. --permission-mode auto)
 model: # the model and its settings
   name: opus
   effort: high
@@ -213,7 +214,9 @@ teleclaude: # for starters the bots to attach to and the roles on each; more to 
 **Precedence:** `teleclaude run`'s options win over the wrapper config for every key, as a rule of
 thumb (the owner's decision), and a person's command wins over both for roles. Arguments after
 `--` count as options: `--model`, `--effort` and `--settings` there replace the config's; folders,
-plugins and tool lists add up. `harness.settings` is a path or a mapping; a mapping goes to
+plugins and tool lists add up; a flag there replaces the same flag in `harness.args`. claude's
+arguments come only from the config and from what follows `--` (the owner's decision); the flags
+the wrapper sets itself are refused in both. `harness.settings` is a path or a mapping; a mapping goes to
 `--settings` as JSON, its contents unchecked.
 
 **Paths** starting with `~` are taken from the home folder, other relative ones from the config
@@ -287,8 +290,7 @@ A sketch, not a plan:
 ## Open points
 
 - **Instructions and tools per role:** later, on #255.
-- **The wrapper config's TBD keys:** the harness's settings beyond plugins, a settings file and
-  tools (the permission mode, MCP servers, a system prompt, ...), and spawn settings for sibling
-  sessions.
+- **The wrapper config's TBD keys:** spawn settings for sibling sessions. Any other claude
+  argument (the permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's
   terminal; whether the others' should be too (one wrapper link per bot) is for the owner to say.

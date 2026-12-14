@@ -154,8 +154,7 @@ describe("claudeArgs", () => {
       claudeArgs(
         {
           ...base,
-          permissionMode: "acceptEdits",
-          extraArgs: ["--model", "x"],
+          extraArgs: ["--permission-mode", "auto", "--model", "x"],
           partialMessages: true,
           promptOnStdio: true,
           signal: controller.signal,
@@ -175,10 +174,10 @@ describe("claudeArgs", () => {
       "--include-partial-messages",
       "--permission-prompt-tool",
       "stdio",
-      "--permission-mode",
-      "acceptEdits",
       "--resume",
       "abc",
+      "--permission-mode",
+      "auto",
       "--model",
       "x",
     ]);
