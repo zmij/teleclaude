@@ -3,7 +3,11 @@
 Status: **built**, and superseded where it differs from the user guide,
 [Mini Apps](../apps.md), which describes what ships. Known differences: a link's parameter follows
 the app id after `__` (not `--`); `app_publish` takes no `isolation` (it comes from `app.json`);
-the Telegram launch is built; pages load their code from module files, not inline scripts.
+the Telegram launch is built; pages load their code from module files, not inline scripts;
+`isolation: "origin"` and the storage scope `chat` are not available (the manifest refuses them);
+the client library's types below are a sketch, and the served `teleclaude.d.ts` is what ships
+([The client library](../apps.md#the-client-library)). Where this document says something is for later, check the
+user guide.
 Umbrella issue [#153](https://github.com/zmij/teleclaude/issues/153); parts
 [#154](https://github.com/zmij/teleclaude/issues/154)–[#158](https://github.com/zmij/teleclaude/issues/158).
 

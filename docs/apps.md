@@ -109,7 +109,7 @@ at the app's **mount**:
   up to 6 segments); without one the app gets `/apps/<id>/`. Mounts can't nest (`/proto/` and
   `/proto/cats/` can't both exist), and `/webhooks/`, `/health` and `/_tc/` are teleclaude's.
   Publishing at a mount another scratch app holds needs `replace: true`, which discards that app;
-  a permanent app's mount can't be taken. Moving an app ends its sessions and links;
+  a permanent app's mount can't be taken. Moving an app ends its app sessions and links;
 - the files are a **snapshot**: changing or deleting files in the folder afterwards changes nothing
   until the next publish. Every file is served with `Cache-Control: no-store`, so a reload always
   shows the current version.
@@ -120,7 +120,7 @@ extensions are left out (the result lists them); `app.json` itself is never serv
 letters, digits, `.`, `_` and `-`. At most 500 files.
 
 `apps` lists the apps (mounts, URLs, versions, access, last use, when an unused one goes);
-`app_discard` discards a scratch app: its URL answers 410, its links and sessions end, and its
+`app_discard` discards a scratch app: its URL answers 410, its links and app sessions end, and its
 command goes.
 
 ## Opening an app: entry links
@@ -132,7 +132,8 @@ an **entry link** the bot sends them:
   the person's private chat, or ephemerally in a group when `chat_id` names one. The link **never
   reaches the session**, a tool result or the logs;
 - a link works **once**, for **10 minutes**, for that person and that app only;
-- opening it signs that browser in to that app: a session cookie scoped to the app's path,
+- opening it signs that browser in to that app, an **app session** (a browser's sign-in, not a
+  Claude session): a session cookie scoped to the app's path,
   `HttpOnly; Secure; SameSite=Strict`, valid 24 hours since last use and at most 7 days. Restarts
   don't sign people out.
 
@@ -257,7 +258,7 @@ When someone taps the button, Telegram opens the launcher with its signed launch
   button opens the app only for those who may open it, and the others are told they may not;
 - the app's session cookie is set as for a Mini App button, and the launcher opens the app with
   the launch data kept for its `telegram-web-app.js`. A [sandboxed app](#sandboxed-apps) gets no
-  cookie: the launcher opens the session's own page with a bearer token in the fragment.
+  cookie: the launcher opens the app session's own page with a bearer token in the fragment.
 
 An [app button](#app-buttons-and-the-menu-button) in a group is the same direct link. Without
 `direct-link` (and without an [app's own link](#an-apps-own-direct-link)), `shared` links are
@@ -300,9 +301,9 @@ another app. `"isolation": "sandbox"` in the manifest makes it a real boundary:
   read what they fetch, and they can't script other apps;
 - such a page sends no cookies, and the app gets none: an entry link, a Mini App button, an
   [app button](#app-buttons-and-the-menu-button), the menu button or a
-  [direct link](#direct-links-apps-in-groups) takes the person to the session's own page,
+  [direct link](#direct-links-apps-in-groups) takes the person to the app session's own page,
   `<mount>_tc/s/<capability>/`, where the app's files are served. The capability is signed,
-  names the session and reads the app's files only;
+  names the app session and reads the app's files only;
 - the API (`_tc/whoami`, storage, routes, events, ...) takes only a **bearer token**
   (`Authorization: Bearer ...`), never a cookie. It arrives in the URL fragment (`#tc_token=...`);
   the client library takes it out of the address at once and keeps it in memory. It lasts 15
@@ -740,7 +741,7 @@ changes, comment).
 A route can be answered by a model. Here a **route** is an endpoint of the app's API (what
 `app.api.call("summary")` calls), and its `handler.type` says who answers it, with the values of
 the [route vocabulary](delegation.md#routes): `triage`, `delegate` or `agent` (a session; the one
-that published the app, or the one the route's `session` names). `deterministic` has no place
+that published the app, or the one the route's `session` or `role` names). `deterministic` has no place
 here: a fixed answer is a [`static-json`](#routes) route. In [widgets](widgets.md) the same choice
 is the `route:` key of a type's handler.
 
@@ -776,8 +777,12 @@ is the `route:` key of a type's handler.
   request's.
 - `session`: the session whose plugin answers the route, by name (see
   [Target sessions](configuration.md#target-sessions)); default the session that published the
-  app, else the front desk. While it is away, the bot's offline rule applies. `session` alone
+  app, else the front desk. While the publishing session is away, the app's requests are held for
+  it (as all events for an away creator are); a session the route names with `session` follows the
+  bot's offline rule instead ([Offline](routing.md#offline-and-limited-sessions)). `session` alone
   (no `type`) is an `agent` route for that session.
+- `role`: instead of `session`, a role whose holders answer, as the role's dispatch picks
+  ([Routing: roles](routing.md#roles)). A route names one or the other, never both.
 - `mode`: `sync` (default): the call waits for the answer up to the route's `timeout`, then gets
   504. `async`: the call gets `202 {"request": "<id>"}` at once, and the answer is collected from
   `<mount>_tc/requests/<id>` (202 while pending, then the answer) for 10 minutes, by the person who
@@ -794,6 +799,14 @@ It answers with `app_answer`: the request id, a `status` (200, 400, 403, 404 or 
 `body` (at most 256KiB). 200 is the call's result; another status is an error the page gets as
 `AppError` (`code` from the status, or the body's own `{error: {code, message}}`; the body is
 also on `error.body`). An answer after the deadline is refused.
+
+End to end, with the `summary` route above:
+
+1. The page calls it: `const { text } = await app.api.call("summary", { hunk })`.
+2. The sidecar hands the request to the route's model as an `app-request`, with the request id
+   and `{"hunk": …}` as the person's data.
+3. The model answers with `app_answer`: `{request: "<id>", status: 200, body: {text: "…"}}`.
+4. The call returns `{text: "…"}`. With another status it throws an `AppError` instead.
 
 Model routes answer 503 while no session is attached to the bot; static and storage routes keep
 working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
@@ -879,7 +892,7 @@ deployment in the config instead of editing the folder:
 
 The folder itself is never written to. The
 [GitHub board](https://github.com/zmij/teleclaude-examples/tree/master/apps/github-board) example
-(in review in zmij/teleclaude-examples#7 at the time of writing) ships `owner/repo` placeholders;
+ships `owner/repo` placeholders;
 this serves it for one repository:
 
 ```yaml

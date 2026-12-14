@@ -58,7 +58,7 @@ Every routing setting in teleclaude uses one vocabulary for where something goes
 It is used by [tags](tags.md) (`route:`), topic and GitHub [watches](watch.md), [widget
 handlers](widgets.md) (`route:`), Mini App model routes (`handler.type`), delegation modes (above),
 [welcomes](welcome.md), [the guard](guard.md), other people's private chats (`dms:`) and strangers'
-tag routes. Which session answers is a separate key, `session:`
+tag routes. Which session answers is a separate key, `session:` (or `role:`)
 ([Routing](routing.md#targets-which-session-answers)). Where a setting takes `triage` or
 `delegate`, each may have its own definition under `triage:` / `delegate:`, so switching `route`
 alone picks the right one. Not every setting takes every route: people without access never reach
@@ -91,15 +91,15 @@ All of these are optional. The session can replace the first two with its own in
 
 A project can keep its own Telegram commands and delegation instructions in `.claude/teleclaude.md`.
 The plugin reads it, so it is part of the project rather than the bot's configuration: when a
-session connects, the commands join the bot's menu and routing for as long as that session is
+session connects, the commands join the bot's menu for as long as that session is
 attached, and the text after the frontmatter goes to the helpers when the session delegates.
 
 ```text
 ---
 commands:
-  deploy: { description: "Deploy the staging build" } # goes to the session
+  deploy: { description: "Deploy the staging build" } # a session answers: the front desk, unless typed in its topic
   hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # answered by the bot
-  roll: { description: "Roll a die", handler: { type: code, dir: ../tools/roll, run: main.mjs } } # dir: from .claude/; see commands.md
+  roll: { description: "Roll a die", handler: { type: code, dir: tools/roll, run: main.mjs } } # dir: relative to the project; see commands.md
 ---
 
 <!-- Notes for people; dropped before the text reaches a model. -->
@@ -118,7 +118,7 @@ A project command without `session:` goes to the front desk like any other comma
 necessarily to this project's session; give it `session: <this session's name>` to send it here.
 The text after the frontmatter reaches the helpers only: what a command means for the session
 itself belongs in the project's `CLAUDE.md`. See
-[Routing: commands](routing.md#commands). This repository's own [`.claude/teleclaude.md`](../.claude/teleclaude.md) is an
+[Routing: commands](routing.md#commands). This repository's own [`.claude/teleclaude.md`](https://github.com/zmij/teleclaude/blob/master/.claude/teleclaude.md) is an
 example. To keep the file elsewhere, set the plugin's `projectFile` option (`/config`, or
 `pluginConfigs.teleclaude.options` in Claude Code's settings) to a path relative to the project, or
 an absolute one.

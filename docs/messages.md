@@ -138,7 +138,8 @@ if they were new would be wrong (a queued "deploy now" from the afternoon would 
   messages, sent between which times, and their ids to read with history. The chat is told: "I was
   offline; N earlier messages are kept for the session, but not acted on automatically." Without
   an attached session, the chat gets one "no session attached" notice instead.
-- The bot's own commands (`/status`, `/help`, configured responses) are still answered, once each,
+- Commands the sidecar answers (its own, such as `/status` and `/help`, and configured responses)
+  are still answered, once each,
   for the newest.
 - A message that took over a minute to arrive but is not stale is delivered as usual, marked with
   its age ("sent 4 min ago").
@@ -330,7 +331,7 @@ record of what it sent.
 - **Topic messages aren't replies:** in a forum topic Telegram marks every message as a reply to
   the topic's first message. Claude is told what a message replies to only when it is a real reply.
 
-## The bot's own commands
+## Bot commands
 
 - Telegram commands for the bot's menu come from `commands` in the config, plus those of the
   attached session's [project file](delegation.md#the-project-file). `/start` is always there.
@@ -345,7 +346,8 @@ record of what it sent.
   rest only for you, in your private chat. The list is in the
   [command reference](command-reference.md#in-telegram-the-bots-own-commands).
 - With several sessions attached, a command a session answers goes to the session whose topic you
-  type it in, else to the one its `session:` names, else to the front desk; see
+  type it in, else to the session whose message it replies to, else to the session its `session:`
+  names (or the holder of the role its `role:` names), else to the front desk; see
   [Routing: commands](routing.md#commands).
 
 ### Inline mode
