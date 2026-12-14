@@ -4,11 +4,10 @@ Status: steps 1–2 built (roles defined, assigned and shown; the front desk is 
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
 one-active role; stand-ins for roles never held and kept work for roles whose holders are not
 available); step 3 built (the wrapper config, but for spawn settings; claude's other arguments go in
-`harness.args`); the `pick` choosers are
+`harness.args`); instructions and tool rules per role built; the `pick` choosers are
 not built yet
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
-here are the owner's, from the comments on #255. Instructions and tool permissions per role come
-later and are only outlined. Builds on [several sessions on one bot](multi-session.md) and on
+here are the owner's, from the comments on #255. Builds on [several sessions on one bot](multi-session.md) and on
 [Routing](../routing.md). The **central config**, **bot config** and **wrapper config** are used as
 defined in the [glossary](../glossary.md).
 
@@ -24,7 +23,8 @@ among several holders is the role's own setting.
 - **Several per session.** A session can hold several roles on one bot, for example the front desk
   and `designer`.
 - **Defined in the bot config,** with its dispatch and offline settings. A role that isn't defined
-  there can't be given. That is also where its instructions and tools will attach later.
+  there can't be given. That is also where its instructions and tools are
+  ([Instructions and tools](#instructions-and-tools)).
 - **A default role per bot.** The bot config's `roles.default` names the role a session on that
   bot holds when none is set; it is `generic` unless the bot config says otherwise. "None set"
   means an interactive session whose plugin has no roles stored for it from an earlier command of
@@ -134,10 +134,38 @@ roles:
   designer:
     dispatch: first-available
     offline: front-desk # or hold
-    # later: instructions, tools (#255)
-  front-desk: # built in; only dispatch and offline may be tuned
+    instructions-file: ~/.config/teleclaude/roles/designer.md # or instructions: short text
+    tools: { allow: [Read], deny: ["Bash(git push:*)"] }
+  front-desk: # built in; dispatch, offline, instructions and tools may be tuned
     dispatch: one-active
 ```
+
+### Instructions and tools
+
+The owner's decisions on #255:
+
+- **Instructions** are a path or short inline text, in a role's definition; the bot config also
+  has bot-wide ones (`instructions` / `instructions-file` beside `roles:`). A session gets the
+  bot-wide instructions first, then each of its roles', in the order it holds them. The
+  repository's own `CLAUDE.md` or `AGENTS.md` wins over them.
+- **`generic`** gets only the bot-wide instructions; **`front-desk`** has built-in instructions
+  (`FRONT_DESK_INSTRUCTIONS` in `src/shared/roles.ts`) that its own in the bot config replace.
+- **A dispatched message carries the role** that routed it (`as_role` on its envelope): a route's
+  `role:`, or the front desk's catch-all when roles matter on the bot. Work kept for a role and
+  released later, events and watches do not carry it yet.
+- **Changes** (a session's roles, an edited instruction file) reach the session after its current
+  turn, never mid-turn. The sidecar sends each session its guidance with its roles (the attach,
+  `roles` and `lead` answers, the `roles` event) and a `guidance` event when an instruction file
+  changed (checked every 30 s, only when a file is named); the plugin holds what comes during a
+  turn and applies it when the turn ends.
+- **Tools:** both `allow` and `deny` lists per role, the owner's business: no trust gating. The
+  plugin's `tool.check` hook refuses a call a `deny` rule covers, and turns the engine's `ask`
+  into `allow` for one an `allow` rule covers (never its `deny`, nor a managed ceiling). The rules
+  of every role the session holds, on every bot, count together; a `deny` wins.
+
+The plugin (`hooks/role-guidance.ts`, wired in `hooks/register.ts`) puts the instructions in a
+context block (`teleclaudeInstructions`) and, since such a block reaches the model once per
+conversation, sends a change with the next prompt that starts a turn.
 
 **Routes take `role:`** alongside today's `session:` (a session name). Both stay valid, and
 `session:` still pins a route to one session. Routing by role is preferred: it doesn't break when a
@@ -289,7 +317,8 @@ A sketch, not a plan:
 
 ## Open points
 
-- **Instructions and tools per role:** later, on #255.
+- **The role on kept work and events:** messages a role kept and released later, events (presses,
+  votes) and watches do not say which role they came through yet.
 - **The wrapper config's TBD keys:** spawn settings for sibling sessions. Any other claude
   argument (the permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's

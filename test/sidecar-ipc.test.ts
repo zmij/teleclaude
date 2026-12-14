@@ -245,6 +245,8 @@ describe("sidecar IPC with several sessions", () => {
   });
 
   it("fails the front desk over when it is out of usage limits (#225, step 6)", async () => {
+    // Both hold the front-desk role: what the front desk gets says it came through it (#255).
+    const asFront = (text: string) => ({ ...messageEvent(text), role: "front-desk" });
     const a = await session("a");
     const b = await session("b");
     await ctl({ type: "attach", sessionId: "a", roles: ["front-desk"] });
@@ -258,7 +260,7 @@ describe("sidecar IPC with several sessions", () => {
       limited: false,
     });
     await server.deliverMessage(incoming("unanswered by a"));
-    await vi.waitFor(() => expect(a.events).toContainEqual(messageEvent("unanswered by a")));
+    await vi.waitFor(() => expect(a.events).toContainEqual(asFront("unanswered by a")));
 
     await ctl({
       type: "limits",
@@ -280,8 +282,8 @@ describe("sidecar IPC with several sessions", () => {
         meantFor: { session: "project-a", reason: "offline" },
       }),
     );
-    await vi.waitFor(() => expect(b.events).toContainEqual(messageEvent("for b now")));
-    expect(a.events).not.toContainEqual(messageEvent("for b now"));
+    await vi.waitFor(() => expect(b.events).toContainEqual(asFront("for b now")));
+    expect(a.events).not.toContainEqual(asFront("for b now"));
     // b is told it holds the role; a, out of limits, is not told it lost it.
     expect(b.events).toContainEqual(
       expect.objectContaining({
@@ -295,7 +297,7 @@ describe("sidecar IPC with several sessions", () => {
     // No switching back when a's limit lifts.
     await ctl({ type: "limits", sessionId: "a", windows: [], limited: false });
     await server.deliverMessage(incoming("still b"));
-    await vi.waitFor(() => expect(b.events).toContainEqual(messageEvent("still b")));
+    await vi.waitFor(() => expect(b.events).toContainEqual(asFront("still b")));
   });
 
   it("holds the front desk's messages while no session has headroom", async () => {
@@ -2595,6 +2597,11 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await server.deliverMessage(inThread("pinned"), { session: "alpha" });
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["for the role"]));
     await vi.waitFor(() => expect(texts(a.events)).toEqual(["pinned"]));
+    // The role's work says which role it came through (#255); a session's does not.
+    const roleOf = (events: SessionEvent[]) =>
+      events.flatMap((event) => (event.type === "message" ? [event.role ?? null] : []));
+    expect(roleOf(b.events)).toEqual(["turns"]);
+    expect(roleOf(a.events)).toEqual([null]);
   });
 
   it("keeps a one-active role with its holder; /role lead moves it, and lasts (roles, step 2)", async () => {

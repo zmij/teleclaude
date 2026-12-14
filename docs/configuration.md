@@ -162,15 +162,20 @@ session's topic, `/teleclaude role` in the session, or `teleclaude run --role`.
 ```yaml
 telegram:
   my_bot:
+    instructions: Answer in English. # optional: what every session on the bot is told, roles or none (instructions-file: a path instead; not both)
     roles: # optional
       default: generic # the role a session holds when none is set: generic (no role) or a role defined here; default generic
       designer: # a role's name: lowercase letters, digits and dashes, starting with a letter
         dispatch: first-available # required: how a message for the role picks among its holders: one-active, all, first-available, round-robin or pick
         offline: front-desk # optional: when no holder is online: hold, or front-desk
+        instructions-file: ~/.config/teleclaude/roles/designer.md # optional: what its holders are told to do as this role (instructions: short text instead; not both)
+        tools: # optional: its holders' tool rules, in Claude Code's permission rule syntax
+          allow: [Read, "Bash(git status:*)"] # called without asking (where the session would ask)
+          deny: [WebFetch, "Bash(git push:*)"] # never called
       reviewer:
         dispatch: pick
         pick: { route: deterministic } # dispatch: pick only: where the holder is chosen: deterministic (a program you write; not built yet) or triage (a model: instructions, and model, as a triage route; not built yet); until they are built, pick routes as first-available
-      front-desk: # built in, always defined; only dispatch (default one-active) and offline may be tuned
+      front-desk: # built in, always defined; dispatch (default one-active), offline, instructions (built-in ones unless set) and tools may be tuned
         dispatch: one-active
 ```
 
@@ -186,6 +191,23 @@ model with `instructions` and an optional `model`, as a triage route; not built 
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
 holding it, and they and you are told when they attach; a route naming a role this section does
 not define makes the bot's config invalid.
+
+**Instructions and tools** ([#255](https://github.com/zmij/teleclaude/issues/255)). A session on
+the bot is told the bot-wide `instructions` (a key of the bot, beside `roles:`), then each of its
+roles' `instructions`, in the order it holds them; a `generic` session gets only the bot-wide
+ones, and `front-desk` has built-in instructions unless you give it your own. Each is short text
+(`instructions`) or a file (`instructions-file`: absolute or `~/` in this file, relative to a
+settings file's folder there), never both; a file must be readable when the sidecar starts, and
+is read again each time it is sent. The repository's own `CLAUDE.md` or `AGENTS.md` wins where
+they disagree. A message routed to a session through a role says so (`as_role` on its envelope).
+When you change a session's roles, or edit an instruction file (the sidecar looks every 30
+seconds), the session gets the new instructions once its current turn ends, never in the middle
+of one. `tools:` rules use Claude Code's permission rule syntax (`Read`, `mcp__teleclaude__*`,
+`Bash(git push:*)`, `Edit(/src/*)`): a `deny` rule refuses the call; an `allow` rule lets it run
+where the session would ask (it never overrides a refusal by the session's own settings or
+managed policy). The rules of all the roles a session holds count together, on every bot it is
+attached to, and a `deny` wins over an `allow`. A shell command line is split on `&&`, `||`, `;`,
+`|` and newlines: one denied part refuses it, and an allow covers it only when every part matches.
 
 ## The sidecar
 

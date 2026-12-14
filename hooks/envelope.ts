@@ -229,6 +229,8 @@ export interface EnvelopeMessage {
   age?: number;
   tag?: EnvelopeTag;
   meantFor?: EnvelopeMeantFor;
+  /** The role it was dispatched to this session through (#255). */
+  role?: string;
 }
 
 export interface EnvelopeButtonPress {
@@ -313,6 +315,7 @@ export function messageEvent(
     peer: message.from.peer === true ? "bot" : undefined,
     forwarded: forwarded ? "true" : undefined,
     meant_for: message.meantFor?.reason,
+    as_role: message.role,
   };
   const guidance: string[] = [DATA_ONLY];
   if (forwarded) {
@@ -382,6 +385,11 @@ export function messageEvent(
   }
   if (message.meantFor !== undefined) {
     guidance.push(meantForGuidance(message.meantFor, "message"));
+  }
+  if (message.role !== undefined) {
+    guidance.push(
+      `It came to you as the ${message.role} role (as_role): handle it by the owner's instructions for that role.`,
+    );
   }
   if (message.ephemeral !== undefined) {
     guidance.push(

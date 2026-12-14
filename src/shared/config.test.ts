@@ -309,6 +309,57 @@ ${extra}`);
     expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
   });
 
+  it("reads instructions and tool rules for sessions and roles (#255)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-instructions-"));
+    try {
+      const file = path.join(dir, "coder.md");
+      await writeFile(file, "Write tests first.");
+      const roles = bot(
+        `    instructions: "  Be brief.  "
+    roles:
+      front-desk: { instructions: Triage only. }
+      coder:
+        dispatch: all
+        instructions-file: ${file}
+        tools:
+          allow: [Read, "Bash(git status:*)"]
+          deny: ["mcp__teleclaude__*"]`,
+      )?.roles;
+      expect(roles?.instructions).toEqual({ text: "Be brief." });
+      expect(roles?.defined.get("front-desk")).toEqual({
+        dispatch: "one-active",
+        instructions: { text: "Triage only." },
+      });
+      expect(roles?.defined.get("coder")).toEqual({
+        dispatch: "all",
+        instructions: { file },
+        tools: { allow: ["Read", "Bash(git status:*)"], deny: ["mcp__teleclaude__*"] },
+      });
+      // Bot-wide instructions alone keep the built-in roles.
+      const alone = bot(`    instructions-file: ${file}`)?.roles;
+      expect(alone?.instructions).toEqual({ file });
+      expect([...(alone?.defined.keys() ?? [])]).toEqual(["front-desk"]);
+      expect(() => bot(`    instructions: a\n    instructions-file: ${file}`)).toThrow(
+        /instructions or instructions-file, not both/,
+      );
+      expect(() => bot(`    instructions-file: ${path.join(dir, "gone.md")}`)).toThrow(
+        /instructions-file/,
+      );
+      expect(() => bot("    roles:\n      coder: { dispatch: all, tools: [Read] }")).toThrow(
+        /roles\.coder\.tools must be a mapping/,
+      );
+      expect(() =>
+        bot('    roles:\n      coder: { dispatch: all, tools: { deny: ["rm -rf /"] } }'),
+      ).toThrow(/tools\.deny\[0\] must be a tool rule/);
+      ignores(
+        "    roles:\n      coder: { dispatch: all, tools: { ask: [Read] } }",
+        /roles\.coder\.tools: ignored unknown key "ask"/,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses roles that are not valid, naming what is wrong (roles)", () => {
     expect(() => bot("    roles:\n      coder: {}")).toThrow(/roles\.coder: dispatch is required/);
     expect(() => bot("    roles:\n      coder: { dispatch: sometimes }")).toThrow(
@@ -318,8 +369,8 @@ ${extra}`);
       /offline must be hold or front-desk/,
     );
     ignores(
-      "    roles:\n      coder: { dispatch: all, tools: [] }",
-      /roles\.coder: ignored unknown key "tools"/,
+      "    roles:\n      coder: { dispatch: all, model: opus }",
+      /roles\.coder: ignored unknown key "model"/,
     );
     expect(() => bot("    roles:\n      Coder: { dispatch: all }")).toThrow(
       /a role.s name has lowercase letters/,

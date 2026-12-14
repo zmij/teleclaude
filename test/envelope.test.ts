@@ -109,6 +109,37 @@ describe("the front desk's note on what was meant for another session (#225)", (
   });
 });
 
+describe("the role a message came through (#255)", () => {
+  it("marks it in an attribute and points at the role's instructions", () => {
+    const { attributes, comment } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "a new mockup please",
+          chat: { id: 1001, type: "private" },
+          from: { id: 1001, access: "owner" },
+          role: "designer",
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' as_role="designer"');
+    expect(comment).toMatch(/as the designer role \(as_role\)/);
+  });
+
+  it("has none when no role routed it", () => {
+    const { attributes, comment } = parts(
+      messageEnvelope(
+        "tcldbot",
+        { text: "hi", chat: { id: 1001, type: "private" }, from: { id: 1001, access: "owner" } },
+        TOOLS,
+      ),
+    );
+    expect(attributes).not.toContain(" as_role=");
+    expect(comment).not.toMatch(/as_role/);
+  });
+});
+
 describe("the event envelope", () => {
   it("puts ids in attributes, guidance in the comment and people's words in the payload", () => {
     const envelope = messageEnvelope(

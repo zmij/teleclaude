@@ -61,6 +61,14 @@ import {
 } from "./envelope";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
 import { type Meter, MeterPool, meterArgs } from "./meter";
+import {
+  type Guidance,
+  guidanceText,
+  hasGuidance,
+  mergeTools,
+  readGuidance,
+  toolVerdict,
+} from "./role-guidance";
 import { restoreSession, type SessionRestoreResult } from "./session-restore";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
@@ -231,6 +239,8 @@ interface MessagePayload {
   dm?: DmDelivery;
   /** Set when it reached this session though meant for another (#225). */
   meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
+  /** The role it was dispatched to this session through (#255). */
+  role?: string;
 }
 
 type SessionEvent =
@@ -282,7 +292,11 @@ type SessionEvent =
       held: string[];
       by: "owner" | "config";
       dropped?: string[];
+      /** The session's instructions and tool rules for its roles now (#255). */
+      guidance?: unknown;
     }
+  /** The bot's instructions for this session changed (#255): applied after the turn. */
+  | { type: "guidance"; guidance: unknown }
   /** The owner carried watches over between sessions: this session's watches now. */
   | { type: "watches"; tagOverrides: PersistedTagOverride[]; topicWatches: TopicWatchInfo[] }
   | ({ type: "message" } & MessagePayload)
@@ -824,7 +838,7 @@ interface CtlResult {
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionView[];
   /** `ctl attach`, `ctl roles`: the session's roles (docs/design/roles.md). */
-  roles?: { set?: string[]; byCommand: boolean; held: string[] };
+  roles?: { set?: string[]; byCommand: boolean; held: string[]; guidance?: unknown };
   /** `ctl lead`: whether the session took the lead now, and was given the role. */
   lead?: { moved: boolean; roleAdded?: true; limitedUntil?: string };
   /** `ctl handoff` (#225): what moved, and whether it was delivered now. */
@@ -1287,6 +1301,16 @@ let lastLimitsReport = "";
 const botIdentities = new Map<string, SessionIdentityNote>();
 /** The name of the context block that tells the model what the session holds. */
 const HOLDINGS_BLOCK = "teleclaude";
+/** The name of the context block with the owner's instructions for this session's roles (#255). */
+const GUIDANCE_BLOCK = "teleclaudeInstructions";
+/** The instructions and tool rules in force, per bot (#255). */
+const roleGuidance = new Map<string, Guidance>();
+/** Guidance that came during a turn, per bot (null: none any more), applied when it ends. */
+const pendingGuidance = new Map<string, Guidance | null>();
+/** Whether the guidance changed since the model last read it: the next prompt carries it. */
+let guidanceChanged = false;
+/** Whether the main loop is in a turn: guidance changes wait for its end. */
+let mainTurnRunning = false;
 /** The project file's location (the `projectFile` option), relative to the project or absolute. */
 let projectFileOption = DEFAULT_PROJECT_FILE;
 /** The `permissionRelay` option: whether the permission relay's hooks are registered. */
@@ -3950,17 +3974,61 @@ export const register: Register = (on, options) => {
   on("prompt.context", async ($, e, next) => {
     const below = await next(e);
     const text = await holdingsText($);
-    if (text === undefined) {
+    const instructions = roleGuidanceText();
+    if (text === undefined && instructions === undefined) {
       return below;
     }
     return {
       ...below,
       blocks: [
-        ...below.blocks.filter((block) => block.name !== HOLDINGS_BLOCK),
-        { name: HOLDINGS_BLOCK, text },
+        ...below.blocks.filter(
+          (block) => block.name !== HOLDINGS_BLOCK && block.name !== GUIDANCE_BLOCK,
+        ),
+        ...(text === undefined ? [] : [{ name: HOLDINGS_BLOCK, text }]),
+        ...(instructions === undefined ? [] : [{ name: GUIDANCE_BLOCK, text: instructions }]),
       ],
     };
   });
+
+  // The owner's instructions per role (#255): the context block above reaches
+  // the model once per conversation, so a change goes with the next prompt
+  // that starts a turn (never into a running one).
+  on("prompt.submit", (_$, e, next) => {
+    if (!guidanceChanged || e.turnId !== undefined || e.command !== undefined) {
+      return next(e);
+    }
+    guidanceChanged = false;
+    const text = roleGuidanceText();
+    const note =
+      text === undefined
+        ? "teleclaude: the bot owner's instructions for this session's roles no longer apply."
+        : `teleclaude: the bot owner's instructions for this session's roles, as they are now:\n\n${text}`;
+    return next({ ...e, context: [...(e.context ?? []), note] });
+  });
+
+  // Tool rules per role (#255): a deny rule refuses the call; an allow rule
+  // answers the engine's "ask" (never its deny, nor a managed ceiling).
+  on("tool.check", async (_$, e, next) => {
+    const verdict =
+      roleGuidance.size === 0
+        ? undefined
+        : toolVerdict(mergeTools([...roleGuidance.values()]), e.tool, e.input);
+    if (verdict?.decision === "deny") {
+      return {
+        decision: "deny",
+        reason: `The teleclaude bot owner's tool rules refuse this to this session's roles (${verdict.rule}).`,
+      };
+    }
+    const below = await next(e);
+    if (verdict?.decision === "allow" && below.decision === "ask" && e.ceiling !== "deny") {
+      return {
+        ...below,
+        decision: "allow",
+        reason: `Pre-approved by the teleclaude bot owner's tool rules (${verdict.rule}).`,
+      };
+    }
+    return below;
+  }).catch((_$, e, next) => (next.called ? next(e) : { decision: "ask" }));
 
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined && !commandRefreshed && startupProblem === undefined) {
@@ -3968,6 +4036,7 @@ export const register: Register = (on, options) => {
       await refreshCommand($, "turn.start");
     }
     if (e.agentId === undefined) {
+      mainTurnRunning = true;
       startMeteredTurn(e.text);
       // The main loop's turn: it streams a draft when it answers a private chat.
       const pending = pendingDraft;
@@ -4011,6 +4080,10 @@ export const register: Register = (on, options) => {
 
   on("turn.complete", ($, e, next) => {
     endMeteredTurn($, e.agentId);
+    if (e.agentId === undefined) {
+      mainTurnRunning = false;
+      applyPendingGuidance($);
+    }
     if (activeDraft !== undefined && e.turnId === activeDraft.turnId) {
       // Answered or interrupted: Telegram drops an unrefreshed draft by itself.
       activeDraft.stopped = true;
@@ -6606,7 +6679,11 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       $.ui.toast(`teleclaude: the owner named this session ${event.name} on ${bot}`);
       return;
     }
+    case "guidance":
+      receiveGuidance($, bot, event.guidance);
+      return;
     case "roles": {
+      receiveGuidance($, bot, event.guidance);
       // The latest person's command wins: the owner's /role is kept here as this session's own.
       if (event.by === "owner") {
         void rememberAttachments($, (saved) => withRoles(saved, bot, event.roles));
@@ -6811,6 +6888,7 @@ function incomingOf(bot: string, event: MessagePayload): IncomingMessage {
     ...(event.tag !== undefined && { tag: event.tag }),
     ...(event.dm !== undefined && { dm: event.dm }),
     ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
+    ...(event.role !== undefined && { role: event.role }),
   };
 }
 
@@ -7030,6 +7108,7 @@ function messageEventOf(message: IncomingMessage) {
     ...(message.age !== undefined && { age: message.age }),
     ...(message.tag !== undefined && { tag: message.tag }),
     ...(message.meantFor !== undefined && { meantFor: message.meantFor }),
+    ...(message.role !== undefined && { role: message.role }),
   };
 }
 
@@ -8071,6 +8150,7 @@ async function keepRoles($: EngineInterface, bot: string, result: CtlResult): Pr
     return;
   }
   const roles = result.roles.byCommand ? result.roles.set : undefined;
+  receiveGuidance($, bot, result.roles.guidance);
   await rememberAttachments($, (state) => withRoles(state, bot, roles));
 }
 
@@ -8182,6 +8262,7 @@ async function roleCommand(
     if (!led.ok) {
       return failure(led);
     }
+    receiveGuidance($, bot, led.roles?.guidance);
     if (led.roles?.byCommand === true) {
       await rememberAttachments($, (state) => withRoles(state, bot, led.roles?.set));
     }
@@ -8215,6 +8296,7 @@ async function roleCommand(
   if (!result.ok) {
     return failure(result);
   }
+  receiveGuidance($, bot, result.roles?.guidance);
   await rememberAttachments($, (state) => withRoles(state, bot, result.roles?.set ?? next));
   return `teleclaude: this session holds ${rolesText(result.roles?.held ?? next)} on ${bot} now.`;
 }
@@ -8769,6 +8851,52 @@ function forgetIdentityNote($: EngineInterface, bot: string): void {
   if (botIdentities.delete(bot)) {
     $.ui.invalidate("prompt.context");
   }
+  receiveGuidance($, bot, null);
+}
+
+/**
+ * The owner's instructions and tool rules for this session's roles on a bot
+ * (#255), from an attach, a roles answer or event, or a `guidance` event;
+ * null when the session left the bot. A change waits for the main loop's
+ * turn to end, so it never lands mid-turn.
+ */
+function receiveGuidance($: EngineInterface, bot: string, raw: unknown): void {
+  const guidance = raw === null ? null : readGuidance(raw);
+  if (guidance === undefined) {
+    return;
+  }
+  if (mainTurnRunning) {
+    pendingGuidance.set(bot, guidance);
+    return;
+  }
+  pendingGuidance.delete(bot);
+  applyGuidance($, bot, guidance);
+}
+
+function applyGuidance($: EngineInterface, bot: string, guidance: Guidance | null): void {
+  const before = JSON.stringify(roleGuidance.get(bot) ?? null);
+  if (guidance === null || !hasGuidance(guidance)) {
+    roleGuidance.delete(bot);
+  } else {
+    roleGuidance.set(bot, guidance);
+  }
+  if (JSON.stringify(roleGuidance.get(bot) ?? null) !== before) {
+    guidanceChanged = true;
+    $.ui.invalidate("prompt.context");
+  }
+}
+
+/** Applies the guidance that came during the turn that just ended. */
+function applyPendingGuidance($: EngineInterface): void {
+  for (const [bot, guidance] of pendingGuidance) {
+    applyGuidance($, bot, guidance);
+  }
+  pendingGuidance.clear();
+}
+
+/** The owner's instructions for the model, all bots together; undefined when none. */
+function roleGuidanceText(): string | undefined {
+  return guidanceText([...roleGuidance].sort(([a], [b]) => a.localeCompare(b)));
 }
 
 /** What the session holds with its attached bots, for the context block; undefined when none. */
@@ -10491,6 +10619,8 @@ interface IncomingMessage {
   dm?: DmDelivery;
   /** Set when it reached this session, the front desk, though meant for another (#225). */
   meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
+  /** The role it was dispatched to this session through (#255). */
+  role?: string;
 }
 
 /**
