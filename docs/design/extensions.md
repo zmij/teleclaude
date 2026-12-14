@@ -148,6 +148,16 @@ registered: a route type's handler and the paths it serves, such as the `_tc/git
 paths. The GitHub extension brings `github` and `github-user`, so the apps that use them keep
 working unchanged.
 
+### Mini Apps using extensions
+
+On top of route types, a Mini App can use what an extension provides:
+
+- **Calling an extension's methods.** An app's server-side handlers call methods an extension
+  exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
+  instead of carrying GitHub code of its own.
+- **Following an extension's event sources.** An app's live events can follow an extension's event
+  sources, so a page updates when, say, a pull request changes.
+
 ### Storage
 
 An extension gets **key/value storage** through the SDK, like a Mini App's. It never touches the
@@ -202,22 +212,82 @@ budget shared by all bots' polls, stay as they are.
 | `src/shared/github-access.ts`, the GitHub parts of config | the extension's config section                                     |
 | GitHub lines in `status`                                  | the extension's health and status                                  |
 
+## GitHub: Apps and identity
+
+How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as on GitHub.
+
+This section, and the other GitHub specifics in this document, move to the extension's own README
+(`extensions/github/README.md`) once the extension is built. This document then keeps only the
+general design of extensions.
+
+### Apps and bots
+
+- **Many to many.** One GitHub App can serve several bots, and one bot can use several Apps.
+- **The App's private key** is a path in the config file.
+- **Installations** are found automatically: the extension looks up where each App is installed, so
+  the config names no installation ids.
+- **The config:** the Apps are defined once in the private central config, under
+  `github.apps: { <name>: { app-id, key: <path>, client-id, ... } }`. A bot names the ones it uses,
+  in order, with `github.app: <name>` or a list. Today's single-App `github:` shape keeps working.
+- **Two Apps on one repository:** when several of a bot's Apps are installed on the same
+  repository, the first in the bot's list wins, unless the session asks for a specific App. A
+  session can list the Apps bound to its bot and ask for a token from a specific one.
+- **Identity per role** comes later: an App bound to a role, through the extension's own config
+  keyed by role (deterministic, unlike a role instruction). The SDK tells the extension the roles
+  of the session that calls it. Once a binding is in place, a session's request that names no App
+  uses the App bound to the session's role. For now, all the sessions on a bot share its identity.
+- **Sign-in** for people (the board, the Approve button) uses the App the user chooses. The board
+  app is an optional example; a user may build an app of their own instead.
+
+### Creating an App
+
+The extension helps create an App through GitHub's
+[manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
+
+1. The extension builds the App's manifest: name, permissions, webhook URL and events.
+2. The user opens the link and creates the App on GitHub, for their account or an organization.
+3. GitHub redirects back with a code. The redirect goes to localhost when teleclaude runs on the
+   user's own computer, or straight to the extension's endpoint when the bot is tunnelled.
+4. The extension exchanges the code for the App's id, private key, webhook secret and client
+   credentials, saves the key to a file and writes its path into the config.
+
+- **Where it starts:** from Telegram (the owner), from the session or from the CLI, all as the
+  extension's commands.
+- **Permissions:** presets, kept as an extensible list. The user can change them on GitHub before
+  creating the App.
+- **Installing:** after creation, the extension sends the App's install link, and it points out the
+  gaps between `github.repos` and the App's installations.
+
+### Whom sessions act as
+
+- **No App (a personal token):** sessions get the user's own token as it is, through the tool
+  result and `teleclaude git-credential`. `doctor` and status say plainly that sessions get the
+  user's own token.
+- **With an App:** sessions get installation tokens the extension mints, and act as the App's bot.
+- **With an App, acting for the user (opt-in):** when the user signed in through the App, the App
+  can act on the user's behalf. The extension gets the user's short-lived tokens from the App,
+  refreshes them, and hands them to sessions the same way.
+
 ## Steps
 
 1. **The SDK surface, with GitHub moved onto it unchanged.** Build the extension loader and the SDK
    above, and move the GitHub code into `extensions/github/`. The config, the paths and the
-   behaviour stay the same, and the existing tests move with it.
+   behaviour stay the same, and the existing tests move with it. The GitHub specifics of this
+   document move to `extensions/github/README.md`.
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, the job `scripts/github-app-token.mjs` does today through `token-command`.
-   `token-command` keeps working.
+   `token-command` keeps working. This step also brings
+   [creating an App](#creating-an-app) through the manifest flow, the install link and the gap
+   detection.
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and
    permissions, configured per bot. Scoping a token per request comes later. The token reaches the
    session two ways: as the tool's result, for API calls, and through a git credential helper
-   (`teleclaude git-credential`) that asks for it, for fetch and push.
+   (`teleclaude git-credential`) that asks for it, for fetch and push. The same tool and helper
+   serve every [identity mode](#whom-sessions-act-as): the user's own token, an App's installation
+   token, or the user's short-lived token from the App.
 
 ## Open questions
 
-None at the moment; the decisions are recorded on
-[#256](https://github.com/zmij/teleclaude/issues/256).
+None at the moment. The decisions are recorded on [#256](https://github.com/zmij/teleclaude/issues/256).
