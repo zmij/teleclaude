@@ -7543,7 +7543,17 @@ var require_dist = __commonJS({
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
-import { lstat as lstat3, mkdir as mkdir4, readdir as readdir2, readFile as readFile4, rename, rm as rm4, stat as stat4, writeFile as writeFile2 } from "node:fs/promises";
+import {
+  lstat as lstat3,
+  mkdir as mkdir4,
+  open as open4,
+  readdir as readdir2,
+  readFile as readFile4,
+  rename,
+  rm as rm4,
+  stat as stat4,
+  writeFile as writeFile2
+} from "node:fs/promises";
 import { homedir as homedir2, hostname as hostname2, userInfo as userInfo2 } from "node:os";
 import path12 from "node:path";
 import { createInterface } from "node:readline";
@@ -7584,15 +7594,37 @@ var RESOLVER = [
   "}",
   "console.log(found);"
 ].join("\n");
-async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK)) {
+function isTransientDir(dir) {
+  const normal = path.resolve(dir);
+  const under = /* @__PURE__ */ __name((root) => normal === root || normal.startsWith(`${root}/`), "under");
+  return normal.split("/").includes("fnm_multishells") || ["/run", "/var/run", "/private/var/run", "/tmp", "/private/tmp", "/var/folders"].some(under) || ["/private/var/folders", "/System/Volumes/Preboot/Cryptexes"].some(under);
+}
+__name(isTransientDir, "isTransientDir");
+function wellKnownNodeDirs(home, env = {}) {
+  const fnm = [
+    env.FNM_DIR,
+    path.join(home, ".local", "share", "fnm"),
+    path.join(home, "Library", "Application Support", "fnm"),
+    path.join(home, ".fnm")
+  ].filter((dir) => dir !== void 0 && dir !== "");
+  return [
+    ...fnm.map((dir) => path.join(dir, "aliases", "default", "bin")),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(home, ".local", "bin"),
+    "/usr/bin"
+  ];
+}
+__name(wellKnownNodeDirs, "wellKnownNodeDirs");
+async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK), extraDirs = []) {
   let target;
   try {
     target = await resolve(execPath);
   } catch {
     return execPath;
   }
-  for (const dir of (pathList ?? "").split(":")) {
-    if (dir === "" || !path.isAbsolute(dir)) {
+  for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
+    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
     const candidate = path.join(dir, "node");
@@ -8498,17 +8530,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open4 = stack.pop();
-      if (open4 === void 0 || open4.name !== name2) {
+      const open5 = stack.pop();
+      if (open5 === void 0 || open5.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open4.type === "") {
+      if (open5.type === "") {
         continue;
       }
-      if (!(open4.name === "code" && stack.at(-1)?.name === "pre" && open4.extra.language)) {
-        out.add(open4.type, open4.start, open4.extra);
+      if (!(open5.name === "code" && stack.at(-1)?.name === "pre" && open5.extra.language)) {
+        out.add(open5.type, open5.start, open5.extra);
       } else {
-        stack.at(-1).extra.language = open4.extra.language;
+        stack.at(-1).extra.language = open5.extra.language;
       }
       continue;
     }
@@ -8531,7 +8563,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open4) => open4.type !== "");
+  const unclosed = stack.filter((open5) => open5.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -13136,6 +13168,8 @@ __name(withoutFlags, "withoutFlags");
 import path7 from "node:path";
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
 var SERVICE_MARKER = "written by teleclaude service install";
+var PLIST_MARKER_KEY = "TeleclaudeService";
+var UNIT_MARKER_KEY = "X-Teleclaude-Service";
 var NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function validServiceName(name) {
   return NAME.test(name);
@@ -13208,6 +13242,7 @@ function systemdUnit(spec) {
     `# ${SERVICE_MARKER}; \`teleclaude service uninstall ${spec.name}\` removes it`,
     "[Unit]",
     `Description=${systemdLiteral(spec.description)}`,
+    `${UNIT_MARKER_KEY}=${spec.name}`,
     "After=network-online.target",
     "Wants=network-online.target",
     "",
@@ -13239,6 +13274,8 @@ function launchdPlist(spec) {
     `<!-- ${SERVICE_MARKER}; \`teleclaude service uninstall ${xml(spec.name)}\` removes it -->`,
     '<plist version="1.0">',
     "<dict>",
+    `  <key>${PLIST_MARKER_KEY}</key>`,
+    "  <true/>",
     "  <key>Label</key>",
     `  ${string(launchdLabel(spec.name))}`,
     "  <key>ProgramArguments</key>",
@@ -13270,36 +13307,34 @@ function launchdPlist(spec) {
   return lines.join("\n");
 }
 __name(launchdPlist, "launchdPlist");
-function servicePath(pathList, home, nodeDir, platform) {
-  const pluginsDir = path7.join(home, ".claude", "plugins");
+function servicePathCandidates(home, platform) {
+  const local = path7.join(home, ".local", "bin");
+  return platform === "darwin" ? [local, "/opt/homebrew/bin", "/usr/local/bin"] : [local, "/usr/local/bin"];
+}
+__name(servicePathCandidates, "servicePathCandidates");
+var SYSTEM_PATH_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+function servicePath(options) {
+  const pluginsDir = path7.join(options.home, ".claude", "plugins");
   const entries = [];
-  const add = /* @__PURE__ */ __name((entry, front = false) => {
-    if (entry === "" || !path7.isAbsolute(entry)) {
+  const add = /* @__PURE__ */ __name((entry) => {
+    if (entry === void 0 || entry === "" || !path7.isAbsolute(entry)) {
       return;
     }
     const normal = path7.resolve(entry);
-    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path7.sep}`)) {
+    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path7.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
       return;
     }
-    if (entries.includes(normal)) {
-      return;
-    }
-    if (front) {
-      entries.unshift(normal);
-    } else {
-      entries.push(normal);
-    }
+    entries.push(normal);
   }, "add");
-  for (const entry of (pathList ?? "").split(":")) {
-    add(entry);
+  add(options.nodeDir);
+  add(options.claudeDir);
+  for (const dir of servicePathCandidates(options.home, options.platform)) {
+    if (options.exists(dir)) {
+      add(dir);
+    }
   }
-  add(path7.join(home, ".local", "bin"), true);
-  if (nodeDir !== void 0) {
-    add(nodeDir, true);
-  }
-  const system = platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] : ["/usr/local/bin", "/usr/bin", "/bin"];
-  for (const entry of system) {
-    add(entry);
+  for (const dir of SYSTEM_PATH_DIRS) {
+    add(dir);
   }
   return entries.join(":");
 }
@@ -13353,10 +13388,8 @@ async function service(args, deps) {
         deps.err(`teleclaude service: there is no service ${name} (no ${file})`);
         return 1;
       }
-      if (!text2.includes(SERVICE_MARKER)) {
-        deps.err(
-          `teleclaude service: ${file} wasn't written by teleclaude service; leaving it alone`
-        );
+      if (!isOurs(manager, name, text2)) {
+        deps.err(`teleclaude service: ${notOurs(manager, name, file, deps.uid)}`);
         return 1;
       }
       if (args.action === "status") {
@@ -13370,15 +13403,68 @@ async function service(args, deps) {
   }
 }
 __name(service, "service");
+function unxml(value) {
+  return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+}
+__name(unxml, "unxml");
+function plistProgramArguments(text2) {
+  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text2)?.[1];
+  if (array === void 0) {
+    return [];
+  }
+  return [...array.matchAll(/<string>([\s\S]*?)<\/string>/g)].map(
+    (match) => unxml(match[1])
+  );
+}
+__name(plistProgramArguments, "plistProgramArguments");
+function isOurs(manager, name, text2) {
+  if (text2.includes(SERVICE_MARKER)) {
+    return true;
+  }
+  if (manager === "systemd") {
+    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text2);
+  }
+  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text2)) {
+    return true;
+  }
+  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text2)?.[1];
+  if (label === void 0 || unxml(label).trim() !== launchdLabel(name)) {
+    return false;
+  }
+  const argv = plistProgramArguments(text2);
+  const program = path7.basename(argv[0] ?? "");
+  return program === "teleclaude" && argv[1] === "run" || path7.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
+}
+__name(isOurs, "isOurs");
+function notOurs(manager, name, file, uid) {
+  const byHand = manager === "systemd" ? `systemctl --user disable --now ${systemdUnitName(name)}; rm ${shellLine([file])}; systemctl --user daemon-reload` : `launchctl bootout gui/${uid}/${launchdLabel(name)}; rm ${shellLine([file])}`;
+  return `${file} wasn't written by teleclaude service; leaving it alone. To remove it by hand: ${byHand}`;
+}
+__name(notOurs, "notOurs");
 function serviceFile(manager, home, name) {
   return manager === "systemd" ? systemdUnitPath(home, name) : launchdPlistPath(home, name);
 }
 __name(serviceFile, "serviceFile");
 async function buildSpec(args, manager, deps) {
-  const nodeDir = await deps.nodeDir();
-  const env = [
-    ["PATH", servicePath(deps.pathList, deps.home, nodeDir, deps.platform)]
-  ];
+  let pathValue = args.path;
+  if (pathValue === void 0) {
+    const nodeDir = await deps.nodeDir();
+    const claude = await deps.claudePath();
+    const existing = /* @__PURE__ */ new Set();
+    for (const dir of servicePathCandidates(deps.home, deps.platform)) {
+      if (await deps.exists(dir)) {
+        existing.add(dir);
+      }
+    }
+    pathValue = servicePath({
+      home: deps.home,
+      platform: deps.platform,
+      nodeDir,
+      claudeDir: claude === void 0 ? void 0 : path7.dirname(claude),
+      exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
+    });
+  }
+  const env = [["PATH", pathValue]];
   let workingDir;
   let command;
   let name = args.name;
@@ -13451,8 +13537,10 @@ async function buildSpec(args, manager, deps) {
 }
 __name(buildSpec, "buildSpec");
 async function step(deps, dryRun, program, args, options = {}) {
-  deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([program, ...args])}
+  if (options.silent !== true) {
+    deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([program, ...args])}
 `);
+  }
   if (dryRun) {
     return { code: 0, stdout: "", stderr: "" };
   }
@@ -13473,9 +13561,9 @@ async function install(args, manager, deps) {
   const { spec } = built;
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
-  if (existing !== void 0 && !existing.includes(SERVICE_MARKER)) {
+  if (existing !== void 0 && !isOurs(manager, spec.name, existing)) {
     deps.err(
-      `teleclaude service install: ${file} exists and wasn't written by teleclaude service; leaving it alone`
+      `teleclaude service install: ${file} exists. ${notOurs(manager, spec.name, file, deps.uid)}`
     );
     return 1;
   }
@@ -13497,6 +13585,8 @@ ${text2}
   deps.out(`
 files: ${file}
 `);
+  deps.out(`PATH: ${pathOf(spec)}
+`);
   deps.out(`logs: ${logsHint(spec.name, manager, deps.home)}
 `);
   deps.out(
@@ -13506,6 +13596,10 @@ files: ${file}
   return 0;
 }
 __name(install, "install");
+function pathOf(spec) {
+  return spec.env.find(([key]) => key === "PATH")?.[1] ?? "";
+}
+__name(pathOf, "pathOf");
 function logsHint(name, manager, home) {
   if (manager === "systemd") {
     return `journalctl --user -u ${systemdUnitName(name)} -f`;
@@ -13553,10 +13647,15 @@ async function installLaunchd(spec, file, deps, dryRun) {
   let result = { code: 1, stdout: "", stderr: "" };
   for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
     if (attempt > 0) {
+      deps.out(
+        `launchd is still releasing the old agent; retrying (${attempt}/${BOOTSTRAP_TRIES - 1})
+`
+      );
       await deps.sleep(BOOTSTRAP_PAUSE_MS);
     }
     result = await step(deps, dryRun, "launchctl", ["bootstrap", domain, file], {
-      quiet: attempt < BOOTSTRAP_TRIES - 1
+      quiet: attempt < BOOTSTRAP_TRIES - 1,
+      silent: attempt > 0
     });
     if (result.code === 0) {
       break;
@@ -13578,7 +13677,7 @@ async function list(manager, deps) {
       continue;
     }
     const text2 = await deps.readFile(path7.join(dir, entry));
-    if (text2?.includes(SERVICE_MARKER)) {
+    if (text2 !== void 0 && isOurs(manager, match[1], text2)) {
       names.push(match[1]);
     }
   }
@@ -13645,9 +13744,34 @@ async function status(name, manager, deps) {
 `);
   deps.out(`logs: ${logsHint(name, manager, deps.home)}
 `);
+  const lines = await lastLogLines(name, manager, deps);
+  if (lines.length > 0) {
+    deps.out(`
+last log lines:
+${lines.map((line) => `  ${line}
+`).join("")}`);
+  }
   return 0;
 }
 __name(status, "status");
+var STATUS_LOG_LINES = 10;
+async function lastLogLines(name, manager, deps) {
+  if (manager === "systemd") {
+    const result = await deps.run("journalctl", [
+      "--user",
+      "-u",
+      systemdUnitName(name),
+      "-n",
+      String(STATUS_LOG_LINES),
+      "--no-pager",
+      "--quiet"
+    ]);
+    return result.code === 0 ? result.stdout.split("\n").filter((line) => line.trim() !== "") : [];
+  }
+  const lines = await deps.tailFile(launchdLogs(deps.home, name).err, STATUS_LOG_LINES);
+  return (lines ?? []).filter((line) => line.trim() !== "");
+}
+__name(lastLogLines, "lastLogLines");
 async function restart(name, manager, deps, dryRun) {
   const result = manager === "systemd" ? await step(deps, dryRun, "systemctl", ["--user", "restart", systemdUnitName(name)]) : await step(deps, dryRun, "launchctl", [
     "kickstart",
@@ -13679,6 +13803,20 @@ async function uninstall(name, file, manager, deps, dryRun) {
   }
   if (manager === "systemd") {
     await step(deps, dryRun, "systemctl", ["--user", "daemon-reload"]);
+    deps.out(`its logs stay in the journal: journalctl --user -u ${systemdUnitName(name)}
+`);
+  } else {
+    const logs = launchdLogs(deps.home, name);
+    const kept = [];
+    for (const log2 of [logs.err, logs.out]) {
+      if (await deps.exists(log2)) {
+        kept.push(log2);
+      }
+    }
+    if (kept.length > 0) {
+      deps.out(`its logs stay; delete them if you like: ${kept.join(", ")}
+`);
+    }
   }
   return 0;
 }
@@ -13708,18 +13846,9 @@ var USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
-  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--dry-run] [-- <claude arguments>]
-  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
-                     [--bot <name>] [--dry-run] [-- <claude arguments>]
-      Run the session as a service: a systemd user unit (Linux) or a launchd agent
-      (macOS) that runs teleclaude run with the config (or claude remote-control)
-      with this shell's PATH, now and at each login. --dry-run prints the file and
-      the commands instead.
-  teleclaude service list
-  teleclaude service status|restart|uninstall <name> [--dry-run]
-      The services installed so: their state and logs, a graceful restart, and
-      removing one (stops it and deletes its unit or plist, nothing else).
+  teleclaude service install|list|status|restart|uninstall ...
+      Run a session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS); teleclaude service --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -13764,6 +13893,37 @@ They and the wrapper config's are claude's only arguments: a flag given after --
 the same flag of the config's harness.args, and the flags the wrapper sets itself (-p,
 --input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
 refused.`;
+var SERVICE_USAGE = `Usage:
+  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+      Run the session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS) that runs teleclaude run with the config (or claude remote-control),
+      now and at each login. Installing again rewrites the file and restarts it.
+  teleclaude service list
+      The services installed so, with their state.
+  teleclaude service status <name>
+      Its state, its file, where its logs are, and their last lines.
+  teleclaude service restart <name> [--dry-run]
+      A graceful restart: the current turn finishes first.
+  teleclaude service uninstall <name> [--dry-run]
+      Stop it and delete its unit or plist, nothing else (its logs stay).
+
+Options of install:
+  --config <path>   the wrapper config (the headless wrapper)
+  --remote-control  run claude remote-control instead of the wrapper (no --config)
+  --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
+                    (default: the config's folder, or --dir's)
+  --dir <folder>    the service's folder (default: the config's dir:, else its folder)
+  --bot <name>      the bot: teleclaude run --bot, or TELECLAUDE_BOT for remote control
+  --path <PATH>     the service's PATH as given (default: node's and claude's folders,
+                    ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
+                    and the system folders; never this shell's whole PATH)
+  --dry-run         print the file and the commands, change nothing
+
+It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
+plist, or an X-Teleclaude-Service line in a unit) and never runs sudo.`;
 var VALUED = /* @__PURE__ */ new Set([
   "--config",
   "--bot",
@@ -13815,8 +13975,17 @@ function parseCredentialArgs(command, rest) {
 __name(parseCredentialArgs, "parseCredentialArgs");
 function parseServiceArgs(rest) {
   const [action, ...more] = rest;
+  const help = /* @__PURE__ */ __name((arg) => arg === "--help" || arg === "-h" || arg === "help", "help");
+  const own = more.includes("--") ? more.slice(0, more.indexOf("--")) : more;
+  if (help(action) || own.some(help)) {
+    return { kind: "help", usage: SERVICE_USAGE };
+  }
   if (action === void 0 || !SERVICE_ACTIONS.includes(action)) {
-    return { kind: "error", message: `service takes ${SERVICE_ACTIONS.join(", ")}` };
+    return {
+      kind: "error",
+      message: `service takes ${SERVICE_ACTIONS.join(", ")}`,
+      usage: SERVICE_USAGE
+    };
   }
   const service2 = {
     action,
@@ -13824,8 +13993,14 @@ function parseServiceArgs(rest) {
     dryRun: false,
     extraArgs: []
   };
-  const keys = { "--name": "name", "--config": "config", "--dir": "dir", "--bot": "bot" };
-  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--remote-control"]);
+  const keys = {
+    "--name": "name",
+    "--config": "config",
+    "--dir": "dir",
+    "--bot": "bot",
+    "--path": "path"
+  };
+  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index];
     if (arg === "--") {
@@ -13892,7 +14067,8 @@ function parseArgs(argv) {
     return parseCredentialArgs(command, rest);
   }
   if (command === "service") {
-    return parseServiceArgs(rest);
+    const parsed = parseServiceArgs(rest);
+    return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
@@ -14498,9 +14674,9 @@ var Asks = class {
     let text2;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
-      const open4 = pending.questions[pending.index];
-      if (open4 !== void 0) {
-        lines.push(`\u2753 ${plain(open4.question)}`);
+      const open5 = pending.questions[pending.index];
+      if (open5 !== void 0) {
+        lines.push(`\u2753 ${plain(open5.question)}`);
       }
       if (outcome !== void 0) {
         lines.push(outcome);
@@ -18659,7 +18835,7 @@ async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   switch (parsed.kind) {
     case "help":
-      process.stdout.write(`${USAGE}
+      process.stdout.write(`${parsed.usage ?? USAGE}
 `);
       return 0;
     case "version":
@@ -18669,7 +18845,7 @@ async function main() {
     case "error":
       process.stderr.write(`teleclaude: ${parsed.message}
 
-${USAGE}
+${parsed.usage ?? USAGE}
 `);
       return 2;
     case "run":
@@ -18737,15 +18913,29 @@ function serviceDeps() {
       throw error;
     }
   }, "readText");
-  const nodePath = /* @__PURE__ */ __name(() => stableNodePath(process.execPath, process.env.PATH), "nodePath");
+  const nodePath = /* @__PURE__ */ __name(() => stableNodePath(
+    process.execPath,
+    process.env.PATH,
+    void 0,
+    void 0,
+    wellKnownNodeDirs(home, process.env)
+  ), "nodePath");
   return {
     platform: process.platform,
     home,
     uid: process.getuid?.() ?? 0,
     user: userInfo2().username,
     cwd: process.cwd(),
-    pathList: process.env.PATH,
     readFile: readText,
+    tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
+    exists: /* @__PURE__ */ __name(async (file) => {
+      try {
+        await stat4(file);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text2) => {
       await mkdir4(path12.dirname(file), { recursive: true });
       await writeFile2(file, text2, { mode: 420 });
@@ -18792,6 +18982,29 @@ function serviceDeps() {
   };
 }
 __name(serviceDeps, "serviceDeps");
+async function tailLines(file, lines) {
+  let handle;
+  try {
+    handle = await open4(file, "r");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return void 0;
+    }
+    throw error;
+  }
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 64 * 1024);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    const text2 = buffer.toString("utf8").replace(/\n$/, "");
+    const all = text2.split("\n");
+    return (length < size ? all.slice(1) : all).slice(-lines);
+  } finally {
+    await handle.close();
+  }
+}
+__name(tailLines, "tailLines");
 function credentialDeps() {
   return {
     env: process.env,

@@ -28597,15 +28597,37 @@ function launcherScript(nodePath) {
   ].join("\n");
 }
 __name(launcherScript, "launcherScript");
-async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK)) {
+function isTransientDir(dir) {
+  const normal = path4.resolve(dir);
+  const under = /* @__PURE__ */ __name((root) => normal === root || normal.startsWith(`${root}/`), "under");
+  return normal.split("/").includes("fnm_multishells") || ["/run", "/var/run", "/private/var/run", "/tmp", "/private/tmp", "/var/folders"].some(under) || ["/private/var/folders", "/System/Volumes/Preboot/Cryptexes"].some(under);
+}
+__name(isTransientDir, "isTransientDir");
+function wellKnownNodeDirs(home, env = {}) {
+  const fnm = [
+    env.FNM_DIR,
+    path4.join(home, ".local", "share", "fnm"),
+    path4.join(home, "Library", "Application Support", "fnm"),
+    path4.join(home, ".fnm")
+  ].filter((dir) => dir !== void 0 && dir !== "");
+  return [
+    ...fnm.map((dir) => path4.join(dir, "aliases", "default", "bin")),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path4.join(home, ".local", "bin"),
+    "/usr/bin"
+  ];
+}
+__name(wellKnownNodeDirs, "wellKnownNodeDirs");
+async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK), extraDirs = []) {
   let target;
   try {
     target = await resolve(execPath);
   } catch {
     return execPath;
   }
-  for (const dir of (pathList ?? "").split(":")) {
-    if (dir === "" || !path4.isAbsolute(dir)) {
+  for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
+    if (dir === "" || !path4.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
     const candidate = path4.join(dir, "node");
@@ -33119,7 +33141,13 @@ async function main() {
     }
     const result = action === "remove" ? await removeLauncher({ home: homedir5() }) : await installLauncher({
       home: homedir5(),
-      nodePath: await stableNodePath(process.execPath, process.env.PATH),
+      nodePath: await stableNodePath(
+        process.execPath,
+        process.env.PATH,
+        void 0,
+        void 0,
+        wellKnownNodeDirs(homedir5(), process.env)
+      ),
       pathList: process.env.PATH
     });
     print({ ...result, action });
