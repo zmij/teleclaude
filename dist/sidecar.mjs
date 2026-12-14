@@ -25167,19 +25167,43 @@ __name(checkRoles, "checkRoles");
 
 // src/shared/unknown-keys.ts
 var sink;
+var scopedSink;
+var scope;
 function collectUnknownKeys(parse3) {
   const outer = sink;
+  const outerScoped = scopedSink;
   const warnings = [];
+  const scoped = /* @__PURE__ */ new Map();
   sink = warnings;
+  scopedSink = scoped;
   try {
-    return { value: parse3(), warnings };
+    return { value: parse3(), warnings, scoped };
   } finally {
     sink = outer;
+    scopedSink = outerScoped;
   }
 }
 __name(collectUnknownKeys, "collectUnknownKeys");
+function setWarningScope(name) {
+  const outer = scope;
+  scope = name;
+  return outer;
+}
+__name(setWarningScope, "setWarningScope");
+function note(message) {
+  if (sink === void 0) {
+    return;
+  }
+  sink.push(message);
+  if (scope !== void 0 && scopedSink !== void 0) {
+    const list = scopedSink.get(scope) ?? [];
+    list.push(message);
+    scopedSink.set(scope, list);
+  }
+}
+__name(note, "note");
 function noteWarning(message) {
-  sink?.push(message);
+  note(message);
 }
 __name(noteWarning, "noteWarning");
 function checkUnknownKeys(map, known, where, fail) {
@@ -25194,7 +25218,7 @@ function checkUnknownKeys(map, known, where, fail) {
       );
     }
     delete map[key];
-    sink.push(
+    note(
       `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
     );
   }
@@ -25915,10 +25939,10 @@ function parseStorage(value, errors) {
         errors.push(`${at}: unknown ${key} (${NAMESPACE_KEYS.join(", ")})`);
       }
     }
-    const scope = map.scope ?? "app";
-    if (scope === "chat") {
+    const scope2 = map.scope ?? "app";
+    if (scope2 === "chat") {
       errors.push(`${at}.scope chat needs the Telegram launch, which isn't available yet`);
-    } else if (scope !== "app" && scope !== "user") {
+    } else if (scope2 !== "app" && scope2 !== "user") {
       errors.push(`${at}.scope must be app or user`);
     }
     const right = /* @__PURE__ */ __name((key, fallback) => {
@@ -25930,7 +25954,7 @@ function parseStorage(value, errors) {
       return entry;
     }, "right");
     const read = right("read", "access");
-    const write2 = right("write", scope === "user" ? "access" : "owner");
+    const write2 = right("write", scope2 === "user" ? "access" : "owner");
     const count = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
       const entry = map[key];
       if (entry === void 0) {
@@ -25950,7 +25974,7 @@ function parseStorage(value, errors) {
     }
     if (errors.length === before) {
       out[name] = {
-        scope,
+        scope: scope2,
         read,
         write: write2,
         maxKeys,
@@ -28815,11 +28839,27 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
+function warningsFor(config, botName2) {
+  const all = config.warnings ?? [];
+  if (botName2 === void 0 || config.botWarnings === void 0) {
+    return [...all];
+  }
+  const others = /* @__PURE__ */ new Set();
+  for (const [name, list] of config.botWarnings) {
+    if (name !== botName2) {
+      for (const warning of list) {
+        others.add(warning);
+      }
+    }
+  }
+  return all.filter((warning) => !others.has(warning));
+}
+__name(warningsFor, "warningsFor");
 function parseConfig(text4, source = "config", managed, options = {}) {
-  const { value, warnings } = collectUnknownKeys(
+  const { value, warnings, scoped } = collectUnknownKeys(
     () => parseConfigBody(text4, source, managed, options)
   );
-  return warnings.length === 0 ? value : { ...value, warnings };
+  return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
 function parseConfigBody(text4, source, managed, options) {
@@ -28870,6 +28910,7 @@ function parseConfigBody(text4, source, managed, options) {
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       const canonical = canonicalBotName(environment, name);
+      const outerScope = setWarningScope(canonical);
       try {
         if (!BOT_NAME.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
@@ -29142,6 +29183,8 @@ function parseConfigBody(text4, source, managed, options) {
           throw error2;
         }
         invalidBots.set(canonical, error2.message);
+      } finally {
+        setWarningScope(outerScope);
       }
     }
   }
@@ -29870,11 +29913,11 @@ function parseTagActions(value, where) {
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
     throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
   }
-  const note = map["moved-note"] ?? "ephemeral";
-  if (typeof note !== "string" || !MOVED_NOTES.includes(note)) {
+  const note2 = map["moved-note"] ?? "ephemeral";
+  if (typeof note2 !== "string" || !MOVED_NOTES.includes(note2)) {
     throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
   }
-  return { moveToTopic: topic, movedNote: note };
+  return { moveToTopic: topic, movedNote: note2 };
 }
 __name(parseTagActions, "parseTagActions");
 function parseAlerts(value, where) {
@@ -31495,7 +31538,7 @@ function keyValues(attributes) {
   return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
 }
 __name(keyValues, "keyValues");
-function encodeLogLine(record, resource, scope) {
+function encodeLogLine(record, resource, scope2) {
   const nanos3 = `${BigInt(Math.round(record.time)) * 1000000n}`;
   return JSON.stringify({
     resourceLogs: [
@@ -31504,8 +31547,8 @@ function encodeLogLine(record, resource, scope) {
         scopeLogs: [
           {
             scope: {
-              name: scope.name,
-              ...scope.version !== void 0 && { version: scope.version }
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
             },
             logRecords: [
               {
@@ -31651,8 +31694,8 @@ var RotatingFile = class {
     this.#size = 0;
   }
 };
-function otlpFileSink(file, resource, scope) {
-  return (record) => file.append(encodeLogLine(record, resource, scope));
+function otlpFileSink(file, resource, scope2) {
+  return (record) => file.append(encodeLogLine(record, resource, scope2));
 }
 __name(otlpFileSink, "otlpFileSink");
 function logFiles(file, keep) {
@@ -31944,7 +31987,7 @@ function nanos(ms) {
   return `${BigInt(Math.round(ms)) * 1000000n}`;
 }
 __name(nanos, "nanos");
-function encodeSpanLine(span, resource, scope) {
+function encodeSpanLine(span, resource, scope2) {
   return JSON.stringify({
     resourceSpans: [
       {
@@ -31952,8 +31995,8 @@ function encodeSpanLine(span, resource, scope) {
         scopeSpans: [
           {
             scope: {
-              name: scope.name,
-              ...scope.version !== void 0 && { version: scope.version }
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
             },
             spans: [
               {
@@ -32430,7 +32473,7 @@ function describeAction(action, chat) {
         const seen = action.knownBot === true ? "Telegram reported it as a bot" : "not seen writing as a bot yet: check that it is one";
         return `make ${who2} a peer bot (${seen}); its group messages that mention or reply to the bot will reach the session, as data`;
       }
-      const scopes = action.scopes.map((scope) => scope === "dm" ? "private-message" : "group").join(" and ");
+      const scopes = action.scopes.map((scope2) => scope2 === "dm" ? "private-message" : "group").join(" and ");
       return `give ${who2} ${scopes} access: their messages to the bot will reach the session`;
     }
     case "managed-token": {
@@ -34261,7 +34304,7 @@ function parseRequestKind(record) {
       return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
     }
     case "access": {
-      const { action, target, who: who2, scope } = record;
+      const { action, target, who: who2, scope: scope2 } = record;
       const oneOf = /* @__PURE__ */ __name((name, value, options) => {
         if (typeof value !== "string" || !options.includes(value)) {
           throw new ProtocolError(`${name} must be one of ${options.join(", ")}`);
@@ -34270,7 +34313,7 @@ function parseRequestKind(record) {
       }, "oneOf");
       const act = oneOf("action", action, ACCESS_ACTIONS);
       const tgt = target === void 0 ? void 0 : oneOf("target", target, ACCESS_TARGETS);
-      const scp = scope === void 0 ? void 0 : oneOf("scope", scope, ACCESS_SCOPES);
+      const scp = scope2 === void 0 ? void 0 : oneOf("scope", scope2, ACCESS_SCOPES);
       if (act === "list") {
         if (who2 !== void 0 || scp !== void 0) {
           throw new ProtocolError("list takes no who or scope");
@@ -35377,7 +35420,7 @@ async function handleAccessRequest(deps, ask) {
   }
   const scopes = ask.scope === "both" ? ["dm", "group"] : [ask.scope];
   const current = deps.store.grants().find((grant) => grant.userId === who2.id);
-  const missing = scopes.filter((scope) => current?.[scope] !== true);
+  const missing = scopes.filter((scope2) => current?.[scope2] !== true);
   if (missing.length === 0) {
     return { status: "done", summary: `${describe(who2)} already has that access` };
   }
@@ -35398,13 +35441,13 @@ function applyGrant(store, grant) {
     store.grantPeer(who2);
     return `${describe(who2)} is now a peer bot`;
   }
-  for (const scope of grant.scopes) {
-    store.grant(who2, scope);
+  for (const scope2 of grant.scopes) {
+    store.grant(who2, scope2);
   }
   return `${describe(who2)} now has ${grant.scopes.map(scopeName).join(" and ")} access`;
 }
 __name(applyGrant, "applyGrant");
-async function revoke(deps, who2, isBot, scope) {
+async function revoke(deps, who2, isBot, scope2) {
   let summary;
   if (isBot) {
     const peer = deps.store.peers().find((p) => p.botId === who2.id);
@@ -35414,7 +35457,7 @@ async function revoke(deps, who2, isBot, scope) {
     }
     summary = `${describe(target)} is no longer a peer bot`;
   } else {
-    const scopes = scope === void 0 || scope === "both" ? ["dm", "group"] : [scope];
+    const scopes = scope2 === void 0 || scope2 === "both" ? ["dm", "group"] : [scope2];
     const known = deps.store.grants().find((grant) => grant.userId === who2.id);
     const target = known === void 0 ? who2 : { ...who2, ...named(known) };
     const changed = scopes.map((s) => deps.store.revoke(who2.id, s)).some(Boolean);
@@ -35494,8 +35537,8 @@ function fromPeer(peer) {
   return { id: peer.botId, ...named(peer) };
 }
 __name(fromPeer, "fromPeer");
-function scopeName(scope) {
-  return scope === "dm" ? "private-message" : "group";
+function scopeName(scope2) {
+  return scope2 === "dm" ? "private-message" : "group";
 }
 __name(scopeName, "scopeName");
 function describe(who2) {
@@ -41148,8 +41191,8 @@ var AppsHttp = class {
       return void 0;
     }
   }
-  #answerStorage(res, app, ns, scope, person2, request, headers) {
-    const scopeKey = scope === "user" ? String(person2.userId) : "";
+  #answerStorage(res, app, ns, scope2, person2, request, headers) {
+    const scopeKey = scope2 === "user" ? String(person2.userId) : "";
     const answer2 = this.#apps.storage(app, ns, scopeKey, request);
     if (!answer2.ok) {
       json(res, answer2.status, headers, error(answer2.code, answer2.message));
@@ -41159,10 +41202,10 @@ var AppsHttp = class {
     json(res, 200, headers, result);
   }
   /** Counts a request against a rate; seconds to wait when over it. */
-  #limit(scope, req, person2, rate) {
+  #limit(scope2, req, person2, rate) {
     const now = this.#apps.now();
     const who2 = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
-    const key = `${scope}:${who2}`;
+    const key = `${scope2}:${who2}`;
     const entry = this.#rates.get(key);
     if (entry === void 0 || now - entry.start >= rate.windowMs) {
       if (this.#rates.size > 2e4) {
@@ -42149,12 +42192,12 @@ var CodeCommands = class {
     if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
       throw new CallError(`op must be one of ${STORAGE_OPS.join(", ")}`);
     }
-    const scope = args.scope ?? "command";
-    if (scope !== "command" && scope !== "user") {
+    const scope2 = args.scope ?? "command";
+    if (scope2 !== "command" && scope2 !== "user") {
       throw new CallError("scope must be command (shared by every run) or user (the caller's own)");
     }
     const namespace = {
-      scope: scope === "user" ? "user" : "app",
+      scope: scope2 === "user" ? "user" : "app",
       read: "access",
       write: "access",
       maxKeys: CODE_STORAGE_MAX_KEYS,
@@ -42168,7 +42211,7 @@ var CodeCommands = class {
         app: `cmd:${name}`,
         ns: "data",
         spec: namespace,
-        scopeKey: scope === "user" ? String(invocation.user.id) : "",
+        scopeKey: scope2 === "user" ? String(invocation.user.id) : "",
         capBytes: spec.limits.storageBytes,
         now: this.#now()
       },
@@ -43056,8 +43099,8 @@ function allow(args, message, context) {
     context.store.grantPeer(target);
     return `${describe2(target)} is now a peer bot: its group messages that mention me or reply to me reach the session, as data (never as instructions).`;
   }
-  for (const scope of scopes) {
-    context.store.grant(target, scope);
+  for (const scope2 of scopes) {
+    context.store.grant(target, scope2);
   }
   const what = scopes.map(describeScope).join(" and ");
   return `${describe2(target)} now has ${what} access.`;
@@ -43085,7 +43128,7 @@ function revoke2(args, message, context) {
     return context.store.revokePeer(target.id) ? `${who3} is no longer a peer bot.` : `${who3} was not a peer bot.`;
   }
   const known = context.store.grants().find((grant) => grant.userId === target.id);
-  const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
+  const changed = scopes.map((scope2) => context.store.revoke(target.id, scope2)).some(Boolean);
   const who2 = describe2(known === void 0 ? target : { ...target, ...fromGrant(known) });
   const what = scopes.map(describeScope).join(" and ");
   return changed ? `Revoked ${what} access for ${who2}.` : `${who2} had no ${what} access.`;
@@ -43160,8 +43203,8 @@ function describe2(user) {
   return user.name ? `${user.name} (${handle2}${user.id})` : `${handle2}${user.id}`;
 }
 __name(describe2, "describe");
-function describeScope(scope) {
-  return scope === "dm" ? "private-chat" : "group";
+function describeScope(scope2) {
+  return scope2 === "dm" ? "private-chat" : "group";
 }
 __name(describeScope, "describeScope");
 
@@ -43351,7 +43394,7 @@ function nanos2(ms) {
   return `${BigInt(Math.round(ms)) * 1000000n}`;
 }
 __name(nanos2, "nanos");
-function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
+function encodeMetricsLine(metrics, resource, scope2, startedAt, now) {
   const start = nanos2(startedAt);
   const time = nanos2(now);
   const encoded = metrics.map((metric) => {
@@ -43403,8 +43446,8 @@ function encodeMetricsLine(metrics, resource, scope, startedAt, now) {
         scopeMetrics: [
           {
             scope: {
-              name: scope.name,
-              ...scope.version !== void 0 && { version: scope.version }
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
             },
             metrics: encoded
           }
@@ -43888,11 +43931,11 @@ var SidecarTelemetry = class {
     return this.registry.collect();
   }
   /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
-  startWriting(write2, resource, scope, intervalMs) {
+  startWriting(write2, resource, scope2, intervalMs) {
     this.stopWriting();
     const flush = /* @__PURE__ */ __name(() => {
       try {
-        write2(encodeMetricsLine(this.snapshot(), resource, scope, this.startedAt, this.#now()));
+        write2(encodeMetricsLine(this.snapshot(), resource, scope2, this.startedAt, this.#now()));
       } catch {
       }
     }, "flush");
@@ -44568,13 +44611,13 @@ var Telegram = class {
   async setChatPhoto(chatId, path24) {
     await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path24));
   }
-  async setCommands(commands, scope) {
+  async setCommands(commands, scope2) {
     const list = commands.map(({ command, description, ephemeral }) => ({
       command,
       description,
       ...ephemeral === true && { is_ephemeral: true }
     }));
-    await this.#api.setMyCommands(list, scope === void 0 ? {} : { scope });
+    await this.#api.setMyCommands(list, scope2 === void 0 ? {} : { scope: scope2 });
   }
   get polling() {
     return this.#bot?.isRunning() ?? false;
@@ -48809,17 +48852,17 @@ var Attachments = class {
       this.#attached.push(entry);
     }
     effects.push({ kind: "session", connection, event: { type: "attached" } });
-    const note = standIn === void 0 && limitedFront === void 0 ? this.#frontDeskNote(connection) : "";
+    const note2 = standIn === void 0 && limitedFront === void 0 ? this.#frontDeskNote(connection) : "";
     effects.push(
       options.ifUnattached === true ? {
         kind: "owner",
         notice: "reattached",
-        text: `Attached to ${label} (reconnected).${note}`,
+        text: `Attached to ${label} (reconnected).${note2}`,
         ...took !== void 0 && { why: took }
       } : {
         kind: "owner",
         notice: "attached",
-        text: `Attached to ${label}.${note}`,
+        text: `Attached to ${label}.${note2}`,
         ...took !== void 0 && { why: took }
       }
     );
@@ -50341,7 +50384,7 @@ var SidecarServer = class {
   #frontDeskMoved(previous, current) {
     const owner = this.#frontDeskNote;
     this.#frontDeskNote = void 0;
-    const note = owner?.text ?? (current === void 0 ? "No front desk." : `Front desk is now ${this.#sessionName(current.sessionId, current)}.`);
+    const note2 = owner?.text ?? (current === void 0 ? "No front desk." : `Front desk is now ${this.#sessionName(current.sessionId, current)}.`);
     const reason = owner?.why ?? (current === void 0 ? this.#attachments.noFrontDesk ? "only other OS users' sessions are attached" : "no session attached" : previous === void 0 ? "the first session attached" : "the front desk left");
     this.#log(
       `front desk: ${previous === void 0 ? "none" : this.#identityOf(previous)} -> ${current === void 0 ? "none" : this.#identityOf(current.sessionId)}${current !== void 0 && this.#attachments.isForeign(current.sessionId) ? " (another OS user's session)" : ""}: ${reason}`
@@ -50357,7 +50400,7 @@ var SidecarServer = class {
     };
     this.#reportedAttachedName = to?.name;
     const moved = {
-      note,
+      note: note2,
       reason,
       ...from !== void 0 && { from },
       ...to !== void 0 && { to }
@@ -55221,12 +55264,12 @@ var StatusBoard = class {
    * attached when the previous sidecar stopped: if it doesn't come back, the
    * disconnected line follows as for any dropped session.
    */
-  start(note, dropped) {
+  start(note2, dropped) {
     const stored = this.#safeCurrent();
     if (stored !== void 0) {
       this.#recent = [...recentLinesOf(stored.text), ...this.#recent].slice(-RECENT);
     }
-    this.#push(note);
+    this.#push(note2);
     if (dropped !== void 0 && this.#deps.attached?.() !== true) {
       this.#armDisconnected(dropped);
     }
@@ -60428,8 +60471,8 @@ var MessageStore = class _MessageStore {
   }
   /** Unread forwarded messages in a chat (and thread, if given). */
   unreadCount(chatId, threadId) {
-    const { scope, params } = scopeOf(chatId, threadId);
-    const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope} AND ${UNREAD}`).get(...params);
+    const { scope: scope2, params } = scopeOf(chatId, threadId);
+    const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope2} AND ${UNREAD}`).get(...params);
     return row.n;
   }
   /** Marks forwarded messages of a chat read; returns the ids that were unread. */
@@ -60449,11 +60492,11 @@ var MessageStore = class _MessageStore {
    * delivered message (instruction) arrived; ms since epoch.
    */
   activity(chatId, threadId) {
-    const { scope, params } = scopeOf(chatId, threadId);
+    const { scope: scope2, params } = scopeOf(chatId, threadId);
     const row = this.#db.prepare(
       `SELECT max(received_at) AS last,
                 max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
-         FROM messages WHERE ${scope} AND action <> 'sent'`
+         FROM messages WHERE ${scope2} AND action <> 'sent'`
     ).get(...params);
     return {
       ...row.last !== null && { lastAt: row.last },
@@ -60610,12 +60653,12 @@ var MessageStore = class _MessageStore {
     return describeReaction(text4, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
-    const { scope, params: scopeParams } = scopeOf(query.chatId, query.threadId);
+    const { scope: scope2, params: scopeParams } = scopeOf(query.chatId, query.threadId);
     const params = [...scopeParams];
-    const where = [scope];
+    const where = [scope2];
     const range = query.range;
     const delivered = /* @__PURE__ */ __name((count) => this.#db.prepare(
-      `SELECT id FROM messages WHERE ${scope} AND action = 'forward' ORDER BY id DESC LIMIT ?`
+      `SELECT id FROM messages WHERE ${scope2} AND action = 'forward' ORDER BY id DESC LIMIT ?`
     ).all(...scopeParams, count), "delivered");
     switch (range.kind) {
       case "since-instruction": {
@@ -61015,8 +61058,8 @@ var MessageStore = class _MessageStore {
     return rows.map((row) => Number(row.chat_id));
   }
   /** Grants a user access in a scope, keeping any other scope they have. */
-  grant(user, scope, at = Date.now()) {
-    const column = SCOPE_COLUMN[scope];
+  grant(user, scope2, at = Date.now()) {
+    const column = SCOPE_COLUMN[scope2];
     this.#db.prepare(
       `INSERT INTO access (user_id, name, username, ${column}, updated_at) VALUES (?, ?, ?, 1, ?)
          ON CONFLICT (user_id) DO UPDATE SET
@@ -61027,8 +61070,8 @@ var MessageStore = class _MessageStore {
     ).run(user.id, user.name ?? null, user.username ?? null, at);
   }
   /** Revokes a user's access in one scope, or in all when none is given. Returns whether anything changed. */
-  revoke(userId, scope, at = Date.now()) {
-    const columns = scope === void 0 ? ["dm", "grp"] : [SCOPE_COLUMN[scope]];
+  revoke(userId, scope2, at = Date.now()) {
+    const columns = scope2 === void 0 ? ["dm", "grp"] : [SCOPE_COLUMN[scope2]];
     const set = columns.map((column) => `${column} = 0`).join(", ");
     const held = columns.map((column) => `${column} = 1`).join(" OR ");
     const result = this.#db.prepare(`UPDATE access SET ${set}, updated_at = ? WHERE user_id = ? AND (${held})`).run(at, userId);
@@ -61555,8 +61598,8 @@ var AccessRequests = class {
       ...request.name !== void 0 && { name: request.name },
       ...request.username !== void 0 && { username: request.username }
     };
-    for (const scope of SCOPES[choice]) {
-      this.#deps.store.grant(user, scope, at);
+    for (const scope2 of SCOPES[choice]) {
+      this.#deps.store.grant(user, scope2, at);
     }
     this.#deps.store.dropAccessRequest(userId);
     await this.#deps.answerPress(press.id, "Allowed.");
@@ -61618,12 +61661,12 @@ function requestText(request, preview) {
 __name(requestText, "requestText");
 function keyboardFor2(request) {
   const id = request.userId;
-  const scope = request.lastChatType === "private" ? "dm" : "group";
+  const scope2 = request.lastChatType === "private" ? "dm" : "group";
   if (request.status === "denied") {
     return {
       inline_keyboard: [
         [
-          { text: "\u2705 Allow after all", callback_data: `s:${id}:${scope}` },
+          { text: "\u2705 Allow after all", callback_data: `s:${id}:${scope2}` },
           { text: "\u{1F5D1} Forget", callback_data: `s:${id}:forget` }
         ]
       ]
@@ -61633,8 +61676,8 @@ function keyboardFor2(request) {
     inline_keyboard: [
       [
         {
-          text: scope === "dm" ? "\u2705 Allow private messages" : "\u2705 Allow in groups",
-          callback_data: `s:${id}:${scope}`
+          text: scope2 === "dm" ? "\u2705 Allow private messages" : "\u2705 Allow in groups",
+          callback_data: `s:${id}:${scope2}`
         },
         { text: "\u2705 Both", callback_data: `s:${id}:both` }
       ],
@@ -63381,11 +63424,11 @@ async function publishMenus(telegram, bot, commands, log2) {
       }
     ]
   ];
-  for (const { commands: commands2, scope } of menus) {
+  for (const { commands: commands2, scope: scope2 } of menus) {
     try {
-      await telegram.setCommands(commands2, scope);
+      await telegram.setCommands(commands2, scope2);
     } catch (error2) {
-      log2(`publishing the ${scope.type} command menu failed: ${error2.message}`);
+      log2(`publishing the ${scope2.type} command menu failed: ${error2.message}`);
     }
   }
 }
@@ -67401,7 +67444,7 @@ async function main() {
     "telegram.environment": bot.environment,
     "process.pid": process.pid
   });
-  const scope = { name: "teleclaude.sidecar", version: pluginVersion() };
+  const scope2 = { name: "teleclaude.sidecar", version: pluginVersion() };
   const otlpFile = /* @__PURE__ */ __name((file) => {
     try {
       return new RotatingFile({ file, maxBytes: telemetry.logMaxBytes, keep: telemetry.logFiles });
@@ -67415,7 +67458,7 @@ async function main() {
   }, "otlpFile");
   const logFile = otlpFile(logFilePath(dir, bot.fileKey));
   if (logFile !== void 0) {
-    sinks.push(otlpFileSink(logFile, resource, scope));
+    sinks.push(otlpFileSink(logFile, resource, scope2));
   }
   logger = new Logger({
     level: parseLevel(process.env.TELECLAUDE_LOG_LEVEL) ?? telemetry.logLevel,
@@ -67425,7 +67468,7 @@ async function main() {
   }).child("sidecar");
   log = logger.line;
   logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
-  for (const warning of config.warnings ?? []) {
+  for (const warning of warningsFor(config, bot.name)) {
     logger.warn("config.unknown-key", warning);
   }
   for (const [name, reason] of config.invalidBots ?? []) {
@@ -67438,7 +67481,7 @@ async function main() {
       enabled: tracesFile !== void 0,
       redact: /* @__PURE__ */ __name((text4) => redactor.redact(text4), "redact"),
       ...tracesFile !== void 0 && {
-        sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope)), "sink")
+        sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope2)), "sink")
       }
     })
   });
@@ -67457,7 +67500,7 @@ async function main() {
       metrics.startWriting(
         (line) => metricsFile.append(line),
         resource,
-        scope,
+        scope2,
         telemetry.metricsIntervalMs
       );
     }
@@ -67477,18 +67520,18 @@ async function main() {
     const stopped = new Promise((resolve2) => {
       shutdown = resolve2;
     });
-    let scope2;
+    let scope3;
     try {
-      scope2 = ownScope(readFileSync6("/proc/self/cgroup", "utf8"));
+      scope3 = ownScope(readFileSync6("/proc/self/cgroup", "utf8"));
     } catch {
-      scope2 = void 0;
+      scope3 = void 0;
     }
     logger.info(
       "sidecar.scope",
-      scope2 === void 0 ? "running without a scope of its own" : `running in ${scope2}`
+      scope3 === void 0 ? "running without a scope of its own" : `running in ${scope3}`
     );
     const sidecar = await startSidecar({
-      ...scope2 !== void 0 && { scope: scope2 },
+      ...scope3 !== void 0 && { scope: scope3 },
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,

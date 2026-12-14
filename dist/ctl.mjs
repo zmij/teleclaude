@@ -22914,19 +22914,43 @@ __name(parseRoleList, "parseRoleList");
 
 // src/shared/unknown-keys.ts
 var sink;
+var scopedSink;
+var scope;
 function collectUnknownKeys(parse3) {
   const outer = sink;
+  const outerScoped = scopedSink;
   const warnings = [];
+  const scoped = /* @__PURE__ */ new Map();
   sink = warnings;
+  scopedSink = scoped;
   try {
-    return { value: parse3(), warnings };
+    return { value: parse3(), warnings, scoped };
   } finally {
     sink = outer;
+    scopedSink = outerScoped;
   }
 }
 __name(collectUnknownKeys, "collectUnknownKeys");
+function setWarningScope(name) {
+  const outer = scope;
+  scope = name;
+  return outer;
+}
+__name(setWarningScope, "setWarningScope");
+function note(message) {
+  if (sink === void 0) {
+    return;
+  }
+  sink.push(message);
+  if (scope !== void 0 && scopedSink !== void 0) {
+    const list = scopedSink.get(scope) ?? [];
+    list.push(message);
+    scopedSink.set(scope, list);
+  }
+}
+__name(note, "note");
 function noteWarning(message) {
-  sink?.push(message);
+  note(message);
 }
 __name(noteWarning, "noteWarning");
 function checkUnknownKeys(map, known, where, fail) {
@@ -22941,7 +22965,7 @@ function checkUnknownKeys(map, known, where, fail) {
       );
     }
     delete map[key];
-    sink.push(
+    note(
       `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
     );
   }
@@ -25372,11 +25396,27 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
+function warningsFor(config, botName) {
+  const all = config.warnings ?? [];
+  if (botName === void 0 || config.botWarnings === void 0) {
+    return [...all];
+  }
+  const others = /* @__PURE__ */ new Set();
+  for (const [name, list] of config.botWarnings) {
+    if (name !== botName) {
+      for (const warning of list) {
+        others.add(warning);
+      }
+    }
+  }
+  return all.filter((warning) => !others.has(warning));
+}
+__name(warningsFor, "warningsFor");
 function parseConfig(text4, source = "config", managed, options2 = {}) {
-  const { value, warnings } = collectUnknownKeys(
+  const { value, warnings, scoped } = collectUnknownKeys(
     () => parseConfigBody(text4, source, managed, options2)
   );
-  return warnings.length === 0 ? value : { ...value, warnings };
+  return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
 function parseConfigBody(text4, source, managed, options2) {
@@ -25427,6 +25467,7 @@ function parseConfigBody(text4, source, managed, options2) {
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       const canonical = canonicalBotName(environment, name);
+      const outerScope = setWarningScope(canonical);
       try {
         if (!BOT_NAME.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
@@ -25699,6 +25740,8 @@ function parseConfigBody(text4, source, managed, options2) {
           throw error;
         }
         invalidBots.set(canonical, error.message);
+      } finally {
+        setWarningScope(outerScope);
       }
     }
   }
@@ -26495,11 +26538,11 @@ function parseTagActions(value, where) {
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
     throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
   }
-  const note = map["moved-note"] ?? "ephemeral";
-  if (typeof note !== "string" || !MOVED_NOTES.includes(note)) {
+  const note2 = map["moved-note"] ?? "ephemeral";
+  if (typeof note2 !== "string" || !MOVED_NOTES.includes(note2)) {
     throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
   }
-  return { moveToTopic: topic, movedNote: note };
+  return { moveToTopic: topic, movedNote: note2 };
 }
 __name(parseTagActions, "parseTagActions");
 function parseAlerts(value, where) {
@@ -29920,11 +29963,12 @@ async function checkConfig(deps, checks) {
       hint: "fix that bot's section; the other bots are not affected"
     });
   }
-  if (config.warnings !== void 0 && config.warnings.length > 0) {
+  const warnings = warningsFor(config, deps.only);
+  if (warnings.length > 0) {
     checks.push({
       name: "config",
       status: "warn",
-      detail: `${config.warnings.length} warning(s): ${config.warnings.join("; ")}`,
+      detail: `${warnings.length} warning(s): ${warnings.join("; ")}`,
       hint: "a moved key: move it where the warning says; an unknown key written for a newer teleclaude takes effect after updating, otherwise fix the typo or remove it"
     });
   }
@@ -30812,12 +30856,16 @@ async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: targetPaths(bot), configWarnings: configWarningsOf(config) };
+  return {
+    bot,
+    paths: targetPaths(bot),
+    configWarnings: configWarningsOf(config, bot.name)
+  };
 }
 __name(resolveTarget, "resolveTarget");
-function configWarningsOf(config) {
+function configWarningsOf(config, botName) {
   return [
-    ...config.warnings ?? [],
+    ...warningsFor(config, botName),
     ...[...config.invalidBots ?? []].map(
       ([name, reason]) => `bot "${name}" is set aside, its configuration is invalid: ${reason}`
     )

@@ -7657,19 +7657,43 @@ var DEFAULT_ROLES = {
 
 // src/shared/unknown-keys.ts
 var sink;
+var scopedSink;
+var scope;
 function collectUnknownKeys(parse4) {
   const outer = sink;
+  const outerScoped = scopedSink;
   const warnings = [];
+  const scoped = /* @__PURE__ */ new Map();
   sink = warnings;
+  scopedSink = scoped;
   try {
-    return { value: parse4(), warnings };
+    return { value: parse4(), warnings, scoped };
   } finally {
     sink = outer;
+    scopedSink = outerScoped;
   }
 }
 __name(collectUnknownKeys, "collectUnknownKeys");
+function setWarningScope(name) {
+  const outer = scope;
+  scope = name;
+  return outer;
+}
+__name(setWarningScope, "setWarningScope");
+function note(message) {
+  if (sink === void 0) {
+    return;
+  }
+  sink.push(message);
+  if (scope !== void 0 && scopedSink !== void 0) {
+    const list2 = scopedSink.get(scope) ?? [];
+    list2.push(message);
+    scopedSink.set(scope, list2);
+  }
+}
+__name(note, "note");
 function noteWarning(message) {
-  sink?.push(message);
+  note(message);
 }
 __name(noteWarning, "noteWarning");
 function checkUnknownKeys(map, known2, where, fail) {
@@ -7684,7 +7708,7 @@ function checkUnknownKeys(map, known2, where, fail) {
       );
     }
     delete map[key];
-    sink.push(
+    note(
       `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
     );
   }
@@ -9572,11 +9596,27 @@ function mergeManaged(root, managed, managedBy) {
   }
 }
 __name(mergeManaged, "mergeManaged");
+function warningsFor(config, botName) {
+  const all = config.warnings ?? [];
+  if (botName === void 0 || config.botWarnings === void 0) {
+    return [...all];
+  }
+  const others = /* @__PURE__ */ new Set();
+  for (const [name, list2] of config.botWarnings) {
+    if (name !== botName) {
+      for (const warning of list2) {
+        others.add(warning);
+      }
+    }
+  }
+  return all.filter((warning) => !others.has(warning));
+}
+__name(warningsFor, "warningsFor");
 function parseConfig(text2, source = "config", managed, options = {}) {
-  const { value, warnings } = collectUnknownKeys(
+  const { value, warnings, scoped } = collectUnknownKeys(
     () => parseConfigBody(text2, source, managed, options)
   );
-  return warnings.length === 0 ? value : { ...value, warnings };
+  return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
 function parseConfigBody(text2, source, managed, options) {
@@ -9627,6 +9667,7 @@ function parseConfigBody(text2, source, managed, options) {
     for (const [name, value] of Object.entries(telegram)) {
       const where = `${source}: ${section}.${name}`;
       const canonical = canonicalBotName(environment, name);
+      const outerScope = setWarningScope(canonical);
       try {
         if (!BOT_NAME.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
@@ -9899,6 +9940,8 @@ function parseConfigBody(text2, source, managed, options) {
           throw error;
         }
         invalidBots.set(canonical, error.message);
+      } finally {
+        setWarningScope(outerScope);
       }
     }
   }
@@ -10695,11 +10738,11 @@ function parseTagActions(value, where) {
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
     throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
   }
-  const note = map["moved-note"] ?? "ephemeral";
-  if (typeof note !== "string" || !MOVED_NOTES.includes(note)) {
+  const note2 = map["moved-note"] ?? "ephemeral";
+  if (typeof note2 !== "string" || !MOVED_NOTES.includes(note2)) {
     throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
   }
-  return { moveToTopic: topic, movedNote: note };
+  return { moveToTopic: topic, movedNote: note2 };
 }
 __name(parseTagActions, "parseTagActions");
 function parseAlerts(value, where) {
@@ -12508,7 +12551,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note = /* @__PURE__ */ __name((text2) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text2}
+  const note2 = /* @__PURE__ */ __name((text2) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text2}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -12519,7 +12562,7 @@ async function connectOrStart(options) {
   );
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
-    await note(
+    await note2(
       `could not start the sidecar in ${options.scopeUnit} (${why}); starting it directly`
     );
     current = await start(options.command);
@@ -12750,12 +12793,16 @@ async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: targetPaths(bot), configWarnings: configWarningsOf(config) };
+  return {
+    bot,
+    paths: targetPaths(bot),
+    configWarnings: configWarningsOf(config, bot.name)
+  };
 }
 __name(resolveTarget, "resolveTarget");
-function configWarningsOf(config) {
+function configWarningsOf(config, botName) {
   return [
-    ...config.warnings ?? [],
+    ...warningsFor(config, botName),
     ...[...config.invalidBots ?? []].map(
       ([name, reason]) => `bot "${name}" is set aside, its configuration is invalid: ${reason}`
     )
@@ -15575,6 +15622,7 @@ __name(formatOf, "formatOf");
 var RETRY_DELAYS_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var TYPING_MS = 6e4;
 var READY_WAIT_MS = 3e4;
+var ATTACH_RETRY_MS = [500, 1e3, 2e3, 5e3];
 var SidecarLink = class {
   static {
     __name(this, "SidecarLink");
@@ -15682,28 +15730,41 @@ var SidecarLink = class {
     }
   }
   async send(text2, options) {
-    const wrapped = await this.#ready();
-    if (wrapped === void 0) {
-      this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
-      return void 0;
-    }
     const format = formatOf(options);
-    try {
-      const reply = await wrapped.connection.request({
-        type: "send",
-        sessionId: wrapped.sessionId,
-        text: text2,
-        chatId: wrapped.place.chatId,
-        ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
-        ...format !== void 0 && { format },
-        ...options.silent === true && { silent: true },
-        // Only the owner's presses count; the sidecar passes them on to this link only.
-        ...options.buttons !== void 0 && { buttons: options.buttons, who: "owner" }
-      });
-      return reply.sent?.messageIds;
-    } catch (error) {
-      this.#deps.log(`sending to the owner failed: ${error.message}`);
-      return void 0;
+    let waited = 0;
+    for (let attempt = 0; ; attempt++) {
+      const wrapped = await this.#ready();
+      if (wrapped === void 0) {
+        this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
+        return void 0;
+      }
+      try {
+        const reply = await wrapped.connection.request({
+          type: "send",
+          sessionId: wrapped.sessionId,
+          text: text2,
+          chatId: wrapped.place.chatId,
+          ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
+          ...format !== void 0 && { format },
+          ...options.silent === true && { silent: true },
+          // Only the owner's presses count; the sidecar passes them on to this link only.
+          ...options.buttons !== void 0 && {
+            buttons: options.buttons,
+            who: "owner"
+          }
+        });
+        return reply.sent?.messageIds;
+      } catch (error) {
+        const wait = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1e3;
+        if (error instanceof SidecarError && error.code === "not-attached" && waited + wait <= READY_WAIT_MS) {
+          waited += wait;
+          const controller = new AbortController();
+          await this.#deps.sleep(wait, controller.signal);
+          continue;
+        }
+        this.#deps.log(`sending to the owner failed: ${error.message}`);
+        return void 0;
+      }
     }
   }
   async edit(messageId, text2, options = {}) {
