@@ -1,14 +1,21 @@
 import { createHash, createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type GithubExtensionOptions, githubExtension } from "../../extensions/github/index.js";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
-import type { AppPageDefinition, AppRouteRequest } from "../extension-sdk/index.js";
+import type {
+  AppPageDefinition,
+  AppRouteRequest,
+  ExtensionDefinition,
+} from "../extension-sdk/index.js";
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
+import type { GithubAccessConfig } from "../shared/github-access.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
@@ -19,8 +26,8 @@ import {
   type LinkDelivery,
   type SharedLinkPost,
 } from "./apps-service.js";
-import { GithubProxy } from "./github-proxy.js";
-import { GithubUsers } from "./github-users.js";
+import { EventRouter } from "./event-router.js";
+import { type BundledManifest, ExtensionHost } from "./extensions.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
@@ -88,14 +95,93 @@ interface Harness {
 
 let h: Harness;
 
+/** The GitHub extension, on for the harness's bot: its access, and what replaces GitHub. */
+interface GithubOn {
+  access: (root: string) => GithubAccessConfig;
+  options: (root: string) => GithubExtensionOptions;
+}
+
+/** The bundled GitHub extension's manifest, as the build puts it beside its module. */
+const GITHUB_MANIFEST = JSON.parse(
+  readFileSync(path.join(import.meta.dirname, "../../extensions/github/extension.json"), "utf8"),
+) as BundledManifest;
+
 async function harness(
   config: Partial<AppsConfig> = {},
-  github?: GithubProxy,
-  githubUsers?: (store: MessageStore, root: string) => GithubUsers,
-  extensionRoutes?: ExtensionRoutes,
+  github?: GithubOn,
+  routes?: ExtensionRoutes,
 ): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "apps-"));
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
+  const quiet = new Logger({ level: "info", sinks: [] });
+  // The extensions, as the sidecar has them: GitHub bundled, and on only when asked.
+  let service: AppsService | undefined;
+  const host = new ExtensionHost({
+    bot: { name: "test_bot", ownerId: OWNER, fileKey: "test_bot" },
+    hasAccess: (userId) => store.accessOf(userId, OWNER) !== "none",
+    sections:
+      github === undefined
+        ? []
+        : [{ name: "github", value: { access: github.access(root) }, where: "config: test" }],
+    load: async (name) =>
+      name === "github" && github !== undefined
+        ? (githubExtension(github.options(root)) as unknown as ExtensionDefinition)
+        : undefined,
+    bundled: new Map([["github", GITHUB_MANIFEST]]),
+    events: quiet,
+    dataDir: root,
+    router: new EventRouter({
+      store: store.watch,
+      events: quiet,
+      toSession: () => false,
+      post: async () => {},
+    }),
+    telegram: { send: async () => [1] },
+    apps: () =>
+      service === undefined
+        ? undefined
+        : {
+            push: (appId, event) => void service?.channels.push(appId, event),
+            notify: async (target, text) => {
+              notices.push(target === "owner" ? text : `${target}: ${text}`);
+            },
+            get: (appId) => {
+              const app = service?.get(appId);
+              return app === undefined
+                ? undefined
+                : {
+                    id: app.id,
+                    title: app.title,
+                    isolation: app.spec.isolation,
+                    discarded: app.discardedAt !== undefined,
+                    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
+                      route.handler.type === "extension"
+                        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
+                        : [],
+                    ),
+                  };
+            },
+            canOpen: async (appId, userId) => {
+              const app = service?.get(appId);
+              return (
+                app !== undefined &&
+                (await service?.openerAccess(app.spec.access, userId)) !== undefined
+              );
+            },
+            directLink: (appId, param) => service?.directLink({ id: appId }, param),
+          },
+  });
+  await host.start();
+  const extensionRoutes: ExtensionRoutes = routes ?? {
+    types: () => host.knownRouteTypes(),
+    handle: async (type, request) => {
+      const definition = host.appRouteType(type);
+      return definition === undefined
+        ? { status: 503, json: { error: { code: "unavailable", message: `${type} is off` } } }
+        : await definition.handle(request);
+    },
+    page: (extension, pagePath) => host.appPage(extension, pagePath),
+  };
   store.grant({ id: FRIEND, name: "Friend" }, "dm");
   const links: LinkDelivery[] = [];
   const shared: SharedLinkPost[] = [];
@@ -106,7 +192,7 @@ async function harness(
   const state = { commandChanges: 0 };
   const requests: AppRequestEvent[] = [];
   const session = { attached: false };
-  const service = new AppsService({
+  service = new AppsService({
     config: {
       publicUrl: PUBLIC_URL,
       maxApps: 3,
@@ -153,9 +239,7 @@ async function harness(
     now: () => clock.now,
     home: path.join(root, "home"),
     checkInitData: (data, now) => checkInitData(data, KEY, now),
-    ...(github !== undefined && { github }),
-    ...(githubUsers !== undefined && { githubUsers: githubUsers(store, root) }),
-    ...(extensionRoutes !== undefined && { extensionRoutes }),
+    extensionRoutes,
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -699,7 +783,7 @@ describe("extension route types", () => {
       },
     };
     await teardown();
-    h = await harness({}, undefined, undefined, routes);
+    h = await harness({}, undefined, routes);
     const manifest = JSON.stringify({ routes: { ext: { handler: { type: "echo" } } } });
     await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
     const cookie = await enter("board");
@@ -736,7 +820,7 @@ describe("extension route types", () => {
       },
     };
     await teardown();
-    h = await harness({}, undefined, undefined, routes);
+    h = await harness({}, undefined, routes);
     const manifest = JSON.stringify({ routes: { ext: { handler: { type: "echo" } } } });
     await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
     const cookie = await enter("board");
@@ -760,7 +844,7 @@ describe("extension route types", () => {
       }),
     };
     await teardown();
-    h = await harness({}, undefined, undefined, routes);
+    h = await harness({}, undefined, routes);
     const manifest = JSON.stringify({ routes: { g: { handler: { type: "gh", repo: "a/b" } } } });
     await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
     const cookie = await enter("board");
@@ -801,7 +885,7 @@ describe("extension route types", () => {
       page: (extension, pagePath) => pages.get(`${extension}/${pagePath}`),
     };
     await teardown();
-    h = await harness({}, undefined, undefined, routes);
+    h = await harness({}, undefined, routes);
     await publish(await folder("board", { "index.html": "x" }));
     const open = await fetch(`${h.base}/tlc/apps/board/_tc/x/callback?code=1`);
     expect(open.status).toBe(200);
@@ -844,19 +928,26 @@ describe("github routes", () => {
 
   it("reads GitHub through the bot's token for people with access, and nothing else", async () => {
     const asked: { url: string; auth: string | null }[] = [];
-    const github = new GithubProxy({
-      config: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] },
-      env: { GH: TOKEN },
-      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-        asked.push({ url: String(input), auth: new Headers(init?.headers).get("authorization") });
-        return new Response('[{"number":7}]', {
-          status: 200,
-          headers: { etag: '"e1"', "x-ratelimit-remaining": "4999" },
-        });
-      }) as typeof fetch,
-    });
     await teardown();
-    h = await harness({}, github);
+    h = await harness(
+      {},
+      {
+        access: () => ({ token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] }),
+        options: () => ({
+          env: { GH: TOKEN },
+          fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+            asked.push({
+              url: String(input),
+              auth: new Headers(init?.headers).get("authorization"),
+            });
+            return new Response('[{"number":7}]', {
+              status: 200,
+              headers: { etag: '"e1"', "x-ratelimit-remaining": "4999" },
+            });
+          }) as typeof fetch,
+        }),
+      },
+    );
     await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
     const cookie = await enter("board");
     const answer = await fetch(`${h.base}/tlc/apps/board/_tc/api/gh/pulls?state=all&per_page=100`, {
@@ -911,30 +1002,32 @@ describe("github-user routes", () => {
 
   async function withSignIn(actions: "approve"[] = []): Promise<void> {
     github = new FakeGithub(() => h.clock.now);
-    const proxy = new GithubProxy({
-      config: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] },
-      env: { GH: "github_pat_fake_for_tests_only" },
-      fetch: github.fetch,
-    });
+    const fake = github;
     await teardown();
-    h = await harness({}, proxy, (store, root) => {
-      const secret = path.join(root, "gh-secret");
-      return new GithubUsers({
-        config: {
-          clientId: "Iv23liFAKEFAKE00",
-          clientSecretFile: secret,
-          keyFile: path.join(root, "gh-key"),
-          actions,
-        },
-        store: store.githubUsers,
-        fetch: github.fetch,
-        now: () => h.clock.now,
-        readFile: async (file) =>
-          file === secret
-            ? Buffer.from("fake-client-secret")
-            : (await import("node:fs/promises")).readFile(file),
-      });
-    });
+    h = await harness(
+      {},
+      {
+        access: (root) => ({
+          token: { kind: "env", name: "GH" },
+          repos: ["zmij/teleclaude"],
+          userAuth: {
+            clientId: "Iv23liFAKEFAKE00",
+            clientSecretFile: path.join(root, "gh-secret"),
+            keyFile: path.join(root, "gh-key"),
+            actions,
+          },
+        }),
+        options: (root) => ({
+          env: { GH: "github_pat_fake_for_tests_only" },
+          fetch: fake.fetch,
+          now: () => h.clock.now,
+          readFile: async (file) =>
+            file === path.join(root, "gh-secret")
+              ? Buffer.from("fake-client-secret")
+              : (await import("node:fs/promises")).readFile(file),
+        }),
+      },
+    );
   }
 
   const call = (target: string, cookie: string, init: RequestInit = {}) =>
@@ -1151,6 +1244,7 @@ describe("github-user routes", () => {
   });
 
   it("refuses a notify that is neither owner nor a chat id", async () => {
+    await withSignIn();
     await expect(
       publish(
         await folder("board", {
@@ -1827,7 +1921,12 @@ describe("permanent apps", () => {
       ],
     });
     const spec = h.service.get("board")?.spec;
-    expect(spec?.routes.github?.handler).toEqual({ type: "github", repo: "acme/widgets" });
+    // GitHub is off on this bot: the route is kept as its extension's, unchecked.
+    expect(spec?.routes.github?.handler).toEqual({
+      type: "extension",
+      routeType: "github",
+      params: { repo: "Acme/Widgets" },
+    });
     const cookie = await enter("board");
     const get = (rel: string) => fetch(`${h.base}/tlc/board/${rel}`, { headers: { cookie } });
     expect(await (await get("config.json")).json()).toEqual({ repo: "acme/widgets" });
@@ -1853,15 +1952,15 @@ describe("permanent apps", () => {
           id: "board",
           mount: "/board/",
           dir: example,
-          access: "public",
-          manifest: { routes: { github: { method: "GET", handler: { type: "github" } } } },
+          access: "owner",
+          manifest: { routes: { data: { method: "GET", handler: { type: "static-json" } } } },
         },
       ],
     });
     expect(h.service.get("board")).toBeUndefined();
     const reloaded = await h.service.run({ kind: "reload", app: "board" }, "s");
     expect(reloaded.summary).toMatch(
-      /board: not updated: .*handler\.repo must be .* \(with the config's manifest: patch\)/,
+      /board: not updated: .*handler\.file .* \(with the config's manifest: patch\)/,
     );
     await rm(old, { recursive: true, force: true });
   });
@@ -3287,19 +3386,11 @@ describe("the store", () => {
     db.close();
     const store = MessageStore.open(file);
     expect(store.apps.get("demo")?.id).toBe("demo");
-    expect(store.githubUsers.userIds()).toEqual([]);
-    store.githubUsers.put({
-      userId: 42,
-      githubId: 7001,
-      login: "octo",
-      accessToken: "sealed",
-      state: "active",
-      createdAt: 1,
-      lastUsedAt: 1,
-    });
-    expect(store.githubUsers.get(42)).toMatchObject({ login: "octo", state: "active" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("SELECT count(*) AS n FROM github_users").get() as { n: number }).toEqual({
+      n: 0,
+    });
     expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
     check.close();
   });

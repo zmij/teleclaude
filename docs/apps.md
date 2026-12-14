@@ -705,17 +705,27 @@ lose access to the bot are signed out within ten minutes.
 ### Approve buttons
 
 A Telegram message can carry an **Approve** button that approves a pull request as whoever
-presses it, with the GitHub sign-in they made in an app. A session adds it to `buttons` on
-`send` (or `edit`), as any other button:
+presses it, with the GitHub sign-in they made in an app. The GitHub extension posts it: a
+session calls `github_post_approve` with the chat (`chat_id`, optional `thread_id`), the message
+(`text`, optional `format`) and the pull request:
 
 ```json
-{ "text": "✅ Approve #12", "approve": { "repo": "zmij/teleclaude", "pr": 12, "app": "board" } }
+{
+  "chat_id": -1001234567890,
+  "text": "#12 is ready",
+  "repo": "zmij/teleclaude",
+  "pr": 12,
+  "app": "board"
+}
 ```
+
+It may post only where `send` may. Under the button goes an "Open in app" link to the app at
+that pull request (`link: false` leaves it out).
 
 - `app` names an app with a `github-user` route for `repo`. Its access decides who may press
   (whoever may open the app, in any chat the message is in), and its route's `notify` hears of
   approvals. The bot needs `actions: [approve]` and `repo` in `extensions.github.repos`.
-- When the message goes out, the sidecar reads the pull request with the bot's token and keeps
+- When the message goes out, the extension reads the pull request with the bot's token and keeps
   its head commit with the button; a press approves only that commit (`stale_head` otherwise).
   Sending fails when the pull request isn't open or something above is missing.
 - **Two taps:** the first press answers "Tap Approve again within 30 seconds to approve #12 as
@@ -725,7 +735,7 @@ presses it, with the GitHub sign-in they made in an app. A session adds it to `b
   tap and every refusal (the same checks and audit row as `pulls/<n>/approve` above) come as a
   dialog they dismiss, so they can't be missed. A press never reaches the session; each is
   logged (`approve.pressed`, with the presser's id, the pull request and the outcome).
-- **Not signed in** (or the sign-in ran out): the presser alone gets a private message with a
+- **Not signed in** (or the sign-in ran out): the presser alone gets a message in that chat, which only they see, with a
   button to the app's direct link at that pull request, `t.me/<bot>?startapp=<app>__pr-<n>`
   (the app reads `pr-<n>` as its `param`); they sign in there and tap Approve again. Without a
   direct link (`apps.direct-link`) only the notice is shown.

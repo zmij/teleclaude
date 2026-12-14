@@ -4,6 +4,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { ExtensionButton } from "../extension-sdk/index.js";
 import type { AppsAction } from "../shared/apps.js";
+import { approveLabel } from "../shared/buttons.js";
 import { type Invocation, parseCodeButtonLabel } from "../shared/code-commands.js";
 import {
   type BotConfig,
@@ -76,13 +77,6 @@ import {
   pollingStopDetail,
 } from "./alerts.js";
 import { appTokenKey } from "./app-tokens.js";
-import {
-  ApproveButtons,
-  type ApprovePressAnswer,
-  type WatchApprove,
-  watchApproveOf,
-  watchPostButtons,
-} from "./approve-buttons.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -101,12 +95,11 @@ import {
   type BundledManifest,
   bundledLoader,
   bundledManifests,
+  EXTENSION_BUTTON_PREFIX,
   ExtensionHost,
   type ExtensionLoader,
   extensionKeyboard,
 } from "./extensions.js";
-import { GithubProxy } from "./github-proxy.js";
-import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -465,8 +458,6 @@ export interface SidecarDeps {
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
-  /** GitHub requests of apps' github routes (tests replace it; never the real network there). */
-  githubFetch?: typeof fetch;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
@@ -628,8 +619,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
   let apps: AppsService | undefined;
-  /** Approve buttons: their pull request's head read at send, their presses (approve-buttons.ts). */
-  const approveButtons = new ApproveButtons(() => apps);
   const commands = () =>
     mergeCommands(
       bot.commands,
@@ -794,11 +783,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (options?.buttons === undefined) {
       return send(undefined);
     }
-    // Approve buttons carry their pull request's head, read now with the bot's token.
-    const rows = await approveButtons.resolve(options.buttons);
     const { keyboard, ids } = store.createButtons(
       chatId,
-      rows,
+      options.buttons,
       options.once === true,
       Date.now(),
       options.who,
@@ -1184,7 +1171,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (request.buttons !== undefined) {
       created = store.createButtons(
         chatId,
-        await approveButtons.resolve(request.buttons),
+        request.buttons,
         false,
         Date.now(),
         request.who,
@@ -2982,58 +2969,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * A press of an Approve button: its answer is a toast; a presser who isn't
    * signed in also gets, privately, a link to the app at that pull request.
    */
-  const onApprovePress = async (
+  /**
+   * A press of an Approve button the core sent before GitHub moved into its
+   * extension (a stored button with an approve label): handed to that
+   * extension as its own press, which decides it. The press never reaches the
+   * session.
+   */
+  const onLegacyApprovePress = async (
     press: CallbackPress,
     message: NonNullable<CallbackPress["message"]>,
     button: StoredButton,
     answer: (text?: string, alert?: boolean) => Promise<void>,
   ): Promise<void> => {
-    const target = button.approve;
-    if (target === undefined) {
-      await answer();
+    if (button.approve === undefined || button.removed) {
+      await answer(button.removed ? BUTTON_ALREADY_ANSWERED : undefined);
       return;
     }
-    if (button.removed) {
-      await answer(BUTTON_ALREADY_ANSWERED);
-      return;
-    }
-    let result: ApprovePressAnswer;
-    try {
-      result = await approveButtons.press({
-        userId: press.from.id,
-        buttonId: button.id,
-        target,
-      });
-    } catch (error) {
-      log(`an Approve button press failed: ${(error as Error).message}`);
-      await answer("Something went wrong: try again later.", true);
-      return;
-    }
-    events.info("approve.pressed", "an Approve button was pressed", {
-      user_id: press.from.id,
-      repo: target.repo,
-      pr: target.pr,
-      outcome: result.outcome,
+    const handled = await onExtensionPress({
+      ...press,
+      message,
+      data: `${EXTENSION_BUTTON_PREFIX}github:${approveLabel(button.approve)}`,
     });
-    if (result.signInLink !== undefined) {
-      // Only the presser sees it (Bot API 10.4), sent before the press is answered.
-      const threadOfPress =
-        message.is_topic_message === true ? message.message_thread_id : undefined;
-      try {
-        await telegram.callApi("sendMessage", {
-          chat_id: message.chat.id,
-          text: `${result.toast} Then come back and tap Approve again.`,
-          ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
-          reply_markup: {
-            inline_keyboard: [[{ text: `Open #${target.pr} to sign in`, url: result.signInLink }]],
-          },
-          ephemeral_message_parameters: { callback_query_id: press.id },
-        });
-      } catch (error) {
-        log(`sending a sign-in link for an Approve button failed: ${(error as Error).message}`);
-      }
+    if (!handled) {
+      await answer();
     }
-    await answer(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
   };
 
@@ -3113,7 +3072,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (button.approve !== undefined) {
       // Decided by the app's access, not the bot's: whoever may open the app may
       // approve as themselves. The press never reaches the session.
-      await onApprovePress(press, message, button, answer);
+      await onLegacyApprovePress(press, message, button, answer);
       return;
     }
     const allowed = isAllowed(press.from.id);
@@ -3665,7 +3624,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
         return;
       }
-      await postWatch(chatId, threadId, text, extra as WatchApprove | undefined);
+      const messageIds = await telegram.send(chatId, text.text, {
+        threadId,
+        entities: text.entities,
+        silent: true,
+      });
+      recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
     },
     now,
   });
@@ -3722,9 +3686,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
-    // The core's Approve button under GitHub's posts, until it moves into the extension.
-    postExtra: (source, item) =>
-      source === "github" ? watchApproveOf(bot.watch?.github, item) : undefined,
     telegram: {
       send: async (chatId, text, options) => {
         const formatted = formatText(text, options.format);
@@ -3747,50 +3708,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
     },
   });
-  const postWatch = async (
-    chatId: number,
-    threadId: number | undefined,
-    text: Formatted,
-    approve: WatchApprove | undefined,
-  ): Promise<void> => {
-    {
-      const sendWith = (keyboard: InlineKeyboard | undefined) =>
-        telegram.send(chatId, text.text, {
-          threadId,
-          entities: text.entities,
-          silent: true,
-          replyMarkup: keyboard,
-        });
-      let messageIds: number[];
-      if (approve === undefined) {
-        messageIds = await sendWith(undefined);
-      } else {
-        const buttons = watchPostButtons(
-          approve,
-          apps?.directLink({ id: approve.app }, `pr-${approve.pr}`),
-        );
-        try {
-          messageIds = await withButtons(chatId, { buttons: buttons.approve }, false, sendWith);
-        } catch (error) {
-          // The Approve button couldn't be made (set-up, or GitHub): post without it.
-          events
-            .child("watch")
-            .warn(
-              "watch.approve_button_failed",
-              "a watch post went out without its Approve button",
-              { repo: approve.repo, number: approve.pr, error: (error as Error).message },
-            );
-          messageIds = await withButtons(
-            chatId,
-            buttons.linkOnly === undefined ? undefined : { buttons: buttons.linkOnly },
-            false,
-            sendWith,
-          );
-        }
-      }
-      recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
-    }
-  };
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
   const topicQueue = new TopicQueue({
@@ -3973,30 +3890,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
       tokenKey: appTokenKey(bot.token),
-      ...(bot.github !== undefined && {
-        github: new GithubProxy({
-          config: bot.github,
-          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
-          log: (event, text, attributes) => {
-            const log = events.child("apps");
-            if (event.endsWith(".failed")) {
-              log.warn(event, text, attributes);
-            } else {
-              log.debug(event, text, attributes);
-            }
-          },
-        }),
-      }),
-      ...(bot.github?.userAuth !== undefined && {
-        githubUsers: new GithubUsers({
-          config: bot.github.userAuth,
-          store: store.githubUsers,
-          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
-          log: (level, event, text, attributes) => {
-            events.child("apps")[level](event, text, attributes);
-          },
-        }),
-      }),
       extensionRoutes: {
         types: () => extensions.knownRouteTypes(),
         handle: async (type, request) => {
@@ -4022,12 +3915,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
-      },
-      notifyChat: async (chatId, text) => {
-        if (!store.canReplyTo(chatId, bot.ownerId)) {
-          throw new Error("the bot may not post in that chat");
-        }
-        await sendText(chatId, text, undefined, "sidecar", { silent: true });
       },
       commandTaken: (name) =>
         Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name)

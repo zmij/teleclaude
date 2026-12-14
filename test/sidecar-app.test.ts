@@ -8547,7 +8547,7 @@ lines.on("line", async (line) => {
       ).rejects.toThrow(/Mini Apps, which aren't set up/);
     });
 
-    it("refuses Approve buttons when apps are not set up, before sending anything", async () => {
+    it("refuses Approve buttons in a send: the GitHub extension posts them", async () => {
       await sidecar.stop();
       sidecar = await startSidecar({
         bot,
@@ -8566,9 +8566,10 @@ lines.on("line", async (line) => {
           sessionId: "s1",
           text: "PR ready",
           chatId: OWNER,
-          buttons: [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } }]],
+          // biome-ignore lint/suspicious/noExplicitAny: a field send no longer takes
+          buttons: [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } } as any]],
         }),
-      ).rejects.toThrow(/Approve buttons need Mini Apps/);
+      ).rejects.toThrow(/posted by the GitHub extension's post_approve/);
       expect(telegram.sent.length).toBe(sent);
     });
 

@@ -4,7 +4,6 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   type ApproveTarget,
-  approveLabel,
   type ButtonPress,
   type ButtonRows,
   type ButtonWho,
@@ -81,7 +80,6 @@ function replyId(message: TgMessage): number | null {
   return target !== undefined && !isEphemeral(target) ? target.message_id : null;
 }
 
-import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./github-user-store.js";
 import type { InlineKeyboard } from "./telegram.js";
 import { USAGE_SCHEMA, UsageStore } from "./usage-store.js";
 import { WELCOME_SCHEMA, WelcomeStore } from "./welcome-store.js";
@@ -106,6 +104,37 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 const SCHEMA_VERSION = 49;
+
+/**
+ * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
+ * extension keeps them now (extensions/github/user-store.ts).
+ */
+const LEGACY_GITHUB_USERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS github_users (
+    user_id            INTEGER PRIMARY KEY,
+    github_id          INTEGER NOT NULL,
+    login              TEXT    NOT NULL,
+    avatar             TEXT,
+    access_token       TEXT    NOT NULL,
+    access_expires_at  INTEGER,
+    refresh_token      TEXT,
+    refresh_expires_at INTEGER,
+    state              TEXT    NOT NULL,
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS github_actions (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    login      TEXT    NOT NULL,
+    app        TEXT    NOT NULL,
+    repo       TEXT    NOT NULL,
+    action     TEXT    NOT NULL,
+    target     TEXT    NOT NULL,
+    outcome    TEXT    NOT NULL
+  );
+`;
 
 /** `keep_until` for messages kept forever (any value far beyond real dates). */
 export const KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
@@ -215,7 +244,7 @@ export interface StoredButton {
    */
   app?: string;
   /** An Approve button: what its press approves, as the presser. */
-  approve?: Required<ApproveTarget>;
+  approve?: ApproveTarget;
 }
 
 /**
@@ -694,8 +723,6 @@ export class MessageStore {
   /** The sticker sets the bot created. */
   readonly stickers: StickerSetStore;
   readonly stickerStash: StickerStashStore;
-  /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
-  readonly githubUsers: GithubUserStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -716,7 +743,6 @@ export class MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
-    this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -908,7 +934,7 @@ export class MessageStore {
       db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
     }
     db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
-    db.exec(GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
+    db.exec(LEGACY_GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
     db.exec(STICKER_STASH_SCHEMA); // 39 → 40: stickers code commands stashed for inline answers
     if (version > 0 && version < 41) {
       // 40 → 41: stashed stickers got uploadStickerFile ids by default, which
@@ -1393,10 +1419,6 @@ export class MessageStore {
     // Resolved before anything is stored, so a refused app leaves no rows behind.
     const targets = new Map<string, AppButtonTarget>();
     for (const button of rows.flat()) {
-      if ("approve" in button && button.approve.sha === undefined) {
-        // The head is read when the message goes out (resolveApproveButtons), never asked for.
-        throw new Error("an Approve button's pull request head wasn't read");
-      }
       if ("app" in button && !targets.has(button.app)) {
         if (appButton === undefined) {
           throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
@@ -1419,16 +1441,12 @@ export class MessageStore {
               ? "copy"
               : "app" in button
                 ? "app"
-                : "approve" in button
-                  ? "approve"
-                  : "callback";
+                : "callback";
         const label = isCallbackButton(button)
           ? (button.label ?? button.text)
           : "app" in button
             ? button.app
-            : "approve" in button
-              ? approveLabel(button.approve as Required<ApproveTarget>)
-              : null;
+            : null;
         const toast = isCallbackButton(button) ? (button.toast ?? null) : null;
         const reply = isCallbackButton(button) ? (button.reply ?? null) : null;
         const buttonWho = isCallbackButton(button) ? (button.who ?? who) : "access";
@@ -1543,7 +1561,7 @@ export class MessageStore {
       ...(row.kind === "approve" &&
         row.label !== null &&
         parseApproveLabel(row.label) !== undefined && {
-          approve: parseApproveLabel(row.label) as Required<ApproveTarget>,
+          approve: parseApproveLabel(row.label) as ApproveTarget,
         }),
     };
   }

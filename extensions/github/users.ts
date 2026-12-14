@@ -20,9 +20,9 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Secret } from "../shared/config.js";
-import type { GithubUserAuthConfig } from "../shared/github-access.js";
-import type { GithubLinkState, GithubUserRow, GithubUserStore } from "./github-user-store.js";
+import { Secret } from "../../src/shared/config.js";
+import type { GithubUserAuthConfig } from "../../src/shared/github-access.js";
+import type { GithubLinkState, GithubUserRow, GithubUserStore } from "./user-store.js";
 
 /** GitHub's web origin (sign-in, token exchange) and API origin: the only hosts asked. */
 export const GITHUB_WEB = "https://github.com";

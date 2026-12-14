@@ -705,27 +705,20 @@ describe("MessageStore", () => {
   });
 
   describe("buttons", () => {
-    it("keeps an Approve button's target, head included, and reads it back on press", () => {
+    it("reads back an Approve button sent before GitHub moved into its extension", () => {
       const sha = "a".repeat(40);
-      expect(() =>
-        store.createButtons(
-          OWNER,
-          [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } }]],
-          false,
-        ),
-      ).toThrow(/head/);
-      const { keyboard, ids } = store.createButtons(
-        OWNER,
-        [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board", sha } }]],
-        false,
-        1000,
-      );
-      expect(keyboard.inline_keyboard[0]?.[0]).toEqual({
-        text: "Approve",
-        callback_data: `b:${ids[0]}`,
-      });
-      store.attachButtons(ids, 60, false);
-      expect(store.pressedButton(`b:${ids[0]}`, OWNER, 60, false)?.approve).toEqual({
+      // Written as the core wrote them then: kind approve, the target in the label.
+      const db = new DatabaseSync(file);
+      const { lastInsertRowid } = db
+        .prepare(
+          `INSERT INTO buttons (chat_id, position, kind, text, label, once, created_at)
+           VALUES (?, 0, 'approve', 'Approve', ?, 0, 1000)`,
+        )
+        .run(OWNER, `approve:board:o/r#3@${sha}`);
+      db.close();
+      const id = Number(lastInsertRowid);
+      store.attachButtons([id], 60, false);
+      expect(store.pressedButton(`b:${id}`, OWNER, 60, false)?.approve).toEqual({
         repo: "o/r",
         pr: 3,
         app: "board",

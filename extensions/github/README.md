@@ -24,6 +24,12 @@ These keys are the extension's config section: the extension reads and validates
 SDK instead of `src/shared/config.ts`. The rules that span bots, such as the anonymous budget
 shared by all bots' polls, stay as they are.
 
+## Tools
+
+- `github_post_approve` posts a message with an Approve button for a pull request
+  ([Approve buttons](../../docs/apps.md#approve-buttons)); it may post only where `send` may.
+  Approve buttons sent by the core before GitHub moved here keep working.
+
 ## Apps and identity
 
 How the extension ties bots to GitHub Apps, and whom the sessions act as on GitHub.

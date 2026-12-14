@@ -10,7 +10,6 @@ import {
   type WatchConfig,
   type WatchSessionEvent,
 } from "../../src/shared/watch.js";
-import { watchApproveOf } from "../../src/sidecar/approve-buttons.js";
 import { EventRouter } from "../../src/sidecar/event-router.js";
 import { ExtensionHost } from "../../src/sidecar/extensions.js";
 import { MessageStore } from "../../src/sidecar/store.js";
@@ -53,7 +52,7 @@ describe("the GitHub watch", () => {
       chatId: number;
       threadId?: number;
       text: string;
-      approve?: { repo: string; pr: number; app: string };
+      approve?: string;
     }[] = [];
     const now = options.now ?? (() => T0);
     const events = new Logger({
@@ -72,7 +71,8 @@ describe("the GitHub watch", () => {
       },
       staleAfterMs: () => options.staleAfterMs ?? 0,
       post: async (chatId, threadId, text, extra) => {
-        const approve = extra as { repo: string; pr: number; app: string } | undefined;
+        // The first button: the Approve button, when there is one.
+        const approve = (extra as { text: string }[][] | undefined)?.[0]?.[0]?.text;
         posts.push({
           chatId,
           ...(threadId !== undefined && { threadId }),
@@ -83,17 +83,57 @@ describe("the GitHub watch", () => {
       now,
     });
     const handle: GithubExtensionHandle = {};
-    const definition = githubExtension({ http, now, startDelayMs: 60 * MIN }, handle);
+    // GitHub's answer for a pull request's head (an Approve button reads it when it goes out).
+    const fetchFake = (async () =>
+      new Response(JSON.stringify({ state: "open", head: { sha: "d".repeat(40) } }), {
+        status: 200,
+      })) as typeof fetch;
+    const definition = githubExtension(
+      { http, now, startDelayMs: 60 * MIN, fetch: fetchFake, env: { GH: "token" } },
+      handle,
+    );
     const host = new ExtensionHost({
       bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
-      sections: [{ name: "github", value: { watch: watch.github }, where: "config: test" }],
+      sections: [
+        {
+          name: "github",
+          value: {
+            watch: watch.github,
+            access: {
+              token: { kind: "env", name: "GH" },
+              repos: ["a/b"],
+              userAuth: {
+                clientId: "Iv23liFAKEFAKE00",
+                clientSecretFile: path.join(dir, "secret"),
+                keyFile: path.join(dir, "key"),
+                actions: ["approve"],
+              },
+            },
+          },
+          where: "config: test",
+        },
+      ],
       load: async () => definition as unknown as ExtensionDefinition,
       events,
       dataDir: dir,
       router,
-      postExtra: (source, item) =>
-        source === "github" ? watchApproveOf(watch.github, item) : undefined,
       telegram: { send: async () => [1] },
+      apps: () => ({
+        push: () => {},
+        notify: async () => {},
+        get: (id) =>
+          id === "github-board"
+            ? {
+                id,
+                title: "Board",
+                isolation: "path",
+                discarded: false,
+                routes: [{ name: "gh", type: "github-user", params: { repo: "a/b" } }],
+              }
+            : undefined,
+        canOpen: async () => true,
+        directLink: () => undefined,
+      }),
     });
     hosts.push(host);
     await host.start();
@@ -219,12 +259,11 @@ describe("the GitHub watch", () => {
     // #3 is marked ready later.
     queue.push(response(200, [issue(3, { created: T0 + MIN, updated: T0 + 2 * MIN, pr: true })]));
     await svc.pollDue(true);
-    const approve = { repo: "a/b", app: "github-board" };
     expect(posts).toEqual([
       { chatId: -100123, text: "🆕 issue opened: #1" },
-      { chatId: -100123, text: "🔀 PR opened: #2", approve: { ...approve, pr: 2 } },
+      { chatId: -100123, text: "🔀 PR opened: #2", approve: "✅ Approve #2" },
       { chatId: -100123, text: "🔀 PR opened: #3" },
-      { chatId: -100123, text: "👀 PR ready for review: #3", approve: { ...approve, pr: 3 } },
+      { chatId: -100123, text: "👀 PR ready for review: #3", approve: "✅ Approve #3" },
     ]);
   });
 
