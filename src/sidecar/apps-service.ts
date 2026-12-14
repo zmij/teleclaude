@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { AppRouteAnswer, AppRouteRequest } from "../extension-sdk/index.js";
+import type { AppPageDefinition, AppRouteAnswer, AppRouteRequest } from "../extension-sdk/index.js";
 import {
   type AppAccess,
   type AppInfo,
@@ -20,7 +20,6 @@ import {
   defaultMount,
   describeAccess,
   type ExtensionRouteType,
-  type GithubActionNotify,
   idFromFolder,
   isModelHandler,
   LINKS_PER_HOUR,
@@ -58,8 +57,6 @@ import {
   versionDigest,
   writeProvidedFiles,
 } from "./apps-snapshot.js";
-import type { GithubProxy } from "./github-proxy.js";
-import type { GithubUsers } from "./github-users.js";
 import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
 import type { AppButtonTarget } from "./store.js";
 
@@ -110,6 +107,8 @@ export interface SharedLinkPost {
 export interface ExtensionRoutes {
   types: () => ReadonlyMap<string, ExtensionRouteType>;
   handle: (type: string, request: AppRouteRequest) => Promise<AppRouteAnswer>;
+  /** An extension's app page (`_tc/<extension>/<path>`), if one is registered. */
+  page?: (extension: string, path: string) => AppPageDefinition | undefined;
 }
 
 export interface AppsDeps {
@@ -162,17 +161,8 @@ export interface AppsDeps {
    * from the bot token); without it a random key, so they end with the sidecar.
    */
   tokenKey?: Buffer;
-  /** The read-only GitHub proxy behind `github` routes (#186); without it they answer 503. */
-  github?: GithubProxy;
-  /** People's GitHub sign-ins behind `github-user` routes; without it they answer 503. */
-  githubUsers?: GithubUsers;
   /** The route types extensions registered (docs/design/extensions.md#app-route-types). */
   extensionRoutes?: ExtensionRoutes;
-  /**
-   * Sends a plain notice to a chat (a github-user route's `notify`), if the
-   * bot may post there; throws otherwise.
-   */
-  notifyChat?: (chatId: number, text: string) => Promise<void>;
   events: Logger;
   now?: () => number;
   /** The home directory, which is never an app folder (tests set it). */
@@ -259,16 +249,6 @@ export class AppsService {
     return this.#deps.config;
   }
 
-  /** The GitHub proxy for `github` routes, when the bot has one. */
-  get github(): GithubProxy | undefined {
-    return this.#deps.github;
-  }
-
-  /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
-  get githubUsers(): GithubUsers | undefined {
-    return this.#deps.githubUsers;
-  }
-
   /** The route types the bot's extensions registered, and where their requests go. */
   get extensionRoutes(): ExtensionRoutes | undefined {
     return this.#deps.extensionRoutes;
@@ -277,27 +257,6 @@ export class AppsService {
   #routeTypes(): { routeTypes?: ReadonlyMap<string, ExtensionRouteType> } {
     const types = this.#deps.extensionRoutes?.types();
     return types === undefined || types.size === 0 ? {} : { routeTypes: types };
-  }
-
-  /**
-   * Tells whoever a github-user route names (`notify`) of a write made through
-   * it. A failure is logged, never shown to the page: the write is done.
-   */
-  async notifyGithubAction(notify: GithubActionNotify, text: string): Promise<void> {
-    try {
-      if (notify === "owner") {
-        await this.#deps.notifyOwner(text);
-      } else if (this.#deps.notifyChat !== undefined) {
-        await this.#deps.notifyChat(notify, text);
-      } else {
-        throw new Error("no way to post to a chat");
-      }
-    } catch (cause) {
-      this.#deps.events.warn("apps.github_notify_failed", "couldn't tell of a GitHub action", {
-        target: notify === "owner" ? "owner" : String(notify),
-        error: (cause as Error).message.slice(0, 120),
-      });
-    }
   }
 
   get basePath(): string {
@@ -1153,10 +1112,6 @@ export class AppsService {
   async sweep(): Promise<void> {
     const now = this.#now();
     this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
-    // People who lost access to the bot lose their GitHub sign-in (revoked on GitHub too).
-    await this.#deps.githubUsers?.forgetWithoutAccess(
-      (userId) => this.#deps.accessOf(userId) !== "none",
-    );
     const unusedAfter = this.#unusedAfter();
     for (const app of [...this.#apps.values()]) {
       if (app.discardedAt !== undefined) {

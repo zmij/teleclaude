@@ -63,6 +63,11 @@ export default defineExtension<ProbeConfig>({
         json: { tag: request.route.params.tag, path: request.path },
       }),
     });
+    sdk.apps.pages.register({
+      path: "hello",
+      session: false,
+      handle: async (request) => ({ status: 200, body: `hello from ${request.app.id}` }),
+    });
     sdk.tools.register({
       name: "remember",
       description: "Keeps a value.",

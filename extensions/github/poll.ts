@@ -1,5 +1,17 @@
-import type { WatchItemEvent } from "../shared/watch.js";
-import type { WatchCursor } from "./watch-store.js";
+import type { WatchItemEvent } from "../../src/shared/watch.js";
+
+/** What a repository's poll last saw, so a restart neither floods old events nor misses any. */
+export interface WatchCursor {
+  /** GitHub's own cursor: an updated_at time. */
+  since?: string;
+  /** The last request, and its ETag for a conditional repeat. */
+  url?: string;
+  etag?: string;
+  /** ms since epoch: the first look; older items are not news. */
+  baselineAt: number;
+  /** The last successful poll. */
+  polledAt?: number;
+}
 
 /**
  * The GitHub watch source: polls a public repository's issues and pull

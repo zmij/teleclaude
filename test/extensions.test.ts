@@ -10,12 +10,16 @@ import { parseRequest } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "../src/shared/watch.js";
 import { EventRouter } from "../src/sidecar/event-router.js";
-import { ExtensionHost, extensionKeyboard } from "../src/sidecar/extensions.js";
+import {
+  type BundledManifest,
+  ExtensionHost,
+  extensionKeyboard,
+} from "../src/sidecar/extensions.js";
 import { MessageStore } from "../src/sidecar/store.js";
 import probeExtension, { probe } from "./fixtures/extensions/probe.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const CALLER = { identity: "id-1", name: "main", roles: [] };
+const CALLER = { identity: "id-1", name: "main", roles: [], maySendTo: () => true };
 
 describe("extensions config", () => {
   it("turns an extension on by its section; false turns it off", () => {
@@ -96,7 +100,11 @@ describe("ExtensionHost", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function host(sections: Record<string, unknown>, known = true) {
+  async function host(
+    sections: Record<string, unknown>,
+    known = true,
+    bundled?: ReadonlyMap<string, BundledManifest>,
+  ) {
     const events = new Logger({
       level: "info",
       sinks: [(record) => logs.push(JSON.stringify(record))],
@@ -123,6 +131,7 @@ describe("ExtensionHost", () => {
       events,
       dataDir: dir,
       router,
+      ...(bundled !== undefined && { bundled }),
       telegram: {
         send: async (chatId, text, options) => {
           sent.push({ chatId, text, options });
@@ -145,6 +154,25 @@ describe("ExtensionHost", () => {
     expect(extensions.appRouteType("probe-echo")).toBeDefined();
     expect(extensions.describe()).toEqual(["extension probe: on", "  greeting: hi"]);
     expect(extensions.health()).toEqual([{ extension: "probe", ok: true, message: "on" }]);
+    await extensions.stop();
+  });
+
+  it("knows the route types of bundled extensions that are off, and serves its app pages", async () => {
+    const bundled = new Map<string, BundledManifest>([
+      ["probe", { routeTypes: { "probe-echo": { methods: ["GET"] } } }],
+      ["sleepy", { routeTypes: { "sleepy-read": { methods: ["GET", "POST"] } } }],
+    ]);
+    const { extensions } = await host({ probe: { greeting: "hi" } }, true, bundled);
+    const known = extensions.knownRouteTypes();
+    // On: its own definition, which checks params.
+    expect(known.get("probe-echo")?.off).toBeUndefined();
+    expect(known.get("probe-echo")?.check({})).toEqual(["tag is text"]);
+    // Off on this bot: known, unchecked, and marked with its extension.
+    expect(known.get("sleepy-read")).toMatchObject({ methods: ["GET", "POST"], off: "sleepy" });
+    expect(known.get("sleepy-read")?.check({ any: 1 })).toEqual([]);
+    expect(known.has("nobody")).toBe(false);
+    expect(extensions.appPage("probe", "hello")?.session).toBe(false);
+    expect(extensions.appPage("probe", "nope")).toBeUndefined();
     await extensions.stop();
   });
 

@@ -90,9 +90,14 @@ The design decisions are recorded on issue #2.
   over ssh and name their user with `auth-remote` (handled in `#gate`); they are that user, as
   if local, but name no paths: files go as contents (`target.bot.remote.ssh` in ctl). Their
   clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
-- **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). A change to its
-  tables bumps `SCHEMA_VERSION` in `src/sidecar/store.ts` and adds a migration step, so a database
-  from any older version upgrades in order; add a test that upgrades from the previous version. A
+- **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). Its schema is
+  a **baseline** (`src/sidecar/store-baseline.ts`: the whole schema at `BASELINE_VERSION`) plus
+  the migration steps after it, in `MessageStore.open` (`src/sidecar/store.ts`). A new database is
+  created from the baseline, then takes the steps after it; an older one upgrades through the old
+  steps up to the baseline (`upgradeToBaseline`), then the same. A change to the tables adds a step
+  after the baseline and bumps `SCHEMA_VERSION`; it never edits the baseline or the old steps. Add a
+  test that upgrades from the previous version. The baseline is regenerated only when the steps
+  are compacted, and a test checks that a new database matches one upgraded through every step. A
   database written by a newer version is refused. Parallel branches that both bump the version
   are renumbered by whichever merges second.
 - **The plugin (`hooks/register.ts`)** runs inside Claude Code without Node: no imports but types,
