@@ -89,7 +89,9 @@ describe("parseWrapperConfig", () => {
     refuses("add-dirs: /one", /add-dirs must be a list/);
     refuses("add-dirs: [a, 1]", /add-dirs\[1\] must be a non-empty string/);
     refuses("model: { effort: extreme }", /model\.effort takes low, medium, high, xhigh, max/);
-    refuses("spawn: { siblings: 2 }", /spawn: is planned, not built yet/);
+    refuses("spawn: { siblings: 2 }", /unknown key spawn\.siblings/);
+    refuses("spawn: { default: forever }", /spawn\.default takes persistent, transient/);
+    refuses("spawn: { root: '' }", /spawn\.root must be a non-empty string/);
     refuses("teleclaude: { bots: [a] }", /teleclaude\.bots must be a mapping/);
     refuses("teleclaude: { bots: { a: { roles: [Designer] } } }", /"Designer" is not a role/);
     refuses("teleclaude: { bots: { a: { roles: [generic] } } }", /"generic" is not a role/);
@@ -136,12 +138,25 @@ describe("effectiveRun", () => {
       roles: ["x"],
       others: [],
       configArgs: [],
+      spawn: { root: "/spawns", lifetime: "persistent" },
     });
-    expect(effectiveRun(run(), undefined, "/launch")).toEqual({
-      cwd: "/launch",
+    expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
+      cwd: "/work/launch",
       roles: [],
       others: [],
       configArgs: [],
+      spawn: { root: "/work/spawns", lifetime: "persistent" },
+    });
+  });
+
+  it("takes spawn.root and spawn.default", () => {
+    expect(
+      effectiveRun(run(), parse("spawn: { root: ~/work/spawns, default: transient }"), "/launch")
+        .spawn,
+    ).toEqual({ root: "/home/u/work/spawns", lifetime: "transient" });
+    expect(effectiveRun(run(), parse("spawn: { root: spawned }"), "/launch").spawn).toEqual({
+      root: "/etc/wrap/spawned",
+      lifetime: "persistent",
     });
   });
 
@@ -175,6 +190,7 @@ describe("effectiveRun", () => {
         "--max-turns",
         "5",
       ],
+      spawn: { root: "/etc/src/spawns", lifetime: "persistent" },
     });
   });
 
