@@ -726,6 +726,15 @@ type RequestKind =
   /** The bot's token roll-up (the owner's and control session's view). */
   | { id: number; type: "usage"; sessionId: string; range: UsageRange; by: UsageBy }
   /**
+   * What the bot's extensions offer an attached session (docs/design/extensions.md):
+   * their tools, the text of the `teleclaude:extensions` skill, their session commands.
+   */
+  | { id: number; type: "extensions"; sessionId: string }
+  /** An extension tool, called by an attached session (any; only share.* gates apply). */
+  | { id: number; type: "extension-call"; sessionId: string; tool: string; input: unknown }
+  /** `/teleclaude <extension> [<command> [args]]` from an attached session. */
+  | { id: number; type: "extension-command"; sessionId: string; extension: string; line: string }
+  /**
    * `ifUnattached`: a re-attach after a sidecar restart, refused while another session is attached.
    * `resume`: a re-attach after the session itself restarted, refused unless the bot's latest
    * attachment is this session's and it dropped (no deliberate detach, no takeover since).
@@ -1810,6 +1819,10 @@ export interface StatusResult {
   topicWatches?: string[];
   /** The bot's watches (`watch:`), one line each, with how each is doing. */
   watches?: string[];
+  /** The bot's extensions (`extensions:`): each on or why off, with its own status lines. */
+  extensions?: string[];
+  /** Each extension's health, for doctor. */
+  extensionHealth?: { extension: string; ok: boolean; message: string }[];
   /** Voice transcription: not-configured, not-installed, installing, ready, or failed: why. */
   transcription?: string;
   /** The sidecar's build: plugin version, and the release's source commit. */
@@ -1970,12 +1983,39 @@ export type InfoResult =
   | { kind: "bot"; info: BotInfo }
   | { kind: "group"; group: GroupInfo | GroupRef; error?: string };
 
+/** The largest input an extension tool call carries, as JSON text. */
+export const MAX_EXTENSION_INPUT = 256 * 1024;
+
+/** What the bot's extensions offer a session. */
+export interface ExtensionsResult {
+  tools: {
+    name: string;
+    extension: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+  }[];
+  /** The `teleclaude:extensions` skill's text ("" when no extension brings one). */
+  skill: string;
+  /** The extensions on (for `/teleclaude <extension>`). */
+  extensions: string[];
+}
+
+/** An extension tool's result, or a session command's answer. */
+export interface ExtensionAnswer {
+  text: string;
+  error?: boolean;
+}
+
 export type Response =
   | {
       type: "response";
       id: number;
       ok: true;
       status?: StatusResult;
+      /** On an extensions request. */
+      extensions?: ExtensionsResult;
+      /** On an extension-call or extension-command. */
+      extensionAnswer?: ExtensionAnswer;
       health?: HealthReport;
       metrics?: MetricData[];
       tags?: TagsResult;
@@ -2515,6 +2555,29 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         }
       }
       return { id, type, sessionId, from: (from as string).trim(), to: (to as string).trim() };
+    }
+    case "extensions":
+      return { id, type, sessionId };
+    case "extension-call": {
+      const { tool, input } = record;
+      if (typeof tool !== "string" || !/^[a-z][a-z0-9_]{0,95}$/.test(tool)) {
+        throw new ProtocolError("tool must name an extension tool");
+      }
+      // The input is the tool's own to validate (the extension's schema); only its size is ours.
+      if (JSON.stringify(input ?? {}).length > MAX_EXTENSION_INPUT) {
+        throw new ProtocolError(`input is larger than ${MAX_EXTENSION_INPUT} characters`);
+      }
+      return { id, type, sessionId, tool, input: input ?? {} };
+    }
+    case "extension-command": {
+      const { extension, line } = record;
+      if (typeof extension !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(extension)) {
+        throw new ProtocolError("extension must name an extension");
+      }
+      if (line !== undefined && (typeof line !== "string" || line.length > 4096)) {
+        throw new ProtocolError("line must be text of at most 4096 characters");
+      }
+      return { id, type, sessionId, extension, line: (line as string | undefined) ?? "" };
     }
     case "usage": {
       const range = record.range ?? "today";

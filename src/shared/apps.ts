@@ -126,7 +126,20 @@ export interface AppRoute {
      * `notify`: who hears of approvals made through it (none by default).
      */
     | { type: "github-user"; repo: string; notify?: GithubActionNotify }
+    /**
+     * A route type an extension registered (docs/design/extensions.md#app-route-types):
+     * its name, and the params the extension checked.
+     */
+    | { type: "extension"; routeType: string; params: Record<string, unknown> }
     | ModelHandler;
+}
+
+/** What parsing a manifest needs to know of a route type an extension registered. */
+export interface ExtensionRouteType {
+  /** The methods its routes answer (the first is the default); default GET. */
+  methods?: readonly ("GET" | "POST")[];
+  /** What is wrong with a route's handler params; none when fine. */
+  check: (params: Record<string, unknown>) => string[];
 }
 
 /** Who hears of a write made through a github-user route: the owner, or a chat (its id). */
@@ -631,6 +644,8 @@ export function parseAppSpec(
      * this).
      */
     previous?: Pick<AppSpec, "title" | "access" | "expiresAt" | "isolation">;
+    /** The route types the bot's extensions registered, by name. */
+    routeTypes?: ReadonlyMap<string, ExtensionRouteType>;
   },
 ): AppSpec | { errors: string[] } {
   const errors: string[] = [];
@@ -727,7 +742,7 @@ export function parseAppSpec(
       errors.push("storage-bytes must be a size such as 256KiB");
     }
   }
-  const routes = parseRoutes(map.routes, storage, errors);
+  const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
   if (access === "public") {
     // Public visitors are nobody in particular: with path isolation they get
     // files and GET static-json only, so an app that needs more can't be public.
@@ -1022,6 +1037,7 @@ function parseRoutes(
   value: unknown,
   storage: Record<string, StorageNamespace>,
   errors: string[],
+  routeTypes?: ReadonlyMap<string, ExtensionRouteType>,
 ): Record<string, AppRoute> {
   const routes: Record<string, AppRoute> = {};
   if (value === undefined) {
@@ -1058,13 +1074,19 @@ function parseRoutes(
       errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
       continue;
     }
+    const extensionType =
+      rawHandler !== null && typeof rawHandler === "object" && typeof rawHandler.type === "string"
+        ? routeTypes?.get(rawHandler.type)
+        : undefined;
     const method =
       route.method ??
-      (rawHandler !== null &&
-      typeof rawHandler === "object" &&
-      (rawHandler.type === "github" || githubUser)
-        ? "GET"
-        : "POST");
+      (extensionType !== undefined
+        ? (extensionType.methods?.[0] ?? "GET")
+        : rawHandler !== null &&
+            typeof rawHandler === "object" &&
+            (rawHandler.type === "github" || githubUser)
+          ? "GET"
+          : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -1192,6 +1214,26 @@ function parseRoutes(
         errors.push(`${at}: external handlers are not available yet`);
         break;
       default:
+        if (extensionType !== undefined) {
+          const { type, ...params } = handler as Record<string, unknown>;
+          const allowed = extensionType.methods ?? ["GET"];
+          if (!(allowed as readonly string[]).includes(method)) {
+            errors.push(`${at}: ${String(type)} routes answer ${allowed.join(" or ")}`);
+            continue;
+          }
+          const problems = extensionType.check(params);
+          if (problems.length > 0) {
+            errors.push(...problems.map((problem) => `${at}.handler: ${problem}`));
+            continue;
+          }
+          routes[name] = {
+            method,
+            access,
+            limits,
+            handler: { type: "extension", routeType: String(type), params },
+          };
+          break;
+        }
         errors.push(
           `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`,
         );

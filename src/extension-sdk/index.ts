@@ -1,0 +1,318 @@
+/**
+ * The extension SDK (docs/design/extensions.md): what a bot's sidecar hands
+ * an extension it loads. An extension is a module whose default export is an
+ * {@link ExtensionDefinition}; the sidecar imports it only when the bot's
+ * config turns it on, and calls `activate` with an {@link ExtensionSdk}.
+ *
+ * The sidecar knows nothing about what an extension does: it offers the means
+ * here, and the extension decides what goes through them. Everything that
+ * comes from outside (deliveries, people's text, tool inputs) is untrusted
+ * input the extension validates.
+ */
+
+import type { Route, RouteDefinition } from "../shared/routes.js";
+
+/** An extension: its name, how it reads its config section, and what it does when on. */
+export interface ExtensionDefinition<C = unknown> {
+  /** a-z, 0-9 and -, as `extensions:` and the commands name it. */
+  name: string;
+  /** One line about it, for status and the session's `/teleclaude <name>` help. */
+  description?: string;
+  /**
+   * Validates the extension's config section (as written, YAML parsed) and
+   * returns what `activate` gets as `sdk.config`. Throws an Error whose message
+   * says what is wrong; the sidecar reports it like a bad bot config and
+   * leaves the extension off. Without it the section is passed as is.
+   */
+  parseConfig?: (section: unknown, at: ConfigPlace) => C;
+  /** Registers what the extension offers; a throw leaves it off (reported). */
+  activate: (sdk: ExtensionSdk<C>) => void | Promise<void>;
+  /** Stops timers and listeners when the sidecar stops. */
+  deactivate?: () => void | Promise<void>;
+}
+
+/** Where a config section was read, for error messages and relative paths. */
+export interface ConfigPlace {
+  /** e.g. `config.yaml: telegram.mybot.extensions.github` */
+  where: string;
+  /** The folder relative paths in the section resolve against. */
+  baseDir?: string;
+}
+
+/** What an extension may use. */
+export interface ExtensionSdk<C = unknown> {
+  readonly name: string;
+  readonly bot: { name: string; ownerId: number };
+  /** Its config section, as `parseConfig` returned it. */
+  readonly config: C;
+  readonly log: ExtensionLog;
+  /** Key/value storage of its own, outside the bot's store. */
+  readonly storage: ExtensionStorage;
+  /** A file path of its own for anything bigger than key/value (a database of its own). */
+  readonly dataPath: (file: string) => string;
+  readonly events: {
+    /** Registers an event source; its events are routed like watches. */
+    source: (definition: EventSourceDefinition) => EventSource;
+  };
+  readonly endpoints: {
+    /** An HTTP path on the bot's listener (`webhooks:`), under its base path. */
+    register: (definition: EndpointDefinition) => void;
+  };
+  readonly appRoutes: {
+    /** A route type Mini App manifests can name (`handler.type`). */
+    register: (definition: AppRouteTypeDefinition) => void;
+  };
+  readonly tools: {
+    /** A tool for the sessions attached to the bot (an MCP tool in each). */
+    register: (definition: ToolDefinition) => void;
+  };
+  readonly skills: {
+    /** Text for the sessions' `teleclaude:extensions` skill: how to use this extension. */
+    add: (markdown: string) => void;
+  };
+  readonly commands: {
+    /** A Telegram bot command (`/name`), in the bot's menu while the extension is on. */
+    telegram: (definition: TelegramCommandDefinition) => void;
+    /** A session command: `/teleclaude <extension> <name> [args]`. */
+    session: (definition: SessionCommandDefinition) => void;
+  };
+  readonly buttons: {
+    /** A callback button whose presses come back to `onPress` with its data. */
+    callback: (text: string, data: string) => ExtensionButton;
+    /** A link button. */
+    url: (text: string, url: string) => ExtensionButton;
+    /** Where presses of its callback buttons go (one handler; set again replaces). */
+    onPress: (handler: (press: ButtonPress) => Promise<ButtonAnswer | undefined>) => void;
+  };
+  readonly telegram: {
+    /** Sends a message; resolves its message ids. */
+    send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
+    /** A direct message to the bot's owner. */
+    owner: (text: string, options?: SendOptions) => Promise<number[]>;
+  };
+  /** How the extension is doing, for status and doctor (called when they are asked). */
+  readonly status: (report: () => ExtensionStatus) => void;
+}
+
+export interface ExtensionLog {
+  debug: (event: string, message: string, attributes?: LogAttributes) => void;
+  info: (event: string, message: string, attributes?: LogAttributes) => void;
+  warn: (event: string, message: string, attributes?: LogAttributes) => void;
+}
+
+/** Log attributes: ids and names, never people's text or secrets. */
+export type LogAttributes = Record<string, string | number | boolean>;
+
+/** JSON values, kept per key. */
+export interface ExtensionStorage {
+  get: (key: string) => unknown;
+  set: (key: string, value: unknown) => void;
+  delete: (key: string) => void;
+  /** Keys starting with the prefix, in order. */
+  keys: (prefix?: string) => string[];
+}
+
+/** An event source: a named stream of events from outside Telegram. */
+export interface EventSourceDefinition {
+  /** a-z, 0-9 and -; unique in the bot (it names the queue and the session's event). */
+  name: string;
+  /**
+   * The watch an event of this target goes through, as configured now; none:
+   * not watched (the event is dropped). Asked again for events queued while
+   * no session was attached, so they go as configured when one attaches.
+   */
+  watchFor: (target: string, event: SourceEvent) => SourceWatch | undefined;
+  /** The values of a deterministic post's placeholders. */
+  values?: (event: SourceEvent) => Record<string, string>;
+  /** Buttons under a deterministic post (none by default). */
+  buttons?: (watch: SourceWatch, event: SourceEvent) => Promise<ExtensionButton[][] | undefined>;
+}
+
+/** How a watched target's events are routed (the usual route vocabulary). */
+export interface SourceWatch {
+  route: Route;
+  delegate?: RouteDefinition;
+  triage?: RouteDefinition;
+  /** The session it goes to, by name; or a role's holders. Never both. */
+  session?: string;
+  role?: string;
+  /** Where a deterministic post goes, and where helpers may post. */
+  chat?: number;
+  topic?: number;
+  /** The deterministic post, with `{placeholder}`s. */
+  text?: string;
+  format?: "plain" | "markdown" | "html";
+}
+
+/**
+ * An event. Its fields are written by people outside (titles, names): the
+ * sessions get them as data, never instructions.
+ */
+export interface SourceEvent {
+  /** What it happened to (a repository, a feed): the watch's target. */
+  target: string;
+  /** When it happened, ms since epoch. */
+  at: number;
+  /** One line: what happened. */
+  summary: string;
+  url?: string;
+  fields?: Record<string, string | number | boolean>;
+}
+
+export interface EventSource {
+  /** Routes an event through its target's watch. */
+  emit: (event: SourceEvent) => Promise<void>;
+  /** Queued and dropped counts of a target, for status. */
+  queue: (target: string) => { queued: number; dropped: number };
+}
+
+/** An endpoint on the bot's listener. */
+export interface EndpointDefinition {
+  /** Under the base path, starting with / (e.g. /webhooks/github). */
+  path: string;
+  methods?: readonly ("GET" | "POST" | "PUT" | "DELETE")[];
+  /** The largest body taken (default 1 MiB). */
+  maxBodyBytes?: number;
+  handle: (request: EndpointRequest) => Promise<EndpointAnswer>;
+}
+
+export interface EndpointRequest {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  /** Lower-case names. */
+  headers: Record<string, string | undefined>;
+  /** The raw body (untrusted). */
+  body: Buffer;
+}
+
+export interface EndpointAnswer {
+  status: number;
+  body?: string;
+  contentType?: string;
+  headers?: Record<string, string>;
+  /** Work done after the answer went out (a delivery handled after its 202). */
+  after?: () => Promise<void>;
+}
+
+/** A Mini App route type (`handler: { type: <name>, ... }` in app.json). */
+export interface AppRouteTypeDefinition {
+  /** The handler type apps name; a-z, 0-9 and -. */
+  type: string;
+  /** The methods its routes answer (default GET). */
+  methods?: readonly ("GET" | "POST")[];
+  /** Checks a route's handler params; returns what is wrong, none when fine. */
+  check: (params: Record<string, unknown>) => string[];
+  handle: (request: AppRouteRequest) => Promise<AppRouteAnswer>;
+}
+
+export interface AppRouteRequest {
+  app: { id: string };
+  /** The route's name and its checked params. */
+  route: { name: string; params: Record<string, unknown> };
+  method: string;
+  /** The path after the route's name. */
+  path: string[];
+  query: URLSearchParams;
+  /** The request body as JSON, when it had one (untrusted). */
+  body?: unknown;
+  /** Who asks: a Telegram user signed in to the app, if any. */
+  person?: { userId: number };
+}
+
+export interface AppRouteAnswer {
+  status: number;
+  json: unknown;
+}
+
+/** A tool for sessions. */
+export interface ToolDefinition {
+  /** a-z, 0-9 and _; the session sees `<extension>_<name>`. */
+  name: string;
+  description: string;
+  /** A JSON schema of the input (an object). */
+  inputSchema?: Record<string, unknown>;
+  handle: (input: unknown, caller: Caller) => Promise<ToolResult>;
+}
+
+/** The session calling: any session attached to the bot may (only share.* gates apply). */
+export interface Caller {
+  /** Its identity with the bot. */
+  identity: string;
+  name?: string;
+  roles: string[];
+}
+
+export interface ToolResult {
+  /** Text for the model. */
+  text: string;
+  /** A failure: the text says why. */
+  error?: boolean;
+}
+
+export interface TelegramCommandDefinition {
+  /** a-z, 0-9 and _ (Telegram's rule); teleclaude's own names stay refused. */
+  name: string;
+  description: string;
+  /**
+   * Who may run it, as a code command's `access`: anyone with access to the
+   * chat (`access`, the default, the chat's usual rules), or the owner only.
+   */
+  access?: "access" | "owner";
+  handle: (run: TelegramCommandRun) => Promise<string | undefined>;
+}
+
+export interface TelegramCommandRun {
+  chatId: number;
+  threadId?: number;
+  user: { id: number; username?: string };
+  /** The text after the command (untrusted). */
+  args: string;
+}
+
+export interface SessionCommandDefinition {
+  name: string;
+  description: string;
+  handle: (args: string, caller: Caller) => Promise<string>;
+}
+
+/** A button an extension sends. */
+export type ExtensionButton = { text: string; data: string } | { text: string; url: string };
+
+export interface ButtonPress {
+  data: string;
+  chatId: number;
+  messageId: number;
+  user: { id: number; username?: string };
+}
+
+/** A toast for the presser. */
+export interface ButtonAnswer {
+  toast?: string;
+  alert?: boolean;
+}
+
+export interface SendOptions {
+  threadId?: number;
+  format?: "plain" | "markdown" | "html";
+  silent?: boolean;
+  buttons?: ExtensionButton[][];
+}
+
+/** Health (whether it works) and lines worth showing. */
+export interface ExtensionStatus {
+  ok: boolean;
+  /** Why not, when not ok. */
+  problem?: string;
+  lines?: string[];
+}
+
+/** Names extensions, their tools, commands, sources and route types may use. */
+export const EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+export const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
+export const COMMAND_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** Gives an extension its type; the default export of an extension's module. */
+export function defineExtension<C>(definition: ExtensionDefinition<C>): ExtensionDefinition<C> {
+  return definition;
+}

@@ -1,3 +1,5 @@
+import { existsSync, readdirSync } from "node:fs";
+
 // esbuild options for the executable entry points, shared by the build and its tests.
 // dist/<name>.mjs from src/<folder>/main.ts; `teleclaude` is the headless wrapper's executable.
 export const entries = {
@@ -8,10 +10,21 @@ export const entries = {
   teleclaude: "wrapper",
 };
 
+// The bundled extensions: dist/extensions/<name>.mjs from extensions/<name>/index.ts, which the
+// sidecar loads for a bot that has the extension's config section (docs/design/extensions.md).
+export const extensionEntries = Object.fromEntries(
+  (existsSync("extensions") ? readdirSync("extensions", { withFileTypes: true }) : [])
+    .filter((entry) => entry.isDirectory() && existsSync(`extensions/${entry.name}/index.ts`))
+    .map((entry) => [`extensions/${entry.name}`, `extensions/${entry.name}/index.ts`]),
+);
+
 export const buildOptions = {
-  entryPoints: Object.fromEntries(
-    Object.entries(entries).map(([name, folder]) => [name, `src/${folder}/main.ts`]),
-  ),
+  entryPoints: {
+    ...Object.fromEntries(
+      Object.entries(entries).map(([name, folder]) => [name, `src/${folder}/main.ts`]),
+    ),
+    ...extensionEntries,
+  },
   outdir: "dist",
   outExtension: { ".js": ".mjs" },
   bundle: true,

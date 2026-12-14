@@ -818,6 +818,9 @@ export class AppsHttp {
         case "github-user":
           await this.#githubUserRoute(req, res, app, route.handler, restPath, person, headers);
           return;
+        case "extension":
+          await this.#extensionRoute(req, res, app, name, route, restPath, person, headers);
+          return;
         default:
           await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
           return;
@@ -1228,6 +1231,62 @@ export class AppsHttp {
   }
 
   /** A route whose handler is a storage operation: the key from the path, the body or the query. */
+  /**
+   * A route of a type an extension registered: the request goes to the
+   * extension's handler, and its answer back as JSON. An extension that is off
+   * (or failed to load) answers 503.
+   */
+  async #extensionRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    name: string,
+    route: AppRoute,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const handler = route.handler as {
+      type: "extension";
+      routeType: string;
+      params: Record<string, unknown>;
+    };
+    const routes = this.#apps.extensionRoutes;
+    if (routes?.types().has(handler.routeType) !== true) {
+      json(res, 503, headers, error("unavailable", `${handler.routeType} is not on for this bot`));
+      return;
+    }
+    let body: unknown;
+    if (req.method === "POST") {
+      const read = await readJson(req, route.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    try {
+      const answer = await routes.handle(handler.routeType, {
+        app: { id: app.id },
+        route: { name, params: handler.params },
+        method: req.method === "HEAD" ? "GET" : (req.method ?? "GET"),
+        path: restPath,
+        query: queryOf(req),
+        ...(body !== undefined && { body }),
+        ...(person.userId !== undefined && { person: { userId: person.userId } }),
+      });
+      json(res, answer.status, headers, answer.json);
+    } catch (cause) {
+      this.#apps.events.warn("apps.extension_route_failed", "an extension route failed", {
+        app: app.id,
+        route: name,
+        type: handler.routeType,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+      json(res, 500, headers, error("internal", "the extension failed"));
+    }
+  }
+
   async #storageRoute(
     req: IncomingMessage,
     res: ServerResponse,

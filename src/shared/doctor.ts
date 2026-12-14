@@ -543,6 +543,17 @@ async function checkSidecar(bot: BotConfig, deps: DoctorDeps): Promise<DoctorChe
       }),
     });
   }
+  for (const extension of status?.extensionHealth ?? []) {
+    checks.push({
+      name: `extension ${extension.extension}`,
+      status: extension.ok ? "pass" : "warn",
+      bot: bot.name,
+      detail: redact(extension.message),
+      ...(!extension.ok && {
+        hint: `/teleclaude status ${bot.name}, or /teleclaude logs ${bot.name}`,
+      }),
+    });
+  }
   if (status?.version !== undefined) {
     const running = buildLabel({
       version: status.version,

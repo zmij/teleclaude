@@ -16,6 +16,8 @@ import {
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
+  type ExtensionAnswer,
+  type ExtensionsResult,
   type HandoffResult,
   type HealthReport,
   type HistoryCount,
@@ -93,6 +95,8 @@ export interface Reply {
   topics?: TopicsResult;
   presses?: ButtonPress[];
   usage?: UsageReport;
+  extensions?: ExtensionsResult;
+  extensionAnswer?: ExtensionAnswer;
   admin?: AdminOutcome;
   access?: AccessOutcome;
   bots?: BotsOutcome;
@@ -253,6 +257,10 @@ export class SidecarConnection {
         ...(message.topics !== undefined && { topics: message.topics }),
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.usage !== undefined && { usage: message.usage }),
+        ...(message.extensions !== undefined && { extensions: message.extensions }),
+        ...(message.extensionAnswer !== undefined && {
+          extensionAnswer: message.extensionAnswer,
+        }),
         ...(message.admin !== undefined && { admin: message.admin }),
         ...(message.access !== undefined && { access: message.access }),
         ...(message.bots !== undefined && { bots: message.bots }),

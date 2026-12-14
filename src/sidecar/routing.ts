@@ -248,7 +248,16 @@ export type Route =
    * for a command handled by code, a run of the command named `code` with
    * what followed it (`args`).
    */
-  | { action: "respond"; text?: string; photo?: string; app?: string; code?: string; args?: string }
+  | {
+      action: "respond";
+      text?: string;
+      photo?: string;
+      app?: string;
+      code?: string;
+      /** An extension's command, by its name (docs/design/extensions.md#commands). */
+      extension?: string;
+      args?: string;
+    }
   | { action: "command"; command: BotCommand; args: string }
   /**
    * A forwarded message from someone with access, in a private chat: stored and
@@ -283,6 +292,7 @@ export function route(
       photo?: string | undefined;
       app?: string | undefined;
       code?: unknown;
+      extension?: string | undefined;
     }
   > = new Map(),
 ): Route {
@@ -338,6 +348,9 @@ export function route(
     const configured = responses.get(addressed.name);
     if (configured?.app !== undefined) {
       return { action: "respond", app: configured.app };
+    }
+    if (configured?.extension !== undefined) {
+      return { action: "respond", extension: addressed.name, args: addressed.args };
     }
     if (configured?.code !== undefined) {
       return { action: "respond", code: addressed.name, args: addressed.args };
