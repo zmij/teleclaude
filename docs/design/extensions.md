@@ -1,8 +1,8 @@
 # Extensions: design
 
 Status: designed, not built ([#256](https://github.com/zmij/teleclaude/issues/256)). The decisions
-here are the owner's, from the comments on #256. Builds on [Mini Apps](../apps.md) and their [SDK
-design](apps-sdk.md), [commands handled by code](../commands.md), [Watches](../watch.md) and
+here are the owner's, from the comments on #256. Builds on [Mini Apps](../apps.md) and their
+[SDK design](apps-sdk.md), [commands handled by code](../commands.md), [Watches](../watch.md) and
 [Roles](roles.md). The **bot config**, **central config** and the other words are used as defined in
 the [glossary](../glossary.md).
 
@@ -43,8 +43,8 @@ service. Everything that knows a particular service lives in an extension.
 ## The SDK surface
 
 Most of what an extension needs, the existing SDKs already cover: the [command SDK](../commands.md)
-(send, edit, react, media, storage, history, pushes to a model, `owner.send`, `log`) and the [Mini
-App SDK](apps-sdk.md) (routes, storage, live events). An extension gets the same calls. The new
+(send, edit, react, media, storage, history, pushes to a model, `owner.send`, `log`) and the
+[Mini App SDK](apps-sdk.md) (routes, storage, live events). An extension gets the same calls. The new
 parts follow.
 
 ### Event sources
@@ -137,8 +137,8 @@ The Approve button moves into the GitHub extension:
 
 - `send`'s `approve` button kind leaves the core;
 - a GitHub extension tool posts the message with the button;
-- the extension handles the press, with the same two taps, checks and audit as today ([Approve
-  buttons](../apps.md#approve-buttons));
+- the extension handles the press, with the same two taps, checks and audit as today
+  ([Approve buttons](../apps.md#approve-buttons));
 - a watch's `approve-button:` keeps working, because the watch is the extension's.
 
 ### App route types
@@ -192,7 +192,7 @@ budget shared by all bots' polls, stay as they are.
 ## How today's code maps onto it
 
 | Today                                                     | Becomes                                                            |
-|-----------------------------------------------------------|--------------------------------------------------------------------|
+| --------------------------------------------------------- | ------------------------------------------------------------------ |
 | `src/sidecar/watch-github.ts` (polling)                   | the extension's `github` event source                              |
 | `src/sidecar/watch.ts` (queue, routes, posts, topics)     | the core's generic watch routing, fed by event sources             |
 | `src/sidecar/webhook-server.ts`, `src/shared/webhooks.ts` | the core listener and endpoints; signature checks in the extension |
