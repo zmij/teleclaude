@@ -66,9 +66,11 @@ import { type Meter, MeterPool, meterArgs } from "./meter";
 import {
   type Guidance,
   guidanceText,
+  handedRoleLine,
   hasGuidance,
   mergeTools,
   readGuidance,
+  readRoleInstructions,
   toolVerdict,
 } from "./role-guidance";
 import { restoreSession, type SessionRestoreResult } from "./session-restore";
@@ -1300,6 +1302,14 @@ const HOLDINGS_BLOCK = "teleclaude";
 const GUIDANCE_BLOCK = "teleclaudeInstructions";
 /** The instructions and tool rules in force, per bot (#255). */
 const roleGuidance = new Map<string, Guidance>();
+/**
+ * Instructions of roles this session does not hold whose work reached it (a
+ * stand-in's, or handed over; #255), per bot and role. Kept in the context
+ * block; never their tool rules.
+ */
+const handedRoles = new Map<string, Map<string, string>>();
+/** Handed roles (`bot` NUL `role`) whose instructions the model has not been given yet. */
+const handedUnsaid = new Set<string>();
 /** Guidance that came during a turn, per bot (null: none any more), applied when it ends. */
 const pendingGuidance = new Map<string, Guidance | null>();
 /** Whether the guidance changed since the model last read it: the next prompt carries it. */
@@ -6599,6 +6609,7 @@ function handleLine($: EngineInterface, bot: string, line: string): void {
 
 function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void {
   const state = stateOf(bot);
+  noteHandedRoles($, bot, (event as { roleInstructions?: unknown }).roleInstructions);
   switch (event.type) {
     case "attached":
       state.attached = true;
@@ -7229,13 +7240,29 @@ function present(
   note?: string,
   envelopeNote?: string,
 ): string {
+  // A role's work that reached a session not holding the role carries the
+  // role's instructions the first time (#255); the context block keeps them.
+  const role = event.attributes.as_role;
+  const bot = event.attributes.bot;
+  const handedKey =
+    typeof role === "string" && typeof bot === "string" ? `${bot}\u0000${role}` : undefined;
+  const handed =
+    handedKey !== undefined && handedUnsaid.has(handedKey)
+      ? handedRoles.get(String(bot))?.get(String(role))
+      : undefined;
+  if (handedKey !== undefined && handed !== undefined) {
+    handedUnsaid.delete(handedKey);
+  }
+  const handedLine = handed === undefined ? undefined : handedRoleLine(String(role), handed);
   if (promptFormatOption === "envelope") {
-    return renderEnvelope(event, route, envelopeNote ?? note);
+    const told =
+      handedLine === undefined ? event : { ...event, guidance: [...event.guidance, handedLine] };
+    return renderEnvelope(told, route, envelopeNote ?? note);
   }
   // A role's work says so in prose too (#255).
-  const role = event.attributes.as_role;
-  const marked =
+  const roled =
     typeof role === "string" ? `${prose}\n(teleclaude: ${roleGuidanceLine(role)})` : prose;
+  const marked = handedLine === undefined ? roled : `${roled}\n(teleclaude: ${handedLine})`;
   return note === undefined ? marked : `${marked}\n(teleclaude: ${note}.)`;
 }
 
@@ -8851,6 +8878,12 @@ function forgetIdentityNote($: EngineInterface, bot: string): void {
     $.ui.invalidate("prompt.context");
   }
   receiveGuidance($, bot, null);
+  handedRoles.delete(bot);
+  for (const key of [...handedUnsaid]) {
+    if (key.startsWith(`${bot}\u0000`)) {
+      handedUnsaid.delete(key);
+    }
+  }
 }
 
 /**
@@ -8895,7 +8928,41 @@ function applyPendingGuidance($: EngineInterface): void {
 
 /** The owner's instructions for the model, all bots together; undefined when none. */
 function roleGuidanceText(): string | undefined {
-  return guidanceText([...roleGuidance].sort(([a], [b]) => a.localeCompare(b)));
+  const bots = new Set([...roleGuidance.keys(), ...handedRoles.keys()]);
+  const byBot: [string, Guidance][] = [...bots].sort().map((bot) => {
+    const own = roleGuidance.get(bot) ?? { roles: [], tools: { allow: [], deny: [] } };
+    const handed = [...(handedRoles.get(bot) ?? [])].map(([role, instructions]) => ({
+      role,
+      instructions,
+    }));
+    return [bot, handed.length === 0 ? own : { ...own, handed }];
+  });
+  return guidanceText(byBot);
+}
+
+/**
+ * Keeps the instructions of roles this session does not hold that came with
+ * their work (#255): the first such work shows them; the context block keeps
+ * them across /clear and compaction. A changed text is shown again.
+ */
+function noteHandedRoles($: EngineInterface, bot: string, raw: unknown): void {
+  const given = readRoleInstructions(raw);
+  if (given.size === 0) {
+    return;
+  }
+  const known = handedRoles.get(bot) ?? new Map<string, string>();
+  let changed = false;
+  for (const [role, text] of given) {
+    if (known.get(role) !== text) {
+      known.set(role, text);
+      handedUnsaid.add(`${bot}\u0000${role}`);
+      changed = true;
+    }
+  }
+  handedRoles.set(bot, known);
+  if (changed) {
+    $.ui.invalidate("prompt.context");
+  }
 }
 
 /** What the session holds with its attached bots, for the context block; undefined when none. */

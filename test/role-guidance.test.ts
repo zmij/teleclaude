@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   type Guidance,
   guidanceText,
+  handedRoleLine,
   hasGuidance,
   mergeTools,
   readGuidance,
+  readRoleInstructions,
   ruleMatches,
   toolVerdict,
 } from "../hooks/role-guidance.js";
@@ -114,5 +116,47 @@ describe("role guidance in the plugin (#255)", () => {
       rule: "Bash(git:*)",
     });
     expect(toolVerdict(tools, "Write", { file_path: "/a" })).toBeUndefined();
+  });
+
+  it("reads the instructions of roles whose work was handed to a session, dropping what is not", () => {
+    expect(readRoleInstructions(undefined).size).toBe(0);
+    expect(readRoleInstructions("held").size).toBe(0);
+    const found = readRoleInstructions({
+      held: "Mind the tests.",
+      "front-desk": "Answer.",
+      Bad: "x",
+      empty: "  ",
+      number: 3,
+      long: "y".repeat(30_000),
+    });
+    expect([...found.keys()]).toEqual(["held", "front-desk", "long"]);
+    expect(found.get("long")).toHaveLength(20_000);
+  });
+
+  it("names the role and its instructions on the first handed work", () => {
+    const line = handedRoleLine("held", "Mind the tests.");
+    expect(line).toContain("does not hold the held role");
+    expect(line).toContain("Mind the tests.");
+  });
+
+  it("renders a handed role's instructions, but not a role the session holds, and no tool rules for it", () => {
+    const guidance: Guidance = {
+      roles: [{ role: "coder", instructions: "Code." }],
+      tools: NONE,
+      handed: [
+        { role: "held", instructions: "Mind the tests." },
+        { role: "coder", instructions: "Code again." },
+      ],
+    };
+    expect(
+      hasGuidance({ roles: [], tools: NONE, handed: [{ role: "held", instructions: "x" }] }),
+    ).toBe(true);
+    const text = guidanceText([["bot", guidance]]) ?? "";
+    expect(text).toContain(
+      'As the held role (as_role="held"), for its work handed to this session',
+    );
+    expect(text).toContain("Mind the tests.");
+    expect(text).not.toContain("Code again.");
+    expect(text).not.toContain("Tools");
   });
 });

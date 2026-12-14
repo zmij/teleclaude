@@ -2148,7 +2148,16 @@ export interface WrapResult {
  * An event as the sidecar sends it: a role's work (not a message, which says
  * so in its own `role`) names the role it was dispatched through (#255).
  */
-export type RoutedEvent = SessionEvent & { asRole?: string };
+export type RoutedEvent = SessionEvent & {
+  asRole?: string;
+  /**
+   * The instructions of roles whose work this carries (`asRole`, or a
+   * message's `role`) that the receiving session does not hold, by role: a
+   * stand-in's, or work the owner handed over (#255). The plugin gives them
+   * to the model with the first such work, then keeps them in its context.
+   */
+  roleInstructions?: Record<string, string>;
+};
 
 export type ServerMessage = Response | { type: "event"; event: RoutedEvent };
 
