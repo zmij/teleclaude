@@ -2084,7 +2084,12 @@ describe("sidecar IPC: threaded DMs per session (#225)", () => {
       threadId: topics.known(beta),
     });
     await ctl({ type: "send", sessionId: "b", text: "elsewhere", threadId: 9 });
-    expect(owner.all.at(-1)).toEqual({ chatId: OWNER_CHAT, text: "elsewhere", threadId: 9 });
+    // Outside its own topic, the post starts with who wrote it (attribution; plain here).
+    expect(owner.all.at(-1)).toEqual({
+      chatId: OWNER_CHAT,
+      text: "beta\nelsewhere",
+      threadId: 9,
+    });
   });
 
   it("marks a detached session's topic offline, holds its messages and delivers them on return", async () => {

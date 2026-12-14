@@ -141,6 +141,26 @@ describe("parseRequest", () => {
     );
   });
 
+  it("takes the session's model on attach and in session-model, one short line (attribution)", () => {
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", model: " opus " })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+      model: "opus",
+    });
+    expect(parseRequest({ id: 2, type: "session-model", sessionId: "s", model: "sonnet" })).toEqual(
+      { id: 2, type: "session-model", sessionId: "s", model: "sonnet" },
+    );
+    for (const model of ["", "a\nb", "m".repeat(129), 3]) {
+      expect(() => parseRequest({ id: 3, type: "session-model", sessionId: "s", model })).toThrow(
+        /model must be/,
+      );
+    }
+    expect(() => parseRequest({ id: 4, type: "attach", sessionId: "s", model: "" })).toThrow(
+      /model must be/,
+    );
+  });
+
   it("takes roles on attach and in a roles request, as role names (roles)", () => {
     expect(
       parseRequest({

@@ -1366,6 +1366,12 @@ function currentGuidance(bot: string): Guidance | undefined {
 }
 /** Whether the main loop is in a turn: guidance changes wait for its end. */
 let mainTurnRunning = false;
+/**
+ * The session's model as last reported to the bots it attached to (on attach,
+ * and at the start of a turn when it changed): the sidecar names it in the
+ * attribution of the session's posts (docs/design/fan-out.md).
+ */
+let lastSessionModel: string | undefined;
 /** The project file's location (the `projectFile` option), relative to the project or absolute. */
 let projectFileOption = DEFAULT_PROJECT_FILE;
 /** The `permissionRelay` option: whether the permission relay's hooks are registered. */
@@ -4161,6 +4167,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       mainTurnRunning = true;
       startMeteredTurn(e.text);
+      await reportModelChange($);
       // The main loop's turn: it streams a draft when it answers a private chat.
       const pending = pendingDraft;
       activeDraft =
@@ -8283,7 +8290,42 @@ async function attachRoleArgs($: EngineInterface, bot: string): Promise<string[]
   if ((await frontDeskBeliefs($))[bot] === true) {
     args.push("--was-front");
   }
+  // The session's model, for the attribution of its posts (docs/design/fan-out.md).
+  const model = await sessionModel($);
+  if (model !== undefined) {
+    lastSessionModel = model;
+    args.push(`--model=${model}`);
+  }
   return args;
+}
+
+/** The main loop's model, as `/model` shows it; undefined when the engine cannot say. */
+async function sessionModel($: EngineInterface): Promise<string | undefined> {
+  try {
+    const model = (await $.session.model()).trim();
+    return model === "" ? undefined : model;
+  } catch {
+    // Not every engine build answers; the attribution then names the session only.
+    return undefined;
+  }
+}
+
+/**
+ * Tells the attached bots when the session's model changed since it last
+ * reported it, so its posts name the model it runs on. A sidecar from before
+ * attribution refuses the request; its posts carry no model then.
+ */
+async function reportModelChange($: EngineInterface): Promise<void> {
+  const model = await sessionModel($);
+  if (model === undefined || model === lastSessionModel) {
+    return;
+  }
+  lastSessionModel = model;
+  for (const [bot, state] of bots) {
+    if (state.attached) {
+      await ctl($, ["session-model", `--model=${model}`], bot);
+    }
+  }
 }
 
 /**

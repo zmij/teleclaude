@@ -367,6 +367,17 @@ sessions at once ([design](design/fan-out.md)):
   The sidecar keeps each fan-out once, in its store, for the bot's retention, so answers find
   their way back after a restart too.
 
+### Who wrote it
+
+With several sessions posting in your private chat, the sidecar starts each post a session makes
+outside its own topic (in General, another session's topic, Status) with an italic line naming
+the session and its model: _design · opus reply_ for a post that answers a message (an `@all`, or
+a message the session was handed there), _design · opus_ for one that answers nothing. Posts in a
+session's own topic get none: the topic already says who it is. Nor do posts while the sessions
+have no topics of their own (one session), posts in other people's private chats, or ephemeral
+ones. The plugin reports the session's model when it attaches and when it changes; until it is
+known, the line names the session only. An edit of the post keeps the line.
+
 ## Examples
 
 A front desk, a design session and a coder:
@@ -396,8 +407,8 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
-- **Fan-out, beyond your private chat:** `@all` in groups (the group watch), attribution of the
-  answers, `session_send` to `role:<name>`, and a role's `response:` (`each` or `collect`) for its
+- **Fan-out, beyond your private chat:** `@all` in groups (the group watch) and the attribution of
+  its answers there, `session_send` to `role:<name>`, and a role's `response:` (`each` or `collect`) for its
   `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.

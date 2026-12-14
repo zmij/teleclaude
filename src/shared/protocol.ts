@@ -847,7 +847,14 @@ type RequestKind =
        * does not hold it now is told so, once.
        */
       wasFront?: boolean;
+      /**
+       * The session's model (as `/model` shows it), for the attribution of its
+       * posts (docs/design/fan-out.md); `session-model` reports a change.
+       */
+      model?: string;
     }
+  /** The attached session's model changed (or is reported late): for the attribution of its posts. */
+  | { id: number; type: "session-model"; sessionId: string; model: string }
   | { id: number; type: "detach"; sessionId: string }
   /**
    * Sets the attached session's roles on this bot (#255): a person's command
@@ -2809,10 +2816,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
+      const model = record.model === undefined ? undefined : parseModelName(record.model);
       return {
         id,
         type,
         sessionId,
+        ...(model !== undefined && { model }),
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
@@ -2822,6 +2831,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(identity !== undefined && { identity }),
       };
     }
+    case "session-model":
+      return { id, type, sessionId, model: parseModelName(record.model) };
     case "rename": {
       const name = record.name;
       if (typeof name !== "string") {
@@ -3983,6 +3994,21 @@ function optionalInteger(record: Record<string, unknown>, name: string): number 
 }
 
 /** What a session says about itself when it attaches (#225); metadata, never authentication. */
+/** The longest model name a session may report. */
+const MAX_MODEL_NAME = 128;
+
+/** A session's model as it reports it: a non-empty single-line string. */
+function parseModelName(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new ProtocolError("model must be a string");
+  }
+  const model = value.trim();
+  if (model === "" || model.length > MAX_MODEL_NAME || /[\r\n]/.test(model)) {
+    throw new ProtocolError(`model must be one line of 1-${MAX_MODEL_NAME} characters`);
+  }
+  return model;
+}
+
 export interface IdentityClaimInput {
   id?: string;
   name?: string;

@@ -11,7 +11,10 @@
 //       --roles=<a,b> the session's roles on the bot (docs/design/roles.md; empty: cleared, the
 //       bot's default), as its plugin kept them from a person's command, or with --roles-from=launch as
 //       given at launch (`teleclaude run --role`); --was-front: the session was last told it
-//       holds the front desk (told once if it no longer does)
+//       holds the front desk (told once if it no longer does); --model=<id>: the session's model,
+//       for the attribution of its posts (docs/design/fan-out.md)
+//   node ctl.mjs session-model --session <id> --model=<id> [--bot <name>]   (the attached
+//       session's model changed: its posts name the new one)
 //   node ctl.mjs roles --session <id> --roles=<a,b> [--bot <name>]   (a person's
 //       `/teleclaude role` in the attached session: its roles from now on; empty: the bot's default)
 //   node ctl.mjs lead --session <id> --role=<role> [--bot <name>]   (a person's
@@ -490,7 +493,13 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.takeover === true && { takeover: true }),
         ...attachRoles(),
         ...(values["was-front"] === true && { wasFront: true }),
+        ...(values.model !== undefined && values.model !== "" && { model: values.model }),
       };
+    case "session-model":
+      if (values.model === undefined || values.model === "") {
+        throw new Error("--model is required");
+      }
+      return { type: "session-model", sessionId, model: values.model };
     case "roles":
       if (values.roles === undefined) {
         throw new Error("--roles is required (empty: cleared, the bot's default role)");
