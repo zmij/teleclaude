@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { AppRouteAnswer, AppRouteRequest } from "../extension-sdk/index.js";
 import {
   type AppAccess,
   type AppInfo,
@@ -18,6 +19,7 @@ import {
   DIRECT_LINK_MAIN,
   defaultMount,
   describeAccess,
+  type ExtensionRouteType,
   type GithubActionNotify,
   idFromFolder,
   isModelHandler,
@@ -104,6 +106,12 @@ export interface SharedLinkPost {
   url: string;
 }
 
+/** The app route types extensions registered (docs/design/extensions.md). */
+export interface ExtensionRoutes {
+  types: () => ReadonlyMap<string, ExtensionRouteType>;
+  handle: (type: string, request: AppRouteRequest) => Promise<AppRouteAnswer>;
+}
+
 export interface AppsDeps {
   config: AppsConfig;
   /** The listener's base path ("" or such as /tlc). */
@@ -158,6 +166,8 @@ export interface AppsDeps {
   github?: GithubProxy;
   /** People's GitHub sign-ins behind `github-user` routes; without it they answer 503. */
   githubUsers?: GithubUsers;
+  /** The route types extensions registered (docs/design/extensions.md#app-route-types). */
+  extensionRoutes?: ExtensionRoutes;
   /**
    * Sends a plain notice to a chat (a github-user route's `notify`), if the
    * bot may post there; throws otherwise.
@@ -257,6 +267,16 @@ export class AppsService {
   /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
   get githubUsers(): GithubUsers | undefined {
     return this.#deps.githubUsers;
+  }
+
+  /** The route types the bot's extensions registered, and where their requests go. */
+  get extensionRoutes(): ExtensionRoutes | undefined {
+    return this.#deps.extensionRoutes;
+  }
+
+  #routeTypes(): { routeTypes?: ReadonlyMap<string, ExtensionRouteType> } {
+    const types = this.#deps.extensionRoutes?.types();
+    return types === undefined || types.size === 0 ? {} : { routeTypes: types };
   }
 
   /**
@@ -729,6 +749,7 @@ export class AppsService {
         folder: path.basename(action.dir),
         now,
         allowPublic: false,
+        ...this.#routeTypes(),
         ...(previous !== undefined && {
           previous: {
             title: previous.spec.title,
@@ -1004,7 +1025,7 @@ export class AppsService {
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path.basename(config.dir), now, allowPublic: true },
+      { folder: path.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() },
     );
     if ("errors" in parsed) {
       const patched = config.manifest === undefined ? "" : " (with the config's manifest: patch)";

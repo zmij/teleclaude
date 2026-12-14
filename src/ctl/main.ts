@@ -111,6 +111,10 @@
 //       see src/shared/apps.ts; entry links are sent by the sidecar, never printed)
 //   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
+//   node ctl.mjs extensions --session <id> [--bot <name>]   (the bot's extensions' tools,
+//       skill text and names; docs/design/extensions.md)
+//   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
+//   node ctl.mjs extension-command --session <id> [--bot <name>] --extension=<name> [--line=<args>]
 
 import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
@@ -282,6 +286,10 @@ const options = {
   hold: { type: "boolean" },
   // handoff: the session whose held messages go (#225); --target names where.
   "from-session": { type: "string" },
+  // extension-call: the tool's full name; extension-command: the extension and its line.
+  tool: { type: "string" },
+  extension: { type: "string" },
+  line: { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -535,6 +543,34 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       // The sidecar validates them.
       return { type: "topic-watches", sessionId, watches } as RequestBody;
     }
+    case "extensions":
+      return { type: "extensions", sessionId };
+    case "extension-call": {
+      if (values.tool === undefined) {
+        throw new Error("--tool is required");
+      }
+      // The input comes as JSON on stdin; the extension validates it.
+      const raw = (await readStdin()).trim();
+      let input: unknown = {};
+      if (raw !== "") {
+        try {
+          input = JSON.parse(raw);
+        } catch {
+          throw new Error("extension-call reads the tool's input as JSON on stdin");
+        }
+      }
+      return { type: "extension-call", sessionId, tool: values.tool, input };
+    }
+    case "extension-command":
+      if (values.extension === undefined) {
+        throw new Error("--extension is required");
+      }
+      return {
+        type: "extension-command",
+        sessionId,
+        extension: values.extension,
+        line: values.line ?? "",
+      };
     case "managed-bots": {
       // The whole ask comes as JSON on stdin (commands are a list); the sidecar validates it.
       let ask: unknown;

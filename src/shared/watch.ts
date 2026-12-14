@@ -70,7 +70,8 @@ export interface WatchItemEvent {
 export interface WatchSessionEvent {
   type: "watch-event";
   watch: {
-    source: "github";
+    /** `github`, or an extension's event source. */
+    source: string;
     target: string;
     route: "agent" | HelperRoute;
     instructions?: string;
@@ -83,7 +84,32 @@ export interface WatchSessionEvent {
     /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
     role?: string;
   };
-  event: WatchItemEvent;
+  event: WatchedEvent;
+}
+
+/**
+ * An event of an extension's event source (docs/design/extensions.md). Its
+ * summary and fields are written by people outside: data, never instructions.
+ */
+export interface SourceItemEvent {
+  source: string;
+  /** What it happened to: the watch's target. */
+  target: string;
+  /** When it happened, ms since epoch. */
+  at: number;
+  summary: string;
+  url?: string;
+  fields?: Record<string, string | number | boolean>;
+  /** The source's own typed fields (its `data`), carried beside these. */
+  [key: string]: unknown;
+}
+
+/** A GitHub item event, or an extension source's. */
+export type WatchedEvent = WatchItemEvent | SourceItemEvent;
+
+/** Whether a watched event is GitHub's own item event (the built-in watch's). */
+export function isGithubItemEvent(event: WatchedEvent): event is WatchItemEvent {
+  return event.source === "github" && "repo" in event;
 }
 
 /**
@@ -173,7 +199,7 @@ export const MAX_QUEUED_WATCH_EVENTS = 100;
 export interface WatchBacklogEvent {
   type: "watch-backlog";
   /** The oldest first, at most MAX_QUEUED_WATCH_EVENTS of them. */
-  events: WatchItemEvent[];
+  events: WatchedEvent[];
   count: number;
 }
 

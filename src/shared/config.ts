@@ -438,6 +438,12 @@ export interface BotConfig {
    * source and the repositories apps may read through `github` routes (#186).
    */
   github?: GithubAccessConfig;
+  /**
+   * Extensions (`extensions:`, docs/design/extensions.md): each one named
+   * there is on for the bot, with its section as written; the extension
+   * validates it when the sidecar loads it.
+   */
+  extensions?: ExtensionSection[];
   /** Inline mode (`inline:`): what `@bot <query>` answers in any chat (#184). */
   inline?: InlineConfig;
   /**
@@ -870,6 +876,8 @@ export interface CommandConfig {
   ephemeral?: boolean;
   /** The sidecar answers with an entry link to this app (or a refusal); see docs/apps.md. */
   app?: string;
+  /** An extension's command, answered by that extension (docs/design/extensions.md#commands). */
+  extension?: string;
   /** Handled by a program the sidecar runs for each call (#165); see docs/commands.md. */
   code?: CodeCommandSpec;
   /**
@@ -1257,6 +1265,7 @@ function parseConfigBody(
             "wrapper",
             "share",
             "roles",
+            "extensions",
           ],
           where,
         );
@@ -1289,6 +1298,10 @@ function parseConfigBody(
           bot.apps === undefined || bot.apps === null
             ? undefined
             : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        const extensions =
+          bot.extensions === undefined || bot.extensions === null
+            ? undefined
+            : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         let github: GithubAccessConfig | undefined;
         if (bot.github !== undefined && bot.github !== null) {
           try {
@@ -1531,6 +1544,7 @@ function parseConfigBody(
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
           ...(github !== undefined && { github }),
+          ...(extensions !== undefined && { extensions }),
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
@@ -2213,6 +2227,51 @@ function parseSidecar(value: unknown, base: boolean, where: string): boolean {
     throw new ConfigError(`${where}: scope must be true or false`);
   }
   return map.scope;
+}
+
+/** An extension's section of a bot's config (`extensions.<name>`), validated by the extension. */
+export interface ExtensionSection {
+  name: string;
+  /** The section as written (`true` or an empty map: on with nothing to set). */
+  value: unknown;
+  /** Where it was read, for the extension's error messages. */
+  where: string;
+  /** The settings file's folder, when the section came from one (relative paths). */
+  baseDir?: string;
+}
+
+/** The extension names `extensions:` may use (docs/design/extensions.md). */
+export const EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * `extensions:` — a map of extension name to its section. Only the names are
+ * checked here: each extension validates its own section when it loads, and
+ * reports what is wrong there. `false` turns one off.
+ */
+export function parseExtensionSections(
+  value: unknown,
+  where: string,
+  baseDir?: string,
+): ExtensionSection[] {
+  const map = expectMap(value, where);
+  const sections: ExtensionSection[] = [];
+  for (const [name, section] of Object.entries(map)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`,
+      );
+    }
+    if (section === false) {
+      continue;
+    }
+    sections.push({
+      name,
+      value: section === true || section === null ? {} : section,
+      where: `${where}.${name}`,
+      ...(baseDir !== undefined && { baseDir }),
+    });
+  }
+  return sections;
 }
 
 function rejectUnknownKeys(map: Record<string, unknown>, known: string[], where: string): void {

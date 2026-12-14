@@ -3,6 +3,7 @@ import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { hostname, userInfo } from "node:os";
 import path from "node:path";
+import type { Caller } from "../extension-sdk/index.js";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
 import type { ButtonPress } from "../shared/buttons.js";
@@ -31,6 +32,8 @@ import {
   type DownloadRequest,
   type DownloadResult,
   type ErrorCode,
+  type ExtensionAnswer,
+  type ExtensionsResult,
   type FormattingOption,
   type HealthReport,
   type HistoryMessage,
@@ -323,6 +326,12 @@ export interface SidecarServerOptions {
   meter?: (sessionId: string, label: string | undefined, meter: Meter, message: boolean) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
+  /** The bot's extensions (docs/design/extensions.md): what they offer sessions. */
+  extensions?: {
+    list: () => ExtensionsResult;
+    call: (tool: string, input: unknown, caller: Caller) => Promise<ExtensionAnswer>;
+    command: (extension: string, line: string, caller: Caller) => Promise<string>;
+  };
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
   /** Who may reach the session: list, revoke, or ask the owner to grant. Throws to refuse. */
@@ -3980,6 +3989,41 @@ export class SidecarServer {
         } catch (error) {
           this.#respond(connection, id, "transfer-failed", error as Error);
         }
+        return;
+      }
+      case "extensions":
+      case "extension-call":
+      case "extension-command": {
+        // Any attached session may use what the extensions offer: no other gate (#258).
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const hosted = this.#options.extensions;
+        if (request.type === "extensions") {
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            extensions: hosted?.list() ?? { tools: [], skill: "", extensions: [] },
+          });
+          return;
+        }
+        const identity = this.#identityOf(sessionId);
+        const caller: Caller = {
+          identity,
+          ...(this.#identities.get(sessionId)?.name !== undefined && {
+            name: this.#identities.get(sessionId)?.name as string,
+          }),
+          roles: this.rolesOf(identity).held,
+        };
+        const extensionAnswer =
+          hosted === undefined
+            ? { text: "this bot has no extensions", error: true }
+            : request.type === "extension-call"
+              ? await hosted.call(request.tool, request.input, caller)
+              : { text: await hosted.command(request.extension, request.line, caller) };
+        this.#write(connection, { type: "response", id, ok: true, extensionAnswer });
         return;
       }
       case "usage": {

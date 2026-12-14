@@ -1,12 +1,10 @@
 import type { Formatted } from "../shared/format.js";
-import { routeNames } from "../shared/routes.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import {
   describeRepoWatch,
   type GithubWatchConfig,
   githubEventName,
   isPolled,
-  MAX_QUEUED_WATCH_EVENTS,
   type RepoWatch,
   type WatchBacklogEvent,
   type WatchConfig,
@@ -15,7 +13,7 @@ import {
   wantsApproveButton,
   watchValues,
 } from "../shared/watch.js";
-import { renderTemplate } from "../shared/welcome.js";
+import { EventRouter } from "./event-router.js";
 import { GITHUB_API, type HttpGet, pollGithubRepo, webhookEvent } from "./watch-github.js";
 import type { WatchStore } from "./watch-store.js";
 
@@ -23,7 +21,8 @@ import type { WatchStore } from "./watch-store.js";
  * Watches (`watch:`): the sidecar polls sources outside Telegram and routes
  * what happens there like a tag routes a message: to the main session
  * (`agent`), a helper (`delegate`, `triage`), or a templated post
- * (`deterministic`). The one source so far is GitHub, polled anonymously.
+ * (`deterministic`). This is the GitHub source; the routing itself is the
+ * core's (event-router.ts), which extensions' event sources share.
  */
 
 export interface WatchDeps {
@@ -31,8 +30,14 @@ export interface WatchDeps {
   store: WatchStore;
   http: HttpGet;
   events: Logger;
+  /**
+   * The router GitHub's events go through (the app's, shared with
+   * extensions' sources). Without it the service makes one of its own from
+   * `toSession`, `post` and `staleAfterMs`.
+   */
+  router?: EventRouter;
   /** Hands an event to the attached session; false when none is attached. */
-  toSession: (event: WatchSessionEvent | WatchBacklogEvent) => boolean;
+  toSession?: (event: WatchSessionEvent | WatchBacklogEvent) => boolean;
   /** The bot's stale-after (0: off): queued events older than this are summarised. */
   staleAfterMs?: () => number;
   /**
@@ -40,7 +45,7 @@ export interface WatchDeps {
    * Approve button for that pull request (through the app's sign-in) and a
    * link opening the app at it.
    */
-  post: (
+  post?: (
     chatId: number,
     threadId: number | undefined,
     text: Formatted,
@@ -81,11 +86,30 @@ export class WatchService {
   #pausedUntil = 0;
   #running: Promise<void> | undefined;
   #stopped = false;
-  #flushing: Promise<void> | undefined;
+  readonly #router: EventRouter;
 
   constructor(deps: WatchDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#router =
+      deps.router ??
+      new EventRouter({
+        store: deps.store,
+        events: deps.events,
+        toSession: deps.toSession ?? (() => false),
+        ...(deps.staleAfterMs !== undefined && { staleAfterMs: deps.staleAfterMs }),
+        post: async (chatId, threadId, text, extra) => {
+          await deps.post?.(chatId, threadId, text, extra as WatchApprove | undefined);
+        },
+        now: this.#now,
+      });
+    this.#router.register<RepoWatch & { target: string }, WatchItemEvent>({
+      name: "github",
+      watchFor: (target, event) => this.#watchFor(target, event),
+      values: watchValues,
+      attributes: (watch, event) => this.#attributes(watch, event),
+      extra: (watch, event) => this.#approve(watch, event),
+    });
   }
 
   get #github(): GithubWatchConfig | undefined {
@@ -244,35 +268,16 @@ export class WatchService {
   }
 
   async #route(watch: RepoWatch, event: WatchItemEvent): Promise<void> {
-    if (!this.#wanted(watch, event)) {
-      return;
-    }
-    if (watch.route === "deterministic") {
-      await this.#post(watch, event);
-      return;
-    }
-    const attributes = this.#attributes(watch, event);
-    const log = this.#deps.events;
-    if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
-      log.info("watch.delivered", "handed a watch event to the session", attributes);
-      return;
-    }
-    // Without a session no route but deterministic can run: kept for the next one.
-    const dropped = this.#deps.store.enqueue(
-      "github",
-      watch.repo,
-      JSON.stringify(event),
-      this.#now(),
-      MAX_QUEUED_WATCH_EVENTS,
-    );
-    log.info("watch.queued", "no session attached: a watch event is queued for the next", {
-      ...attributes,
-      ...(dropped > 0 && { dropped }),
-    });
+    await this.#router.route("github", watch.repo, event);
   }
 
-  #wanted(watch: RepoWatch, event: WatchItemEvent): boolean {
-    return watch.events.includes(githubEventName(event.kind, event.action));
+  /** The watch an event goes through now: its repository's, if it wants the event. */
+  #watchFor(repo: string, event: WatchItemEvent): (RepoWatch & { target: string }) | undefined {
+    const watch = this.#github?.repos.find((candidate) => candidate.repo === repo);
+    if (watch === undefined || !watch.events.includes(githubEventName(event.kind, event.action))) {
+      return undefined;
+    }
+    return { ...watch, target: watch.repo };
   }
 
   /** Titles and logins are people's text: the log keeps ids and names of events only. */
@@ -285,122 +290,19 @@ export class WatchService {
     };
   }
 
-  async #post(watch: RepoWatch, event: WatchItemEvent): Promise<void> {
-    if (watch.chat === undefined) {
-      return;
-    }
-    const log = this.#deps.events;
-    const attributes = this.#attributes(watch, event);
-    const text = renderTemplate(watch.text, watch.format, watchValues(event));
-    const approve =
-      watch.approveButton !== undefined && wantsApproveButton(watch, event)
-        ? { repo: event.repo, pr: event.number, app: watch.approveButton.app }
-        : undefined;
-    try {
-      await this.#deps.post(watch.chat, watch.topic, text, approve);
-      log.info("watch.posted", "posted a watch event", attributes);
-    } catch (error) {
-      log.warn("watch.post_failed", "posting a watch event failed", {
-        ...attributes,
-        error: (error as Error).message,
-      });
-    }
-  }
-
-  #sessionEvent(watch: RepoWatch, event: WatchItemEvent): WatchSessionEvent {
-    const route = watch.route === "deterministic" ? "agent" : watch.route;
-    const definition = route === "agent" ? undefined : watch[route];
-    return {
-      type: "watch-event",
-      watch: {
-        source: "github",
-        target: watch.repo,
-        route,
-        ...(definition !== undefined && { instructions: definition.instructions }),
-        ...(definition?.model !== undefined && { model: definition.model }),
-        ...(watch.chat !== undefined && { chatId: watch.chat }),
-        ...(watch.topic !== undefined && { threadId: watch.topic }),
-        ...routeNames(watch),
-      },
-      event,
-    };
+  /** The Approve button under a deterministic post, when the watch asks for one. */
+  #approve(watch: RepoWatch, event: WatchItemEvent): WatchApprove | undefined {
+    return watch.approveButton !== undefined && wantsApproveButton(watch, event)
+      ? { repo: event.repo, pr: event.number, app: watch.approveButton.app }
+      : undefined;
   }
 
   /**
    * Hands the events queued while no session was attached to the one that
-   * attached: each to its route as configured now, except those older than
-   * the bot's stale-after, which go to the main session as one summary.
+   * attached (the router's; with a router of the app's, the app flushes it).
    */
   async flushQueue(): Promise<void> {
-    if (this.#flushing !== undefined) {
-      return this.#flushing;
-    }
-    this.#flushing = this.#flushQueue().finally(() => {
-      this.#flushing = undefined;
-    });
-    return this.#flushing;
-  }
-
-  async #flushQueue(): Promise<void> {
-    const store = this.#deps.store;
-    const queued = store.queued("github");
-    if (queued.length === 0) {
-      return;
-    }
-    const log = this.#deps.events;
-    const watches = new Map((this.#github?.repos ?? []).map((watch) => [watch.repo, watch]));
-    const staleAfterMs = this.#deps.staleAfterMs?.() ?? 0;
-    const now = this.#now();
-    const gone: number[] = [];
-    const stale: { id: number; event: WatchItemEvent }[] = [];
-    const fresh: { id: number; watch: RepoWatch; event: WatchItemEvent }[] = [];
-    for (const row of queued) {
-      const watch = watches.get(row.target);
-      let event: WatchItemEvent;
-      try {
-        event = JSON.parse(row.event) as WatchItemEvent;
-      } catch {
-        gone.push(row.id);
-        continue;
-      }
-      // Unwatched or filtered out since it was queued: no longer wanted.
-      if (watch === undefined || !this.#wanted(watch, event)) {
-        gone.push(row.id);
-      } else if (staleAfterMs > 0 && now - event.at > staleAfterMs) {
-        stale.push({ id: row.id, event });
-      } else {
-        fresh.push({ id: row.id, watch, event });
-      }
-    }
-    store.unqueue(gone);
-    if (stale.length > 0) {
-      const delivered = this.#deps.toSession({
-        type: "watch-backlog",
-        events: stale.slice(-MAX_QUEUED_WATCH_EVENTS).map(({ event }) => event),
-        count: stale.length,
-      });
-      if (!delivered) {
-        return;
-      }
-      store.unqueue(stale.map(({ id }) => id));
-      log.info("watch.backlog", "queued watch events past stale-after, summarised", {
-        count: stale.length,
-      });
-    }
-    for (const { id, watch, event } of fresh) {
-      if (watch.route === "deterministic") {
-        await this.#post(watch, event);
-      } else if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
-        log.info("watch.delivered", "handed a queued watch event to the session", {
-          ...this.#attributes(watch, event),
-          queued: "yes",
-        });
-      } else {
-        // Detached again: the rest waits for the next session.
-        return;
-      }
-      store.unqueue([id]);
-    }
+    await this.#router.flushQueue();
   }
 
   #schedule(): void {

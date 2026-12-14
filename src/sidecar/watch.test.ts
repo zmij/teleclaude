@@ -726,6 +726,15 @@ describe("WatchService", () => {
     expect(store.watch.queueCounts("github").has("c/d")).toBe(false);
   });
 
+  it("counts the dropped events of a source that keeps no cursor row here", () => {
+    let dropped = 0;
+    for (let n = 1; n <= 4; n += 1) {
+      dropped += store.watch.enqueue("probe", "x", `{"n":${n}}`, T0, 2);
+    }
+    expect(dropped).toBe(2);
+    expect(store.watch.queueCounts("probe").get("x")).toEqual({ queued: 2, dropped: 2 });
+  });
+
   it("summarises queued events past stale-after for the main session", async () => {
     const { http, queue } = fakeHttp();
     let now = T0;

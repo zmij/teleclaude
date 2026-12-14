@@ -52,6 +52,14 @@ for (const bundle of BUNDLES) {
   });
   await cp(from, path.join(outDir, "dist", bundle));
 }
+// The bundled extensions, when there are any (dist/extensions/<name>.mjs).
+const extensionsDir = path.join("dist", "extensions");
+for (const file of await readdir(extensionsDir).catch(() => [])) {
+  if (file.endsWith(".mjs")) {
+    await mkdir(path.join(outDir, extensionsDir), { recursive: true });
+    await cp(path.join(extensionsDir, file), path.join(outDir, extensionsDir, file));
+  }
+}
 for (const item of COPIES) {
   await cp(item, path.join(outDir, item), { recursive: true });
 }

@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { EndpointDefinition } from "../extension-sdk/index.js";
 import { Secret } from "../shared/config.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import {
@@ -38,6 +39,8 @@ export interface WebhookServerDeps {
    * the base; resolves false when it isn't theirs (answered 404).
    */
   apps?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<boolean>;
+  /** An extension's endpoint at a path under the base path (docs/design/extensions.md). */
+  endpoint?: (path: string) => EndpointDefinition | undefined;
   now?: () => number;
 }
 
@@ -197,6 +200,11 @@ export class WebhookServer {
     if (path !== `${base}${GITHUB_WEBHOOK_PATH}`) {
       const apps = this.#deps.apps;
       const sub = path.slice(base.length);
+      const endpoint = path.startsWith(base) ? this.#deps.endpoint?.(sub) : undefined;
+      if (endpoint !== undefined) {
+        await this.#endpoint(req, res, endpoint, sub);
+        return;
+      }
       if (
         apps !== undefined &&
         path.startsWith(base) &&
@@ -280,6 +288,56 @@ export class WebhookServer {
     answer(res, 202, "accepted");
     log.info("webhook.received", "a GitHub delivery came", { event });
     await this.#deps.onGithub(event, payload);
+  }
+
+  /**
+   * An extension's endpoint: its methods and body cap are checked here, the
+   * rest (a signature, the payload) is the extension's. Its `after` work runs
+   * once the answer went out.
+   */
+  async #endpoint(
+    req: IncomingMessage,
+    res: ServerResponse,
+    endpoint: EndpointDefinition,
+    sub: string,
+  ): Promise<void> {
+    const method = req.method ?? "GET";
+    const methods = endpoint.methods ?? ["POST"];
+    if (!(methods as readonly string[]).includes(method)) {
+      answer(res, 405, `${methods.join(", ")} only`);
+      req.resume();
+      return;
+    }
+    const cap = endpoint.maxBodyBytes ?? MAX_WEBHOOK_BODY_BYTES;
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > cap) {
+      answer(res, 413, "too large");
+      req.resume();
+      return;
+    }
+    const body = await readBody(req, cap);
+    if (body === undefined) {
+      answer(res, 413, "too large");
+      return;
+    }
+    const headers: Record<string, string | undefined> = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+      headers[name] = Array.isArray(value) ? value.join(", ") : value;
+    }
+    const url = new URL(req.url ?? "/", "http://listener");
+    const result = await endpoint.handle({
+      method,
+      path: sub,
+      query: url.searchParams,
+      headers,
+      body,
+    });
+    res.writeHead(result.status, {
+      "content-type": result.contentType ?? "text/plain; charset=utf-8",
+      ...result.headers,
+    });
+    res.end(result.body);
+    await result.after?.();
   }
 
   #remember(delivery: string): void {

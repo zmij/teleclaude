@@ -1,6 +1,8 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import type { ExtensionButton } from "../extension-sdk/index.js";
 import type { AppsAction } from "../shared/apps.js";
 import { type Invocation, parseCodeButtonLabel } from "../shared/code-commands.js";
 import {
@@ -88,6 +90,13 @@ import {
   ROLE_USAGE,
 } from "./commands.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { EventRouter } from "./event-router.js";
+import {
+  bundledLoader,
+  ExtensionHost,
+  type ExtensionLoader,
+  extensionKeyboard,
+} from "./extensions.js";
 import { GithubProxy } from "./github-proxy.js";
 import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
@@ -163,7 +172,7 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
-import { WatchService } from "./watch.js";
+import { type WatchApprove, WatchService } from "./watch.js";
 import { fetchGet, type HttpGet } from "./watch-github.js";
 import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
@@ -283,9 +292,18 @@ export function mergeCommands(
   configured: ReadonlyMap<string, CommandConfig>,
   project: Record<string, CommandConfig>,
   apps: ReadonlyMap<string, { description: string; app: string }> = new Map(),
+  extensions: readonly { name: string; extension: string; description: string }[] = [],
 ): ReadonlyMap<string, CommandConfig> {
-  // Apps' commands never replace a configured or project command.
-  return new Map<string, CommandConfig>([...apps, ...configured, ...Object.entries(project)]);
+  // Extensions' and apps' commands never replace a configured or project command.
+  return new Map<string, CommandConfig>([
+    ...extensions.map(
+      (command) =>
+        [command.name, { description: command.description, extension: command.extension }] as const,
+    ),
+    ...apps,
+    ...configured,
+    ...Object.entries(project),
+  ]);
 }
 
 /** The reaction a collected (forwarded, not delivered) message gets. */
@@ -437,6 +455,10 @@ export interface SidecarDeps {
   watchHttp?: HttpGet;
   /** The first watch poll this long after start (tests shorten it; default 10 s). */
   watchStartDelayMs?: number;
+  /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
+  loadExtension?: ExtensionLoader;
+  /** Where extensions keep their storage (tests use a temp dir; default the data dir). */
+  extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
   /** GitHub requests of apps' github routes (tests replace it; never the real network there). */
@@ -604,7 +626,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   let apps: AppsService | undefined;
   /** Approve buttons: their pull request's head read at send, their presses (approve-buttons.ts). */
   const approveButtons = new ApproveButtons(() => apps);
-  const commands = () => mergeCommands(bot.commands, server.attachedCommands, apps?.commands());
+  const commands = () =>
+    mergeCommands(
+      bot.commands,
+      server.attachedCommands,
+      apps?.commands(),
+      extensions.telegramCommands(),
+    );
   // Menu updates run one at a time, so the last change wins.
   let menus = Promise.resolve();
   const updateMenus = (): void => {
@@ -1856,6 +1884,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       );
       return;
     }
+    if (decision.action === "respond" && decision.extension !== undefined) {
+      const name = decision.extension;
+      const from = message.from;
+      const owned = extensions.telegramCommands().find((command) => command.name === name);
+      if (from === undefined || owned === undefined) {
+        await answerIn(message, `/${name} is not available now.`);
+        return;
+      }
+      if (owned.access === "owner" && from.id !== bot.ownerId) {
+        await answerIn(message, `/${name} is for the bot's owner.`);
+        return;
+      }
+      const threadId = threadOf(message);
+      // In the background, like a code command: the extension may take a while.
+      void extensions
+        .runTelegramCommand(name, {
+          chatId: message.chat.id,
+          ...(threadId !== undefined && { threadId }),
+          user: { id: from.id, ...(from.username !== undefined && { username: from.username }) },
+          args: decision.args ?? "",
+        })
+        .then((ran) => (ran?.answer === undefined ? undefined : answerIn(message, ran.answer)))
+        .catch((error: unknown) => log(`/${name} failed: ${(error as Error).message}`));
+      return;
+    }
     if (decision.action === "respond" && decision.code !== undefined) {
       // In the background: a run may take minutes, and updates keep coming meanwhile.
       void runCodeCommand(message, decision.code, decision.args ?? "").catch((error: unknown) =>
@@ -2986,6 +3039,35 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * on removed buttons, or on buttons the sidecar does not know, are only
    * answered.
    */
+  /**
+   * A press of an extension's button (`x:<extension>:<data>`): handed to that
+   * extension, which decides what it means and who may press it.
+   */
+  const onExtensionPress = async (press: CallbackPress): Promise<boolean> => {
+    const message = press.message;
+    if (press.data === undefined || message === undefined) {
+      return false;
+    }
+    return extensions.onPress(
+      press.data,
+      {
+        chatId: message.chat.id,
+        messageId: message.message_id,
+        user: {
+          id: press.from.id,
+          ...(press.from.username !== undefined && { username: press.from.username }),
+        },
+      },
+      async (text, alert) => {
+        try {
+          await telegram.answerCallback(press.id, text, alert);
+        } catch (error) {
+          log(`answering a button press failed: ${(error as Error).message}`);
+        }
+      },
+    );
+  };
+
   const onCallback = async (press: CallbackPress): Promise<void> => {
     const message = press.message;
     const ephemeral =
@@ -3310,7 +3392,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&
-            !(await guard.onPress(press))
+            !(await guard.onPress(press)) &&
+            !(await onExtensionPress(press))
           ) {
             await onCallback(press);
           }
@@ -3538,11 +3621,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     now,
   });
-  // Watches (watch:): sources outside Telegram, polled and routed like tags.
-  const watch = new WatchService({
-    config: () => bot.watch,
+  // The core's watch routing: GitHub's watch and extensions' event sources go through it.
+  const router = new EventRouter({
     store: store.watch,
-    http: deps.watchHttp ?? fetchGet(),
     events: events.child("watch"),
     staleAfterMs: () => bot.staleAfterMs,
     toSession: (event) => {
@@ -3552,7 +3633,59 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       server.notifyAttached(event);
       return true;
     },
-    post: async (chatId, threadId, text, approve) => {
+    post: async (chatId, threadId, text, extra) => {
+      if (Array.isArray(extra)) {
+        // An extension's buttons, their callback data already its own.
+        const messageIds = await telegram.send(chatId, text.text, {
+          threadId,
+          entities: text.entities,
+          silent: true,
+          replyMarkup: extensionKeyboard(extra as ExtensionButton[][]),
+        });
+        recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
+        return;
+      }
+      await postWatch(chatId, threadId, text, extra as WatchApprove | undefined);
+    },
+    now,
+  });
+  // Extensions (extensions:): loaded into this sidecar when the bot's config turns them on.
+  const extensions = new ExtensionHost({
+    bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    sections: bot.extensions ?? [],
+    load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
+    events: events.child("extensions"),
+    dataDir: deps.extensionDataDir ?? dataDir(),
+    router,
+    telegram: {
+      send: async (chatId, text, options) => {
+        const formatted = formatText(text, options.format);
+        const messageIds = await telegram.send(chatId, formatted.text, {
+          threadId: options.threadId,
+          entities: formatted.entities,
+          ...(options.silent === true && { silent: true }),
+          ...(options.buttons !== undefined && {
+            replyMarkup: extensionKeyboard(options.buttons),
+          }),
+        });
+        recordSent({
+          chatId,
+          threadId: options.threadId,
+          messageIds,
+          text: formatted.text,
+          by: "sidecar",
+        });
+        return messageIds;
+      },
+    },
+  });
+  const postWatch = async (
+    chatId: number,
+    threadId: number | undefined,
+    text: Formatted,
+    approve: WatchApprove | undefined,
+  ): Promise<void> => {
+    {
       const sendWith = (keyboard: InlineKeyboard | undefined) =>
         telegram.send(chatId, text.text, {
           threadId,
@@ -3588,7 +3721,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
       }
       recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
-    },
+    }
+  };
+  // Watches (watch:): GitHub's repositories, polled or by webhook, routed like tags.
+  const watch = new WatchService({
+    config: () => bot.watch,
+    store: store.watch,
+    http: deps.watchHttp ?? fetchGet(),
+    events: events.child("watch"),
+    router,
     now,
     ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
   });
@@ -3798,6 +3939,19 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           },
         }),
       }),
+      extensionRoutes: {
+        types: () => extensions.appRouteTypes(),
+        handle: async (type, request) => {
+          const definition = extensions.appRouteType(type);
+          if (definition === undefined) {
+            return {
+              status: 503,
+              json: { error: { code: "unavailable", message: `${type} is off` } },
+            };
+          }
+          return await definition.handle(request);
+        },
+      },
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
       },
@@ -4169,6 +4323,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           config: bot.webhooks,
           events: events.child("webhook"),
           onGithub: (event, payload) => watch.handleWebhook(event, payload),
+          endpoint: (sub) => extensions.endpoint(sub),
           ...(appsHttp !== undefined && {
             apps: (req, res, sub) => appsHttp.handle(req, res, sub),
           }),
@@ -4412,6 +4567,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ...(apps !== undefined ? [apps.describe()] : []),
           ...watch.describe(),
         ],
+      }),
+      ...((bot.extensions?.length ?? 0) > 0 && {
+        extensions: extensions.describe(),
+        extensionHealth: extensions.health(),
       }),
     };
   };
@@ -4686,6 +4845,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       telemetry.metered(meter, label, message);
     },
     usage: (range, by) => store.usage.report(range, by),
+    extensions: {
+      list: () => ({
+        tools: extensions.tools(),
+        skill: extensions.skill(),
+        extensions: (bot.extensions ?? []).map((section) => section.name),
+      }),
+      call: (tool, input, caller) => extensions.callTool(tool, input, caller),
+      command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
+    },
     bots: (ask) => handleBotsRequest(managed, ask),
     inline: async (action, placeholder) => {
       if (action !== "status") {
@@ -4927,7 +5095,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       if (sessionId !== undefined) {
         // Watch events queued while none was attached, once the attach is answered.
         setTimeout(() => {
-          watch.flushQueue().catch((error: unknown) => {
+          router.flushQueue().catch((error: unknown) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
               error: (error as Error).message,
             });
@@ -5003,6 +5171,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     });
   }
+  // Extensions before the listener and the polls: their endpoints and sources are ready first.
+  await extensions.start();
+  if (extensions.telegramCommands().length > 0) {
+    updateMenus();
+  }
   watch.start();
   try {
     await apps?.start();
@@ -5047,6 +5220,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       welcome.stop();
       guard.stop();
       watch.stop();
+      await extensions.stop();
       apps?.stop();
       codeCommands.stop();
       await webhooks?.close();

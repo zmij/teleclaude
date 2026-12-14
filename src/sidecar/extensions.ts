@@ -1,0 +1,696 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import {
+  type AppRouteTypeDefinition,
+  type ButtonAnswer,
+  type ButtonPress,
+  type Caller,
+  COMMAND_NAME,
+  type EndpointDefinition,
+  type EventSourceDefinition,
+  EXTENSION_NAME,
+  type ExtensionButton,
+  type ExtensionDefinition,
+  type ExtensionSdk,
+  type ExtensionStatus,
+  type ExtensionStorage,
+  type SendOptions,
+  type SessionCommandDefinition,
+  type SourceEvent,
+  type SourceWatch,
+  type TelegramCommandDefinition,
+  type TelegramCommandRun,
+  TOOL_NAME,
+  type ToolDefinition,
+  type ToolResult,
+} from "../extension-sdk/index.js";
+import { type ExtensionSection, isReservedCommand } from "../shared/config.js";
+import type { Logger } from "../shared/telemetry/logger.js";
+import type { SourceItemEvent } from "../shared/watch.js";
+import type { EventRouter, RoutedWatch } from "./event-router.js";
+import type { InlineKeyboard } from "./telegram.js";
+
+/**
+ * The extension host (docs/design/extensions.md): loads the extensions a
+ * bot's config turns on into this sidecar, hands each the SDK, and keeps what
+ * they register (event sources, endpoints, app route types, tools, skills,
+ * commands, buttons, status). The sidecar asks it, and never knows what an
+ * extension does.
+ *
+ * One extension failing (unknown, a bad section, a throw in `activate`) is
+ * reported in status and doctor; the bot and the other extensions carry on.
+ */
+
+/** The prefix of an extension button's callback data: `x:<extension>:<data>`. */
+export const EXTENSION_BUTTON_PREFIX = "x:";
+/** Telegram allows 64 bytes of callback data. */
+const MAX_CALLBACK_DATA = 64;
+
+/** Loads an extension's module by name; undefined when there is none by that name. */
+export type ExtensionLoader = (name: string) => Promise<ExtensionDefinition | undefined>;
+
+/** The bundled extensions: dist/extensions/<name>.mjs next to the sidecar's bundle. */
+export function bundledLoader(distDir: string): ExtensionLoader {
+  return async (name) => {
+    if (!EXTENSION_NAME.test(name)) {
+      return undefined;
+    }
+    const file = path.join(distDir, "extensions", `${name}.mjs`);
+    let module: { default?: unknown };
+    try {
+      module = (await import(pathToFileURL(file).href)) as { default?: unknown };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") {
+        return undefined;
+      }
+      throw error;
+    }
+    const definition = module.default;
+    if (
+      definition === null ||
+      typeof definition !== "object" ||
+      typeof (definition as ExtensionDefinition).activate !== "function"
+    ) {
+      throw new Error(`${file} exports no extension`);
+    }
+    return definition as ExtensionDefinition;
+  };
+}
+
+export interface ExtensionHostDeps {
+  bot: { name: string; ownerId: number; fileKey: string };
+  sections: readonly ExtensionSection[];
+  load: ExtensionLoader;
+  events: Logger;
+  /** Where each extension's storage and files live (the bot's data folder). */
+  dataDir: string;
+  router: EventRouter;
+  telegram: {
+    send: (chatId: number, text: string, options: SendOptions) => Promise<number[]>;
+  };
+}
+
+/** A tool as the sessions see it. */
+export interface HostedTool {
+  /** `<extension>_<name>` */
+  name: string;
+  extension: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** A Telegram command an extension added. */
+export interface HostedCommand {
+  name: string;
+  extension: string;
+  description: string;
+  access: "access" | "owner";
+}
+
+interface Loaded {
+  name: string;
+  definition?: ExtensionDefinition;
+  /** Why it is off, when it is. */
+  error?: string;
+  status?: () => ExtensionStatus;
+  storage?: KvStorage;
+  tools: Map<string, ToolDefinition>;
+  skills: string[];
+  telegramCommands: Map<string, TelegramCommandDefinition>;
+  sessionCommands: Map<string, SessionCommandDefinition>;
+  onPress?: (press: ButtonPress) => Promise<ButtonAnswer | undefined>;
+}
+
+export class ExtensionHost {
+  readonly #deps: ExtensionHostDeps;
+  readonly #loaded = new Map<string, Loaded>();
+  readonly #endpoints = new Map<string, { extension: string; definition: EndpointDefinition }>();
+  readonly #routeTypes = new Map<
+    string,
+    { extension: string; definition: AppRouteTypeDefinition }
+  >();
+  readonly #sources = new Set<string>();
+
+  constructor(deps: ExtensionHostDeps) {
+    this.#deps = deps;
+  }
+
+  /** Loads and activates every extension the config turns on; never rejects. */
+  async start(): Promise<void> {
+    for (const section of this.#deps.sections) {
+      await this.#start(section);
+    }
+  }
+
+  async #start(section: ExtensionSection): Promise<void> {
+    const log = this.#deps.events;
+    const loaded: Loaded = {
+      name: section.name,
+      tools: new Map(),
+      skills: [],
+      telegramCommands: new Map(),
+      sessionCommands: new Map(),
+    };
+    this.#loaded.set(section.name, loaded);
+    try {
+      const definition = await this.#deps.load(section.name);
+      if (definition === undefined) {
+        throw new Error(`there is no extension named ${section.name}`);
+      }
+      if (definition.name !== section.name) {
+        throw new Error(`the module for ${section.name} is named ${definition.name}`);
+      }
+      loaded.definition = definition;
+      const config =
+        definition.parseConfig === undefined
+          ? section.value
+          : definition.parseConfig(section.value, {
+              where: section.where,
+              ...(section.baseDir !== undefined && { baseDir: section.baseDir }),
+            });
+      await definition.activate(this.#sdk(loaded, config));
+      log.info("extension.started", "an extension is on", { extension: section.name });
+    } catch (error) {
+      loaded.error = (error as Error).message;
+      // Whatever it registered before failing goes: an extension is on whole or not at all.
+      this.#forget(section.name);
+      log.warn("extension.failed", "an extension could not start; the bot carries on without it", {
+        extension: section.name,
+        error: loaded.error,
+      });
+    }
+  }
+
+  #forget(name: string): void {
+    const loaded = this.#loaded.get(name);
+    if (loaded !== undefined) {
+      loaded.tools.clear();
+      loaded.skills.length = 0;
+      loaded.telegramCommands.clear();
+      loaded.sessionCommands.clear();
+      delete loaded.onPress;
+      delete loaded.status;
+    }
+    for (const [key, endpoint] of this.#endpoints) {
+      if (endpoint.extension === name) {
+        this.#endpoints.delete(key);
+      }
+    }
+    for (const [key, type] of this.#routeTypes) {
+      if (type.extension === name) {
+        this.#routeTypes.delete(key);
+      }
+    }
+  }
+
+  /** Stops every extension (its timers), and closes their storage. */
+  async stop(): Promise<void> {
+    for (const loaded of this.#loaded.values()) {
+      try {
+        if (loaded.error === undefined) {
+          await loaded.definition?.deactivate?.();
+        }
+      } catch (error) {
+        this.#deps.events.warn("extension.stop_failed", "an extension failed to stop", {
+          extension: loaded.name,
+          error: (error as Error).message,
+        });
+      }
+      loaded.storage?.close();
+    }
+  }
+
+  #sdk(loaded: Loaded, config: unknown): ExtensionSdk {
+    const name = loaded.name;
+    const log = this.#deps.events.child("extension", { extension: name });
+    const host = this;
+    const deps = this.#deps;
+    const unique = <T>(map: Map<string, T>, key: string, what: string): void => {
+      if (map.has(key)) {
+        throw new Error(`${name} registered the ${what} ${key} twice`);
+      }
+    };
+    return {
+      name,
+      bot: { name: deps.bot.name, ownerId: deps.bot.ownerId },
+      config,
+      log: {
+        debug: (event, message, attributes) => log.debug(event, message, attributes),
+        info: (event, message, attributes) => log.info(event, message, attributes),
+        warn: (event, message, attributes) => log.warn(event, message, attributes),
+      },
+      get storage(): ExtensionStorage {
+        loaded.storage ??= new KvStorage(host.dataPath(name, "storage.sqlite"));
+        return loaded.storage;
+      },
+      dataPath: (file) => host.dataPath(name, file),
+      events: { source: (definition) => host.#source(name, definition) },
+      endpoints: {
+        register: (definition) => {
+          if (!definition.path.startsWith("/") || definition.path.includes("..")) {
+            throw new Error(`${name}: an endpoint's path starts with / (${definition.path})`);
+          }
+          unique(this.#endpoints, definition.path, "endpoint");
+          this.#endpoints.set(definition.path, { extension: name, definition });
+        },
+      },
+      appRoutes: {
+        register: (definition) => {
+          if (!EXTENSION_NAME.test(definition.type)) {
+            throw new Error(`${name}: ${definition.type} is not a route type name`);
+          }
+          unique(this.#routeTypes, definition.type, "app route type");
+          this.#routeTypes.set(definition.type, { extension: name, definition });
+        },
+      },
+      tools: {
+        register: (definition) => {
+          if (!TOOL_NAME.test(definition.name)) {
+            throw new Error(`${name}: ${definition.name} is not a tool name (a-z, 0-9 and _)`);
+          }
+          unique(loaded.tools, definition.name, "tool");
+          loaded.tools.set(definition.name, definition);
+        },
+      },
+      skills: { add: (markdown) => void loaded.skills.push(markdown) },
+      commands: {
+        telegram: (definition) => {
+          if (!COMMAND_NAME.test(definition.name) || isReservedCommand(definition.name)) {
+            throw new Error(`${name}: /${definition.name} can't be an extension's command`);
+          }
+          const taken = this.telegramCommands().find((c) => c.name === definition.name);
+          if (taken !== undefined) {
+            throw new Error(`${name}: /${definition.name} is ${taken.extension}'s already`);
+          }
+          loaded.telegramCommands.set(definition.name, definition);
+        },
+        session: (definition) => {
+          if (!COMMAND_NAME.test(definition.name)) {
+            throw new Error(`${name}: ${definition.name} is not a command name`);
+          }
+          unique(loaded.sessionCommands, definition.name, "session command");
+          loaded.sessionCommands.set(definition.name, definition);
+        },
+      },
+      buttons: {
+        callback: (text, data) => {
+          const full = `${EXTENSION_BUTTON_PREFIX}${name}:${data}`;
+          if (Buffer.byteLength(full) > MAX_CALLBACK_DATA) {
+            throw new Error(`${name}: a button's data is too long (${full.length} > 64 bytes)`);
+          }
+          return { text, data };
+        },
+        url: (text, url) => ({ text, url }),
+        onPress: (handler) => {
+          loaded.onPress = handler;
+        },
+      },
+      telegram: {
+        send: (chatId, text, options = {}) =>
+          deps.telegram.send(chatId, text, { ...options, ...withButtons(name, options) }),
+        owner: (text, options = {}) =>
+          deps.telegram.send(deps.bot.ownerId, text, { ...options, ...withButtons(name, options) }),
+      },
+      status: (report) => {
+        loaded.status = report;
+      },
+    };
+  }
+
+  /** An extension's file of its own, in the bot's data folder. */
+  dataPath(extension: string, file: string): string {
+    const dir = path.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return path.join(dir, path.basename(file));
+  }
+
+  #source(
+    extension: string,
+    definition: EventSourceDefinition,
+  ): {
+    emit: (event: SourceEvent) => Promise<void>;
+    queue: (target: string) => { queued: number; dropped: number };
+  } {
+    if (!EXTENSION_NAME.test(definition.name)) {
+      throw new Error(`${extension}: ${definition.name} is not an event source name`);
+    }
+    const sourceName = definition.name;
+    if (this.#sources.has(sourceName)) {
+      throw new Error(`${extension}: the event source ${sourceName} is taken`);
+    }
+    this.#sources.add(sourceName);
+    // The source's typed data goes flat beside the common fields (which win),
+    // so its sessions see the event in its own shape.
+    const toItem = (event: SourceEvent): SourceItemEvent => ({
+      ...event.data,
+      source: sourceName,
+      target: event.target,
+      at: event.at,
+      summary: event.summary,
+      ...(event.url !== undefined && { url: event.url }),
+      ...(event.fields !== undefined && { fields: event.fields }),
+    });
+    const fromItem = (item: SourceItemEvent): SourceEvent => {
+      const { source: _source, target, at, summary, url, fields, ...data } = item;
+      return {
+        target,
+        at,
+        summary,
+        ...(typeof url === "string" && { url }),
+        ...(fields !== undefined && { fields }),
+        ...(Object.keys(data).length > 0 && { data }),
+      };
+    };
+    const routed = (watch: SourceWatch, target: string): RoutedWatch => ({
+      ...watch,
+      target,
+      text: watch.text ?? "{summary}\n{url}",
+    });
+    const pending = new Map<string, ExtensionButton[][]>();
+    this.#deps.router.register<RoutedWatch, SourceItemEvent>({
+      name: sourceName,
+      watchFor: (target, item) => {
+        const watch = definition.watchFor(target, fromItem(item));
+        if (watch?.session !== undefined && watch.role !== undefined) {
+          // A route names a session or a role, never both: refused, never guessed.
+          this.#deps.events.warn("extension.bad_watch", "a watch names both session and role", {
+            extension,
+            source: sourceName,
+          });
+          return undefined;
+        }
+        return watch === undefined ? undefined : routed(watch, target);
+      },
+      values: (item) => ({
+        summary: item.summary,
+        url: item.url ?? "",
+        target: item.target,
+        ...Object.fromEntries(
+          Object.entries(item.fields ?? {}).map(([key, value]) => [key, String(value)]),
+        ),
+        ...definition.values?.(fromItem(item)),
+      }),
+      attributes: (watch, item) => ({
+        extension,
+        source: sourceName,
+        target: item.target,
+        route: watch.route,
+      }),
+      extra: (_watch, item) => pending.get(`${item.target}\u0000${item.at}`),
+      parse: (value) => {
+        const item = value as Partial<SourceItemEvent> | null;
+        return item !== null &&
+          typeof item === "object" &&
+          item.source === sourceName &&
+          typeof item.target === "string" &&
+          typeof item.at === "number" &&
+          typeof item.summary === "string"
+          ? (item as SourceItemEvent)
+          : undefined;
+      },
+    });
+    return {
+      emit: async (event) => {
+        const item = toItem(event);
+        const watch = definition.watchFor(event.target, event);
+        const key = `${item.target}\u0000${item.at}`;
+        if (watch?.route === "deterministic" && definition.buttons !== undefined) {
+          const buttons = await definition.buttons(watch, event);
+          if (buttons !== undefined) {
+            pending.set(key, prefixed(extension, buttons));
+          }
+        }
+        try {
+          await this.#deps.router.route(sourceName, event.target, item);
+        } finally {
+          pending.delete(key);
+        }
+      },
+      queue: (target) =>
+        this.#deps.router.queueCounts(sourceName).get(target) ?? { queued: 0, dropped: 0 },
+    };
+  }
+
+  // What the sidecar asks.
+
+  /** The endpoint at a path under the base path, if an extension declared one. */
+  endpoint(subPath: string): EndpointDefinition | undefined {
+    return this.#endpoints.get(subPath)?.definition;
+  }
+
+  /** An app route type, if an extension registered it. */
+  appRouteType(type: string): AppRouteTypeDefinition | undefined {
+    return this.#routeTypes.get(type)?.definition;
+  }
+
+  /** The route types extensions registered, for checking app manifests. */
+  appRouteTypes(): ReadonlyMap<string, AppRouteTypeDefinition> {
+    return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
+  }
+
+  /** The tools for the sessions, by their full names. */
+  tools(): HostedTool[] {
+    return [...this.#loaded.values()].flatMap((loaded) =>
+      [...loaded.tools.values()].map((tool) => ({
+        name: `${loaded.name.replaceAll("-", "_")}_${tool.name}`,
+        extension: loaded.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema ?? { type: "object" },
+      })),
+    );
+  }
+
+  /** Runs a tool by its full name for a session; a throw becomes an error result. */
+  async callTool(fullName: string, input: unknown, caller: Caller): Promise<ToolResult> {
+    for (const loaded of this.#loaded.values()) {
+      const prefix = `${loaded.name.replaceAll("-", "_")}_`;
+      const tool = fullName.startsWith(prefix)
+        ? loaded.tools.get(fullName.slice(prefix.length))
+        : undefined;
+      if (tool === undefined) {
+        continue;
+      }
+      try {
+        return await tool.handle(input, caller);
+      } catch (error) {
+        this.#deps.events.warn("extension.tool_failed", "an extension's tool failed", {
+          extension: loaded.name,
+          tool: tool.name,
+          error: (error as Error).message,
+        });
+        return { text: `${fullName} failed: ${(error as Error).message}`, error: true };
+      }
+    }
+    return { text: `no extension tool ${fullName} on this bot`, error: true };
+  }
+
+  /** The text of the sessions' `teleclaude:extensions` skill: each extension's part. */
+  skill(): string {
+    const parts = [...this.#loaded.values()]
+      .filter((loaded) => loaded.skills.length > 0)
+      .map((loaded) => `## ${loaded.name}\n\n${loaded.skills.join("\n\n")}`);
+    return parts.join("\n\n");
+  }
+
+  /** The Telegram commands extensions added. */
+  telegramCommands(): HostedCommand[] {
+    return [...this.#loaded.values()].flatMap((loaded) =>
+      [...loaded.telegramCommands.values()].map((command) => ({
+        name: command.name,
+        extension: loaded.name,
+        description: command.description,
+        access: command.access ?? "access",
+      })),
+    );
+  }
+
+  /** Runs an extension's Telegram command; undefined when none has that name. */
+  async runTelegramCommand(
+    name: string,
+    run: TelegramCommandRun,
+  ): Promise<{ answer: string | undefined } | undefined> {
+    for (const loaded of this.#loaded.values()) {
+      const command = loaded.telegramCommands.get(name);
+      if (command === undefined) {
+        continue;
+      }
+      try {
+        return { answer: await command.handle(run) };
+      } catch (error) {
+        this.#deps.events.warn("extension.command_failed", "an extension's command failed", {
+          extension: loaded.name,
+          command: name,
+          error: (error as Error).message,
+        });
+        return { answer: `/${name} failed.` };
+      }
+    }
+    return undefined;
+  }
+
+  /** `/teleclaude <extension> [<command> [args]]` from a session: its answer, or help. */
+  async runSessionCommand(extension: string, line: string, caller: Caller): Promise<string> {
+    const loaded = this.#loaded.get(extension);
+    if (loaded === undefined) {
+      return `No extension ${extension} on this bot.`;
+    }
+    if (loaded.error !== undefined) {
+      return `${extension} is off: ${loaded.error}`;
+    }
+    const [command = "", ...rest] = line.trim().split(/\s+/);
+    const definition = loaded.sessionCommands.get(command);
+    if (definition === undefined) {
+      const known = [...loaded.sessionCommands.values()].map(
+        (c) => `/teleclaude ${extension} ${c.name}: ${c.description}`,
+      );
+      return known.length === 0
+        ? `${extension} has no session commands.`
+        : [`${extension}${command === "" ? "" : ` has no command ${command}`}:`, ...known].join(
+            "\n",
+          );
+    }
+    try {
+      return await definition.handle(rest.join(" "), caller);
+    } catch (error) {
+      return `${extension} ${command} failed: ${(error as Error).message}`;
+    }
+  }
+
+  /** A press of an extension's button: handled (true), or not one of theirs. */
+  async onPress(
+    data: string,
+    press: Omit<ButtonPress, "data">,
+    answer: (text?: string, alert?: boolean) => Promise<void>,
+  ): Promise<boolean> {
+    if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
+      return false;
+    }
+    const rest = data.slice(EXTENSION_BUTTON_PREFIX.length);
+    const colon = rest.indexOf(":");
+    const loaded = colon < 0 ? undefined : this.#loaded.get(rest.slice(0, colon));
+    if (loaded?.onPress === undefined) {
+      await answer();
+      return true;
+    }
+    try {
+      const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      await answer(result?.toast, result?.alert);
+    } catch (error) {
+      this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {
+        extension: loaded.name,
+        error: (error as Error).message,
+      });
+      await answer();
+    }
+    return true;
+  }
+
+  /** Status lines: each extension, on or why off, with its own lines. */
+  describe(): string[] {
+    return [...this.#loaded.values()].flatMap((loaded) => {
+      if (loaded.error !== undefined) {
+        return [`extension ${loaded.name}: off (${loaded.error})`];
+      }
+      const status = this.#statusOf(loaded);
+      const head = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head, ...(status.lines ?? []).map((line) => `  ${line}`)];
+    });
+  }
+
+  /** Each extension's health, for doctor. */
+  health(): { extension: string; ok: boolean; message: string }[] {
+    return [...this.#loaded.values()].map((loaded) => {
+      if (loaded.error !== undefined) {
+        return { extension: loaded.name, ok: false, message: `off: ${loaded.error}` };
+      }
+      const status = this.#statusOf(loaded);
+      return {
+        extension: loaded.name,
+        ok: status.ok,
+        message: status.ok ? "on" : (status.problem ?? "failing"),
+      };
+    });
+  }
+
+  #statusOf(loaded: Loaded): ExtensionStatus {
+    try {
+      return loaded.status?.() ?? { ok: true };
+    } catch (error) {
+      return { ok: false, problem: `its status failed: ${(error as Error).message}` };
+    }
+  }
+}
+
+/** An extension's buttons with its callback data prefixed, so presses come back to it. */
+function prefixed(extension: string, rows: ExtensionButton[][]): ExtensionButton[][] {
+  return rows.map((row) =>
+    row.map((button) =>
+      "data" in button
+        ? { text: button.text, data: `${EXTENSION_BUTTON_PREFIX}${extension}:${button.data}` }
+        : button,
+    ),
+  );
+}
+
+/** Telegram's keyboard for an extension's buttons (their data already prefixed). */
+export function extensionKeyboard(rows: ExtensionButton[][]): InlineKeyboard {
+  return {
+    inline_keyboard: rows.map((row) =>
+      row.map((button) =>
+        "data" in button
+          ? { text: button.text, callback_data: button.data }
+          : { text: button.text, url: button.url },
+      ),
+    ),
+  };
+}
+
+function withButtons(extension: string, options: SendOptions): Pick<SendOptions, "buttons"> {
+  return options.buttons === undefined ? {} : { buttons: prefixed(extension, options.buttons) };
+}
+
+/** Key/value storage in a database of the extension's own, never the bot's store. */
+class KvStorage implements ExtensionStorage {
+  readonly #db: DatabaseSync;
+
+  constructor(file: string) {
+    this.#db = new DatabaseSync(file);
+    this.#db.exec("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  }
+
+  get(key: string): unknown {
+    const row = this.#db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row === undefined ? undefined : (JSON.parse(row.value) as unknown);
+  }
+
+  set(key: string, value: unknown): void {
+    if (value === undefined) {
+      this.delete(key);
+      return;
+    }
+    this.#db
+      .prepare(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = ?",
+      )
+      .run(key, JSON.stringify(value), JSON.stringify(value));
+  }
+
+  delete(key: string): void {
+    this.#db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+  }
+
+  keys(prefix = ""): string[] {
+    const rows = this.#db
+      .prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key")
+      .all(prefix.length, prefix) as { key: string }[];
+    return rows.map((row) => row.key);
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+}

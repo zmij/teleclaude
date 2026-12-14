@@ -17,6 +17,7 @@
   },
   "include": [
     "src",
+    "extensions",
     "test",
     "vitest.config.ts",
     "hooks/attachments.ts",
