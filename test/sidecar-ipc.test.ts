@@ -2648,6 +2648,199 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     );
   });
 
+  describe("pick roles: the chooser names the holder (docs/design/roles.md)", () => {
+    const HANDLER = {
+      handler: { type: "code" as const, dir: "/nowhere", run: "pick.mjs", args: [] },
+      access: "owner" as const,
+      limits: { rate: { count: 1, windowMs: 1000 }, timeoutMs: 1000, storageBytes: 1024 },
+    };
+    const picking = (pick?: RoleDefinition["pick"]) => ({
+      default: "generic",
+      defined: new Map<string, RoleDefinition>([
+        ["front-desk", { dispatch: "one-active" }],
+        ["coder", { dispatch: "pick", ...(pick !== undefined && { pick }) }],
+      ]),
+    });
+    const misconfigured = () => owner.sent.filter((text) => text.includes("misconfiguration"));
+
+    async function coders(): Promise<{ a: Session; b: Session }> {
+      const { a, b } = await two();
+      await ctl({ type: "roles", sessionId: "a", roles: ["coder"] });
+      await ctl({ type: "roles", sessionId: "b", roles: ["coder"] });
+      return { a, b };
+    }
+
+    it("runs the owner's handler with the work and the holders, and routes to its choice", async () => {
+      const calls: unknown[] = [];
+      let answer = "beta";
+      await start(undefined, {
+        roles: picking({ route: "deterministic", handler: HANDLER }),
+        runPick: async (spec, call) => {
+          calls.push({ spec, call });
+          return answer;
+        },
+      });
+      const { a, b } = await coders();
+      await server.deliverMessage(inThread("review this"), { role: "coder" });
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["review this"]));
+      expect(calls).toEqual([
+        {
+          spec: HANDLER,
+          call: {
+            user: expect.objectContaining({ id: OWNER_CHAT }),
+            pick: {
+              role: "coder",
+              holders: [
+                { name: "alpha", roles: ["coder"] },
+                { name: "beta", roles: ["coder"] },
+              ],
+              work: expect.objectContaining({ kind: "message", text: "review this" }),
+            },
+          },
+        },
+      ]);
+      // A choice that is no holder: first-available, and the owner is told once.
+      answer = "nobody";
+      await server.deliverMessage(inThread("one"), { role: "coder" });
+      await server.deliverMessage(inThread("two"), { role: "coder" });
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["one", "two"]));
+      expect(misconfigured()).toEqual([
+        'Routing misconfiguration: coder could not pick its holder by deterministic: it named "nobody", not one of alpha, beta. Its work goes to the first available holder until its pick works.',
+      ]);
+      // Working again, it is told again when it next fails.
+      answer = "beta";
+      await server.deliverMessage(inThread("three"), { role: "coder" });
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["review this", "three"]));
+      answer = "nobody";
+      await server.deliverMessage(inThread("four"), { role: "coder" });
+      await vi.waitFor(() => expect(misconfigured()).toHaveLength(2));
+    });
+
+    it("picks for a watch's event routed to the role", async () => {
+      const works: unknown[] = [];
+      await start(undefined, {
+        roles: picking({ route: "deterministic", handler: HANDLER }),
+        runPick: async (_spec, call) => {
+          works.push(call.pick.work);
+          return "beta";
+        },
+      });
+      const { a, b } = await coders();
+      server.notifyAttached({
+        type: "watch-event",
+        watch: { source: "github", target: "o/r", route: "agent", role: "coder" },
+        event: {
+          source: "github",
+          repo: "o/r",
+          kind: "pull_request",
+          action: "opened",
+          number: 7,
+          title: "Fix it",
+          state: "open",
+          labels: ["bug"],
+          url: "https://github.com/o/r/pull/7",
+          at: 1,
+        },
+      });
+      await vi.waitFor(() =>
+        expect(b.events.filter((event) => event.type === "watch-event")).toHaveLength(1),
+      );
+      expect(a.events.filter((event) => event.type === "watch-event")).toEqual([]);
+      expect(works).toEqual([
+        {
+          kind: "event",
+          source: "github",
+          summary: "o/r pull_request #7 opened (open): Fix it [bug]",
+          url: "https://github.com/o/r/pull/7",
+        },
+      ]);
+    });
+
+    it("tells the owner once when no chooser is configured, and routes first-available", async () => {
+      const ran: unknown[] = [];
+      await start(undefined, {
+        roles: picking({ route: "deterministic" }),
+        runPick: async (_spec, call) => {
+          ran.push(call);
+          return "beta";
+        },
+      });
+      const { a } = await coders();
+      await server.deliverMessage(inThread("one"), { role: "coder" });
+      await server.deliverMessage(inThread("two"), { role: "coder" });
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["one", "two"]));
+      expect(ran).toEqual([]);
+      expect(misconfigured()).toEqual([
+        "Routing misconfiguration: coder picks its holder by route deterministic but has no handler: to run. Routed as first-available.",
+      ]);
+    });
+
+    it("asks an available holder's plugin to triage, and routes to the holder it answers", async () => {
+      await start(undefined, {
+        roles: picking({ route: "triage", instructions: "Reviews go to beta." }),
+        pickTriageMs: 10_000,
+      });
+      const { a, b } = await coders();
+      const delivered = server.deliverMessage(inThread("please review"), { role: "coder" });
+      const asked = await vi.waitFor(() => {
+        const event = a.events.find((e) => e.type === "role-pick");
+        expect(event).toBeDefined();
+        return event as Extract<SessionEvent, { type: "role-pick" }>;
+      });
+      expect(asked).toMatchObject({
+        role: "coder",
+        instructions: "Reviews go to beta.",
+        holders: [
+          { name: "alpha", roles: ["coder"] },
+          { name: "beta", roles: ["coder"] },
+        ],
+        work: { kind: "message", text: "please review" },
+      });
+      // Only the session asked may answer.
+      await expect(
+        ctl({ type: "role-pick-answer", sessionId: "b", request: asked.request, holder: "beta" }),
+      ).rejects.toThrow(/not waiting for this session's choice/);
+      await ctl({
+        type: "role-pick-answer",
+        sessionId: "a",
+        request: asked.request,
+        holder: "beta",
+      });
+      expect(await delivered).toBe(true);
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["please review"]));
+      expect(texts(a.events)).toEqual([]);
+      expect(misconfigured()).toEqual([]);
+    });
+
+    it("routes first-available when the triage fails or does not answer in time", async () => {
+      await start(undefined, {
+        roles: picking({ route: "triage", instructions: "Choose." }),
+        pickTriageMs: 300,
+      });
+      const { a } = await coders();
+      await server.deliverMessage(inThread("late"), { role: "coder" });
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["late"]));
+      expect(misconfigured()).toEqual([
+        "Routing misconfiguration: coder could not pick its holder by triage: no answer from alpha within 1 s. Its work goes to the first available holder until its pick works.",
+      ]);
+      const delivered = server.deliverMessage(inThread("failed"), { role: "coder" });
+      const asked = await vi.waitFor(() => {
+        const events = a.events.filter((e) => e.type === "role-pick");
+        expect(events).toHaveLength(2);
+        return events[1] as Extract<SessionEvent, { type: "role-pick" }>;
+      });
+      await ctl({
+        type: "role-pick-answer",
+        sessionId: "a",
+        request: asked.request,
+        error: "the model gave no answer (api-error)",
+      });
+      expect(await delivered).toBe(true);
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["late", "failed"]));
+      await vi.waitFor(() => expect(misconfigured()).toHaveLength(2));
+    });
+  });
+
   it("sends a role's instructions with its work to a session not holding the role, never to a holder (#255)", async () => {
     const withText = {
       ...ROLES,

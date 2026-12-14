@@ -360,6 +360,39 @@ ${extra}`);
     }
   });
 
+  it("reads a deterministic pick's handler, with a short default timeout (roles)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-pick-"));
+    try {
+      await writeFile(path.join(dir, "pick.mjs"), "");
+      const handler = `handler: { type: code, dir: "${dir}", run: pick.mjs }`;
+      const picks = bot(
+        `    roles:\n      a: { dispatch: pick, pick: { route: deterministic, ${handler} } }\n      b: { dispatch: pick, pick: { route: deterministic, ${handler}, limits: { timeout: 3s } } }`,
+      )?.roles?.defined;
+      expect(picks?.get("a")?.pick).toMatchObject({
+        route: "deterministic",
+        handler: { handler: { type: "code", dir, run: "pick.mjs" }, limits: { timeoutMs: 10_000 } },
+      });
+      expect(picks?.get("b")?.pick).toMatchObject({ handler: { limits: { timeoutMs: 3000 } } });
+      expect(() =>
+        bot(
+          `    roles:\n      a: { dispatch: pick, pick: { route: deterministic, ${handler}, limits: { rate: 1/s } } }`,
+        ),
+      ).toThrow(/limits\.rate: a pick runs for each piece of work/);
+      expect(() =>
+        bot(
+          `    roles:\n      a: { dispatch: pick, pick: { route: triage, instructions: x, ${handler} } }`,
+        ),
+      ).toThrow(/handler and limits are for route deterministic/);
+      expect(() =>
+        bot(
+          `    roles:\n      a: { dispatch: pick, pick: { route: deterministic, handler: { type: code, dir: "${dir}", run: gone.mjs } } }`,
+        ),
+      ).toThrow(/gone\.mjs/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses roles that are not valid, naming what is wrong (roles)", () => {
     expect(() => bot("    roles:\n      coder: {}")).toThrow(/roles\.coder: dispatch is required/);
     expect(() => bot("    roles:\n      coder: { dispatch: sometimes }")).toThrow(

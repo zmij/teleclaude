@@ -1992,7 +1992,7 @@ export class SidecarServer {
         if (this.#pickRequests.delete(request)) {
           reject(
             new Error(
-              `no answer from ${this.#sessionName(runner.sessionId, runner)} within ${Math.round(waitMs / 1000)} s`,
+              `no answer from ${this.#sessionName(runner.sessionId, runner)} within ${Math.ceil(waitMs / 1000)} s`,
             ),
           );
         }
