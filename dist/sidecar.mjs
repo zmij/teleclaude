@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path23) {
-      const ctrl = callVisitor(key, node, visitor, path23);
+    function visit_(key, node, visitor, path24) {
+      const ctrl = callVisitor(key, node, visitor, path24);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path23, ctrl);
-        return visit_(key, ctrl, visitor, path23);
+        replaceNode(key, path24, ctrl);
+        return visit_(key, ctrl, visitor, path24);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path23 = Object.freeze(path23.concat(node));
+          path24 = Object.freeze(path24.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path23);
+            const ci = visit_(i, node.items[i], visitor, path24);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path23 = Object.freeze(path23.concat(node));
-          const ck = visit_("key", node.key, visitor, path23);
+          path24 = Object.freeze(path24.concat(node));
+          const ck = visit_("key", node.key, visitor, path24);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path23);
+          const cv = visit_("value", node.value, visitor, path24);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path23) {
-      const ctrl = await callVisitor(key, node, visitor, path23);
+    async function visitAsync_(key, node, visitor, path24) {
+      const ctrl = await callVisitor(key, node, visitor, path24);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path23, ctrl);
-        return visitAsync_(key, ctrl, visitor, path23);
+        replaceNode(key, path24, ctrl);
+        return visitAsync_(key, ctrl, visitor, path24);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path23 = Object.freeze(path23.concat(node));
+          path24 = Object.freeze(path24.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path23);
+            const ci = await visitAsync_(i, node.items[i], visitor, path24);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path23 = Object.freeze(path23.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path23);
+          path24 = Object.freeze(path24.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path24);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path23);
+          const cv = await visitAsync_("value", node.value, visitor, path24);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path23) {
+    function callVisitor(key, node, visitor, path24) {
       if (typeof visitor === "function")
-        return visitor(key, node, path23);
+        return visitor(key, node, path24);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path23);
+        return visitor.Map?.(key, node, path24);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path23);
+        return visitor.Seq?.(key, node, path24);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path23);
+        return visitor.Pair?.(key, node, path24);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path23);
+        return visitor.Scalar?.(key, node, path24);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path23);
+        return visitor.Alias?.(key, node, path24);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path23, node) {
-      const parent = path23[path23.length - 1];
+    function replaceNode(key, path24, node) {
+      const parent = path24[path24.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path23, value) {
+    function collectionFromPath(schema, path24, value) {
       let v = value;
-      for (let i = path23.length - 1; i >= 0; --i) {
-        const k = path23[i];
+      for (let i = path24.length - 1; i >= 0; --i) {
+        const k = path24[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path23) => path23 == null || typeof path23 === "object" && !!path23[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path24) => path24 == null || typeof path24 === "object" && !!path24[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path23, value) {
-        if (isEmptyPath(path23))
+      addIn(path24, value) {
+        if (isEmptyPath(path24))
           this.add(value);
         else {
-          const [key, ...rest] = path23;
+          const [key, ...rest] = path24;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path23) {
-        const [key, ...rest] = path23;
+      deleteIn(path24) {
+        const [key, ...rest] = path24;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path23, keepScalar) {
-        const [key, ...rest] = path23;
+      getIn(path24, keepScalar) {
+        const [key, ...rest] = path24;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path23) {
-        const [key, ...rest] = path23;
+      hasIn(path24) {
+        const [key, ...rest] = path24;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path23, value) {
-        const [key, ...rest] = path23;
+      setIn(path24, value) {
+        const [key, ...rest] = path24;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path23, value) {
+      addIn(path24, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path23, value);
+          this.contents.addIn(path24, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path23) {
-        if (Collection.isEmptyPath(path23)) {
+      deleteIn(path24) {
+        if (Collection.isEmptyPath(path24)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path23) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path24) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path23, keepScalar) {
-        if (Collection.isEmptyPath(path23))
+      getIn(path24, keepScalar) {
+        if (Collection.isEmptyPath(path24))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path23, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path24, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path23) {
-        if (Collection.isEmptyPath(path23))
+      hasIn(path24) {
+        if (Collection.isEmptyPath(path24))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path23) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path24) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path23, value) {
-        if (Collection.isEmptyPath(path23)) {
+      setIn(path24, value) {
+        if (Collection.isEmptyPath(path24)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path23), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path24), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path23, value);
+          this.contents.setIn(path24, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path23) => {
+    visit.itemAtPath = (cst, path24) => {
       let item = cst;
-      for (const [field2, index] of path23) {
+      for (const [field2, index] of path24) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path23) => {
-      const parent = visit.itemAtPath(cst, path23.slice(0, -1));
-      const field2 = path23[path23.length - 1][0];
+    visit.parentCollection = (cst, path24) => {
+      const parent = visit.itemAtPath(cst, path24.slice(0, -1));
+      const field2 = path24[path24.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path23, item, visitor) {
-      let ctrl = visitor(item, path23);
+    function _visit(path24, item, visitor) {
+      let ctrl = visitor(item, path24);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path23.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path24.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path23);
+            ctrl = ctrl(item, path24);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path23) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path24) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path23 = url.path;
-      if (path23.length === 0) {
+      const path24 = url.path;
+      if (path24.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path23.length === 1 && isNormalizedWindowsDriveLetter(path23[0])) {
+      if (url.scheme === "file" && path24.length === 1 && isNormalizedWindowsDriveLetter(path24[0])) {
         return;
       }
-      path23.pop();
+      path24.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -24426,9 +24426,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path23) {
+        load: /* @__PURE__ */ __name(function load(path24) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path23, true);
+          xhr.open("GET", path24, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -25003,7 +25003,7 @@ var require_jpeg_js = __commonJS({
 import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
 import { rm as rm11 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
+import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
@@ -25906,7 +25906,7 @@ function parseAppSpec(manifest, overrides, options) {
       errors.push("storage-bytes must be a size such as 256KiB");
     }
   }
-  const routes = parseRoutes(map.routes, storage, errors);
+  const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
   if (access2 === "public") {
     const needy = Object.entries(routes).filter(([, route2]) => route2.handler.type !== "static-json" || route2.method !== "GET").map(([name]) => name);
     if (Object.keys(storage).length > 0) {
@@ -26167,7 +26167,7 @@ function parseCsp(value, errors) {
 }
 __name(parseCsp, "parseCsp");
 var ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
-function parseRoutes(value, storage, errors) {
+function parseRoutes(value, storage, errors, routeTypes) {
   const routes = {};
   if (value === void 0) {
     return routes;
@@ -26202,7 +26202,8 @@ function parseRoutes(value, storage, errors) {
       errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
       continue;
     }
-    const method = route2.method ?? (rawHandler !== null && typeof rawHandler === "object" && (rawHandler.type === "github" || githubUser) ? "GET" : "POST");
+    const extensionType = rawHandler !== null && typeof rawHandler === "object" && typeof rawHandler.type === "string" ? routeTypes?.get(rawHandler.type) : void 0;
+    const method = route2.method ?? (extensionType !== void 0 ? extensionType.methods?.[0] ?? "GET" : rawHandler !== null && typeof rawHandler === "object" && (rawHandler.type === "github" || githubUser) ? "GET" : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -26319,6 +26320,26 @@ function parseRoutes(value, storage, errors) {
         errors.push(`${at}: external handlers are not available yet`);
         break;
       default:
+        if (extensionType !== void 0) {
+          const { type, ...params } = handler;
+          const allowed = extensionType.methods ?? ["GET"];
+          if (!allowed.includes(method)) {
+            errors.push(`${at}: ${String(type)} routes answer ${allowed.join(" or ")}`);
+            continue;
+          }
+          const problems = extensionType.check(params);
+          if (problems.length > 0) {
+            errors.push(...problems.map((problem) => `${at}.handler: ${problem}`));
+            continue;
+          }
+          routes[name] = {
+            method,
+            access: access2,
+            limits,
+            handler: { type: "extension", routeType: String(type), params }
+          };
+          break;
+        }
         errors.push(
           `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`
         );
@@ -28325,8 +28346,8 @@ function parseWidgetAction(value) {
   const record = value;
   switch (record.kind) {
     case "create": {
-      const path23 = record.layoutPath;
-      if (typeof path23 !== "string" || !path23.startsWith("/") || path23.length > 4096) {
+      const path24 = record.layoutPath;
+      if (typeof path24 !== "string" || !path24.startsWith("/") || path24.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record, "width");
@@ -28357,7 +28378,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record, "threadId");
       return {
         kind: "create",
-        layoutPath: path23,
+        layoutPath: path24,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -29046,7 +29067,8 @@ function parseConfigBody(text4, source, managed, options) {
             "inline",
             "wrapper",
             "share",
-            "roles"
+            "roles",
+            "extensions"
           ],
           where
         );
@@ -29058,6 +29080,7 @@ function parseConfigBody(text4, source, managed, options) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         let github;
         if (bot.github !== void 0 && bot.github !== null) {
           try {
@@ -29249,6 +29272,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...github !== void 0 && { github },
+          ...extensions !== void 0 && { extensions },
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -29725,6 +29749,29 @@ function parseSidecar(value, base, where) {
   return map.scope;
 }
 __name(parseSidecar, "parseSidecar");
+var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function parseExtensionSections(value, where, baseDir) {
+  const map = expectMap2(value, where);
+  const sections = [];
+  for (const [name, section] of Object.entries(map)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
+      );
+    }
+    if (section === false) {
+      continue;
+    }
+    sections.push({
+      name,
+      value: section === true || section === null ? {} : section,
+      where: `${where}.${name}`,
+      ...baseDir !== void 0 && { baseDir }
+    });
+  }
+  return sections;
+}
+__name(parseExtensionSections, "parseExtensionSections");
 function rejectUnknownKeys(map, known, where) {
   checkUnknownKeys(map, known, where, (message) => new ConfigError(message));
 }
@@ -31977,8 +32024,9 @@ __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
 import { stat as stat14 } from "node:fs/promises";
-import path22 from "node:path";
+import path23 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
@@ -32496,11 +32544,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text4("description", 0, 255) };
     case "set-photo": {
-      const path23 = text4("path", 1, 4096);
-      if (!path23.startsWith("/")) {
+      const path24 = text4("path", 1, 4096);
+      if (!path24.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path23 };
+      return { kind: "set-photo", path: path24 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -33144,11 +33192,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map = object(value, "source");
   if (map.path !== void 0) {
-    const path23 = text3(map, "path", MAX_PATH, true);
-    if (!path23.startsWith("/")) {
+    const path24 = text3(map, "path", MAX_PATH, true);
+    if (!path24.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path23 };
+    return { path: path24 };
   }
   const messageId = optionalInteger(map, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -33300,6 +33348,7 @@ var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
 var USAGE_BYS = ["model", "session", "route", "day"];
 var INLINE_ACTIONS = ["status", "on", "off"];
+var MAX_EXTENSION_INPUT = 256 * 1024;
 var REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 var REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
@@ -33620,6 +33669,28 @@ function parseRequestKind(record) {
         }
       }
       return { id, type, sessionId, from: from.trim(), to: to.trim() };
+    }
+    case "extensions":
+      return { id, type, sessionId };
+    case "extension-call": {
+      const { tool, input } = record;
+      if (typeof tool !== "string" || !/^[a-z][a-z0-9_]{0,95}$/.test(tool)) {
+        throw new ProtocolError("tool must name an extension tool");
+      }
+      if (JSON.stringify(input ?? {}).length > MAX_EXTENSION_INPUT) {
+        throw new ProtocolError(`input is larger than ${MAX_EXTENSION_INPUT} characters`);
+      }
+      return { id, type, sessionId, tool, input: input ?? {} };
+    }
+    case "extension-command": {
+      const { extension, line } = record;
+      if (typeof extension !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(extension)) {
+        throw new ProtocolError("extension must name an extension");
+      }
+      if (line !== void 0 && (typeof line !== "string" || line.length > 4096)) {
+        throw new ProtocolError("line must be text of at most 4096 characters");
+      }
+      return { id, type, sessionId, extension, line: line ?? "" };
     }
     case "usage": {
       const range = record.range ?? "today";
@@ -34941,6 +35012,10 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
+        ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.extensionAnswer !== void 0 && {
+          extensionAnswer: message.extensionAnswer
+        },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
@@ -35689,8 +35764,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path23) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path23)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path24) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path24)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -35793,6 +35868,9 @@ function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
     const configured = responses.get(addressed.name);
     if (configured?.app !== void 0) {
       return { action: "respond", app: configured.app };
+    }
+    if (configured?.extension !== void 0) {
+      return { action: "respond", extension: addressed.name, args: addressed.args };
     }
     if (configured?.code !== void 0) {
       return { action: "respond", code: addressed.name, args: addressed.args };
@@ -38838,6 +38916,14 @@ var AppsService = class {
   get githubUsers() {
     return this.#deps.githubUsers;
   }
+  /** The route types the bot's extensions registered, and where their requests go. */
+  get extensionRoutes() {
+    return this.#deps.extensionRoutes;
+  }
+  #routeTypes() {
+    const types = this.#deps.extensionRoutes?.types();
+    return types === void 0 || types.size === 0 ? {} : { routeTypes: types };
+  }
   /**
    * Tells whoever a github-user route names (`notify`) of a write made through
    * it. A failure is logged, never shown to the page: the write is done.
@@ -39234,6 +39320,7 @@ var AppsService = class {
         folder: path9.basename(action.dir),
         now,
         allowPublic: false,
+        ...this.#routeTypes(),
         ...previous !== void 0 && {
           previous: {
             title: previous.spec.title,
@@ -39487,7 +39574,7 @@ var AppsService = class {
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path9.basename(config.dir), now, allowPublic: true }
+      { folder: path9.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() }
     );
     if ("errors" in parsed) {
       const patched = config.manifest === void 0 ? "" : " (with the config's manifest: patch)";
@@ -40873,7 +40960,8 @@ var AppsHttp = class {
         return;
       }
       const asked = method === "HEAD" ? "GET" : method;
-      if (asked !== route2.method && route2.handler.type !== "github-user") {
+      const extensionMethods = route2.handler.type === "extension" ? this.#apps.extensionRoutes?.types().get(route2.handler.routeType)?.methods : void 0;
+      if (asked !== route2.method && route2.handler.type !== "github-user" && !(extensionMethods?.includes(asked) ?? false)) {
         json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
         return;
       }
@@ -40916,6 +41004,9 @@ var AppsHttp = class {
           return;
         case "github-user":
           await this.#githubUserRoute(req, res, app, route2.handler, restPath, person2, headers);
+          return;
+        case "extension":
+          await this.#extensionRoute(req, res, app, name, route2, restPath, person2, headers);
           return;
         default:
           await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
@@ -41276,6 +41367,70 @@ ${result.url}`}`
     this.#answerStorage(res, app, ns, spec.scope, person2, request, headers);
   }
   /** A route whose handler is a storage operation: the key from the path, the body or the query. */
+  /**
+   * A route of a type an extension registered: the request goes to the
+   * extension's handler, and its answer back as JSON. An extension that is off
+   * (or failed to load) answers 503.
+   */
+  async #extensionRoute(req, res, app, name, route2, restPath, person2, headers) {
+    const handler = route2.handler;
+    const routes = this.#apps.extensionRoutes;
+    if (routes?.types().has(handler.routeType) !== true) {
+      json(res, 503, headers, error("unavailable", `${handler.routeType} is not on for this bot`));
+      return;
+    }
+    let body;
+    if (req.method === "POST") {
+      const read = await readJson(req, route2.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    try {
+      const answer2 = await routes.handle(handler.routeType, {
+        app: { id: app.id },
+        route: { name, params: handler.params },
+        method: req.method === "HEAD" ? "GET" : req.method ?? "GET",
+        path: restPath,
+        query: queryOf(req),
+        headers: Object.fromEntries(
+          Object.entries(req.headers).map(([key, value]) => [
+            key,
+            Array.isArray(value) ? value.join(", ") : value
+          ])
+        ),
+        ...body !== void 0 && { body },
+        ...person2.userId !== void 0 && { person: { userId: person2.userId } }
+      });
+      if (answer2.status === 304) {
+        res.writeHead(304, { ...headers, ...answer2.headers });
+        res.end();
+        return;
+      }
+      if (answer2.body === void 0) {
+        json(res, answer2.status, headers, answer2.json ?? null, answer2.headers);
+        return;
+      }
+      const raw = typeof answer2.body === "string" ? Buffer.from(answer2.body) : answer2.body;
+      res.writeHead(answer2.status, {
+        ...headers,
+        ...answer2.headers,
+        "content-type": answer2.contentType ?? "application/octet-stream",
+        "content-length": String(raw.length)
+      });
+      res.end(req.method === "HEAD" ? void 0 : raw);
+    } catch (cause) {
+      this.#apps.events.warn("apps.extension_route_failed", "an extension route failed", {
+        app: app.id,
+        route: name,
+        type: handler.routeType,
+        error: cause instanceof Error ? cause.message : String(cause)
+      });
+      json(res, 500, headers, error("internal", "the extension failed"));
+    }
+  }
   async #storageRoute(req, res, app, route2, restPath, person2, headers) {
     const handler = route2.handler;
     const spec = app.spec.storage[handler.ns];
@@ -44948,8 +45103,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId, path23) {
-    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path23));
+  async setChatPhoto(chatId, path24) {
+    await this.#api.setChatPhoto(chatId, new import_grammy.InputFile(path24));
   }
   async setCommands(commands, scope) {
     const list = commands.map(({ command, description, ephemeral }) => ({
@@ -45724,6 +45879,716 @@ function dmTopicPort(port, threads) {
 }
 __name(dmTopicPort, "dmTopicPort");
 
+// src/sidecar/event-router.ts
+var EventRouter = class {
+  static {
+    __name(this, "EventRouter");
+  }
+  #deps;
+  #now;
+  // Each source's own watch and event types are its business; the router keeps them opaque.
+  // biome-ignore lint/suspicious/noExplicitAny: a registry of differently typed sources.
+  #sources = /* @__PURE__ */ new Map();
+  #flushing;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Adds a source; a name taken already is refused. */
+  register(source) {
+    if (this.#sources.has(source.name)) {
+      throw new Error(`an event source named ${source.name} is registered already`);
+    }
+    this.#sources.set(source.name, source);
+  }
+  /** Routes an event of a registered source through its target's watch. */
+  async route(sourceName, target, event) {
+    const source = this.#sources.get(sourceName);
+    const watch = source?.watchFor(target, event);
+    if (source === void 0 || watch === void 0) {
+      return;
+    }
+    if (watch.route === "deterministic") {
+      await this.#post(source, watch, event);
+      return;
+    }
+    const attributes = source.attributes(watch, event);
+    const log2 = this.#deps.events;
+    if (this.#deps.toSession(this.#sessionEvent(source.name, watch, event))) {
+      log2.info("watch.delivered", "handed a watch event to the session", attributes);
+      return;
+    }
+    const dropped = this.#deps.store.enqueue(
+      source.name,
+      target,
+      JSON.stringify(event),
+      this.#now(),
+      MAX_QUEUED_WATCH_EVENTS
+    );
+    log2.info("watch.queued", "no session attached: a watch event is queued for the next", {
+      ...attributes,
+      ...dropped > 0 && { dropped }
+    });
+  }
+  async #post(source, watch, event) {
+    if (watch.chat === void 0) {
+      return;
+    }
+    const log2 = this.#deps.events;
+    const attributes = source.attributes(watch, event);
+    const text4 = renderTemplate(watch.text, watch.format, source.values(event));
+    try {
+      await this.#deps.post(watch.chat, watch.topic, text4, source.extra?.(watch, event));
+      log2.info("watch.posted", "posted a watch event", attributes);
+    } catch (error2) {
+      log2.warn("watch.post_failed", "posting a watch event failed", {
+        ...attributes,
+        error: error2.message
+      });
+    }
+  }
+  #sessionEvent(source, watch, event) {
+    const route2 = watch.route === "deterministic" ? "agent" : watch.route;
+    const definition = route2 === "agent" ? void 0 : watch[route2];
+    return {
+      type: "watch-event",
+      watch: {
+        source,
+        target: watch.target,
+        route: route2,
+        ...definition !== void 0 && { instructions: definition.instructions },
+        ...definition?.model !== void 0 && { model: definition.model },
+        ...watch.chat !== void 0 && { chatId: watch.chat },
+        ...watch.topic !== void 0 && { threadId: watch.topic },
+        ...routeNames(watch)
+      },
+      event
+    };
+  }
+  /**
+   * Hands the events queued while no session was attached to the one that
+   * attached: each to its route as configured now, except those older than
+   * the bot's stale-after, which go to the main session as one summary.
+   */
+  async flushQueue() {
+    if (this.#flushing !== void 0) {
+      return this.#flushing;
+    }
+    this.#flushing = this.#flushAll().finally(() => {
+      this.#flushing = void 0;
+    });
+    return this.#flushing;
+  }
+  async #flushAll() {
+    for (const source of this.#sources.values()) {
+      if (!await this.#flush(source)) {
+        return;
+      }
+    }
+  }
+  /** False once no session takes more. */
+  // biome-ignore lint/suspicious/noExplicitAny: see #sources.
+  async #flush(source) {
+    const store = this.#deps.store;
+    const queued = store.queued(source.name);
+    if (queued.length === 0) {
+      return true;
+    }
+    const log2 = this.#deps.events;
+    const staleAfterMs = this.#deps.staleAfterMs?.() ?? 0;
+    const now = this.#now();
+    const gone = [];
+    const stale = [];
+    const fresh = [];
+    for (const row of queued) {
+      let event;
+      try {
+        const value = JSON.parse(row.event);
+        event = source.parse === void 0 ? value : source.parse(value);
+      } catch {
+        event = void 0;
+      }
+      const watch = event === void 0 ? void 0 : source.watchFor(row.target, event);
+      if (event === void 0 || watch === void 0) {
+        gone.push(row.id);
+      } else if (staleAfterMs > 0 && now - event.at > staleAfterMs) {
+        stale.push({ id: row.id, event });
+      } else {
+        fresh.push({ id: row.id, watch, event });
+      }
+    }
+    store.unqueue(gone);
+    if (stale.length > 0) {
+      const delivered = this.#deps.toSession({
+        type: "watch-backlog",
+        events: stale.slice(-MAX_QUEUED_WATCH_EVENTS).map(({ event }) => event),
+        count: stale.length
+      });
+      if (!delivered) {
+        return false;
+      }
+      store.unqueue(stale.map(({ id }) => id));
+      log2.info("watch.backlog", "queued watch events past stale-after, summarised", {
+        count: stale.length
+      });
+    }
+    for (const { id, watch, event } of fresh) {
+      if (watch.route === "deterministic") {
+        await this.#post(source, watch, event);
+      } else if (this.#deps.toSession(this.#sessionEvent(source.name, watch, event))) {
+        log2.info("watch.delivered", "handed a queued watch event to the session", {
+          ...source.attributes(watch, event),
+          queued: "yes"
+        });
+      } else {
+        return false;
+      }
+      store.unqueue([id]);
+    }
+    return true;
+  }
+  /** A source's queued and dropped counts per target, for status. */
+  queueCounts(source) {
+    return this.#deps.store.queueCounts(source);
+  }
+};
+
+// src/sidecar/extensions.ts
+import { mkdirSync as mkdirSync3 } from "node:fs";
+import path12 from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+
+// src/extension-sdk/index.ts
+var EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+var TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
+var COMMAND_NAME3 = /^[a-z][a-z0-9_]{0,31}$/;
+
+// src/sidecar/extensions.ts
+var EXTENSION_BUTTON_PREFIX = "x:";
+var MAX_CALLBACK_DATA = 64;
+function bundledLoader(distDir) {
+  return async (name) => {
+    if (!EXTENSION_NAME.test(name)) {
+      return void 0;
+    }
+    const file = path12.join(distDir, "extensions", `${name}.mjs`);
+    let module;
+    try {
+      module = await import(pathToFileURL(file).href);
+    } catch (error2) {
+      if (error2.code === "ERR_MODULE_NOT_FOUND") {
+        return void 0;
+      }
+      throw error2;
+    }
+    const definition = module.default;
+    if (definition === null || typeof definition !== "object" || typeof definition.activate !== "function") {
+      throw new Error(`${file} exports no extension`);
+    }
+    return definition;
+  };
+}
+__name(bundledLoader, "bundledLoader");
+var ExtensionHost = class {
+  static {
+    __name(this, "ExtensionHost");
+  }
+  #deps;
+  #loaded = /* @__PURE__ */ new Map();
+  #endpoints = /* @__PURE__ */ new Map();
+  #routeTypes = /* @__PURE__ */ new Map();
+  #sources = /* @__PURE__ */ new Set();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Loads and activates every extension the config turns on; never rejects. */
+  async start() {
+    for (const section of this.#deps.sections) {
+      await this.#start(section);
+    }
+  }
+  async #start(section) {
+    const log2 = this.#deps.events;
+    const loaded = {
+      name: section.name,
+      tools: /* @__PURE__ */ new Map(),
+      skills: [],
+      telegramCommands: /* @__PURE__ */ new Map(),
+      sessionCommands: /* @__PURE__ */ new Map()
+    };
+    this.#loaded.set(section.name, loaded);
+    try {
+      const definition = await this.#deps.load(section.name);
+      if (definition === void 0) {
+        throw new Error(`there is no extension named ${section.name}`);
+      }
+      if (definition.name !== section.name) {
+        throw new Error(`the module for ${section.name} is named ${definition.name}`);
+      }
+      loaded.definition = definition;
+      const config = definition.parseConfig === void 0 ? section.value : definition.parseConfig(section.value, {
+        where: section.where,
+        ...section.baseDir !== void 0 && { baseDir: section.baseDir }
+      });
+      await definition.activate(this.#sdk(loaded, config));
+      log2.info("extension.started", "an extension is on", { extension: section.name });
+    } catch (error2) {
+      loaded.error = error2.message;
+      this.#forget(section.name);
+      log2.warn("extension.failed", "an extension could not start; the bot carries on without it", {
+        extension: section.name,
+        error: loaded.error
+      });
+    }
+  }
+  #forget(name) {
+    const loaded = this.#loaded.get(name);
+    if (loaded !== void 0) {
+      loaded.tools.clear();
+      loaded.skills.length = 0;
+      loaded.telegramCommands.clear();
+      loaded.sessionCommands.clear();
+      delete loaded.onPress;
+      delete loaded.status;
+    }
+    for (const [key, endpoint] of this.#endpoints) {
+      if (endpoint.extension === name) {
+        this.#endpoints.delete(key);
+      }
+    }
+    for (const [key, type] of this.#routeTypes) {
+      if (type.extension === name) {
+        this.#routeTypes.delete(key);
+      }
+    }
+  }
+  /** Stops every extension (its timers), and closes their storage. */
+  async stop() {
+    for (const loaded of this.#loaded.values()) {
+      try {
+        if (loaded.error === void 0) {
+          await loaded.definition?.deactivate?.();
+        }
+      } catch (error2) {
+        this.#deps.events.warn("extension.stop_failed", "an extension failed to stop", {
+          extension: loaded.name,
+          error: error2.message
+        });
+      }
+      loaded.storage?.close();
+    }
+  }
+  #sdk(loaded, config) {
+    const name = loaded.name;
+    const log2 = this.#deps.events.child("extension", { extension: name });
+    const host = this;
+    const deps = this.#deps;
+    const unique = /* @__PURE__ */ __name((map, key, what) => {
+      if (map.has(key)) {
+        throw new Error(`${name} registered the ${what} ${key} twice`);
+      }
+    }, "unique");
+    return {
+      name,
+      bot: { name: deps.bot.name, ownerId: deps.bot.ownerId },
+      config,
+      log: {
+        debug: /* @__PURE__ */ __name((event, message, attributes) => log2.debug(event, message, attributes), "debug"),
+        info: /* @__PURE__ */ __name((event, message, attributes) => log2.info(event, message, attributes), "info"),
+        warn: /* @__PURE__ */ __name((event, message, attributes) => log2.warn(event, message, attributes), "warn")
+      },
+      get storage() {
+        loaded.storage ??= new KvStorage(host.dataPath(name, "storage.sqlite"));
+        return loaded.storage;
+      },
+      dataPath: /* @__PURE__ */ __name((file) => host.dataPath(name, file), "dataPath"),
+      events: { source: /* @__PURE__ */ __name((definition) => host.#source(name, definition), "source") },
+      endpoints: {
+        register: /* @__PURE__ */ __name((definition) => {
+          if (!definition.path.startsWith("/") || definition.path.includes("..")) {
+            throw new Error(`${name}: an endpoint's path starts with / (${definition.path})`);
+          }
+          unique(this.#endpoints, definition.path, "endpoint");
+          this.#endpoints.set(definition.path, { extension: name, definition });
+        }, "register")
+      },
+      appRoutes: {
+        register: /* @__PURE__ */ __name((definition) => {
+          if (!EXTENSION_NAME.test(definition.type)) {
+            throw new Error(`${name}: ${definition.type} is not a route type name`);
+          }
+          unique(this.#routeTypes, definition.type, "app route type");
+          this.#routeTypes.set(definition.type, { extension: name, definition });
+        }, "register")
+      },
+      tools: {
+        register: /* @__PURE__ */ __name((definition) => {
+          if (!TOOL_NAME.test(definition.name)) {
+            throw new Error(`${name}: ${definition.name} is not a tool name (a-z, 0-9 and _)`);
+          }
+          unique(loaded.tools, definition.name, "tool");
+          loaded.tools.set(definition.name, definition);
+        }, "register")
+      },
+      skills: { add: /* @__PURE__ */ __name((markdown) => void loaded.skills.push(markdown), "add") },
+      commands: {
+        telegram: /* @__PURE__ */ __name((definition) => {
+          if (!COMMAND_NAME3.test(definition.name) || isReservedCommand(definition.name)) {
+            throw new Error(`${name}: /${definition.name} can't be an extension's command`);
+          }
+          const taken = this.telegramCommands().find((c) => c.name === definition.name);
+          if (taken !== void 0) {
+            throw new Error(`${name}: /${definition.name} is ${taken.extension}'s already`);
+          }
+          loaded.telegramCommands.set(definition.name, definition);
+        }, "telegram"),
+        session: /* @__PURE__ */ __name((definition) => {
+          if (!COMMAND_NAME3.test(definition.name)) {
+            throw new Error(`${name}: ${definition.name} is not a command name`);
+          }
+          unique(loaded.sessionCommands, definition.name, "session command");
+          loaded.sessionCommands.set(definition.name, definition);
+        }, "session")
+      },
+      buttons: {
+        callback: /* @__PURE__ */ __name((text4, data) => {
+          const full = `${EXTENSION_BUTTON_PREFIX}${name}:${data}`;
+          if (Buffer.byteLength(full) > MAX_CALLBACK_DATA) {
+            throw new Error(`${name}: a button's data is too long (${full.length} > 64 bytes)`);
+          }
+          return { text: text4, data };
+        }, "callback"),
+        url: /* @__PURE__ */ __name((text4, url) => ({ text: text4, url }), "url"),
+        onPress: /* @__PURE__ */ __name((handler) => {
+          loaded.onPress = handler;
+        }, "onPress")
+      },
+      telegram: {
+        send: /* @__PURE__ */ __name((chatId, text4, options = {}) => deps.telegram.send(chatId, text4, { ...options, ...withButtons(name, options) }), "send"),
+        owner: /* @__PURE__ */ __name((text4, options = {}) => deps.telegram.send(deps.bot.ownerId, text4, { ...options, ...withButtons(name, options) }), "owner")
+      },
+      status: /* @__PURE__ */ __name((report) => {
+        loaded.status = report;
+      }, "status")
+    };
+  }
+  /** An extension's file of its own, in the bot's data folder. */
+  dataPath(extension, file) {
+    const dir = path12.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
+    mkdirSync3(dir, { recursive: true, mode: 448 });
+    return path12.join(dir, path12.basename(file));
+  }
+  #source(extension, definition) {
+    if (!EXTENSION_NAME.test(definition.name)) {
+      throw new Error(`${extension}: ${definition.name} is not an event source name`);
+    }
+    const sourceName = definition.name;
+    if (this.#sources.has(sourceName)) {
+      throw new Error(`${extension}: the event source ${sourceName} is taken`);
+    }
+    this.#sources.add(sourceName);
+    const toItem = /* @__PURE__ */ __name((event) => ({
+      ...event.data,
+      source: sourceName,
+      target: event.target,
+      at: event.at,
+      summary: event.summary,
+      ...event.url !== void 0 && { url: event.url },
+      ...event.fields !== void 0 && { fields: event.fields }
+    }), "toItem");
+    const fromItem = /* @__PURE__ */ __name((item) => {
+      const { source: _source, target, at, summary, url, fields, ...data } = item;
+      return {
+        target,
+        at,
+        summary,
+        ...typeof url === "string" && { url },
+        ...fields !== void 0 && { fields },
+        ...Object.keys(data).length > 0 && { data }
+      };
+    }, "fromItem");
+    const routed = /* @__PURE__ */ __name((watch, target) => ({
+      ...watch,
+      target,
+      text: watch.text ?? "{summary}\n{url}"
+    }), "routed");
+    const pending3 = /* @__PURE__ */ new Map();
+    this.#deps.router.register({
+      name: sourceName,
+      watchFor: /* @__PURE__ */ __name((target, item) => {
+        const watch = definition.watchFor(target, fromItem(item));
+        if (watch?.session !== void 0 && watch.role !== void 0) {
+          this.#deps.events.warn("extension.bad_watch", "a watch names both session and role", {
+            extension,
+            source: sourceName
+          });
+          return void 0;
+        }
+        return watch === void 0 ? void 0 : routed(watch, target);
+      }, "watchFor"),
+      values: /* @__PURE__ */ __name((item) => ({
+        summary: item.summary,
+        url: item.url ?? "",
+        target: item.target,
+        ...Object.fromEntries(
+          Object.entries(item.fields ?? {}).map(([key, value]) => [key, String(value)])
+        ),
+        ...definition.values?.(fromItem(item))
+      }), "values"),
+      attributes: /* @__PURE__ */ __name((watch, item) => ({
+        extension,
+        source: sourceName,
+        target: item.target,
+        route: watch.route
+      }), "attributes"),
+      extra: /* @__PURE__ */ __name((_watch, item) => pending3.get(`${item.target}\0${item.at}`), "extra"),
+      parse: /* @__PURE__ */ __name((value) => {
+        const item = value;
+        return item !== null && typeof item === "object" && item.source === sourceName && typeof item.target === "string" && typeof item.at === "number" && typeof item.summary === "string" ? item : void 0;
+      }, "parse")
+    });
+    return {
+      emit: /* @__PURE__ */ __name(async (event) => {
+        const item = toItem(event);
+        const watch = definition.watchFor(event.target, event);
+        const key = `${item.target}\0${item.at}`;
+        if (watch?.route === "deterministic" && definition.buttons !== void 0) {
+          const buttons = await definition.buttons(watch, event);
+          if (buttons !== void 0) {
+            pending3.set(key, prefixed(extension, buttons));
+          }
+        }
+        try {
+          await this.#deps.router.route(sourceName, event.target, item);
+        } finally {
+          pending3.delete(key);
+        }
+      }, "emit"),
+      queue: /* @__PURE__ */ __name((target) => this.#deps.router.queueCounts(sourceName).get(target) ?? { queued: 0, dropped: 0 }, "queue")
+    };
+  }
+  // What the sidecar asks.
+  /** The endpoint at a path under the base path, if an extension declared one. */
+  endpoint(subPath) {
+    return this.#endpoints.get(subPath)?.definition;
+  }
+  /** An app route type, if an extension registered it. */
+  appRouteType(type) {
+    return this.#routeTypes.get(type)?.definition;
+  }
+  /** The route types extensions registered, for checking app manifests. */
+  appRouteTypes() {
+    return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
+  }
+  /** The tools for the sessions, by their full names. */
+  tools() {
+    return [...this.#loaded.values()].flatMap(
+      (loaded) => [...loaded.tools.values()].map((tool) => ({
+        name: `${loaded.name.replaceAll("-", "_")}_${tool.name}`,
+        extension: loaded.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema ?? { type: "object" }
+      }))
+    );
+  }
+  /** Runs a tool by its full name for a session; a throw becomes an error result. */
+  async callTool(fullName, input, caller) {
+    for (const loaded of this.#loaded.values()) {
+      const prefix2 = `${loaded.name.replaceAll("-", "_")}_`;
+      const tool = fullName.startsWith(prefix2) ? loaded.tools.get(fullName.slice(prefix2.length)) : void 0;
+      if (tool === void 0) {
+        continue;
+      }
+      try {
+        return await tool.handle(input, caller);
+      } catch (error2) {
+        this.#deps.events.warn("extension.tool_failed", "an extension's tool failed", {
+          extension: loaded.name,
+          tool: tool.name,
+          error: error2.message
+        });
+        return { text: `${fullName} failed: ${error2.message}`, error: true };
+      }
+    }
+    return { text: `no extension tool ${fullName} on this bot`, error: true };
+  }
+  /** The text of the sessions' `teleclaude:extensions` skill: each extension's part. */
+  skill() {
+    const parts = [...this.#loaded.values()].filter((loaded) => loaded.skills.length > 0).map((loaded) => `## ${loaded.name}
+
+${loaded.skills.join("\n\n")}`);
+    return parts.join("\n\n");
+  }
+  /** The Telegram commands extensions added. */
+  telegramCommands() {
+    return [...this.#loaded.values()].flatMap(
+      (loaded) => [...loaded.telegramCommands.values()].map((command) => ({
+        name: command.name,
+        extension: loaded.name,
+        description: command.description,
+        access: command.access ?? "access"
+      }))
+    );
+  }
+  /** Runs an extension's Telegram command; undefined when none has that name. */
+  async runTelegramCommand(name, run3) {
+    for (const loaded of this.#loaded.values()) {
+      const command = loaded.telegramCommands.get(name);
+      if (command === void 0) {
+        continue;
+      }
+      try {
+        return { answer: await command.handle(run3) };
+      } catch (error2) {
+        this.#deps.events.warn("extension.command_failed", "an extension's command failed", {
+          extension: loaded.name,
+          command: name,
+          error: error2.message
+        });
+        return { answer: `/${name} failed.` };
+      }
+    }
+    return void 0;
+  }
+  /** `/teleclaude <extension> [<command> [args]]` from a session: its answer, or help. */
+  async runSessionCommand(extension, line, caller) {
+    const loaded = this.#loaded.get(extension);
+    if (loaded === void 0) {
+      return `No extension ${extension} on this bot.`;
+    }
+    if (loaded.error !== void 0) {
+      return `${extension} is off: ${loaded.error}`;
+    }
+    const [command = "", ...rest] = line.trim().split(/\s+/);
+    const definition = loaded.sessionCommands.get(command);
+    if (definition === void 0) {
+      const known = [...loaded.sessionCommands.values()].map(
+        (c) => `/teleclaude ${extension} ${c.name}: ${c.description}`
+      );
+      return known.length === 0 ? `${extension} has no session commands.` : [`${extension}${command === "" ? "" : ` has no command ${command}`}:`, ...known].join(
+        "\n"
+      );
+    }
+    try {
+      return await definition.handle(rest.join(" "), caller);
+    } catch (error2) {
+      return `${extension} ${command} failed: ${error2.message}`;
+    }
+  }
+  /** A press of an extension's button: handled (true), or not one of theirs. */
+  async onPress(data, press, answer2) {
+    if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
+      return false;
+    }
+    const rest = data.slice(EXTENSION_BUTTON_PREFIX.length);
+    const colon = rest.indexOf(":");
+    const loaded = colon < 0 ? void 0 : this.#loaded.get(rest.slice(0, colon));
+    if (loaded?.onPress === void 0) {
+      await answer2();
+      return true;
+    }
+    try {
+      const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      await answer2(result?.toast, result?.alert);
+    } catch (error2) {
+      this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {
+        extension: loaded.name,
+        error: error2.message
+      });
+      await answer2();
+    }
+    return true;
+  }
+  /** Status lines: each extension, on or why off, with its own lines. */
+  describe() {
+    return [...this.#loaded.values()].flatMap((loaded) => {
+      if (loaded.error !== void 0) {
+        return [`extension ${loaded.name}: off (${loaded.error})`];
+      }
+      const status = this.#statusOf(loaded);
+      const head = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head, ...(status.lines ?? []).map((line) => `  ${line}`)];
+    });
+  }
+  /** Each extension's health, for doctor. */
+  health() {
+    return [...this.#loaded.values()].map((loaded) => {
+      if (loaded.error !== void 0) {
+        return { extension: loaded.name, ok: false, message: `off: ${loaded.error}` };
+      }
+      const status = this.#statusOf(loaded);
+      return {
+        extension: loaded.name,
+        ok: status.ok,
+        message: status.ok ? "on" : status.problem ?? "failing"
+      };
+    });
+  }
+  #statusOf(loaded) {
+    try {
+      return loaded.status?.() ?? { ok: true };
+    } catch (error2) {
+      return { ok: false, problem: `its status failed: ${error2.message}` };
+    }
+  }
+};
+function prefixed(extension, rows) {
+  return rows.map(
+    (row) => row.map(
+      (button) => "data" in button ? { text: button.text, data: `${EXTENSION_BUTTON_PREFIX}${extension}:${button.data}` } : button
+    )
+  );
+}
+__name(prefixed, "prefixed");
+function extensionKeyboard(rows) {
+  return {
+    inline_keyboard: rows.map(
+      (row) => row.map(
+        (button) => "data" in button ? { text: button.text, callback_data: button.data } : { text: button.text, url: button.url }
+      )
+    )
+  };
+}
+__name(extensionKeyboard, "extensionKeyboard");
+function withButtons(extension, options) {
+  return options.buttons === void 0 ? {} : { buttons: prefixed(extension, options.buttons) };
+}
+__name(withButtons, "withButtons");
+var KvStorage = class {
+  static {
+    __name(this, "KvStorage");
+  }
+  #db;
+  constructor(file) {
+    this.#db = new DatabaseSync(file);
+    this.#db.exec("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  }
+  get(key) {
+    const row = this.#db.prepare("SELECT value FROM kv WHERE key = ?").get(key);
+    return row === void 0 ? void 0 : JSON.parse(row.value);
+  }
+  set(key, value) {
+    if (value === void 0) {
+      this.delete(key);
+      return;
+    }
+    this.#db.prepare(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = ?"
+    ).run(key, JSON.stringify(value), JSON.stringify(value));
+  }
+  delete(key) {
+    this.#db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+  }
+  keys(prefix2 = "") {
+    const rows = this.#db.prepare("SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY key").all(prefix2.length, prefix2);
+    return rows.map((row) => row.key);
+  }
+  close() {
+    this.#db.close();
+  }
+};
+
 // src/sidecar/github-proxy.ts
 import { execFile as execFile2 } from "node:child_process";
 import { readFile as readFile5 } from "node:fs/promises";
@@ -45990,8 +46855,8 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text4, repo, path23, status) {
-    this.#deps.log?.(event, text4, { repo, path: path23, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path24, status) {
+    this.#deps.log?.(event, text4, { repo, path: path24, ...status !== void 0 && { status } });
   }
 };
 function fail(status, code, message, headers = {}) {
@@ -46076,7 +46941,7 @@ import {
   timingSafeEqual as timingSafeEqual3
 } from "node:crypto";
 import { mkdir as mkdir3, readFile as readFile6, writeFile } from "node:fs/promises";
-import path12 from "node:path";
+import path13 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API2 = "https://api.github.com";
 var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
@@ -46786,7 +47651,7 @@ function open3(key, userId, sealed) {
 }
 __name(open3, "open");
 async function createKeyFile(file, key) {
-  await mkdir3(path12.dirname(file), { recursive: true, mode: 448 });
+  await mkdir3(path13.dirname(file), { recursive: true, mode: 448 });
   await writeFile(file, key, { mode: 384, flag: "wx" });
 }
 __name(createKeyFile, "createKeyFile");
@@ -47914,7 +48779,7 @@ var KeptBoard = class {
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes12 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir4, open as open4, readFile as readFile7, rename as rename3, rm as rm5 } from "node:fs/promises";
-import path13 from "node:path";
+import path14 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -47950,9 +48815,9 @@ async function readMaps(file) {
 }
 __name(readMaps, "readMaps");
 async function writePrivate(file, text4) {
-  const dir = path13.dirname(file);
+  const dir = path14.dirname(file);
   await mkdir4(dir, { recursive: true, mode: 448 });
-  const temp = path13.join(dir, `.${path13.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
+  const temp = path14.join(dir, `.${path14.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
   const handle2 = await open4(temp, "wx", 384);
   try {
     await handle2.writeFile(text4, "utf8");
@@ -48291,7 +49156,7 @@ __name(applyManagedAction, "applyManagedAction");
 
 // src/sidecar/media-service.ts
 import { lstat as lstat4, stat as stat4 } from "node:fs/promises";
-import path14 from "node:path";
+import path15 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
     throw new Error("the media of an ephemeral message cannot be downloaded");
@@ -48309,14 +49174,14 @@ async function downloadMedia(store, telegram, request) {
     );
   }
   const dir = request.dir;
-  if (dir === void 0 || !path14.isAbsolute(dir)) {
+  if (dir === void 0 || !path15.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info2 = await stat4(dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
-  const destination = path14.join(dir, downloadName(request.chatId, request.messageId, media));
+  const destination = path15.join(dir, downloadName(request.chatId, request.messageId, media));
   if ((await lstat4(destination).catch(() => void 0))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
@@ -48336,7 +49201,7 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     if (filePath === void 0) {
       throw new Error("an upload was not resolved to a file");
     }
-    if (!path14.isAbsolute(filePath)) {
+    if (!path15.isAbsolute(filePath)) {
       throw new Error(`${filePath}: paths must be absolute`);
     }
     const info2 = await stat4(filePath).catch(() => void 0);
@@ -49238,7 +50103,7 @@ import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { chmod as chmod3, chown, rm as rm7 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, userInfo } from "node:os";
-import path17 from "node:path";
+import path18 from "node:path";
 
 // src/shared/clock.ts
 function clockText(at, now, timeZone) {
@@ -49932,7 +50797,7 @@ var Attachments = class {
 import { execFile as execFile3 } from "node:child_process";
 import { constants as constants2 } from "node:fs";
 import { access, lstat as lstat5, readdir as readdir3, realpath, stat as stat5 } from "node:fs/promises";
-import path15 from "node:path";
+import path16 from "node:path";
 import { promisify as promisify2 } from "node:util";
 function permits(facts, who2, bits) {
   if (facts.uid === who2.uid) {
@@ -49945,11 +50810,11 @@ function permits(facts, who2, bits) {
 }
 __name(permits, "permits");
 async function ancestorsProblem(target, who2) {
-  let dir = path15.dirname(target);
+  let dir = path16.dirname(target);
   const seen = [];
   for (; ; ) {
     seen.push(dir);
-    const parent = path15.dirname(dir);
+    const parent = path16.dirname(dir);
     if (parent === dir) {
       break;
     }
@@ -49974,7 +50839,7 @@ async function sidecarProblem(target, mode) {
 }
 __name(sidecarProblem, "sidecarProblem");
 async function fileProblem(file, who2) {
-  if (!path15.isAbsolute(file)) {
+  if (!path16.isAbsolute(file)) {
     return `${file}: paths must be absolute`;
   }
   let real;
@@ -50003,7 +50868,7 @@ function skipped(name) {
 __name(skipped, "skipped");
 var MAX_ENTRIES = 5e3;
 async function folderProblem(dir, who2) {
-  if (!path15.isAbsolute(dir)) {
+  if (!path16.isAbsolute(dir)) {
     return `${dir}: paths must be absolute`;
   }
   let real;
@@ -50034,7 +50899,7 @@ async function folderProblem(dir, who2) {
       if (++count > MAX_ENTRIES) {
         return void 0;
       }
-      const child = path15.join(folder, item.name);
+      const child = path16.join(folder, item.name);
       if (item.isDirectory()) {
         if (!skipped(item.name)) {
           const why = await visit(child);
@@ -50290,7 +51155,7 @@ __name(widgetTargetSetting, "widgetTargetSetting");
 import { randomBytes as randomBytes14 } from "node:crypto";
 import { appendFile, mkdir as mkdir5, mkdtemp, open as open5, rm as rm6, stat as stat6 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path16 from "node:path";
+import path17 from "node:path";
 var TRANSFER_TTL_MS = 10 * 60 * 1e3;
 var Transfers = class {
   static {
@@ -50305,7 +51170,7 @@ var Transfers = class {
   }
   /** The private folder, made on first use. */
   dir() {
-    this.#dir ??= mkdtemp(path16.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
+    this.#dir ??= mkdtemp(path17.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
       await mkdir5(dir, { recursive: true, mode: 448 });
       return dir;
     });
@@ -50321,9 +51186,9 @@ var Transfers = class {
     let transfer;
     if (id === void 0) {
       id = randomBytes14(16).toString("hex");
-      const extension = path16.extname(chunk2.name ?? "").slice(0, 16);
+      const extension = path17.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-      transfer = this.#add(id, connection, path16.join(await this.dir(), `${id}${safe}`), true);
+      transfer = this.#add(id, connection, path17.join(await this.dir(), `${id}${safe}`), true);
     } else {
       transfer = this.#transfers.get(id);
       if (transfer === void 0 || transfer.connection !== connection || !transfer.upload) {
@@ -50660,7 +51525,7 @@ var SidecarServer = class {
    * socket is made the group's, `0660`. Throws, without listening, otherwise.
    */
   async listenShared(config, deps = {}) {
-    const dir = path17.dirname(config.socket);
+    const dir = path18.dirname(config.socket);
     const gid = await (deps.groupId ?? groupId)(config.group);
     if (gid === void 0) {
       throw new Error(`share: there is no group ${config.group}`);
@@ -53249,6 +54114,35 @@ var SidecarServer = class {
         }
         return;
       }
+      case "extensions":
+      case "extension-call":
+      case "extension-command": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        const hosted = this.#options.extensions;
+        if (request.type === "extensions") {
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            extensions: hosted?.list() ?? { tools: [], skill: "", extensions: [] }
+          });
+          return;
+        }
+        const identity = this.#identityOf(sessionId);
+        const caller = {
+          identity,
+          ...this.#identities.get(sessionId)?.name !== void 0 && {
+            name: this.#identities.get(sessionId)?.name
+          },
+          roles: this.rolesOf(identity).held
+        };
+        const extensionAnswer = hosted === void 0 ? { text: "this bot has no extensions", error: true } : request.type === "extension-call" ? await hosted.call(request.tool, request.input, caller) : { text: await hosted.command(request.extension, request.line, caller) };
+        this.#write(connection, { type: "response", id, ok: true, extensionAnswer });
+        return;
+      }
       case "usage": {
         const report = this.#options.usage?.(request.range, request.by);
         if (report === void 0) {
@@ -54194,7 +55088,7 @@ var SidecarServer = class {
                 dir: await this.#transfers.dir()
               });
               const transfer = await this.#transfers.downloaded(connection, kept.path);
-              const download2 = { ...kept, path: path17.basename(kept.path), transfer };
+              const download2 = { ...kept, path: path18.basename(kept.path), transfer };
               this.#write(connection, { type: "response", id, ok: true, download: download2 });
               return;
             }
@@ -55848,7 +56742,7 @@ var StatusBoard = class {
 import { createHash as createHash6, randomBytes as randomBytes15 } from "node:crypto";
 import { lstat as lstat6, mkdtemp as mkdtemp2, readFile as readFile8, rm as rm8, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
-import path18 from "node:path";
+import path19 from "node:path";
 
 // src/sidecar/image.ts
 var import_jpeg_js = __toESM(require_jpeg_js(), 1);
@@ -56828,10 +57722,10 @@ var StickerService = class {
   }
   /** A photo's Telegram file id, posted to the stash chat as for stickers. */
   async #photoFileIdOf(file, via) {
-    if (!path18.isAbsolute(file)) {
+    if (!path19.isAbsolute(file)) {
       throw new Error("a stashed photo's source must be an absolute path");
     }
-    if (!STASH_PHOTO_TYPES.includes(path18.extname(file).toLowerCase())) {
+    if (!STASH_PHOTO_TYPES.includes(path19.extname(file).toLowerCase())) {
       throw new Error(`a stashed photo must be a ${STASH_PHOTO_TYPES.join(", ")} file`);
     }
     const info2 = await lstat6(file).catch(() => void 0);
@@ -56869,7 +57763,7 @@ var StickerService = class {
    * video sticker from a GIF or short video (needs ffmpeg). Throws with the reason.
    */
   async makeFile(source, dir, cleanup) {
-    if (!path18.isAbsolute(dir)) {
+    if (!path19.isAbsolute(dir)) {
       throw new Error("dir must be an absolute path");
     }
     const info2 = await stat8(dir).catch(() => void 0);
@@ -56895,7 +57789,7 @@ var StickerService = class {
         extension = "png";
       }
       const name = `sticker-${createHash6("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
-      const destination = path18.join(dir, name);
+      const destination = path19.join(dir, name);
       if ((await lstat6(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
@@ -56910,8 +57804,8 @@ var StickerService = class {
   }
   /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
   async #video(bytes2, format, temp) {
-    const input = path18.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
-    const output = path18.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
+    const input = path19.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
+    const output = path19.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
     await writeFile2(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
@@ -56947,7 +57841,7 @@ var StickerService = class {
       }
     }
     const bytes2 = await this.#read(source, temp);
-    const file = path18.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    const file = path19.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
       await writeFile2(`${file}.webm`, bytes2);
@@ -56977,7 +57871,7 @@ var StickerService = class {
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
   async #read(source, temp) {
     if ("path" in source) {
-      if (!path18.isAbsolute(source.path)) {
+      if (!path19.isAbsolute(source.path)) {
         throw new Error(`${source.path}: paths must be absolute`);
       }
       const info2 = await stat8(source.path).catch(() => void 0);
@@ -56996,7 +57890,7 @@ var StickerService = class {
     if (media.size !== void 0 && media.size > MAX_INPUT_BYTES) {
       throw new Error("the picture is larger than 20 MB");
     }
-    const file = path18.join(temp, `download-${source.messageId}`);
+    const file = path19.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
     return readFile8(file);
   }
@@ -57053,7 +57947,7 @@ var StickerService = class {
     }
   }
   async #withTemp(work) {
-    const dir = await mkdtemp2(path18.join(tmpdir3(), "teleclaude-sticker-"));
+    const dir = await mkdtemp2(path19.join(tmpdir3(), "teleclaude-sticker-"));
     try {
       return await work(dir);
     } finally {
@@ -57119,10 +58013,10 @@ function encodeUnder(image, limit) {
 __name(encodeUnder, "encodeUnder");
 
 // src/sidecar/store.ts
-import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync3, openSync } from "node:fs";
+import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync4, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import path19 from "node:path";
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+import path20 from "node:path";
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
 // src/sidecar/admin-store.ts
 var ADMIN_SCHEMA = `
@@ -58060,7 +58954,7 @@ function toSummary(row) {
 __name(toSummary, "toSummary");
 
 // src/sidecar/session-store.ts
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var SESSIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
     session_id  TEXT    PRIMARY KEY,
@@ -58896,7 +59790,10 @@ var WatchStore = class {
     ).run(source, target, source, target, cap);
     const dropped = Number(changes);
     if (dropped > 0) {
-      this.#db.prepare("UPDATE watch_cursors SET dropped = dropped + ? WHERE source = ? AND target = ?").run(dropped, source, target);
+      this.#db.prepare(
+        `INSERT INTO watch_cursors (source, target, baseline_at, dropped) VALUES (?, ?, 0, ?)
+           ON CONFLICT (source, target) DO UPDATE SET dropped = dropped + excluded.dropped`
+      ).run(source, target, dropped);
     }
     return dropped;
   }
@@ -59426,12 +60323,12 @@ function replyId(message) {
 }
 __name(replyId, "replyId");
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path19.join(homedir4(), ".local", "share");
-  return path19.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path20.join(homedir4(), ".local", "share");
+  return path20.join(base, "teleclaude");
 }
 __name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
-  return path19.join(dir, `${bot}.sqlite`);
+  return path20.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
 var SCHEMA_VERSION = 49;
@@ -59787,8 +60684,8 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path19.dirname(file);
-    mkdirSync3(dir, { recursive: true, mode: 448 });
+    const dir = path20.dirname(file);
+    mkdirSync4(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
       throw new Error(`${dir} is not a directory`);
@@ -59798,7 +60695,7 @@ var MessageStore = class _MessageStore {
     }
     closeSync(openSync(file, "a", 384));
     chmodSync2(file, 384);
-    const db = new DatabaseSync2(file);
+    const db = new DatabaseSync3(file);
     db.exec("PRAGMA busy_timeout = 5000");
     const { user_version: version } = db.prepare("PRAGMA user_version").get();
     if (version > SCHEMA_VERSION) {
@@ -61923,13 +62820,13 @@ var TopicQueue = class {
 import { execFile as execFile6 } from "node:child_process";
 import { mkdtemp as mkdtemp3, rm as rm10 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import path21 from "node:path";
+import path22 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir6, readdir as readdir4, readFile as readFile10, realpath as realpath2, rm as rm9, stat as stat10, writeFile as writeFile3 } from "node:fs/promises";
-import path20 from "node:path";
+import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
@@ -61944,8 +62841,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path23, pid) {
-    this.#path = path23;
+  constructor(path24, pid) {
+    this.#path = path24;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -62109,7 +63006,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile10(path20.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile10(path21.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -62138,7 +63035,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir6(path20.dirname(dir), { recursive: true });
+  await mkdir6(path21.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -62171,28 +63068,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path20.join(dir, "bin");
-    await step("installing faster-whisper", path20.join(bin, "pip"), [
+    const bin = path21.join(dir, "bin");
+    await step("installing faster-whisper", path21.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path20.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path21.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path20.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path21.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path20.join(dir, "models")
+      path21.join(dir, "models")
     ]);
-    const version = await run3(path20.join(bin, "python"), [
+    const version = await run3(path21.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -62219,12 +63116,12 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path20.join(config.venv, "bin", "python"),
+    path21.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path20.join(config.venv, "models"),
+    path21.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
@@ -62232,10 +63129,10 @@ function transcribeCommand(config, script = transcriberScript()) {
 }
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
-  const here = path20.dirname(fileURLToPath2(from));
+  const here = path21.dirname(fileURLToPath2(from));
   const candidates2 = [
-    path20.resolve(here, "..", "scripts", "transcribe.py"),
-    path20.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path21.resolve(here, "..", "scripts", "transcribe.py"),
+    path21.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates2.find((file) => existsSync3(file)) ?? candidates2[0];
 }
@@ -62246,7 +63143,7 @@ async function hasNvidiaGpu(run3 = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile3(path20.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile3(path21.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -62355,9 +63252,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp3(path21.join(tmpdir4(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp3(path22.join(tmpdir4(), "teleclaude-transcribe-"));
     try {
-      const input = path21.join(dir, `note.${extensionFor(media)}`);
+      const input = path22.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -62826,10 +63723,27 @@ var WatchService = class {
   #pausedUntil = 0;
   #running;
   #stopped = false;
-  #flushing;
+  #router;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#router = deps.router ?? new EventRouter({
+      store: deps.store,
+      events: deps.events,
+      toSession: deps.toSession ?? (() => false),
+      ...deps.staleAfterMs !== void 0 && { staleAfterMs: deps.staleAfterMs },
+      post: /* @__PURE__ */ __name(async (chatId, threadId, text4, extra) => {
+        await deps.post?.(chatId, threadId, text4, extra);
+      }, "post"),
+      now: this.#now
+    });
+    this.#router.register({
+      name: "github",
+      watchFor: /* @__PURE__ */ __name((target, event) => this.#watchFor(target, event), "watchFor"),
+      values: watchValues,
+      attributes: /* @__PURE__ */ __name((watch, event) => this.#attributes(watch, event), "attributes"),
+      extra: /* @__PURE__ */ __name((watch, event) => this.#approve(watch, event), "extra")
+    });
   }
   get #github() {
     return this.#deps.config()?.github;
@@ -62978,33 +63892,15 @@ var WatchService = class {
     }
   }
   async #route(watch, event) {
-    if (!this.#wanted(watch, event)) {
-      return;
-    }
-    if (watch.route === "deterministic") {
-      await this.#post(watch, event);
-      return;
-    }
-    const attributes = this.#attributes(watch, event);
-    const log2 = this.#deps.events;
-    if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
-      log2.info("watch.delivered", "handed a watch event to the session", attributes);
-      return;
-    }
-    const dropped = this.#deps.store.enqueue(
-      "github",
-      watch.repo,
-      JSON.stringify(event),
-      this.#now(),
-      MAX_QUEUED_WATCH_EVENTS
-    );
-    log2.info("watch.queued", "no session attached: a watch event is queued for the next", {
-      ...attributes,
-      ...dropped > 0 && { dropped }
-    });
+    await this.#router.route("github", watch.repo, event);
   }
-  #wanted(watch, event) {
-    return watch.events.includes(githubEventName(event.kind, event.action));
+  /** The watch an event goes through now: its repository's, if it wants the event. */
+  #watchFor(repo, event) {
+    const watch = this.#github?.repos.find((candidate) => candidate.repo === repo);
+    if (watch === void 0 || !watch.events.includes(githubEventName(event.kind, event.action))) {
+      return void 0;
+    }
+    return { ...watch, target: watch.repo };
   }
   /** Titles and logins are people's text: the log keeps ids and names of events only. */
   #attributes(watch, event) {
@@ -63015,114 +63911,16 @@ var WatchService = class {
       route: watch.route
     };
   }
-  async #post(watch, event) {
-    if (watch.chat === void 0) {
-      return;
-    }
-    const log2 = this.#deps.events;
-    const attributes = this.#attributes(watch, event);
-    const text4 = renderTemplate(watch.text, watch.format, watchValues(event));
-    const approve = watch.approveButton !== void 0 && wantsApproveButton(watch, event) ? { repo: event.repo, pr: event.number, app: watch.approveButton.app } : void 0;
-    try {
-      await this.#deps.post(watch.chat, watch.topic, text4, approve);
-      log2.info("watch.posted", "posted a watch event", attributes);
-    } catch (error2) {
-      log2.warn("watch.post_failed", "posting a watch event failed", {
-        ...attributes,
-        error: error2.message
-      });
-    }
-  }
-  #sessionEvent(watch, event) {
-    const route2 = watch.route === "deterministic" ? "agent" : watch.route;
-    const definition = route2 === "agent" ? void 0 : watch[route2];
-    return {
-      type: "watch-event",
-      watch: {
-        source: "github",
-        target: watch.repo,
-        route: route2,
-        ...definition !== void 0 && { instructions: definition.instructions },
-        ...definition?.model !== void 0 && { model: definition.model },
-        ...watch.chat !== void 0 && { chatId: watch.chat },
-        ...watch.topic !== void 0 && { threadId: watch.topic },
-        ...routeNames(watch)
-      },
-      event
-    };
+  /** The Approve button under a deterministic post, when the watch asks for one. */
+  #approve(watch, event) {
+    return watch.approveButton !== void 0 && wantsApproveButton(watch, event) ? { repo: event.repo, pr: event.number, app: watch.approveButton.app } : void 0;
   }
   /**
    * Hands the events queued while no session was attached to the one that
-   * attached: each to its route as configured now, except those older than
-   * the bot's stale-after, which go to the main session as one summary.
+   * attached (the router's; with a router of the app's, the app flushes it).
    */
   async flushQueue() {
-    if (this.#flushing !== void 0) {
-      return this.#flushing;
-    }
-    this.#flushing = this.#flushQueue().finally(() => {
-      this.#flushing = void 0;
-    });
-    return this.#flushing;
-  }
-  async #flushQueue() {
-    const store = this.#deps.store;
-    const queued = store.queued("github");
-    if (queued.length === 0) {
-      return;
-    }
-    const log2 = this.#deps.events;
-    const watches = new Map((this.#github?.repos ?? []).map((watch) => [watch.repo, watch]));
-    const staleAfterMs = this.#deps.staleAfterMs?.() ?? 0;
-    const now = this.#now();
-    const gone = [];
-    const stale = [];
-    const fresh = [];
-    for (const row of queued) {
-      const watch = watches.get(row.target);
-      let event;
-      try {
-        event = JSON.parse(row.event);
-      } catch {
-        gone.push(row.id);
-        continue;
-      }
-      if (watch === void 0 || !this.#wanted(watch, event)) {
-        gone.push(row.id);
-      } else if (staleAfterMs > 0 && now - event.at > staleAfterMs) {
-        stale.push({ id: row.id, event });
-      } else {
-        fresh.push({ id: row.id, watch, event });
-      }
-    }
-    store.unqueue(gone);
-    if (stale.length > 0) {
-      const delivered = this.#deps.toSession({
-        type: "watch-backlog",
-        events: stale.slice(-MAX_QUEUED_WATCH_EVENTS).map(({ event }) => event),
-        count: stale.length
-      });
-      if (!delivered) {
-        return;
-      }
-      store.unqueue(stale.map(({ id }) => id));
-      log2.info("watch.backlog", "queued watch events past stale-after, summarised", {
-        count: stale.length
-      });
-    }
-    for (const { id, watch, event } of fresh) {
-      if (watch.route === "deterministic") {
-        await this.#post(watch, event);
-      } else if (this.#deps.toSession(this.#sessionEvent(watch, event))) {
-        log2.info("watch.delivered", "handed a queued watch event to the session", {
-          ...this.#attributes(watch, event),
-          queued: "yes"
-        });
-      } else {
-        return;
-      }
-      store.unqueue([id]);
-    }
+    await this.#router.flushQueue();
   }
   #schedule() {
     if (this.#stopped) {
@@ -63313,15 +64111,20 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path23 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path23 === `${base}${HEALTH_PATH}`) {
+    const path24 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path24 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
-    if (path23 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
+    if (path24 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
       const apps = this.#deps.apps;
-      const sub = path23.slice(base.length);
-      if (apps !== void 0 && path23.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
+      const sub = path24.slice(base.length);
+      const endpoint = path24.startsWith(base) ? this.#deps.endpoint?.(sub) : void 0;
+      if (endpoint !== void 0) {
+        await this.#endpoint(req, res, endpoint, sub);
+        return;
+      }
+      if (apps !== void 0 && path24.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
         return;
       }
       answer(res, 404, "not found");
@@ -63398,6 +64201,50 @@ var WebhookServer = class {
     answer(res, 202, "accepted");
     log2.info("webhook.received", "a GitHub delivery came", { event });
     await this.#deps.onGithub(event, payload);
+  }
+  /**
+   * An extension's endpoint: its methods and body cap are checked here, the
+   * rest (a signature, the payload) is the extension's. Its `after` work runs
+   * once the answer went out.
+   */
+  async #endpoint(req, res, endpoint, sub) {
+    const method = req.method ?? "GET";
+    const methods = endpoint.methods ?? ["POST"];
+    if (!methods.includes(method)) {
+      answer(res, 405, `${methods.join(", ")} only`);
+      req.resume();
+      return;
+    }
+    const cap = endpoint.maxBodyBytes ?? MAX_WEBHOOK_BODY_BYTES;
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > cap) {
+      answer(res, 413, "too large");
+      req.resume();
+      return;
+    }
+    const body = await readBody(req, cap);
+    if (body === void 0) {
+      answer(res, 413, "too large");
+      return;
+    }
+    const headers = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+      headers[name] = Array.isArray(value) ? value.join(", ") : value;
+    }
+    const url = new URL(req.url ?? "/", "http://listener");
+    const result = await endpoint.handle({
+      method,
+      path: sub,
+      query: url.searchParams,
+      headers,
+      body
+    });
+    res.writeHead(result.status, {
+      "content-type": result.contentType ?? "text/plain; charset=utf-8",
+      ...result.headers
+    });
+    res.end(result.body);
+    await result.after?.();
   }
   #remember(delivery) {
     this.#seen.add(delivery);
@@ -64030,22 +64877,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path23) {
+async function readLayout(path24) {
   let info2;
   try {
-    info2 = await stat13(path23);
+    info2 = await stat13(path24);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path23}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path24}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path23} is not a file`);
+    throw new WidgetError(`${path24} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile12(path23);
+  const bytes2 = await readFile12(path24);
   const text4 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text4;
 }
@@ -64125,8 +64972,15 @@ async function publishMenus(telegram, bot, commands, log2) {
   }
 }
 __name(publishMenus, "publishMenus");
-function mergeCommands(configured, project2, apps = /* @__PURE__ */ new Map()) {
-  return new Map([...apps, ...configured, ...Object.entries(project2)]);
+function mergeCommands(configured, project2, apps = /* @__PURE__ */ new Map(), extensions = []) {
+  return new Map([
+    ...extensions.map(
+      (command) => [command.name, { description: command.description, extension: command.extension }]
+    ),
+    ...apps,
+    ...configured,
+    ...Object.entries(project2)
+  ]);
 }
 __name(mergeCommands, "mergeCommands");
 var COLLECTED_REACTION = "\u{1F440}";
@@ -64291,7 +65145,12 @@ async function startSidecar(deps) {
   });
   let apps;
   const approveButtons = new ApproveButtons(() => apps);
-  const commands = /* @__PURE__ */ __name(() => mergeCommands(bot.commands, server.attachedCommands, apps?.commands()), "commands");
+  const commands = /* @__PURE__ */ __name(() => mergeCommands(
+    bot.commands,
+    server.attachedCommands,
+    apps?.commands(),
+    extensions.telegramCommands()
+  ), "commands");
   let menus = Promise.resolve();
   const updateMenus = /* @__PURE__ */ __name(() => {
     menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
@@ -64390,7 +65249,7 @@ async function startSidecar(deps) {
     const service = apps;
     return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId);
   }, "appButtonsIn");
-  const withButtons = /* @__PURE__ */ __name(async (chatId, options, ephemeral, send) => {
+  const withButtons2 = /* @__PURE__ */ __name(async (chatId, options, ephemeral, send) => {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
@@ -64420,7 +65279,7 @@ async function startSidecar(deps) {
   }, "withButtons");
   const sendText = /* @__PURE__ */ __name(async (chatId, text4, threadId, by, extras) => {
     threadId = await dmThreads.resolve(chatId, threadId);
-    const messageIds = await withButtons(
+    const messageIds = await withButtons2(
       chatId,
       extras,
       false,
@@ -64469,7 +65328,7 @@ async function startSidecar(deps) {
     let fallback = "fallback" in plan ? plan.fallback : void 0;
     if ("ephemeral" in plan) {
       try {
-        const ephemeralIds = await withButtons(
+        const ephemeralIds = await withButtons2(
           chatId,
           extras,
           true,
@@ -64537,7 +65396,7 @@ async function startSidecar(deps) {
     const styled = formatFor(text4, extras?.format);
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
-    const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons(
+    const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons2(
       chatId,
       extras,
       ephemeral !== void 0,
@@ -64851,7 +65710,7 @@ async function startSidecar(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path22.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path23.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
@@ -65232,6 +66091,27 @@ async function startSidecar(deps) {
         },
         (text4) => answerIn(message, text4)
       );
+      return;
+    }
+    if (decision.action === "respond" && decision.extension !== void 0) {
+      const name = decision.extension;
+      const from = message.from;
+      const owned = extensions.telegramCommands().find((command) => command.name === name);
+      if (from === void 0 || owned === void 0) {
+        await answerIn(message, `/${name} is not available now.`);
+        return;
+      }
+      if (owned.access === "owner" && from.id !== bot.ownerId) {
+        await answerIn(message, `/${name} is for the bot's owner.`);
+        return;
+      }
+      const threadId = threadOf(message);
+      void extensions.runTelegramCommand(name, {
+        chatId: message.chat.id,
+        ...threadId !== void 0 && { threadId },
+        user: { id: from.id, ...from.username !== void 0 && { username: from.username } },
+        args: decision.args ?? ""
+      }).then((ran) => ran?.answer === void 0 ? void 0 : answerIn(message, ran.answer)).catch((error2) => log2(`/${name} failed: ${error2.message}`));
       return;
     }
     if (decision.action === "respond" && decision.code !== void 0) {
@@ -66071,6 +66951,30 @@ async function startSidecar(deps) {
     await answer2(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
   }, "onApprovePress");
+  const onExtensionPress = /* @__PURE__ */ __name(async (press) => {
+    const message = press.message;
+    if (press.data === void 0 || message === void 0) {
+      return false;
+    }
+    return extensions.onPress(
+      press.data,
+      {
+        chatId: message.chat.id,
+        messageId: message.message_id,
+        user: {
+          id: press.from.id,
+          ...press.from.username !== void 0 && { username: press.from.username }
+        }
+      },
+      async (text4, alert) => {
+        try {
+          await telegram.answerCallback(press.id, text4, alert);
+        } catch (error2) {
+          log2(`answering a button press failed: ${error2.message}`);
+        }
+      }
+    );
+  }, "onExtensionPress");
   const onCallback = /* @__PURE__ */ __name(async (press) => {
     const message = press.message;
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
@@ -66360,7 +67264,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press)) {
+        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {
@@ -66575,10 +67479,8 @@ async function startSidecar(deps) {
     }, "tellOwner"),
     now
   });
-  const watch = new WatchService({
-    config: /* @__PURE__ */ __name(() => bot.watch, "config"),
+  const router = new EventRouter({
     store: store.watch,
-    http: deps.watchHttp ?? fetchGet(),
     events: events.child("watch"),
     staleAfterMs: /* @__PURE__ */ __name(() => bot.staleAfterMs, "staleAfterMs"),
     toSession: /* @__PURE__ */ __name((event) => {
@@ -66588,7 +67490,52 @@ async function startSidecar(deps) {
       server.notifyAttached(event);
       return true;
     }, "toSession"),
-    post: /* @__PURE__ */ __name(async (chatId, threadId, text4, approve) => {
+    post: /* @__PURE__ */ __name(async (chatId, threadId, text4, extra) => {
+      if (Array.isArray(extra)) {
+        const messageIds = await telegram.send(chatId, text4.text, {
+          threadId,
+          entities: text4.entities,
+          silent: true,
+          replyMarkup: extensionKeyboard(extra)
+        });
+        recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
+        return;
+      }
+      await postWatch(chatId, threadId, text4, extra);
+    }, "post"),
+    now
+  });
+  const extensions = new ExtensionHost({
+    bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    sections: bot.extensions ?? [],
+    load: deps.loadExtension ?? bundledLoader(path23.dirname(fileURLToPath3(import.meta.url))),
+    events: events.child("extensions"),
+    dataDir: deps.extensionDataDir ?? dataDir(),
+    router,
+    telegram: {
+      send: /* @__PURE__ */ __name(async (chatId, text4, options) => {
+        const formatted = formatText(text4, options.format);
+        const messageIds = await telegram.send(chatId, formatted.text, {
+          threadId: options.threadId,
+          entities: formatted.entities,
+          ...options.silent === true && { silent: true },
+          ...options.buttons !== void 0 && {
+            replyMarkup: extensionKeyboard(options.buttons)
+          }
+        });
+        recordSent({
+          chatId,
+          threadId: options.threadId,
+          messageIds,
+          text: formatted.text,
+          by: "sidecar"
+        });
+        return messageIds;
+      }, "send")
+    }
+  });
+  const postWatch = /* @__PURE__ */ __name(async (chatId, threadId, text4, approve) => {
+    {
       const sendWith = /* @__PURE__ */ __name((keyboard) => telegram.send(chatId, text4.text, {
         threadId,
         entities: text4.entities,
@@ -66604,14 +67551,14 @@ async function startSidecar(deps) {
           apps?.directLink({ id: approve.app }, `pr-${approve.pr}`)
         );
         try {
-          messageIds = await withButtons(chatId, { buttons: buttons.approve }, false, sendWith);
+          messageIds = await withButtons2(chatId, { buttons: buttons.approve }, false, sendWith);
         } catch (error2) {
           events.child("watch").warn(
             "watch.approve_button_failed",
             "a watch post went out without its Approve button",
             { repo: approve.repo, number: approve.pr, error: error2.message }
           );
-          messageIds = await withButtons(
+          messageIds = await withButtons2(
             chatId,
             buttons.linkOnly === void 0 ? void 0 : { buttons: buttons.linkOnly },
             false,
@@ -66620,7 +67567,14 @@ async function startSidecar(deps) {
         }
       }
       recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
-    }, "post"),
+    }
+  }, "postWatch");
+  const watch = new WatchService({
+    config: /* @__PURE__ */ __name(() => bot.watch, "config"),
+    store: store.watch,
+    http: deps.watchHttp ?? fetchGet(),
+    events: events.child("watch"),
+    router,
     now,
     ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
   });
@@ -66737,7 +67691,7 @@ async function startSidecar(deps) {
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
-      dir: deps.appsDir ?? path22.join(dataDir(), "apps", bot.fileKey),
+      dir: deps.appsDir ?? path23.join(dataDir(), "apps", bot.fileKey),
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId), "accessOf"),
@@ -66793,6 +67747,19 @@ async function startSidecar(deps) {
             events.child("apps")[level](event, text4, attributes);
           }, "log")
         })
+      },
+      extensionRoutes: {
+        types: /* @__PURE__ */ __name(() => extensions.appRouteTypes(), "types"),
+        handle: /* @__PURE__ */ __name(async (type, request) => {
+          const definition = extensions.appRouteType(type);
+          if (definition === void 0) {
+            return {
+              status: 503,
+              json: { error: { code: "unavailable", message: `${type} is off` } }
+            };
+          }
+          return await definition.handle(request);
+        }, "handle")
       },
       notifyOwner: /* @__PURE__ */ __name(async (text4) => {
         await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
@@ -66960,7 +67927,7 @@ async function startSidecar(deps) {
   const codeCommands = new CodeCommands({
     storage: store.apps,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path22.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path23.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
     now,
@@ -66979,7 +67946,7 @@ async function startSidecar(deps) {
         }
         const styled = formatFor(text4, options.format);
         const threadId = await dmThreads.resolve(target.chatId, target.threadId);
-        const messageIds = await withButtons(
+        const messageIds = await withButtons2(
           target.chatId,
           options,
           false,
@@ -67030,7 +67997,7 @@ async function startSidecar(deps) {
           ...options.buttons !== void 0 && { buttons: options.buttons },
           ...options.replyTo !== void 0 && { replyTo: options.replyTo }
         };
-        const messageIds = await withButtons(
+        const messageIds = await withButtons2(
           target.chatId,
           request,
           false,
@@ -67133,6 +68100,7 @@ async function startSidecar(deps) {
     config: bot.webhooks,
     events: events.child("webhook"),
     onGithub: /* @__PURE__ */ __name((event, payload) => watch.handleWebhook(event, payload), "onGithub"),
+    endpoint: /* @__PURE__ */ __name((sub) => extensions.endpoint(sub), "endpoint"),
     ...appsHttp !== void 0 && {
       apps: /* @__PURE__ */ __name((req, res, sub) => appsHttp.handle(req, res, sub), "apps")
     },
@@ -67354,6 +68322,10 @@ async function startSidecar(deps) {
           ...apps !== void 0 ? [apps.describe()] : [],
           ...watch.describe()
         ]
+      },
+      ...(bot.extensions?.length ?? 0) > 0 && {
+        extensions: extensions.describe(),
+        extensionHealth: extensions.health()
       }
     };
   }, "statusExtras");
@@ -67605,6 +68577,15 @@ async function startSidecar(deps) {
       telemetry.metered(meter, label, message);
     }, "meter"),
     usage: /* @__PURE__ */ __name((range, by) => store.usage.report(range, by), "usage"),
+    extensions: {
+      list: /* @__PURE__ */ __name(() => ({
+        tools: extensions.tools(),
+        skill: extensions.skill(),
+        extensions: (bot.extensions ?? []).map((section) => section.name)
+      }), "list"),
+      call: /* @__PURE__ */ __name((tool, input, caller) => extensions.callTool(tool, input, caller), "call"),
+      command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command")
+    },
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
     inline: /* @__PURE__ */ __name(async (action, placeholder) => {
       if (action !== "status") {
@@ -67781,7 +68762,7 @@ async function startSidecar(deps) {
           const plan = await planEphemeral(request.chatId, target);
           if ("ephemeral" in plan) {
             try {
-              const ephemeralIds = await withButtons(
+              const ephemeralIds = await withButtons2(
                 request.chatId,
                 request,
                 true,
@@ -67808,7 +68789,7 @@ async function startSidecar(deps) {
             fallback = plan.fallback;
           }
         }
-        const messageIds = await withButtons(
+        const messageIds = await withButtons2(
           request.chatId,
           request,
           false,
@@ -67840,7 +68821,7 @@ async function startSidecar(deps) {
       void updateGeneralIntro();
       if (sessionId !== void 0) {
         setTimeout(() => {
-          watch.flushQueue().catch((error2) => {
+          router.flushQueue().catch((error2) => {
             events.warn("watch.flush_failed", "handing queued watch events over failed", {
               error: error2.message
             });
@@ -67907,6 +68888,10 @@ async function startSidecar(deps) {
       });
     });
   }
+  await extensions.start();
+  if (extensions.telegramCommands().length > 0) {
+    updateMenus();
+  }
   watch.start();
   try {
     await apps?.start();
@@ -67948,6 +68933,7 @@ async function startSidecar(deps) {
       welcome.stop();
       guard.stop();
       watch.stop();
+      await extensions.stop();
       apps?.stop();
       codeCommands.stop();
       await webhooks?.close();
@@ -67992,7 +68978,7 @@ var logger = new Logger({
 var log = logger.line;
 function pluginVersion() {
   try {
-    const manifest = fileURLToPath3(new URL("../.claude-plugin/plugin.json", import.meta.url));
+    const manifest = fileURLToPath4(new URL("../.claude-plugin/plugin.json", import.meta.url));
     const version = JSON.parse(readFileSync3(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
@@ -68002,7 +68988,7 @@ function pluginVersion() {
 __name(pluginVersion, "pluginVersion");
 function commandSdk() {
   try {
-    const file = fileURLToPath3(new URL("./command-sdk.mjs", import.meta.url));
+    const file = fileURLToPath4(new URL("./command-sdk.mjs", import.meta.url));
     return statSync3(file).isFile() ? file : void 0;
   } catch {
     return void 0;

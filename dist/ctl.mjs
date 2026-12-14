@@ -25614,7 +25614,8 @@ function parseConfigBody(text4, source, managed, options2) {
             "inline",
             "wrapper",
             "share",
-            "roles"
+            "roles",
+            "extensions"
           ],
           where
         );
@@ -25626,6 +25627,7 @@ function parseConfigBody(text4, source, managed, options2) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         let github;
         if (bot.github !== void 0 && bot.github !== null) {
           try {
@@ -25817,6 +25819,7 @@ function parseConfigBody(text4, source, managed, options2) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...github !== void 0 && { github },
+          ...extensions !== void 0 && { extensions },
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -26361,6 +26364,29 @@ function parseSidecar(value, base, where) {
   return map.scope;
 }
 __name(parseSidecar, "parseSidecar");
+var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function parseExtensionSections(value, where, baseDir) {
+  const map = expectMap2(value, where);
+  const sections = [];
+  for (const [name, section] of Object.entries(map)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
+      );
+    }
+    if (section === false) {
+      continue;
+    }
+    sections.push({
+      name,
+      value: section === true || section === null ? {} : section,
+      where: `${where}.${name}`,
+      ...baseDir !== void 0 && { baseDir }
+    });
+  }
+  return sections;
+}
+__name(parseExtensionSections, "parseExtensionSections");
 function rejectUnknownKeys(map, known, where) {
   checkUnknownKeys(map, known, where, (message) => new ConfigError(message));
 }
@@ -29210,6 +29236,7 @@ var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
 var USAGE_BYS = ["model", "session", "route", "day"];
+var MAX_EXTENSION_INPUT = 256 * 1024;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
 var ProtocolError = class extends Error {
   static {
@@ -29530,6 +29557,10 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
+        ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.extensionAnswer !== void 0 && {
+          extensionAnswer: message.extensionAnswer
+        },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
@@ -30213,6 +30244,17 @@ async function checkSidecar(bot, deps) {
       detail: problems.length === 0 ? `running, ${polling}${heard}` : `${health.status}: ${problems.map((check) => `${check.name}: ${redact(check.detail)}`).join("; ")}`,
       ...verdict !== "pass" && {
         hint: status?.polling === false ? `/teleclaude resume ${bot.name} to poll again, or /teleclaude logs ${bot.name}` : `/teleclaude logs ${bot.name}`
+      }
+    });
+  }
+  for (const extension of status?.extensionHealth ?? []) {
+    checks.push({
+      name: `extension ${extension.extension}`,
+      status: extension.ok ? "pass" : "warn",
+      bot: bot.name,
+      detail: redact(extension.message),
+      ...!extension.ok && {
+        hint: `/teleclaude status ${bot.name}, or /teleclaude logs ${bot.name}`
       }
     });
   }
@@ -31829,7 +31871,11 @@ var options = {
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // handoff: the session whose held messages go (#225); --target names where.
-  "from-session": { type: "string" }
+  "from-session": { type: "string" },
+  // extension-call: the tool's full name; extension-command: the extension and its line.
+  tool: { type: "string" },
+  extension: { type: "string" },
+  line: { type: "string" }
 };
 function parseCommandLine() {
   const flags = new Set(
@@ -32063,6 +32109,33 @@ async function request(verb, sessionId) {
       }
       return { type: "topic-watches", sessionId, watches };
     }
+    case "extensions":
+      return { type: "extensions", sessionId };
+    case "extension-call": {
+      if (values.tool === void 0) {
+        throw new Error("--tool is required");
+      }
+      const raw = (await readStdin()).trim();
+      let input = {};
+      if (raw !== "") {
+        try {
+          input = JSON.parse(raw);
+        } catch {
+          throw new Error("extension-call reads the tool's input as JSON on stdin");
+        }
+      }
+      return { type: "extension-call", sessionId, tool: values.tool, input };
+    }
+    case "extension-command":
+      if (values.extension === void 0) {
+        throw new Error("--extension is required");
+      }
+      return {
+        type: "extension-command",
+        sessionId,
+        extension: values.extension,
+        line: values.line ?? ""
+      };
     case "managed-bots": {
       let ask;
       try {

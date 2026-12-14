@@ -273,7 +273,9 @@ The extension helps create an App through GitHub's
 1. **The SDK surface, with GitHub moved onto it unchanged.** Build the extension loader and the SDK
    above, and move the GitHub code into `extensions/github/`. The config, the paths and the
    behaviour stay the same, and the existing tests move with it. The GitHub specifics of this
-   document move to `extensions/github/README.md`.
+   document move to `extensions/github/README.md`. Two parts of the SDK wait for later steps: the
+   hook into spawning (spawning is not designed yet), and Mini Apps calling an extension's methods
+   (app route types cover what apps need from extensions until then).
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, the job `scripts/github-app-token.mjs` does today through `token-command`.
    `token-command` keeps working. This step also brings

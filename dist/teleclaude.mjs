@@ -9813,7 +9813,8 @@ function parseConfigBody(text2, source, managed, options) {
             "inline",
             "wrapper",
             "share",
-            "roles"
+            "roles",
+            "extensions"
           ],
           where
         );
@@ -9825,6 +9826,7 @@ function parseConfigBody(text2, source, managed, options) {
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         let github;
         if (bot.github !== void 0 && bot.github !== null) {
           try {
@@ -10016,6 +10018,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
           ...github !== void 0 && { github },
+          ...extensions !== void 0 && { extensions },
           ...inline2 !== void 0 && { inline: inline2 },
           ...share2 !== void 0 && { share: share2 },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -10560,6 +10563,29 @@ function parseSidecar(value, base, where) {
   return map.scope;
 }
 __name(parseSidecar, "parseSidecar");
+var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function parseExtensionSections(value, where, baseDir) {
+  const map = expectMap2(value, where);
+  const sections = [];
+  for (const [name, section] of Object.entries(map)) {
+    if (!EXTENSION_SECTION_NAME.test(name)) {
+      throw new ConfigError(
+        `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
+      );
+    }
+    if (section === false) {
+      continue;
+    }
+    sections.push({
+      name,
+      value: section === true || section === null ? {} : section,
+      where: `${where}.${name}`,
+      ...baseDir !== void 0 && { baseDir }
+    });
+  }
+  return sections;
+}
+__name(parseExtensionSections, "parseExtensionSections");
 function rejectUnknownKeys(map, known2, where) {
   checkUnknownKeys(map, known2, where, (message) => new ConfigError(message));
 }
@@ -12199,6 +12225,7 @@ var LIMITS = {
   inlinePlaceholder: 256
 };
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
+var MAX_EXTENSION_INPUT = 256 * 1024;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;
 var ProtocolError = class extends Error {
   static {
@@ -12366,6 +12393,10 @@ var SidecarConnection = class _SidecarConnection {
         ...message.topics !== void 0 && { topics: message.topics },
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
+        ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.extensionAnswer !== void 0 && {
+          extensionAnswer: message.extensionAnswer
+        },
         ...message.admin !== void 0 && { admin: message.admin },
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
