@@ -265,16 +265,20 @@ loses its buttons; so it does when the turn ends. `wrapper: stall:` sets the thr
 false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
 the config for one run.
 
-**One bot per wrapped session**, as today's advice for several projects. Several sessions sharing
-one bot (a topic each) came with [#225](https://github.com/zmij/teleclaude/issues/225); see
-[the multi-session design](multi-session.md). `--role <role>` (repeatable) sets `TELECLAUDE_ROLES`
-for the session, which the plugin sends on attach as roles given at launch
-([roles](roles.md)).
+**One terminal bot per wrapped session.** The wrapper links to one bot, its own (`--bot`, else the
+wrapper config's first, else the project's), and that bot's owner chat is the terminal. The
+session itself can attach to any number of bots: the wrapper writes a `/teleclaude connect <bot>`
+for each bot in the wrapper config, its own first; on the others it is an ordinary attached
+session. Several sessions sharing one bot (a topic each) came with
+[#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
+`--role <role>` (repeatable) sets the roles on the wrapper's own bot, the wrapper config the ones
+on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it
+sends on attach to each bot as roles given at launch ([roles](roles.md)).
 
 **The wrapper config** (`src/wrapper/wrapper-config.ts`): `--config <path>`, or `.teleclaude.yaml`
 in the launch folder when there is one, holds the session's folder, extra folders, the harness and
-its settings (plugins, a settings file, allowed and denied tools), the model and its effort, and
-the bot with the session's roles on it ([roles: wrapper config](roles.md#wrapper-config); the
+its settings (plugins, settings as a file or inline, allowed and denied tools), the model and its
+effort, and the bots with the session's roles on each ([roles: wrapper config](roles.md#wrapper-config); the
 user's guide is in [running as a service](../running-as-a-service.md#the-wrapper-config)). It is
 read and checked once at start, with no side effects, and merged with `teleclaude run`'s options,
 which win key by key. What it sets for claude becomes arguments (`--add-dir`, `--plugin-dir`,
@@ -282,8 +286,8 @@ which win key by key. What it sets for claude becomes arguments (`--add-dir`, `-
 wrapper's own `--allowedTools` and before its next flag, since some of them take several values,
 and ahead of the arguments after `--`. A single-valued one given after `--` is left out of the
 config's. The folder from `dir:` is where claude runs, and it keys the wrapper's state file as the
-launch folder does without one. The wrapper attaches to one bot; a config naming several needs
-`--bot`.
+launch folder does without one. Inline settings (a mapping) go to `--settings` as JSON. The session
+attaches to every bot the config names; `--bot` picks the wrapper's own among them.
 
 Relation to what exists:
 

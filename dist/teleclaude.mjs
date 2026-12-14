@@ -12906,9 +12906,11 @@ var USAGE = `Usage:
 
 Options of run:
   --config <path>           the wrapper config: the session's folder, claude's settings and
-                            the bot with the session's roles (default: .teleclaude.yaml in
+                            the bots with the session's roles (default: .teleclaude.yaml in
                             this folder, when there is one); these options win over it
-  --bot <name>              the bot to attach to (default: the project's bot)
+  --bot <name>              the wrapper's own bot, whose owner's chat is the terminal; the
+                            session attaches to the config's other bots too (default: the
+                            config's first bot, else the project's bot)
   --permission-mode <mode>  claude's --permission-mode (default: claude's own)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
@@ -12928,7 +12930,8 @@ Options of run:
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
-  --role <role>             a role the session holds on the bot, as its config defines them
+  --role <role>             a role the session holds on the wrapper's own bot, as its
+                            config defines them; replaces the wrapper config's for that bot
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
@@ -16387,6 +16390,11 @@ function userMessage(text2) {
   return JSON.stringify({ type: "user", message: { role: "user", content: text2 } });
 }
 __name(userMessage, "userMessage");
+function rolesEnv(roles) {
+  const entries = [...roles].filter(([, list2]) => list2.length > 0).map(([bot, list2]) => `${bot}=${list2.join(",")}`);
+  return entries.length === 0 ? void 0 : entries.join(";");
+}
+__name(rolesEnv, "rolesEnv");
 function connectCommand(bot) {
   return bot === void 0 ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
 }
@@ -16461,8 +16469,9 @@ async function runOnce(options, deps, resume) {
   if (options.name !== void 0) {
     env.TELECLAUDE_NAME = options.name;
   }
-  if (options.roles !== void 0 && options.roles.length > 0) {
-    env.TELECLAUDE_ROLES = options.roles.join(",");
+  const roles = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
+  if (roles !== void 0) {
+    env.TELECLAUDE_ROLES = roles;
   }
   if (options.shell !== void 0) {
     env.SHELL = options.shell;
@@ -16471,6 +16480,9 @@ async function runOnce(options, deps, resume) {
   const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
   deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
   child.write(userMessage(connectCommand(options.bot)));
+  for (const other of options.others ?? []) {
+    child.write(userMessage(connectCommand(other)));
+  }
   deps.hooks?.started?.((line) => child.write(line), {
     connecting: true,
     ...child.pid !== void 0 && { pid: child.pid }
@@ -16669,7 +16681,7 @@ function parseWrapperConfig(text2, file, home) {
       );
     }
     if (harness.settings !== void 0) {
-      config.settings = place(harness.settings, "harness.settings");
+      config.settings = typeof harness.settings === "string" ? place(harness.settings, "harness.settings") : typeof harness.settings === "object" && harness.settings !== null && !Array.isArray(harness.settings) ? harness.settings : fail("harness.settings must be a path or a mapping of settings");
     }
     if (harness.tools !== void 0) {
       const tools = mapping(harness.tools, "harness.tools", fail);
@@ -16713,6 +16725,9 @@ function parseWrapperConfig(text2, file, home) {
       const bots = mapping(teleclaude.bots, "teleclaude.bots", fail);
       for (const [bot, value] of Object.entries(bots)) {
         const where = `teleclaude.bots.${bot}`;
+        if (!BOT_NAME.test(bot)) {
+          fail(`${where}: "${bot}" is not a bot name (letters, digits, _ and -)`);
+        }
         const entry = value === null ? {} : mapping(value, where, fail);
         known(entry, ["roles"], `${where}.`, fail);
         const roles = [];
@@ -16752,17 +16767,11 @@ function findWrapperConfig(given, launchDir, home, read) {
 __name(findWrapperConfig, "findWrapperConfig");
 function effectiveRun(run3, config, launchDir) {
   const cwd = config?.dir ?? launchDir;
-  const bots = config === void 0 ? [] : [...config.bots.keys()];
-  let bot = run3.bot;
-  if (bot === void 0 && bots.length === 1) {
-    bot = bots[0];
-  } else if (bot === void 0 && bots.length > 1) {
-    throw new WrapperConfigError(
-      `${config?.file}: teleclaude.bots names ${bots.join(", ")}, but the wrapper attaches to one bot: choose it with --bot`
-    );
-  }
+  const listed = config === void 0 ? [] : [...config.bots.entries()];
+  const bot = run3.bot ?? listed[0]?.[0];
   const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
   const roles = run3.roles.length > 0 ? run3.roles : configured?.roles ?? [];
+  const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run3.claude ?? config?.claude;
   const given = new Set(run3.extraArgs.map((arg) => arg.split("=")[0]));
   const configArgs = [];
@@ -16774,7 +16783,10 @@ function effectiveRun(run3, config, launchDir) {
       configArgs.push("--plugin-dir", dir);
     }
     if (config.settings !== void 0 && !given.has("--settings")) {
-      configArgs.push("--settings", config.settings);
+      configArgs.push(
+        "--settings",
+        typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings)
+      );
     }
     if (config.allowTools.length > 0) {
       configArgs.push("--allowedTools", ...config.allowTools);
@@ -16794,6 +16806,7 @@ function effectiveRun(run3, config, launchDir) {
     ...claude !== void 0 && { claude },
     ...bot !== void 0 && { bot },
     roles,
+    others,
     configArgs
   };
 }
@@ -17062,7 +17075,7 @@ async function runWrapper(run3) {
     }
     throw error;
   }
-  const { cwd, bot, roles } = effective;
+  const { cwd, bot, roles, others } = effective;
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -17124,7 +17137,7 @@ async function runWrapper(run3) {
   const linking = link.run(linkController.signal);
   const version = readBuild().version;
   log(
-    `${version}: running ${claude} in ${cwd}${bot === void 0 ? "" : ` for ${bot}`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
+    `${version}: running ${claude} in ${cwd}${bot === void 0 ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
   );
   if (configFile !== void 0) {
     log(`wrapper config: ${configFile}`);
@@ -17194,7 +17207,12 @@ async function runWrapper(run3) {
       cwd,
       ...bot !== void 0 && { bot },
       name,
-      ...roles.length > 0 && { roles },
+      ...others.length > 0 && { others: others.map((other) => other.bot) },
+      // Keyed by the bot's name: the project's bot when the wrapper's own is not named.
+      roles: new Map([
+        [target.bot.name, roles],
+        ...others.map((other) => [other.bot, other.roles])
+      ]),
       ...run3.permissionMode !== void 0 && { permissionMode: run3.permissionMode },
       ...shell !== void 0 && { shell },
       configArgs: effective.configArgs,
