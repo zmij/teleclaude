@@ -25102,6 +25102,22 @@ function guidanceFor(held, roles, read) {
   };
 }
 __name(guidanceFor, "guidanceFor");
+function roleInstructions(role, roles, read, problem) {
+  const source = roles.defined.get(role)?.instructions;
+  if (source !== void 0) {
+    if ("text" in source) {
+      return source.text;
+    }
+    try {
+      return read(source.file);
+    } catch (error2) {
+      problem?.(`${source.file}: ${error2.message}`);
+      return void 0;
+    }
+  }
+  return role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : void 0;
+}
+__name(roleInstructions, "roleInstructions");
 function instructionFiles(roles) {
   const files = /* @__PURE__ */ new Set();
   const add = /* @__PURE__ */ __name((source) => {
@@ -54913,11 +54929,58 @@ var SidecarServer = class {
   #write(connection, message) {
     if (message.type === "event") {
       this.#options.telemetry?.sessionEvent(message.event.type, true);
+      message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
     }
     const socket = this.#connections.get(connection);
     if (socket !== void 0 && !socket.destroyed) {
       socket.write(encode(message));
     }
+  }
+  /**
+   * Adds the instructions of the roles whose work an event carries that the
+   * receiving session does not hold (#255): a stand-in's, or work the owner
+   * handed over. The role's tool rules stay its holders' own.
+   */
+  #withRoleInstructions(connection, event) {
+    const roles = /* @__PURE__ */ new Set();
+    if (event.asRole !== void 0) {
+      roles.add(event.asRole);
+    }
+    if (event.type === "message" && event.role !== void 0) {
+      roles.add(event.role);
+    }
+    if (event.type === "held-messages") {
+      for (const message of event.messages) {
+        if (message.role !== void 0) {
+          roles.add(message.role);
+        }
+      }
+    }
+    if (roles.size === 0) {
+      return event;
+    }
+    const sessionId = this.#attachments.registration(connection)?.sessionId ?? [...this.#wrappers].find(([, wrapper]) => wrapper.connection === connection)?.[0];
+    if (sessionId === void 0) {
+      return event;
+    }
+    const held = this.#heldBy(sessionId);
+    const read = this.#options.readInstructions ?? ((file) => readFileSync5(file, "utf8"));
+    const given = {};
+    for (const role of roles) {
+      if (held.includes(role)) {
+        continue;
+      }
+      const text4 = roleInstructions(
+        role,
+        this.#rolesConfig,
+        read,
+        (problem) => this.#log(`reading role instructions failed: ${problem}`)
+      );
+      if (text4 !== void 0) {
+        given[role] = text4;
+      }
+    }
+    return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
   }
   #armIdleTimer() {
     if (this.#attachments.size > 0 || this.#idleTimer !== void 0 || !this.#server.listening) {
