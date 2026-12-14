@@ -120,10 +120,9 @@ first line naming the session and its model:
 - **The format:** the post's own (an italic entity for plain text, `_…_` for markdown, `<i>` for
   html), with the name and model escaped.
 
-**Other people's private chats** (the `dms:` route, a person with access writing to the bot) have
-no topic per session: with topics on, posts land in General or in the topic the person wrote in.
-No `@all` starts there, so by the group rule nothing in them is prefixed (see
-[Open questions](#open-questions)).
+**Other people's private chats** (the `dms:` route, a person with access writing to the bot) get
+no prefix (the owner's decision): they have no topic per session, and no `@all`, which only the
+owner has.
 
 ## Response policies
 
@@ -232,6 +231,5 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
 
 ## Open questions
 
-- **Attribution in other people's private chats.** Read with the rules above, nothing there is
-  prefixed. When several sessions post in one person's chat (the `dms:` session, a session the
-  owner told to post there), should their posts be prefixed as in the owner's chat?
+None at the moment. The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262)
+and in the review of [#280](https://github.com/zmij/teleclaude/pull/280).
