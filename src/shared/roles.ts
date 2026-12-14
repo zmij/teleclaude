@@ -38,6 +38,23 @@ export type RolePick =
   | { route: "deterministic" }
   | { route: "triage"; instructions: string; model?: string };
 
+/**
+ * Instructions for sessions (#255): short text in the config (`instructions`),
+ * or a file (`instructions-file`), read each time they are sent so an edited
+ * file reaches the sessions without a restart.
+ */
+export type InstructionsSource = { text: string } | { file: string };
+
+/**
+ * A role's tool rules (#255): what its holders may never call (`deny`) and
+ * what they may call without being asked (`allow`), in Claude Code's
+ * permission rule syntax (`Bash`, `Bash(git push:*)`, `mcp__github__*`).
+ */
+export interface RoleTools {
+  allow: string[];
+  deny: string[];
+}
+
 /** One role in the bot config's `roles:`. */
 export interface RoleDefinition {
   dispatch: RoleDispatch;
@@ -45,6 +62,10 @@ export interface RoleDefinition {
   offline?: RoleOffline;
   /** `dispatch: pick` only: where the holder is chosen; unset: misconfigured (routed as first-available). */
   pick?: RolePick;
+  /** What its holders are told to do as this role (#255); the front desk has built-in ones. */
+  instructions?: InstructionsSource;
+  /** Its holders' tool rules (#255). */
+  tools?: RoleTools;
 }
 
 /** The bot config's `roles:`: the default role and the defined ones (the front desk among them). */
@@ -53,6 +74,105 @@ export interface RolesConfig {
   default: string;
   /** Every role that can be given, by name; always has `front-desk`. */
   defined: ReadonlyMap<string, RoleDefinition>;
+  /** The bot-wide instructions every session on the bot gets (the bot config's `instructions:`). */
+  instructions?: InstructionsSource;
+}
+
+/**
+ * What the front desk is told when the bot config gives it no instructions of
+ * its own (#255).
+ */
+export const FRONT_DESK_INSTRUCTIONS =
+  "You hold the front desk: whatever no rule routes to a particular session comes to you " +
+  "(General and Status in the owner's private chat, other people's private chats, " +
+  "unaddressed work). Answer what you can yourself. When another attached session is meant " +
+  "for the work (its role or its topic fits better), say so and pass it on with session_send " +
+  "rather than doing that session's job. Keep the owner informed of anything you could not " +
+  "handle.";
+
+/**
+ * What a session is told and allowed on one bot (#255): the bot-wide
+ * instructions, then each held role's in order, and the tool rules of its
+ * roles together. Texts are the owner's; a file that can't be read is left
+ * out and named in `problems`.
+ */
+export interface SessionGuidance {
+  /** The bot-wide instructions. */
+  instructions?: string;
+  /** The roles it holds, each with its instructions (absent: the role has none). */
+  roles: { role: string; instructions?: string }[];
+  /** Its roles' tool rules together. */
+  tools: RoleTools;
+  /** Instruction files that could not be read, with why. */
+  problems?: string[];
+}
+
+/**
+ * A session's guidance on a bot from the roles it holds (#255). `generic`
+ * (none held) gets only the bot-wide instructions; the front desk gets its
+ * own, or the built-in ones. `read` reads an instruction file.
+ */
+export function guidanceFor(
+  held: readonly string[],
+  roles: RolesConfig,
+  read: (file: string) => string,
+): SessionGuidance {
+  const problems: string[] = [];
+  const text = (source: InstructionsSource | undefined): string | undefined => {
+    if (source === undefined) {
+      return undefined;
+    }
+    if ("text" in source) {
+      return source.text;
+    }
+    try {
+      return read(source.file);
+    } catch (error) {
+      problems.push(`${source.file}: ${(error as Error).message}`);
+      return undefined;
+    }
+  };
+  const allow: string[] = [];
+  const deny: string[] = [];
+  const shown: SessionGuidance["roles"] = [];
+  for (const role of held) {
+    const definition = roles.defined.get(role);
+    const own = text(definition?.instructions);
+    const instructions = own ?? (role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : undefined);
+    shown.push({ role, ...(instructions !== undefined && { instructions }) });
+    for (const rule of definition?.tools?.allow ?? []) {
+      if (!allow.includes(rule)) {
+        allow.push(rule);
+      }
+    }
+    for (const rule of definition?.tools?.deny ?? []) {
+      if (!deny.includes(rule)) {
+        deny.push(rule);
+      }
+    }
+  }
+  const instructions = text(roles.instructions);
+  return {
+    ...(instructions !== undefined && { instructions }),
+    roles: shown,
+    tools: { allow, deny },
+    ...(problems.length > 0 && { problems }),
+  };
+}
+
+/** The instruction files a bot's roles name (to notice when one is edited). */
+export function instructionFiles(roles: RolesConfig): string[] {
+  const files = new Set<string>();
+  const add = (source: InstructionsSource | undefined): void => {
+    if (source !== undefined && "file" in source) {
+      files.add(source.file);
+    }
+  };
+  add(roles.instructions);
+  for (const definition of roles.defined.values()) {
+    add(definition.instructions);
+  }
+  return [...files];
 }
 
 /** The front desk as built in, unless the bot config tunes it. */

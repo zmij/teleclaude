@@ -67,8 +67,10 @@ import {
   type RoleDefinition,
   type RoleDispatch,
   type RoleOffline,
+  type InstructionsSource,
   type RolePick,
   type RolesConfig,
+  type RoleTools,
 } from "./roles.js";
 import {
   type LooseRouteSpec,
@@ -1265,6 +1267,8 @@ function parseConfigBody(
             "wrapper",
             "share",
             "roles",
+            "instructions",
+            "instructions-file",
             "extensions",
           ],
           where,
@@ -1390,10 +1394,19 @@ function parseConfigBody(
           bot.wrapper === undefined || bot.wrapper === null
             ? undefined
             : parseWrapper(bot.wrapper, `${where}.wrapper`);
-        const roles =
+        const sessionInstructions = parseInstructionsSource(
+          { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
+          where,
+          baseOf("instructions-file"),
+        );
+        const parsedRoles =
           bot.roles === undefined || bot.roles === null
             ? undefined
-            : parseRoles(bot.roles, `${where}.roles`);
+            : parseRoles(bot.roles, `${where}.roles`, baseOf("roles"));
+        const roles =
+          sessionInstructions === undefined
+            ? parsedRoles
+            : { ...(parsedRoles ?? DEFAULT_ROLES), instructions: sessionInstructions };
         const permissionRelay = bot["permission-relay"] ?? false;
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
@@ -4042,7 +4055,7 @@ export const DEFAULT_WRAPPER_STALL: WrapperStall = {
  * with its `dispatch` (required, but on the built-in front desk) and
  * `offline`. `generic` is no role and cannot be defined.
  */
-function parseRoles(value: unknown, where: string): RolesConfig {
+function parseRoles(value: unknown, where: string, baseDir: string | undefined): RolesConfig {
   const map = expectMap(value, where);
   const defined = new Map<string, RoleDefinition>([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
   for (const [name, entry] of Object.entries(map)) {
@@ -4060,7 +4073,11 @@ function parseRoles(value: unknown, where: string): RolesConfig {
     }
     const builtIn = name === FRONT_DESK_ROLE;
     const fields = entry === null ? {} : expectMap(entry, at);
-    rejectUnknownKeys(fields, ["dispatch", "offline", "pick"], at);
+    rejectUnknownKeys(
+      fields,
+      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      at,
+    );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : undefined);
     if (dispatch === undefined) {
       throw new ConfigError(`${at}: dispatch is required (${ROLE_DISPATCHES.join(", ")})`);
@@ -4082,10 +4099,17 @@ function parseRoles(value: unknown, where: string): RolesConfig {
     if (pick !== undefined && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
+    const instructions = parseInstructionsSource(fields, at, baseDir);
+    const tools =
+      fields.tools === undefined || fields.tools === null
+        ? undefined
+        : parseRoleTools(fields.tools, `${at}.tools`);
     defined.set(name, {
       dispatch: dispatch as RoleDispatch,
       ...(offline !== undefined && { offline: offline as RoleOffline }),
       ...(pick !== undefined && { pick }),
+      ...(instructions !== undefined && { instructions }),
+      ...(tools !== undefined && { tools }),
     });
   }
   const fallback = map.default ?? GENERIC_ROLE;
@@ -4099,6 +4123,64 @@ function parseRoles(value: unknown, where: string): RolesConfig {
   }
   return { default: fallback, defined };
 }
+
+/**
+ * Instructions for sessions (#255) in a map: `instructions` (short text) or
+ * `instructions-file` (a path, resolved like every other config path and
+ * checked readable now; read again each time it is sent), never both.
+ */
+function parseInstructionsSource(
+  map: Record<string, unknown>,
+  where: string,
+  baseDir: string | undefined,
+): InstructionsSource | undefined {
+  const text = map.instructions;
+  const file = map["instructions-file"];
+  if (text !== undefined && text !== null && file !== undefined && file !== null) {
+    throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
+  }
+  if (file !== undefined && file !== null) {
+    const resolved = resolvePath(file, `${where}.instructions-file`, baseDir);
+    readInstructionsFile(resolved, `${where}.instructions-file`, undefined);
+    return { file: resolved };
+  }
+  if (text === undefined || text === null) {
+    return undefined;
+  }
+  if (typeof text !== "string" || text.trim() === "") {
+    throw new ConfigError(
+      `${where}.instructions must be text (or use instructions-file for a path)`,
+    );
+  }
+  return { text: text.trim() };
+}
+
+/** A role's `tools:` (#255): `allow` and `deny`, lists of permission rules. */
+function parseRoleTools(value: unknown, where: string): RoleTools {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["allow", "deny"], where);
+  const rules = (key: "allow" | "deny"): string[] => {
+    const list = map[key];
+    if (list === undefined || list === null) {
+      return [];
+    }
+    if (!Array.isArray(list)) {
+      throw new ConfigError(`${where}.${key} must be a list of tool rules`);
+    }
+    return list.map((rule, index) => {
+      if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
+        throw new ConfigError(
+          `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`,
+        );
+      }
+      return rule.trim();
+    });
+  };
+  return { allow: rules("allow"), deny: rules("deny") };
+}
+
+/** A permission rule: a tool name (letters, digits, _, -, ., and * as a wildcard), with an optional `(specifier)`. */
+const TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 
 /**
  * A `pick` role's `pick:`: the route that chooses its holder, in the shared

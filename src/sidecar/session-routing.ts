@@ -72,7 +72,15 @@ export interface RoutingFacts<S> {
 
 export type RouteDecision<S> =
   /** To this session (the front desk when `rule` is `front-desk`), noted when meant for another. */
-  | { action: "deliver"; rule: RoutingRule; session?: S; meantFor?: MeantFor; also?: S[] }
+  | {
+      action: "deliver";
+      rule: RoutingRule;
+      session?: S;
+      meantFor?: MeantFor;
+      also?: S[];
+      /** The role it was dispatched through (#255): the route named a role. */
+      role?: string;
+    }
   /** Kept for the absent session under this identity until it attaches again. */
   | { action: "hold"; rule: RoutingRule; identity: string; name: string }
   /** Kept for the role until a session holding it attaches. */
@@ -108,6 +116,7 @@ export function decideRoute<S>(facts: RoutingFacts<S>): RouteDecision<S> {
         rule,
         session: target.session,
         ...(target.also !== undefined && target.also.length > 0 && { also: target.also }),
+        ...(target.role !== undefined && { role: target.role }),
       };
     }
     if (target.role !== undefined && target.identity === undefined) {
