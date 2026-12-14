@@ -277,7 +277,7 @@ export function githubExtension(
         name: "github",
         watchFor: (repo, event) => {
           const found = github.watchFor(repo, event);
-          return found === undefined ? undefined : sourceWatchOf(found);
+          return found === undefined ? undefined : sourceWatchOf(found, itemOf(event));
         },
         values: (event) => {
           const item = itemOf(event);

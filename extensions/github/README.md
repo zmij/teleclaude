@@ -17,7 +17,10 @@ Everything is per bot:
   top-level `github:`: a config with one is refused, naming `extensions.github.apps`. The older
   `user-auth.client-id` and `client-secret-file` are still read, with a warning to move them to the
   App's entry;
-- `watch.github`, with its repositories, `budget`, `interval` and `approve-button`;
+- `watch.github`, with its repositories, `budget`, `interval` and `approve-button`. Its events are
+  issues and pull requests (`poll.ts`, one request per poll) and, when a watch names
+  `release-published`, releases (a second request, its own cursor under `releases:<repo>`);
+  webhooks take `issues`, `pull_request` and `release` deliveries;
 - `webhooks.github`, with its secret;
 - the apps' `github` and `github-user` route types.
 

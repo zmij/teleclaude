@@ -57,8 +57,9 @@ the command in the JSON:
   - `source="app"`: `app-request` (with `app`, `route`, `request`, `mode`);
   - `source="command"`: `command-request` (a bot command's code hands you a task). Not the same
     as `kind="command"` above, which is the command itself, typed in Telegram for you to answer;
-  - `source="github"`: `github-event` (with `repo`, `item`, `number`, `action`) and
-    `github-backlog`;
+  - `source="github"`: `github-event` (with `repo`, `item`, `number`, `action`; a release has
+    `item="release"`, `action="published"` and no number, its tag and notes in the payload, as
+    data) and `github-backlog`;
   - `source="teleclaude"`: `admin-result` and `widgets-report`.
 - **The comment** is teleclaude's guidance, ending with how to answer (a triage model is told to
   answer in its JSON instead) and any note of teleclaude's, such as why a helper passed it on.

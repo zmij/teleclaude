@@ -42,6 +42,7 @@ jobs:
       - name: Assemble the plugin
         run: node scripts/assemble-release.mjs "$RUNNER_TEMP/plugin" "0.1.${{ github.run_number }}" "${{ github.sha }}"
       - name: Publish to the release branch
+        id: publish
         env:
           TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
@@ -57,6 +58,9 @@ jobs:
           git remote add origin "https://github.com/${REPO}.git"
           if git fetch --quiet --depth=1 origin release; then
             git reset --quiet --soft FETCH_HEAD
+            # The previous release's master commit, for the release notes.
+            prev="$(git log -1 --format=%s FETCH_HEAD | sed -n 's/.*(from \([0-9a-f]\{64\}\))$/\1/p')"
+            echo "previous=${prev}" >> "$GITHUB_OUTPUT"
           fi
           git add --all
           if git diff --cached --quiet; then
@@ -66,3 +70,31 @@ jobs:
           git commit --quiet --message "teleclaude plugin ${VERSION} (from ${SHA})"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraheader="$auth" push --quiet origin HEAD:release
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      # A GitHub Release per published version, so watches (and anyone following
+      # the repository) get a `release` event. Its notes list the PRs merged
+      # since the previous release, read from master's history: the release
+      # branch holds assembled snapshots, so GitHub's generated notes would be
+      # empty. The tag points at the release branch by name, which the push
+      # above just moved (the concurrency group keeps runs from racing).
+      - name: Create the GitHub release
+        if: steps.publish.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          VERSION: 0.1.${{ github.run_number }}
+          PREVIOUS: ${{ steps.publish.outputs.previous }}
+        run: |
+          notes=""
+          if [ -n "$PREVIOUS" ] && git fetch --quiet --unshallow origin "$SHA" \
+            && git cat-file -e "${PREVIOUS}^{commit}" 2>/dev/null; then
+            notes="$(git log --first-parent --format=%s "${PREVIOUS}..${SHA}" \
+              | sed -E "s|^(.*) \(#([0-9]+)\)$|- \1 ([#\2](https://github.com/${REPO}/pull/\2))|; t; s|^|- |")"
+          fi
+          if [ -z "$notes" ]; then
+            notes="- Built from ${SHA}."
+          fi
+          jq -n --arg tag "v${VERSION}" --arg name "teleclaude ${VERSION}" --arg body "$notes" \
+            '{tag_name: $tag, target_commitish: "release", name: $name, body: $body}' > "$RUNNER_TEMP/release.json"
+          gh api --method POST "repos/${REPO}/releases" --input "$RUNNER_TEMP/release.json" --jq .html_url

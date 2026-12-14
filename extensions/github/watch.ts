@@ -12,11 +12,19 @@ import {
   isPolled,
   type RepoWatch,
   type WatchItemEvent,
+  watchesItems,
+  watchesReleases,
+  watchForEvent,
+  watchTextFor,
 } from "../../src/shared/watch.js";
 import {
   GITHUB_API,
   type HttpGet,
+  type PollOutcome,
+  pollGithubReleases,
   pollGithubRepo,
+  type ReleaseCursor,
+  type ReleaseState,
   type RepoState,
   type WatchCursor,
   webhookEvent,
@@ -25,7 +33,7 @@ import {
 /**
  * GitHub's watch (`watch.github`): polls the watched repositories, takes the
  * webhook deliveries of those watched `source: webhook`, and emits their
- * issue and pull request events on the extension's `github` event source,
+ * issue, pull request and release events on the extension's `github` event source,
  * which the core routes like a tag routes a message.
  */
 
@@ -66,26 +74,37 @@ export function sourceEventOf(event: WatchItemEvent): SourceEvent {
   return {
     target: event.repo,
     at: event.at,
-    summary: `${event.kind === "pr" ? "pull request" : "issue"} #${event.number} ${event.action}: ${event.title}`,
+    summary:
+      event.kind === "release"
+        ? `release ${event.tag ?? event.title} published: ${event.title}`
+        : `${event.kind === "pr" ? "pull request" : "issue"} #${event.number} ${event.action}: ${event.title}`,
     url: event.url,
     data: { ...event },
   };
 }
 
-/** The GitHub item event a source event carries (undefined: not one). */
+/**
+ * The GitHub item event a source event carries (undefined: not one). The core
+ * hands a routed event back with its `url` beside `data`, not in it: it is put
+ * back, so `{url}` fills in.
+ */
 export function itemOf(event: SourceEvent): WatchItemEvent | undefined {
   const data = event.data;
   return data !== undefined &&
     typeof data.repo === "string" &&
     typeof data.number === "number" &&
-    (data.kind === "issue" || data.kind === "pr") &&
+    (data.kind === "issue" || data.kind === "pr" || data.kind === "release") &&
     typeof data.action === "string"
-    ? ({ ...data, source: "github" } as WatchItemEvent)
+    ? ({
+        ...data,
+        ...(typeof data.url !== "string" && { url: event.url ?? "" }),
+        source: "github",
+      } as WatchItemEvent)
     : undefined;
 }
 
-/** A repository's watch as the core routes it. */
-export function sourceWatchOf(watch: RepoWatch): SourceWatch {
+/** A repository's watch as the core routes it (for this event: a release has its own default text). */
+export function sourceWatchOf(watch: RepoWatch, item?: WatchItemEvent): SourceWatch {
   return {
     route: watch.route,
     ...(watch.delegate !== undefined && { delegate: watch.delegate }),
@@ -94,7 +113,7 @@ export function sourceWatchOf(watch: RepoWatch): SourceWatch {
     ...(watch.role !== undefined && { role: watch.role }),
     ...(watch.chat !== undefined && { chat: watch.chat }),
     ...(watch.topic !== undefined && { topic: watch.topic }),
-    text: watch.text,
+    text: item === undefined ? watch.text : watchTextFor(watch, item),
     ...(watch.format !== undefined && { format: watch.format }),
   };
 }
@@ -131,7 +150,8 @@ export class GithubWatch {
     ) {
       return undefined;
     }
-    return watch;
+    // An event with its own route (`events:` as a map) goes by it.
+    return watchForEvent(watch, githubEventName(item.kind, item.action));
   }
 
   /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
@@ -161,7 +181,7 @@ export class GithubWatch {
 
   /**
    * A verified GitHub webhook delivery (its X-GitHub-Event and parsed body):
-   * routed when it is an issue or pull request event for a repository this
+   * routed when it is an issue, pull request or release event for a repository this
    * bot watches with `source: webhook`, ignored otherwise (a polled
    * repository's events come from its polls, so none arrives twice).
    */
@@ -255,11 +275,20 @@ export class GithubWatch {
     };
   }
 
-  /** Forgets the cursors and items of repositories no longer watched. */
+  /** A repository's release cursor, in the extension's storage. */
+  releaseState(repo: string): ReleaseState {
+    const storage = this.#deps.storage;
+    return {
+      cursor: () => storage.get(`releases:${repo}`) as ReleaseCursor | undefined,
+      setCursor: (cursor) => storage.set(`releases:${repo}`, cursor),
+    };
+  }
+
+  /** Forgets the cursors, items and releases of repositories no longer watched. */
   #forgetOthers(repos: readonly string[]): void {
     const keep = new Set(repos);
     const storage = this.#deps.storage;
-    for (const prefix of ["cursor:", "items:"]) {
+    for (const prefix of ["cursor:", "items:", "releases:"]) {
       for (const key of storage.keys(prefix)) {
         if (!keep.has(key.slice(prefix.length))) {
           storage.delete(key);
@@ -268,15 +297,42 @@ export class GithubWatch {
     }
   }
 
+  /**
+   * Polls a repository: its issues and pull requests, then its releases, each
+   * when the watch routes them. A refusal stops the rest until the next poll.
+   */
   async #pollRepo(watch: RepoWatch, intervalMs: number, run: RepoRun): Promise<void> {
     const repo = watch.repo;
-    const outcome = await pollGithubRepo(
-      repo,
-      this.repoState(repo),
-      this.#deps.http,
-      this.#now(),
-      this.#deps.api ?? GITHUB_API,
-    );
+    const api = this.#deps.api ?? GITHUB_API;
+    const polls: { what: string; poll: () => Promise<PollOutcome> }[] = [];
+    if (watchesItems(watch)) {
+      polls.push({
+        what: "a repository",
+        poll: () => pollGithubRepo(repo, this.repoState(repo), this.#deps.http, this.#now(), api),
+      });
+    }
+    if (watchesReleases(watch)) {
+      polls.push({
+        what: "a repository's releases",
+        poll: () =>
+          pollGithubReleases(repo, this.releaseState(repo), this.#deps.http, this.#now(), api),
+      });
+    }
+    for (const { what, poll } of polls) {
+      if (!(await this.#settle(repo, what, await poll(), intervalMs, run))) {
+        return;
+      }
+    }
+  }
+
+  /** Acts on one poll's outcome; false when it failed (and the next try is set). */
+  async #settle(
+    repo: string,
+    what: string,
+    outcome: PollOutcome,
+    intervalMs: number,
+    run: RepoRun,
+  ): Promise<boolean> {
     const now = this.#now();
     const log = this.#deps.log;
     switch (outcome.kind) {
@@ -286,14 +342,14 @@ export class GithubWatch {
         run.nextAt = now + intervalMs;
         delete run.note;
         if (outcome.baseline === true) {
-          log.info("watch.baseline", "first look at a repository: earlier changes are not news", {
+          log.info("watch.baseline", `first look at ${what}: earlier changes are not news`, {
             repo,
           });
         }
         for (const event of outcome.events) {
           await this.#emit(event);
         }
-        return;
+        return true;
       }
       case "limited":
         // The limit is per address: every repository waits.
@@ -304,13 +360,13 @@ export class GithubWatch {
           repo,
           retry_at: outcome.retryAt,
         });
-        return;
+        return false;
       case "not-found":
         run.failures += 1;
         run.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
         run.note = "not found (only public repositories can be watched without a token)";
         log.warn("watch.not_found", "a watched repository is missing or private", { repo });
-        return;
+        return false;
       case "error": {
         run.failures += 1;
         const wait = Math.min(intervalMs * 2 ** run.failures, MAX_WATCH_BACKOFF_MS);
@@ -321,7 +377,7 @@ export class GithubWatch {
           error: outcome.message,
           retry_in_ms: wait,
         });
-        return;
+        return false;
       }
     }
   }

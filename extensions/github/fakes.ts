@@ -1,5 +1,43 @@
 // A fake GitHub for the extension's tests (never bundled: index.ts doesn't import it).
-import type { HttpGet, HttpResponse, RepoState } from "./poll.js";
+import type { HttpGet, HttpResponse, ReleaseState, RepoState } from "./poll.js";
+
+/** A GitHub release as the API returns it (only the fields the poller reads). */
+export function release(
+  id: number,
+  fields: {
+    tag?: string;
+    name?: string | null;
+    body?: string | null;
+    published?: number | null;
+    draft?: boolean;
+    prerelease?: boolean;
+  } = {},
+): Record<string, unknown> {
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const tag = fields.tag ?? `v0.1.${id}`;
+  const published = fields.published === undefined ? T0 : fields.published;
+  return {
+    id,
+    tag_name: tag,
+    name: fields.name === undefined ? `teleclaude ${tag}` : fields.name,
+    body: fields.body === undefined ? `- notes of ${tag}` : fields.body,
+    author: { login: "github-actions[bot]" },
+    html_url: `https://github.com/a/b/releases/tag/${tag}`,
+    draft: fields.draft === true,
+    prerelease: fields.prerelease === true,
+    published_at: published === null ? null : iso(published),
+  };
+}
+
+export function memoryReleaseState(): ReleaseState {
+  let cursor: ReturnType<ReleaseState["cursor"]>;
+  return {
+    cursor: () => cursor,
+    setCursor: (next) => {
+      cursor = next;
+    },
+  };
+}
 
 export const T0 = Date.parse("2026-12-10T12:00:00Z");
 export const MIN = 60_000;

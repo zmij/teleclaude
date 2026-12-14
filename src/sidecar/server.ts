@@ -7777,7 +7777,10 @@ function pickWorkOfEvent(event: SessionEvent): PickWork | undefined {
     return {
       kind: "event",
       source: "github",
-      summary: `${watched.repo} ${watched.kind} #${watched.number} ${watched.action} (${watched.state}): ${watched.title}${labels}`,
+      summary:
+        watched.kind === "release"
+          ? `${watched.repo} release ${watched.tag ?? ""} published: ${watched.title}${labels}`
+          : `${watched.repo} ${watched.kind} #${watched.number} ${watched.action} (${watched.state}): ${watched.title}${labels}`,
       url: watched.url,
     };
   }

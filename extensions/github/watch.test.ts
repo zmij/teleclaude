@@ -6,6 +6,7 @@ import type { ExtensionDefinition } from "../../src/extension-sdk/index.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import {
   DEFAULT_WATCH_TEXT,
+  type RepoWatch,
   type WatchBacklogEvent,
   type WatchConfig,
   type WatchSessionEvent,
@@ -13,7 +14,7 @@ import {
 import { EventRouter } from "../../src/sidecar/event-router.js";
 import { ExtensionHost } from "../../src/sidecar/extensions.js";
 import { MessageStore } from "../../src/sidecar/store.js";
-import { fakeHttp, issue, MIN, response, T0 } from "./fakes.js";
+import { fakeHttp, issue, MIN, release, response, T0 } from "./fakes.js";
 import { type GithubExtensionHandle, githubExtension } from "./index.js";
 import type { HttpGet } from "./poll.js";
 import type { GithubWatch } from "./watch.js";
@@ -226,6 +227,120 @@ describe("the GitHub watch", () => {
     expect(posts).toEqual([
       { chatId: -100123, threadId: 57, text: "🆕 #7 **not bold** by someone" },
     ]);
+  });
+
+  it("polls only the releases of a watch that routes releases alone, and posts them", async () => {
+    const { http, queue, requests } = fakeHttp();
+    const watch: WatchConfig = {
+      github: {
+        intervalMs: 5 * MIN,
+        budgetPerHour: 50,
+        repos: [
+          {
+            repo: "a/b",
+            route: "deterministic",
+            events: ["release-published"],
+            chat: -100123,
+            text: DEFAULT_WATCH_TEXT,
+          },
+        ],
+      },
+    };
+    const { svc, posts } = await service(watch, http);
+    queue.push(response(200, [release(1)], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(response(200, [release(2, { published: T0 + MIN }), release(1)]));
+    await svc.pollDue(true);
+    expect(requests.map((request) => request.url)).toEqual([
+      "https://api.github.com/repos/a/b/releases?per_page=30",
+      "https://api.github.com/repos/a/b/releases?per_page=30",
+    ]);
+    expect(posts).toEqual([
+      {
+        chatId: -100123,
+        text: "🚀 a/b v0.1.2 released: teleclaude v0.1.2 (github-actions[bot])\nhttps://github.com/a/b/releases/tag/v0.1.2",
+      },
+    ]);
+  });
+
+  it("hands a release to the session with its notes, beside issue events", async () => {
+    const { http, queue, requests } = fakeHttp();
+    const watch: WatchConfig = {
+      github: {
+        intervalMs: 5 * MIN,
+        budgetPerHour: 50,
+        repos: [
+          {
+            repo: "a/b",
+            route: "agent",
+            role: "front-desk",
+            events: ["issue-opened", "release-published"],
+            text: DEFAULT_WATCH_TEXT,
+          },
+        ],
+      },
+    };
+    const { svc, delivered } = await service(watch, http);
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(response(200, [issue(5, { created: T0 + MIN })]));
+    queue.push(response(200, [release(2, { published: T0 + 2 * MIN })]));
+    await svc.pollDue(true);
+    expect(requests.map((request) => request.url.split("?")[0])).toEqual([
+      "https://api.github.com/repos/a/b/issues",
+      "https://api.github.com/repos/a/b/releases",
+      "https://api.github.com/repos/a/b/issues",
+      "https://api.github.com/repos/a/b/releases",
+    ]);
+    expect(delivered.map((event) => (event as WatchSessionEvent).event)).toMatchObject([
+      { kind: "issue", number: 5 },
+      { kind: "release", tag: "v0.1.2", notes: "- notes of v0.1.2", action: "published" },
+    ]);
+    expect((delivered[1] as WatchSessionEvent).watch).toMatchObject({
+      route: "agent",
+      role: "front-desk",
+    });
+  });
+
+  it("routes an event with its own route by it, the others by the entry", async () => {
+    const { http, queue } = fakeHttp();
+    const own: RepoWatch = {
+      repo: "a/b",
+      route: "agent",
+      role: "front-desk",
+      events: ["release-published"],
+      text: DEFAULT_WATCH_TEXT,
+    };
+    const watch: WatchConfig = {
+      github: {
+        intervalMs: 5 * MIN,
+        budgetPerHour: 50,
+        repos: [
+          {
+            repo: "a/b",
+            route: "deterministic",
+            events: ["issue-opened", "release-published"],
+            chat: -100123,
+            text: "{icon} #{number} {title}",
+            byEvent: { "release-published": own },
+          },
+        ],
+      },
+    };
+    const { svc, delivered, posts } = await service(watch, http);
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(response(200, [issue(5, { created: T0 + MIN })]));
+    queue.push(response(200, [release(2, { published: T0 + 2 * MIN })]));
+    await svc.pollDue(true);
+    expect(posts).toEqual([{ chatId: -100123, text: "🆕 #5 Item 5" }]);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      watch: { route: "agent", role: "front-desk" },
+      event: { kind: "release", tag: "v0.1.2" },
+    });
   });
 
   it("puts an Approve button under pull requests opened or marked ready, not drafts or issues", async () => {
