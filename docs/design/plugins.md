@@ -25,9 +25,10 @@ service. Everything that knows a particular service lives in a plugin.
 ## What a plugin is
 
 - **A very powerful Mini App.** A plugin is code plus a manifest, like an app. Unlike an app, it
-  isn't a web page, and it reaches more of the sidecar: event sources, endpoints, session tools,
-  skills and commands for sessions, Telegram commands, a hook into spawning sessions,
-  its config section, and its health and status (the [SDK surface](#the-sdk-surface)).
+  isn't a web page, and it reaches more of the sidecar: event sources, endpoints, app route
+  types, storage, session tools, skills and commands for sessions, Telegram commands, a hook into
+  spawning sessions, its config section, and its health and status
+  (the [SDK surface](#the-sdk-surface)).
 - **Loaded into the sidecar process.** The sidecar imports the plugin's module when it starts.
   There is no separate plugin process: no sidecar to a sidecar. A plugin runs with the sidecar's
   rights, like anything else the owner runs.
@@ -82,6 +83,9 @@ schema. A session attached to a bot that has the plugin on sees them as MCP tool
 teleclaude's own. A call goes from the session's teleclaude plugin through ctl to the sidecar,
 and the sidecar hands it to the plugin's handler.
 
+The session registers them when it attaches to the bot, not when it starts: the engine accepts a
+tool registered at any time after the session starts, and a name registered again is replaced.
+
 Any session attached to the bot may call them. The only gates are the ones every request already
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate
 trust model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
@@ -91,8 +95,13 @@ trust model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/
 A plugin can add **skills** to the sessions attached to a bot that has it on. They teach a session
 how to use the plugin's tools and commands. The GitHub plugin, for example, brings a skill for
 working with issues, pull requests and minted tokens. A session gets them when it attaches, next
-to teleclaude's own `telegram` skill. How the session's teleclaude plugin hands them to the
-engine is an [open question](#open-questions).
+to teleclaude's own `telegram` skill.
+
+The engine has no call to register a skill, but it lets a hook replace a skill's text when the
+skill is expanded (`skill.prompt`). So the teleclaude plugin ships one fixed skill,
+`teleclaude:plugins`, and fills in its text at expansion with the skills of the plugins on the
+bots the session is attached to. The skill's listed description stays fixed; each plugin tool's
+description tells the model to load that skill.
 
 ### Commands
 
@@ -130,6 +139,21 @@ The Approve button moves into the GitHub plugin:
   ([Approve buttons](../apps.md#approve-buttons));
 - a watch's `approve-button:` keeps working, because the watch is the plugin's.
 
+### App route types
+
+A plugin registers **route types** that a Mini App's manifest can name, the way endpoints are
+registered: a route type's handler and the paths it serves, such as the `_tc/github/...` sign-in
+paths. The GitHub plugin brings `github` and `github-user`, so the apps that use them keep working
+unchanged.
+
+### Storage
+
+A plugin gets **key/value storage** through the SDK, like a Mini App's. It never touches the bot's
+store or its schema, and teleclaude's migrations stay teleclaude's. A plugin whose data is more
+than key/value builds its own database, outside the main store. The GitHub plugin keeps its
+sign-ins, approval audit and watch cursors that way: in key/value storage or a database of its
+own, moved over once, the first time it loads.
+
 ### Its own config section
 
 A plugin reads its own section of the bot config through the SDK, and it validates that section
@@ -155,6 +179,9 @@ place:
 - `watch.github`, with its repositories, `budget`, `interval` and `approve-button`;
 - `webhooks.github`, with its secret;
 - the apps' `github` and `github-user` route types.
+
+A plugin is on for a bot when its section is present in that bot's config: for GitHub, `github:`,
+`watch.github` or `webhooks.github`. There is no separate list of plugins.
 
 These keys become the GitHub plugin's config section: the plugin reads and validates them through
 the SDK instead of `src/shared/config.ts`. The rules that span bots, such as the anonymous budget
@@ -184,23 +211,10 @@ shared by all bots' polls, stay as they are.
 3. **Tokens for sessions.** A plugin tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and
-   permissions, configured per bot. Scoping a token per request comes later.
+   permissions, configured per bot. Scoping a token per request comes later. The token reaches
+   the session two ways: as the tool's result, for API calls, and through a git credential helper
+   (`teleclaude git-credential`) that asks for it, for fetch and push.
 
 ## Open questions
 
-- **App route types.** Moving the `github` and `github-user` routes unchanged needs the Mini App
-  SDK to let a plugin add route handler types that manifests can name, along with their
-  `_tc/github/...` sign-in paths. This is not on the list of SDK parts yet.
-- **Plugin storage.** Can the plugin's data go in the SDK's storage, or should a plugin keep its
-  own tables in the bot's database? The data in question is the sign-ins, the approval audit and
-  the watch cursors, and the tables need [migrations](../../AGENTS.md#architecture-notes).
-- **Tools after start.** The teleclaude plugin in Claude Code registers its tools when the session
-  starts. A plugin's tools are known only once the session attaches to a bot. This needs a check
-  that the engine accepts tools registered later, or another way to expose them.
-- **Skills after start.** The same holds for a plugin's skills: they are known only once the
-  session attaches. Can the session's teleclaude plugin hand skills to the engine then, or does
-  it need another way, such as writing them where the engine looks?
-- **Turning a plugin on.** What turns a plugin on in a bot config: its own section being present
-  (GitHub's `github:` or `watch.github`), or a list of plugins?
-- **Handing over a minted token.** In step 3, the token could go to the session as a tool result,
-  or through a git credential helper that asks teleclaude for it.
+None at the moment; the decisions are recorded on [#256](https://github.com/zmij/teleclaude/issues/256).
