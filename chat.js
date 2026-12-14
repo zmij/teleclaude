@@ -1,56 +1,110 @@
-// A small, self-contained mock chat: one renderer fed by data.
+// A small, self-contained chat component: one renderer fed by data, so real conversations can
+// be dropped in later without touching the markup.
 //
 // Markup: <ol class="chat" data-chat="<id>"></ol> plus
 // <script type="application/json" id="<id>">[ ...messages ]</script>.
-// A message: { "from": "me" | "bot", "who"?: "session name", "text": "…",
-//   "kind"?: "draft" | "sys" | "typing", "buttons"?: ["Allow", "Deny"] }.
-// `code` in backticks renders as <code>. Text is set as text, never as HTML.
-// Messages appear one by one; all at once when motion is reduced.
+// Add data-static to the <ol> to show everything at once (no one-by-one reveal).
+//
+// A message:
+// {
+//   "from": "me" | "bot" | "peer",      who sent it: you, the bot (a session), another person or bot
+//   "who"?: "session name",             the session (or person) it is attributed to
+//   "via"?: "@bot",                     which bot carried it, when there are several
+//   "text"?: "…",                       `code` in backticks renders as <code>
+//   "kind"?: "draft" | "sys" | "typing" | "ask" | "voice" | "topic",
+//   "len"?: "0:07",                     a voice note's length (kind: voice; text is its transcript)
+//   "buttons"?: ["Allow", "Deny"] or [{ "text": "Go", "owner": true }],  owner: only the owner's press counts
+//   "reactions"?: ["👌"],
+//   "badge"?: "admin",                  a tag beside the sender's name
+//   "tone"?: 0 | 1 | 2,                 colour of the sender's name, to tell senders apart
+//   "time"?: "02:33"
+// }
+// Add data-issues="https://github.com/<owner>/<repo>/issues/" to the <ol> to link #123.
+// Multi-line text keeps its line breaks.
+// kind "topic" draws a divider naming a forum topic (text is its name).
+// Text is set as text, never as HTML. Messages appear one by one; all at once when motion is
+// reduced or the list is static.
 (() => {
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  // `code` becomes <code>; with an issue base, #123 becomes a link to that issue.
+  let issueBase = "";
   const inline = (el, text) => {
-    text.split(/(`[^`]+`)/).forEach((part) => {
+    for (const part of text.split(/(`[^`]+`|#\d+\b)/)) {
       if (part.startsWith("`") && part.endsWith("`") && part.length > 1) {
         const c = document.createElement("code");
         c.textContent = part.slice(1, -1);
         el.append(c);
+      } else if (issueBase && /^#\d+$/.test(part)) {
+        const a = document.createElement("a");
+        a.href = issueBase + part.slice(1);
+        a.textContent = part;
+        el.append(a);
       } else if (part) {
         el.append(part);
       }
-    });
+    }
+  };
+
+  const span = (cls, text) => {
+    const s = document.createElement("span");
+    s.className = cls;
+    if (text !== undefined) s.textContent = text;
+    return s;
   };
 
   const bubble = (m) => {
     const li = document.createElement("li");
-    li.className = [m.from === "me" ? "me" : "bot", m.kind ?? ""].join(" ").trim();
+    const side = m.from === "me" ? "me" : m.from === "peer" ? "peer" : "bot";
+    li.className = [side, m.kind ?? ""].join(" ").trim();
     if (m.kind === "typing") {
       li.setAttribute("aria-hidden", "true");
       for (let i = 0; i < 3; i++) li.append(document.createElement("span"));
       return li;
     }
-    if (m.who) {
+    if (m.kind === "topic") {
+      li.className = "topic";
+      li.append(span("t", `# ${m.text ?? ""}`));
+      return li;
+    }
+    if (m.who || m.via || m.badge) {
       const b = document.createElement("b");
-      b.textContent = m.who;
+      if (m.tone !== undefined) b.className = `tone${m.tone}`;
+      b.append(m.who ?? "");
+      if (m.via) b.append(span("via", ` via ${m.via}`));
+      if (m.badge) b.append(span("badge", m.badge));
       li.append(b);
     }
-    inline(li, m.text ?? "");
+    if (m.kind === "voice") {
+      const v = span("wave");
+      v.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < 14; i++) v.append(document.createElement("i"));
+      li.append(span("play", "▶"), v, span("len", m.len ?? ""));
+      if (m.text) {
+        const t = span("transcript");
+        inline(t, m.text);
+        li.append(t);
+      }
+    } else {
+      inline(li, m.text ?? "");
+    }
     if (m.kind === "draft") {
-      const caret = document.createElement("span");
-      caret.className = "caret";
+      const caret = span("caret");
       caret.setAttribute("aria-hidden", "true");
       li.append(caret);
     }
     if (m.buttons?.length) {
-      const row = document.createElement("span");
-      row.className = "btns";
-      for (const t of m.buttons) {
-        const s = document.createElement("span");
-        s.textContent = t;
+      const row = span("btns");
+      for (const raw of m.buttons) {
+        const btn = typeof raw === "string" ? { text: raw } : raw;
+        const s = span(btn.owner ? "owner" : "", btn.text);
+        if (btn.owner) s.title = "only the owner's press counts";
         row.append(s);
       }
       li.append(row);
     }
+    if (m.reactions?.length) li.append(span("react", m.reactions.join(" ")));
+    if (m.time) li.append(span("time", m.time));
     return li;
   };
 
@@ -61,20 +115,38 @@
     try {
       messages = JSON.parse(src.textContent);
     } catch (e) {
-      console.error("chat: bad data in #" + list.dataset.chat, e);
+      console.error(`chat: bad data in #${list.dataset.chat}`, e);
       continue;
     }
+    issueBase = list.dataset.issues ?? "";
     const items = messages.map(bubble);
     list.append(...items);
-    if (reduce) continue;
+    if (reduce || "static" in list.dataset) continue;
     list.classList.add("animate");
-    let i = 0;
-    const step = () => {
-      if (i < items.length) {
-        items[i++].classList.add("on");
-        setTimeout(step, i === 1 ? 400 : 1100);
-      }
+    // Reveal when the chat scrolls into view, not all at page load.
+    const play = () => {
+      let i = 0;
+      const step = () => {
+        if (i < items.length) {
+          items[i++].classList.add("on");
+          setTimeout(step, i === 1 ? 300 : 900);
+        }
+      };
+      step();
     };
-    step();
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            io.disconnect();
+            play();
+          }
+        },
+        { threshold: 0.25 },
+      );
+      io.observe(list);
+    } else {
+      play();
+    }
   }
 })();
