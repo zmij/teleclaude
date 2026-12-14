@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path6) {
-      const ctrl = callVisitor(key, node, visitor, path6);
+    function visit_(key, node, visitor, path7) {
+      const ctrl = callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visit_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visit_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path6);
+            const ci = visit_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = visit_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = visit_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path6);
+          const cv = visit_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path6) {
-      const ctrl = await callVisitor(key, node, visitor, path6);
+    async function visitAsync_(key, node, visitor, path7) {
+      const ctrl = await callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visitAsync_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visitAsync_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path6);
+            const ci = await visitAsync_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path6);
+          const cv = await visitAsync_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path6) {
+    function callVisitor(key, node, visitor, path7) {
       if (typeof visitor === "function")
-        return visitor(key, node, path6);
+        return visitor(key, node, path7);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path6);
+        return visitor.Map?.(key, node, path7);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path6);
+        return visitor.Seq?.(key, node, path7);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path6);
+        return visitor.Pair?.(key, node, path7);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path6);
+        return visitor.Scalar?.(key, node, path7);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path6);
+        return visitor.Alias?.(key, node, path7);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path6, node) {
-      const parent = path6[path6.length - 1];
+    function replaceNode(key, path7, node) {
+      const parent = path7[path7.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path6, value) {
+    function collectionFromPath(schema, path7, value) {
       let v = value;
-      for (let i = path6.length - 1; i >= 0; --i) {
-        const k = path6[i];
+      for (let i = path7.length - 1; i >= 0; --i) {
+        const k = path7[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path6) => path6 == null || typeof path6 === "object" && !!path6[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path6, value) {
-        if (isEmptyPath(path6))
+      addIn(path7, value) {
+        if (isEmptyPath(path7))
           this.add(value);
         else {
-          const [key, ...rest] = path6;
+          const [key, ...rest] = path7;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        const [key, ...rest] = path6;
+      deleteIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        const [key, ...rest] = path6;
+      getIn(path7, keepScalar) {
+        const [key, ...rest] = path7;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path6) {
-        const [key, ...rest] = path6;
+      hasIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        const [key, ...rest] = path6;
+      setIn(path7, value) {
+        const [key, ...rest] = path7;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path6, value) {
+      addIn(path7, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path6, value);
+          this.contents.addIn(path7, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        if (Collection.isEmptyPath(path6)) {
+      deleteIn(path7) {
+        if (Collection.isEmptyPath(path7)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path6) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        if (Collection.isEmptyPath(path6))
+      getIn(path7, keepScalar) {
+        if (Collection.isEmptyPath(path7))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path6, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path6) {
-        if (Collection.isEmptyPath(path6))
+      hasIn(path7) {
+        if (Collection.isEmptyPath(path7))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path6) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value) {
-        if (Collection.isEmptyPath(path6)) {
+      setIn(path7, value) {
+        if (Collection.isEmptyPath(path7)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path6), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path6, value);
+          this.contents.setIn(path7, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path6) => {
+    visit.itemAtPath = (cst, path7) => {
       let item = cst;
-      for (const [field, index] of path6) {
+      for (const [field, index] of path7) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path6) => {
-      const parent = visit.itemAtPath(cst, path6.slice(0, -1));
-      const field = path6[path6.length - 1][0];
+    visit.parentCollection = (cst, path7) => {
+      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
+      const field = path7[path7.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path6, item, visitor) {
-      let ctrl = visitor(item, path6);
+    function _visit(path7, item, visitor) {
+      let ctrl = visitor(item, path7);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path6.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path6);
+            ctrl = ctrl(item, path7);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path6) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -9607,11 +9607,13 @@ function parseConfigBody(text2, source, managed, options) {
           if (bot["api-key"] !== void 0) {
             throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }
+              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
           continue;
@@ -9659,7 +9661,8 @@ function parseConfigBody(text2, source, managed, options) {
             "roles",
             "instructions",
             "instructions-file",
-            "extensions"
+            "extensions",
+            "facts"
           ],
           where
         );
@@ -9730,6 +9733,7 @@ function parseConfigBody(text2, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
           where,
@@ -9831,6 +9835,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...wrapper !== void 0 && { wrapper },
+          ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
@@ -10354,10 +10359,33 @@ function remoteBot(environment, name, remote, extra = {}) {
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper }
+    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
 __name(remoteBot, "remoteBot");
+var DEFAULT_FACTS = {
+  everyMs: 5 * 60 * 1e3,
+  dirSizeEveryMs: 30 * 60 * 1e3,
+  dirSizeBudgetMs: 60 * 1e3
+};
+function parseFacts(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+  }
+  const map = value;
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
+  return {
+    everyMs: duration("every", DEFAULT_FACTS.everyMs),
+    dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+  };
+}
+__name(parseFacts, "parseFacts");
 function withRemoteFromEnv(config, env = process.env) {
   const socket = env.TELECLAUDE_SOCKET;
   if (socket === void 0 || socket === "") {
@@ -12348,6 +12376,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.lead !== void 0 && { lead: message.lead },
         ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
+        ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
@@ -12404,6 +12433,96 @@ var SidecarConnection = class _SidecarConnection {
     }
   }
 };
+
+// src/shared/measure-facts.ts
+import { lstat as lstat2, opendir, statfs } from "node:fs/promises";
+import { availableParallelism, loadavg } from "node:os";
+import path3 from "node:path";
+function measureLoad(now) {
+  return { avg5: loadavg()[1] ?? 0, cpus: Math.max(1, availableParallelism()), at: now };
+}
+__name(measureLoad, "measureLoad");
+async function measureDisk(dir, now) {
+  const stats = await statfs(dir);
+  return {
+    free: Math.max(0, Math.floor(stats.bavail * stats.bsize)),
+    total: Math.max(0, Math.floor(stats.blocks * stats.bsize)),
+    at: now
+  };
+}
+__name(measureDisk, "measureDisk");
+async function measureDirSize(dir, options) {
+  const clock = options.clock ?? Date.now;
+  const started = clock();
+  const deadline = started + options.budgetMs;
+  const seen = /* @__PURE__ */ new Set();
+  let bytes = 0;
+  let unreadable = 0;
+  let timedOut = false;
+  const out = /* @__PURE__ */ __name(() => {
+    if (options.signal?.aborted === true || clock() >= deadline) {
+      timedOut = true;
+    }
+    return timedOut;
+  }, "out");
+  const count = /* @__PURE__ */ __name((stats) => {
+    if (stats.nlink > 1 && !stats.isDirectory()) {
+      const key = `${stats.dev}:${stats.ino}`;
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+    }
+    bytes += Number.isFinite(stats.blocks) ? stats.blocks * 512 : stats.size;
+  }, "count");
+  try {
+    count(await lstat2(dir));
+  } catch {
+    return { bytes: 0, complete: false, at: started, unreadable: 1, timedOut: false };
+  }
+  const pending = [dir];
+  while (pending.length > 0 && !out()) {
+    const current = pending.pop();
+    const entries = [];
+    try {
+      const handle = await opendir(current);
+      for await (const entry of handle) {
+        entries.push(entry);
+      }
+    } catch {
+      unreadable++;
+      continue;
+    }
+    for (let i = 0; i < entries.length && !out(); i += 64) {
+      const slice = entries.slice(i, i + 64);
+      const stats = await Promise.all(
+        slice.map(
+          (entry) => lstat2(path3.join(current, entry.name)).catch(() => {
+            unreadable++;
+            return void 0;
+          })
+        )
+      );
+      stats.forEach((stat3, index) => {
+        if (stat3 === void 0) {
+          return;
+        }
+        count(stat3);
+        if (stat3.isDirectory()) {
+          pending.push(path3.join(current, slice[index].name));
+        }
+      });
+    }
+  }
+  return {
+    bytes,
+    complete: !timedOut && unreadable === 0,
+    at: started,
+    unreadable,
+    timedOut
+  };
+}
+__name(measureDirSize, "measureDirSize");
 
 // src/shared/restart.ts
 import { readFile as readFile2 } from "node:fs/promises";
@@ -12493,7 +12612,7 @@ import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
 function escapeUnitName(text2) {
   let out = "";
@@ -12529,7 +12648,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path3.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path4.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -12671,34 +12790,34 @@ __name(readFrom, "readFrom");
 
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
-import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
+import { chmod, lstat as lstat3, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path4.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path4.join(tmpdir(), `teleclaude-${uid}`);
+  return path5.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path4.join(dir, `${bot}.sock`);
+  let socket = path5.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path4.join(dir, `${digest}.sock`);
+    socket = path5.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path4.join(dir, `${bot}.lock`),
-    log: path4.join(dir, `${bot}.log`)
+    lock: path5.join(dir, `${bot}.lock`),
+    log: path5.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
   await mkdir(dir, { recursive: true, mode: 448 });
-  const info = await lstat2(dir);
+  const info = await lstat3(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
   }
@@ -12928,20 +13047,20 @@ __name(connectOrStartSidecar, "connectOrStartSidecar");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path6.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path5.dirname(fromFile);
+  let dir = path6.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path5.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path6.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path5.dirname(dir);
+    dir = path6.dirname(dir);
   }
   return void 0;
 }
@@ -12956,7 +13075,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path6.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -13158,6 +13277,7 @@ async function runBridge(options) {
       connection.onEvent((event) => emit2({ type: "event", event }));
       await connection.request({ type: "register", sessionId, label });
       emit2({ type: "ready", bot, reconnect: registeredBefore });
+      options.onRegistered?.(connection);
       registeredBefore = true;
       failures = 0;
       const aborted = new Promise(
@@ -13195,6 +13315,125 @@ function sleep(ms, signal) {
   });
 }
 __name(sleep, "sleep");
+
+// src/bridge/facts.ts
+var FactsReporter = class {
+  static {
+    __name(this, "FactsReporter");
+  }
+  #options;
+  #clock;
+  #stop = new AbortController();
+  #send;
+  #load;
+  #disk;
+  #dirSize;
+  #timers = [];
+  #counting = false;
+  /** The last measuring failure logged, so a lasting one is logged once. */
+  #lastFailure;
+  constructor(options) {
+    this.#options = options;
+    this.#clock = options.clock ?? Date.now;
+    this.#send = options.send;
+  }
+  /** The latest facts, as they would be sent. */
+  get facts() {
+    return {
+      ...this.#load !== void 0 && { load: this.#load },
+      ...this.#disk !== void 0 && { disk: this.#disk },
+      ...this.#dirSize !== void 0 && { dirSize: this.#dirSize }
+    };
+  }
+  /** Starts measuring: everything now, then on the two intervals. */
+  start() {
+    void this.#measureQuick().then(() => this.#report());
+    void this.#countDir();
+    this.#every(this.#options.everyMs, async () => {
+      await this.#measureQuick();
+      await this.#report();
+    });
+    this.#every(this.#options.dirSizeEveryMs, () => this.#countDir());
+  }
+  stop() {
+    this.#stop.abort();
+    for (const timer of this.#timers) {
+      clearInterval(timer);
+    }
+    this.#timers = [];
+  }
+  /** The bridge (re)registered: sends what it has over the new connection. */
+  async connected(send) {
+    this.#send = send;
+    await this.#report();
+  }
+  /** The session attached: measures the quick facts afresh and reports them. */
+  async attached() {
+    await this.#measureQuick();
+    await this.#report();
+  }
+  #every(ms, run2) {
+    const timer = setInterval(() => void run2(), ms);
+    timer.unref?.();
+    this.#timers.push(timer);
+  }
+  async #measureQuick() {
+    const now = this.#clock();
+    try {
+      this.#load = this.#options.measure.load(now);
+    } catch (error) {
+      this.#failed(`the load could not be read: ${error.message}`);
+    }
+    try {
+      this.#disk = await this.#options.measure.disk(now);
+    } catch (error) {
+      this.#failed(`the free disk could not be read: ${error.message}`);
+    }
+  }
+  async #countDir() {
+    if (this.#counting || this.#stop.signal.aborted) {
+      return;
+    }
+    this.#counting = true;
+    try {
+      const result = await this.#options.measure.dirSize(this.#stop.signal);
+      if (this.#stop.signal.aborted) {
+        return;
+      }
+      if (result.timedOut || result.unreadable > 0) {
+        this.#options.log(
+          `the session directory's size is a lower bound: ${[
+            result.timedOut ? "the count ran out of time" : void 0,
+            result.unreadable > 0 ? `${result.unreadable} entries could not be read` : void 0
+          ].filter((part) => part !== void 0).join(", ")}`
+        );
+      }
+      this.#dirSize = { bytes: result.bytes, complete: result.complete, at: result.at };
+      await this.#report();
+    } catch (error) {
+      this.#failed(`the session directory could not be measured: ${error.message}`);
+    } finally {
+      this.#counting = false;
+    }
+  }
+  async #report() {
+    const facts = this.facts;
+    if (this.#send === void 0 || Object.keys(facts).length === 0) {
+      return;
+    }
+    try {
+      await this.#send(facts);
+    } catch (error) {
+      this.#failed(`the facts could not be reported: ${error.message}`);
+    }
+  }
+  #failed(line) {
+    if (line !== this.#lastFailure) {
+      this.#lastFailure = line;
+      this.#options.log(line);
+    }
+  }
+};
 
 // src/bridge/main.ts
 function installedAt(script) {
@@ -13255,10 +13494,29 @@ async function main() {
     log: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
 `), "log")
   });
+  const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
+  const directory = values.project || process.cwd();
+  const facts = new FactsReporter({
+    everyMs: factsConfig.everyMs,
+    dirSizeEveryMs: factsConfig.dirSizeEveryMs,
+    measure: {
+      load: measureLoad,
+      disk: /* @__PURE__ */ __name((now) => measureDisk(directory, now), "disk"),
+      dirSize: /* @__PURE__ */ __name((signal) => measureDirSize(directory, { budgetMs: factsConfig.dirSizeBudgetMs, signal }), "dirSize")
+    },
+    log: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
+`), "log")
+  });
+  facts.start();
   await runBridge({
     bot: target.bot.name,
     sessionId,
     label: values.label || sessionId,
+    onRegistered: /* @__PURE__ */ __name((connection) => {
+      void facts.connected(async (measured) => {
+        await connection.request({ type: "session-facts", sessionId, facts: measured });
+      });
+    }, "onRegistered"),
     connect: /* @__PURE__ */ __name(async () => {
       const connection = await connectOrStartSidecar(target);
       if (target.bot.remote !== void 0) {
@@ -13274,10 +13532,16 @@ async function main() {
       connection.close();
       return connectOrStartSidecar(target);
     }, "connect"),
-    emit,
+    emit: /* @__PURE__ */ __name((output) => {
+      emit(output);
+      if (output.type === "event" && output.event.type === "attached") {
+        void facts.attached();
+      }
+    }, "emit"),
     ...remote && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS },
     signal: controller.signal
   });
+  facts.stop();
   upgrader.stop();
   return 0;
 }

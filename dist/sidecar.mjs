@@ -625,8 +625,8 @@ var require_Node = __commonJS({
         };
         const res = toJS.toJS(this, "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
     };
@@ -737,13 +737,13 @@ var require_Alias = __commonJS({
         const anchor = anchors2 && source && anchors2.get(source);
         return anchor ? anchor.count * anchor.aliasCount : 0;
       } else if (identity.isCollection(node)) {
-        let count = 0;
+        let count2 = 0;
         for (const item of node.items) {
           const c = getAliasCount(doc, item, anchors2);
-          if (c > count)
-            count = c;
+          if (c > count2)
+            count2 = c;
         }
-        return count;
+        return count2;
       } else if (identity.isPair(node)) {
         const kc = getAliasCount(doc, node.key, anchors2);
         const vc = getAliasCount(doc, node.value, anchors2);
@@ -3768,8 +3768,8 @@ var require_Document = __commonJS({
         };
         const res = toJS.toJS(this.contents, jsonArg ?? "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
       /**
@@ -3856,12 +3856,12 @@ var require_errors = __commonJS({
         lineStr = prev + lineStr;
       }
       if (/[^ ]/.test(lineStr)) {
-        let count = 1;
+        let count2 = 1;
         const end = error2.linePos[1];
         if (end?.line === line && end.col > col) {
-          count = Math.max(1, Math.min(end.col - col, 80 - ci));
+          count2 = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count);
+        const pointer = " ".repeat(ci) + "^".repeat(count2);
         error2.message += `:
 
 ${lineStr}
@@ -13649,13 +13649,13 @@ var require_url_state_machine = __commonJS({
               return failure;
             }
             while (isASCIIDigit(input[pointer])) {
-              const number = parseInt(at(input, pointer));
+              const number2 = parseInt(at(input, pointer));
               if (ipv4Piece === null) {
-                ipv4Piece = number;
+                ipv4Piece = number2;
               } else if (ipv4Piece === 0) {
                 return failure;
               } else {
-                ipv4Piece = ipv4Piece * 10 + number;
+                ipv4Piece = ipv4Piece * 10 + number2;
               }
               if (ipv4Piece > 255) {
                 return failure;
@@ -22132,11 +22132,11 @@ var require_session = __commonJS({
     __name(timeoutStorage, "timeoutStorage");
     function migrationStorage(storage, migrations) {
       const versions = Object.keys(migrations).map((v) => parseInt(v)).sort((a, b) => a - b);
-      const count = versions.length;
-      if (count === 0)
+      const count2 = versions.length;
+      if (count2 === 0)
         throw new Error("No migrations given!");
       const earliest = versions[0];
-      const last = count - 1;
+      const last = count2 - 1;
       const latest = versions[last];
       const index = /* @__PURE__ */ new Map();
       versions.forEach((v, i) => index.set(v, i));
@@ -22155,7 +22155,7 @@ var require_session = __commonJS({
             return val;
           let { __d: value, v: current = earliest - 1 } = val;
           let i = 1 + ((_a = index.get(current)) !== null && _a !== void 0 ? _a : nextAfter(current));
-          for (; i < count; i++)
+          for (; i < count2; i++)
             value = migrations[versions[i]](value);
           return { ...val, v: latest, __d: value };
         }, "read"),
@@ -25957,7 +25957,7 @@ function parseStorage(value, errors) {
     }, "right");
     const read = right("read", "access");
     const write2 = right("write", scope2 === "user" ? "access" : "owner");
-    const count = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
+    const count2 = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
       const entry = map[key];
       if (entry === void 0) {
         return fallback;
@@ -25969,8 +25969,8 @@ function parseStorage(value, errors) {
       }
       return parsed;
     }, "count");
-    const maxKeys = count("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
-    const maxValue = count("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
+    const maxKeys = count2("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
+    const maxValue = count2("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
     if (map.notify !== void 0 && typeof map.notify !== "boolean") {
       errors.push(`${at}.notify must be true or false`);
     }
@@ -28940,11 +28940,13 @@ function parseConfigBody(text4, source, managed, options) {
           if (bot["api-key"] !== void 0) {
             throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }
+              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
           continue;
@@ -28992,7 +28994,8 @@ function parseConfigBody(text4, source, managed, options) {
             "roles",
             "instructions",
             "instructions-file",
-            "extensions"
+            "extensions",
+            "facts"
           ],
           where
         );
@@ -29063,6 +29066,7 @@ function parseConfigBody(text4, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
           where,
@@ -29164,6 +29168,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...wrapper !== void 0 && { wrapper },
+          ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
@@ -29647,10 +29652,33 @@ function remoteBot(environment, name, remote, extra = {}) {
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper }
+    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
 __name(remoteBot, "remoteBot");
+var DEFAULT_FACTS = {
+  everyMs: 5 * 60 * 1e3,
+  dirSizeEveryMs: 30 * 60 * 1e3,
+  dirSizeBudgetMs: 60 * 1e3
+};
+function parseFacts(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+  }
+  const map = value;
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
+  return {
+    everyMs: duration("every", DEFAULT_FACTS.everyMs),
+    dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+  };
+}
+__name(parseFacts, "parseFacts");
 function parseSidecar(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
@@ -29982,7 +30010,7 @@ function parsePeerLimits(value, where) {
   }
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
-  const count = /* @__PURE__ */ __name((key, fallback) => {
+  const count2 = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
     if (n === void 0) {
       return fallback;
@@ -29993,8 +30021,8 @@ function parsePeerLimits(value, where) {
     return n;
   }, "count");
   return {
-    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
-    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+    ratePerMinute: count2("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count2("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 __name(parsePeerLimits, "parsePeerLimits");
@@ -33046,6 +33074,204 @@ function text2(value, name, min, max) {
 __name(text2, "text");
 var POLL_COMMENT_CHARS = 300;
 
+// src/shared/session-facts.ts
+var SESSION_MODES = ["interactive", "headless", "remote-control"];
+var MAX_FACT = 64;
+var REPORTED_KEYS = ["os", "arch", "osVersion", "harness", "mode", "service", "model"];
+function parseReportedFacts(value, where = "facts") {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object`);
+  }
+  const record2 = value;
+  const facts = {};
+  for (const key of REPORTED_KEYS) {
+    const text4 = record2[key];
+    if (text4 === void 0) {
+      continue;
+    }
+    if (typeof text4 !== "string" || text4.trim() === "" || text4.length > MAX_FACT) {
+      throw new Error(`${where}.${key} must be 1-${MAX_FACT} characters`);
+    }
+    if (key === "mode") {
+      if (!SESSION_MODES.includes(text4)) {
+        throw new Error(`${where}.mode must be one of ${SESSION_MODES.join(", ")}`);
+      }
+      facts.mode = text4;
+    } else {
+      facts[key] = text4.trim();
+    }
+  }
+  return facts;
+}
+__name(parseReportedFacts, "parseReportedFacts");
+function parsePeriodicFacts(value, where = "facts") {
+  const record2 = objectOf(value, where);
+  const facts = {};
+  if (record2.load !== void 0) {
+    const load = objectOf(record2.load, `${where}.load`);
+    facts.load = {
+      avg5: number(load.avg5, `${where}.load.avg5`),
+      cpus: count(load.cpus, `${where}.load.cpus`, 1),
+      at: count(load.at, `${where}.load.at`)
+    };
+  }
+  if (record2.disk !== void 0) {
+    const disk = objectOf(record2.disk, `${where}.disk`);
+    facts.disk = {
+      free: count(disk.free, `${where}.disk.free`),
+      total: count(disk.total, `${where}.disk.total`),
+      at: count(disk.at, `${where}.disk.at`)
+    };
+  }
+  if (record2.dirSize !== void 0) {
+    const size = objectOf(record2.dirSize, `${where}.dirSize`);
+    if (typeof size.complete !== "boolean") {
+      throw new Error(`${where}.dirSize.complete must be true or false`);
+    }
+    facts.dirSize = {
+      bytes: count(size.bytes, `${where}.dirSize.bytes`),
+      complete: size.complete,
+      at: count(size.at, `${where}.dirSize.at`)
+    };
+  }
+  return facts;
+}
+__name(parsePeriodicFacts, "parsePeriodicFacts");
+function parseStoredFacts(text4) {
+  let value;
+  try {
+    value = JSON.parse(text4);
+  } catch {
+    return {};
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const record2 = value;
+  const facts = {};
+  for (const key of REPORTED_KEYS) {
+    try {
+      Object.assign(facts, parseReportedFacts({ [key]: record2[key] }));
+    } catch {
+    }
+  }
+  for (const key of ["load", "disk", "dirSize"]) {
+    try {
+      Object.assign(facts, parsePeriodicFacts({ [key]: record2[key] }));
+    } catch {
+    }
+  }
+  if (record2.via === "local" || record2.via === "shared-socket" || record2.via === "ssh") {
+    facts.via = record2.via;
+  }
+  if (typeof record2.reportedAt === "number" && Number.isSafeInteger(record2.reportedAt)) {
+    facts.reportedAt = record2.reportedAt;
+  }
+  return facts;
+}
+__name(parseStoredFacts, "parseStoredFacts");
+function objectOf(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object`);
+  }
+  return value;
+}
+__name(objectOf, "objectOf");
+function number(value, where) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${where} must be a number, 0 or more`);
+  }
+  return value;
+}
+__name(number, "number");
+function count(value, where, min = 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
+    throw new Error(`${where} must be a whole number, ${min} or more`);
+  }
+  return value;
+}
+__name(count, "count");
+function factLines(facts, now) {
+  const lines = [];
+  const os = [facts.os, facts.osVersion].filter((part2) => part2 !== void 0).join(" ");
+  if (os !== "") {
+    lines.push(`os: ${os}${facts.arch !== void 0 ? ` (${facts.arch})` : ""}`);
+  } else if (facts.arch !== void 0) {
+    lines.push(`arch: ${facts.arch}`);
+  }
+  if (facts.harness !== void 0) {
+    lines.push(`harness: ${facts.harness}`);
+  }
+  if (facts.mode !== void 0) {
+    lines.push(`mode: ${facts.mode}`);
+  }
+  if (facts.service !== void 0) {
+    lines.push(`service: ${facts.service}`);
+  }
+  if (facts.model !== void 0) {
+    lines.push(`model: ${facts.model}`);
+  }
+  if (facts.via !== void 0) {
+    lines.push(`via: ${facts.via}`);
+  }
+  if (facts.load !== void 0) {
+    lines.push(`load: ${loadText(facts.load)}, ${ago(facts.load.at, now)}`);
+  }
+  if (facts.disk !== void 0) {
+    lines.push(
+      `disk: ${bytesText(facts.disk.free)} free of ${bytesText(facts.disk.total)}, ${ago(facts.disk.at, now)}`
+    );
+  }
+  if (facts.dirSize !== void 0) {
+    lines.push(`directory: ${dirSizeText(facts.dirSize)}, ${ago(facts.dirSize.at, now)}`);
+  }
+  if (facts.reportedAt !== void 0) {
+    lines.push(`reported: ${ago(facts.reportedAt, now)}`);
+  }
+  return lines;
+}
+__name(factLines, "factLines");
+function loadText(load) {
+  const cpus = `${load.cpus} CPU${load.cpus === 1 ? "" : "s"}`;
+  return `${load.avg5.toFixed(2)} over 5 min on ${cpus} (${loadShare(load)})`;
+}
+__name(loadText, "loadText");
+function loadShare(load) {
+  return `${Math.round(load.avg5 / Math.max(load.cpus, 1) * 100)}%`;
+}
+__name(loadShare, "loadShare");
+function dirSizeText(size) {
+  return size.complete ? bytesText(size.bytes) : `at least ${bytesText(size.bytes)} (the count stopped short)`;
+}
+__name(dirSizeText, "dirSizeText");
+function bytesText(bytes2) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let value = bytes2;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+__name(bytesText, "bytesText");
+function ago(at, now) {
+  const seconds = Math.max(0, Math.round((now - at) / 1e3));
+  if (seconds < 60) {
+    return "just now";
+  }
+  const minutes2 = Math.floor(seconds / 60);
+  if (minutes2 < 60) {
+    return `${minutes2} min ago`;
+  }
+  const hours = Math.floor(minutes2 / 60);
+  if (hours < 48) {
+    return `${hours} h ago`;
+  }
+  return `${Math.floor(hours / 24)} d ago`;
+}
+__name(ago, "ago");
+
 // src/shared/spawn.ts
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -33643,7 +33869,7 @@ function parseMeterModel(value, index) {
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new ProtocolError(`${where}.model must be a model id`);
   }
-  const count = /* @__PURE__ */ __name((name) => {
+  const count2 = /* @__PURE__ */ __name((name) => {
     const n = record2[name] ?? 0;
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
       throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
@@ -33652,10 +33878,10 @@ function parseMeterModel(value, index) {
   }, "count");
   return {
     model,
-    input: count("input"),
-    output: count("output"),
-    cacheRead: count("cacheRead"),
-    cacheWrite: count("cacheWrite")
+    input: count2("input"),
+    output: count2("output"),
+    cacheRead: count2("cacheRead"),
+    cacheWrite: count2("cacheWrite")
   };
 }
 __name(parseMeterModel, "parseMeterModel");
@@ -33901,6 +34127,12 @@ function parseRequestKind(record2) {
     }
     case "session-model":
       return { id, type, sessionId, model: parseModelName(record2.model) };
+    case "session-facts":
+      try {
+        return { id, type, sessionId, facts: parsePeriodicFacts(record2.facts) };
+      } catch (error2) {
+        throw new ProtocolError(error2.message);
+      }
     case "rename": {
       const name = record2.name;
       if (typeof name !== "string") {
@@ -34707,11 +34939,11 @@ function parseHistoryRange(value) {
     case "after-instruction":
       return { kind: "after-instruction" };
     case "last": {
-      const count = optionalInteger2(range, "count");
-      if (count === void 0 || count < 1) {
+      const count2 = optionalInteger2(range, "count");
+      if (count2 === void 0 || count2 < 1) {
         throw new ProtocolError("range.count must be a positive integer");
       }
-      return { kind: "last", count: Math.min(count, MAX_HISTORY_MESSAGES) };
+      return { kind: "last", count: Math.min(count2, MAX_HISTORY_MESSAGES) };
     }
     case "list": {
       const ids = range.ids;
@@ -35009,6 +35241,13 @@ function parseIdentityClaim(value) {
     }
     claim[name] = text4;
   }
+  if (record2.facts !== void 0) {
+    try {
+      claim.facts = parseReportedFacts(record2.facts, "identity.facts");
+    } catch (error2) {
+      throw new ProtocolError(error2.message);
+    }
+  }
   return claim;
 }
 __name(parseIdentityClaim, "parseIdentityClaim");
@@ -35218,6 +35457,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.lead !== void 0 && { lead: message.lead },
         ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
+        ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
@@ -36221,8 +36461,8 @@ function textWithLinks(text4, entities) {
 __name(textWithLinks, "textWithLinks");
 function serviceText(message) {
   if (message.boost_added !== void 0) {
-    const count = message.boost_added.boost_count;
-    return count > 1 ? `[boosted the group \xD7${count}]` : "[boosted the group]";
+    const count2 = message.boost_added.boost_count;
+    return count2 > 1 ? `[boosted the group \xD7${count2}]` : "[boosted the group]";
   }
   return void 0;
 }
@@ -38210,13 +38450,13 @@ var AppEvents = class {
     if (app === void 0) {
       return this.#subs.size;
     }
-    let count = 0;
+    let count2 = 0;
     for (const sub of this.#subs) {
       if (sub.app === app) {
-        count += 1;
+        count2 += 1;
       }
     }
-    return count;
+    return count2;
   }
   /**
    * Adds an event to an app's log and sends it to the open streams that may
@@ -38253,13 +38493,13 @@ var AppEvents = class {
   }
   /** How many open streams of an app would get an event with this channel and audience. */
   reach(app, channel, audience) {
-    let count = 0;
+    let count2 = 0;
     for (const sub of this.#subs) {
       if (sub.app === app && (sub.channels === void 0 || sub.channels.has(channel)) && canSee(audience, sub.person)) {
-        count += 1;
+        count2 += 1;
       }
     }
-    return count;
+    return count2;
   }
   /**
    * Opens a stream: replays what came after `lastEventId` (or starts with a
@@ -41761,21 +42001,21 @@ var BoostService = class {
         removedAt: update.removedAt * 1e3
       });
     }
-    const count = this.#deps.store.active(chatId, this.#now()).length;
+    const count2 = this.#deps.store.active(chatId, this.#now()).length;
     this.#deps.events.info(
       update.kind === "added" ? "chat.boost.added" : "chat.boost.removed",
       update.kind === "added" ? "a group was boosted" : "a group boost was removed",
-      { ...attributes, boosts_active: count }
+      { ...attributes, boosts_active: count2 }
     );
     const rules = boostRules(this.#deps.config(), chatId);
     if (rules === void 0) {
       return;
     }
     if (rules.notifyOwner) {
-      await this.#notifyOwner(update, count);
+      await this.#notifyOwner(update, count2);
     }
     if (update.kind === "added") {
-      await this.#thank(rules, update, count);
+      await this.#thank(rules, update, count2);
     }
   }
   /**
@@ -41809,13 +42049,13 @@ var BoostService = class {
     });
     return `${total} active (${names.join(", ")})`;
   }
-  async #thank(rules, update, count) {
+  async #thank(rules, update, count2) {
     const thanks = rules.thanks;
     const user = update.user;
     if (thanks === void 0 || user === void 0 || user.is_bot === true) {
       return;
     }
-    const values2 = boostValues(user, update.chat.title, count);
+    const values2 = boostValues(user, update.chat.title, count2);
     const text4 = renderTemplate(thanks.text, thanks.format, values2);
     try {
       await this.#deps.post({
@@ -41832,12 +42072,12 @@ var BoostService = class {
       });
     }
   }
-  async #notifyOwner(update, count) {
+  async #notifyOwner(update, count2) {
     const user = update.user;
     const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
     const group = update.chat.title ?? `chat ${update.chat.id}`;
     const source = update.source.replace("_", " ");
-    const text4 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count}.`;
+    const text4 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count2}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count2}.`;
     try {
       await this.#deps.tellOwner(text4);
     } catch (error2) {
@@ -41848,14 +42088,14 @@ var BoostService = class {
     }
   }
 };
-function boostValues(user, group, count) {
+function boostValues(user, group, count2) {
   const name = [user.first_name, user.last_name].filter((part2) => part2 !== void 0 && part2 !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
   return {
     name,
     first_name: user.first_name ?? name,
     username: user.username !== void 0 ? `@${user.username}` : name,
     group: group ?? "the group",
-    count: String(count)
+    count: String(count2)
   };
 }
 __name(boostValues, "boostValues");
@@ -43184,7 +43424,7 @@ function evaluateHealth(input) {
     add(
       "heartbeat",
       age > HEARTBEAT_STALE_MS ? "degraded" : "ok",
-      input.activity.lastPollOkAt === void 0 ? `no successful poll yet (${ago(age)} since start)` : `last successful poll ${ago(age)} ago`
+      input.activity.lastPollOkAt === void 0 ? `no successful poll yet (${ago2(age)} since start)` : `last successful poll ${ago2(age)} ago`
     );
   }
   const errors = input.activity.recentErrors;
@@ -43218,7 +43458,7 @@ function evaluateHealth(input) {
   return { status, checks };
 }
 __name(evaluateHealth, "evaluateHealth");
-function ago(ms) {
+function ago2(ms) {
   const seconds = Math.max(0, Math.round(ms / 1e3));
   if (seconds < 90) {
     return `${seconds}s`;
@@ -43230,7 +43470,7 @@ function ago(ms) {
   const hours = Math.round(minutes2 / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
-__name(ago, "ago");
+__name(ago2, "ago");
 
 // src/sidecar/commands.ts
 var INFO_MAX_GROUPS = 10;
@@ -43249,7 +43489,7 @@ async function answerCommand(command, args, message, context) {
       return helpText(message.from?.id === context.ownerId);
     case "status": {
       const running = context.build !== void 0 && message.from?.id === context.ownerId ? `
-teleclaude ${context.build.label}, up ${ago(context.build.uptimeMs)}` : "";
+teleclaude ${context.build.label}, up ${ago2(context.build.uptimeMs)}` : "";
       const voice = context.transcription === void 0 || context.transcription === "not-configured" ? "" : `
 Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : context.transcription}`;
       if (context.attachedLabel === void 0) {
@@ -44236,8 +44476,8 @@ var SidecarTelemetry = class {
   routed(action) {
     this.#routed.add(1, { action });
   }
-  backlogHeld(count) {
-    this.#backlogHeld.add(count);
+  backlogHeld(count2) {
+    this.#backlogHeld.add(count2);
   }
   /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
   tagged(tag, target) {
@@ -44269,16 +44509,16 @@ var SidecarTelemetry = class {
         [this.#tokens.cacheRead, model.cacheRead],
         [this.#tokens.cacheWrite, model.cacheWrite]
       ];
-      for (const [counter, count] of counts) {
-        if (count > 0) {
-          counter.add(count, attributes);
+      for (const [counter, count2] of counts) {
+        if (count2 > 0) {
+          counter.add(count2, attributes);
         }
       }
     }
   }
-  sent(by, count) {
-    if (count > 0) {
-      this.#sent.add(count, { by });
+  sent(by, count2) {
+    if (count2 > 0) {
+      this.#sent.add(count2, { by });
     }
   }
   sessionEvent(type, delivered) {
@@ -44296,9 +44536,9 @@ var SidecarTelemetry = class {
     this.#transcriptions.add(1, { outcome });
     this.#transcriptionDuration.record(seconds);
   }
-  kept(count, reason = "keep") {
-    if (count > 0) {
-      this.#kept.add(count, { reason });
+  kept(count2, reason = "keep") {
+    if (count2 > 0) {
+      this.#kept.add(count2, { reason });
     }
   }
   widgetQuery(route2) {
@@ -44321,9 +44561,9 @@ var SidecarTelemetry = class {
   pinRecorded(source) {
     this.#pins.add(1, { source });
   }
-  pruned(count) {
-    if (count > 0) {
-      this.#pruned.add(count);
+  pruned(count2) {
+    if (count2 > 0) {
+      this.#pruned.add(count2);
     }
   }
   snapshot() {
@@ -45131,9 +45371,9 @@ var Telegram = class {
           kind: "count",
           chatId: update.chat.id,
           messageId: update.message_id,
-          counts: update.reactions.map((count) => ({
-            type: count.type,
-            total: count.total_count
+          counts: update.reactions.map((count2) => ({
+            type: count2.type,
+            total: count2.total_count
           })),
           date: update.date
         });
@@ -47553,11 +47793,11 @@ function roleText(role) {
   return role === "front-desk" ? "the front desk" : `role ${role}`;
 }
 __name(roleText, "roleText");
-function keptText(role, count) {
-  if (count === 0) {
+function keptText(role, count2) {
+  if (count2 === 0) {
     return `Nothing is kept for ${roleText(role)} now.`;
   }
-  return `${count} message(s) kept for ${roleText(role)}: no session holding it is available. They go to one when it is; or hand them over, or discard them.`;
+  return `${count2} message(s) kept for ${roleText(role)}: no session holding it is available. They go to one when it is; or hand them over, or discard them.`;
 }
 __name(keptText, "keptText");
 var KeptBoard = class {
@@ -47577,25 +47817,25 @@ var KeptBoard = class {
     this.#options = options;
   }
   /** A role's kept count changed: its action message is sent, or edited in place. */
-  update(role, count) {
+  update(role, count2) {
     this.#queue = this.#queue.then(
-      () => this.#update(role, count),
-      () => this.#update(role, count)
+      () => this.#update(role, count2),
+      () => this.#update(role, count2)
     );
     return this.#queue;
   }
-  async #update(role, count) {
+  async #update(role, count2) {
     let board = this.#boards.get(role);
     if (board === void 0) {
-      if (count === 0) {
+      if (count2 === 0) {
         return;
       }
       board = { id: this.#nextId++ };
       this.#boards.set(role, board);
       this.#roles.set(board.id, role);
     }
-    const text4 = keptText(role, count);
-    const keyboard = count === 0 ? { inline_keyboard: [] } : this.#actions(board.id);
+    const text4 = keptText(role, count2);
+    const keyboard = count2 === 0 ? { inline_keyboard: [] } : this.#actions(board.id);
     this.#choices.delete(board.id);
     const { telegram, ownerId, log: log2 } = this.#options;
     if (board.messageId !== void 0) {
@@ -47606,14 +47846,14 @@ var KeptBoard = class {
           text: text4,
           reply_markup: keyboard
         });
-        if (count === 0) {
+        if (count2 === 0) {
           this.#boards.delete(role);
           this.#roles.delete(board.id);
         }
         return;
       } catch (error2) {
         log2(`editing the kept message for ${role} failed: ${error2.message}`);
-        if (count === 0) {
+        if (count2 === 0) {
           this.#boards.delete(role);
           this.#roles.delete(board.id);
           return;
@@ -47686,8 +47926,8 @@ var KeptBoard = class {
     const server = this.#options.server();
     switch (action) {
       case "d": {
-        const count = server.discardKept(role);
-        await answer2(`Discarded ${count} message(s).`);
+        const count2 = server.discardKept(role);
+        await answer2(`Discarded ${count2} message(s).`);
         return true;
       }
       case "h": {
@@ -48478,13 +48718,13 @@ var PermissionRelay = class {
   }
   /** Requests waiting for an answer, for metrics. */
   get pending() {
-    let count = 0;
+    let count2 = 0;
     for (const request of this.#requests.values()) {
       if (request.state === "pending") {
-        count++;
+        count2++;
       }
     }
-    return count;
+    return count2;
   }
   stopAll() {
     for (const request of this.#requests.values()) {
@@ -49968,7 +50208,7 @@ async function folderProblem(dir, who2) {
   if (through !== void 0) {
     return through;
   }
-  let count = 0;
+  let count2 = 0;
   const visit = /* @__PURE__ */ __name(async (folder) => {
     const facts = await stat5(folder);
     if (!permits(facts, who2, 5)) {
@@ -49979,7 +50219,7 @@ async function folderProblem(dir, who2) {
       return sidecar;
     }
     for (const item of await readdir3(folder, { withFileTypes: true })) {
-      if (++count > MAX_ENTRIES) {
+      if (++count2 > MAX_ENTRIES) {
         return void 0;
       }
       const child = path16.join(folder, item.name);
@@ -50473,6 +50713,13 @@ var SidecarServer = class {
   #identities = /* @__PURE__ */ new Map();
   /** Each session's model as its plugin last reported it, for attribution (docs/design/fan-out.md). */
   #models = /* @__PURE__ */ new Map();
+  /**
+   * The facts each session reported on its last attach, with when
+   * (docs/design/session-metadata.md), by harness session id.
+   */
+  #reportedFacts = /* @__PURE__ */ new Map();
+  /** The periodic facts each registered session's bridge last measured, by harness session id. */
+  #periodicFacts = /* @__PURE__ */ new Map();
   /**
    * Where each session was handed a message it has not posted in since
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
@@ -52002,13 +52249,13 @@ var SidecarServer = class {
   /** How many messages are kept for a role (the front desk's included). */
   #keptCount(role) {
     const key = roleHeldKey(role);
-    let count = 0;
+    let count2 = 0;
     try {
-      count = this.#options.sessions?.heldCount?.(key) ?? 0;
+      count2 = this.#options.sessions?.heldCount?.(key) ?? 0;
     } catch (error2) {
       this.#log(`counting the messages kept for ${role} failed: ${error2.message}`);
     }
-    return count + (this.#heldInMemory.get(key)?.length ?? 0);
+    return count2 + (this.#heldInMemory.get(key)?.length ?? 0);
   }
   /** Notes that what is held under a key changed: a role's kept count is told to `onKept`. */
   #noteKept(identity) {
@@ -52038,8 +52285,8 @@ var SidecarServer = class {
       return;
     }
     this.#keptAnnounced = true;
-    for (const { role, count } of this.keptRoles()) {
-      if (count > 0) {
+    for (const { role, count: count2 } of this.keptRoles()) {
+      if (count2 > 0) {
         this.#noteKept(roleHeldKey(role));
       }
     }
@@ -53284,6 +53531,10 @@ var SidecarServer = class {
       if (sessionId !== void 0 && this.#attachments.attachedSession(sessionId)?.connection === connection) {
         this.#recordEnd(sessionId, "dropped");
       }
+      if (sessionId !== void 0 && this.#attachments.bySession(sessionId)?.connection === connection) {
+        this.#periodicFacts.delete(sessionId);
+        this.#reportedFacts.delete(sessionId);
+      }
       void this.#apply(this.#attachments.unregister(connection));
       for (const pending3 of [...this.#spawnRequests.values()]) {
         if (pending3.connection === connection) {
@@ -53610,6 +53861,61 @@ var SidecarServer = class {
     const principal = this.#principalOf(connection);
     return principal.kind === "shared" && principal.host !== void 0;
   }
+  /**
+   * An attached session's facts (docs/design/session-metadata.md): what it
+   * reported on attach, its model as attribution knows it, how it reaches this
+   * sidecar, and its bridge's latest periodic facts. Undefined when it isn't
+   * attached.
+   */
+  factsOf(sessionId) {
+    if (!this.#attachments.canSend(sessionId)) {
+      return void 0;
+    }
+    const model = this.#models.get(sessionId);
+    const via = this.#viaSsh(sessionId) ? "ssh" : this.#otherUser(sessionId) !== void 0 ? "shared-socket" : "local";
+    return {
+      ...this.#reportedFacts.get(sessionId),
+      ...model !== void 0 && { model },
+      via,
+      ...this.#periodicFacts.get(sessionId)
+    };
+  }
+  /**
+   * The facts of the session attached under an identity, else the ones its
+   * last attach stored; with its name (for `/info` in its topic).
+   */
+  identityFacts(identity) {
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id !== identity) {
+        continue;
+      }
+      const facts = this.factsOf(sessionId);
+      if (facts !== void 0) {
+        return { name: known.name, facts };
+      }
+    }
+    try {
+      const facts = this.#options.sessions?.facts?.(identity);
+      const name = this.sessionName(identity);
+      return facts === void 0 || name === void 0 ? void 0 : { name, facts };
+    } catch (error2) {
+      this.#log(`reading a session's facts failed: ${error2.message}`);
+      return void 0;
+    }
+  }
+  /** Stores an attached session's facts under its identity; a store that fails is logged. */
+  #storeFacts(sessionId) {
+    const identity = this.#identities.get(sessionId)?.id;
+    const facts = this.factsOf(sessionId);
+    if (identity === void 0 || facts === void 0) {
+      return;
+    }
+    try {
+      this.#options.sessions?.setFacts?.(identity, facts, Date.now());
+    } catch (error2) {
+      this.#log(`recording a session's facts failed: ${error2.message}`);
+    }
+  }
   /** Whether an identity is unknown (a new one) or recorded for this OS user. */
   #identityIsUsers(identity, user) {
     try {
@@ -53857,6 +54163,10 @@ var SidecarServer = class {
         if (identity !== void 0) {
           this.#storeRoles(identity.id, roles.set, roles.byCommand);
         }
+        this.#reportedFacts.set(sessionId, {
+          ...request.identity?.facts ?? {},
+          reportedAt: Date.now()
+        });
         if (!already) {
           this.#frontBelief.set(sessionId, request.wasFront === true);
         }
@@ -53874,6 +54184,7 @@ var SidecarServer = class {
         if (holder !== void 0 && takeover) {
           this.#identities.delete(holder.sessionId);
         }
+        this.#storeFacts(sessionId);
         if (!already && result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
           this.#recordAttached(sessionId, label, identity?.id, holder?.sessionId);
@@ -54055,6 +54366,27 @@ var SidecarServer = class {
           return;
         }
         this.#models.set(sessionId, request.model);
+        this.#storeFacts(sessionId);
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "session-facts": {
+        if (this.#attachments.registration(connection)?.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "not-registered",
+            "only the session's bridge reports its facts"
+          );
+          return;
+        }
+        this.#periodicFacts.set(sessionId, {
+          ...this.#periodicFacts.get(sessionId),
+          ...request.facts
+        });
+        if (this.#attachments.canSend(sessionId)) {
+          this.#storeFacts(sessionId);
+        }
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -54140,6 +54472,10 @@ var SidecarServer = class {
             ...extras,
             ...this.#attachments.status(sessionId),
             ...this.#attachedIdentityStatus(sessionId),
+            ...(() => {
+              const facts = this.factsOf(sessionId);
+              return facts === void 0 ? {} : { facts };
+            })(),
             ...this.#attachments.attachedAll().length > 1 && {
               attachedSessions: this.attachedSessions(sessionId)
             },
@@ -54392,7 +54728,15 @@ var SidecarServer = class {
         }
         try {
           const info2 = await describe3(request.chatId);
-          this.#write(connection, { type: "response", id, ok: true, info: info2 });
+          const name = this.#identities.get(sessionId)?.name;
+          const facts = this.factsOf(sessionId);
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            info: info2,
+            ...name !== void 0 && facts !== void 0 && { sessionFacts: { name, facts } }
+          });
         } catch (error2) {
           this.#respond(connection, id, "info-failed", error2);
         }
@@ -54525,12 +54869,12 @@ var SidecarServer = class {
         };
         try {
           if (request.type === "history-count") {
-            const count = historyCount(lookup);
+            const count2 = historyCount(lookup);
             this.#write(connection, {
               type: "response",
               id,
               ok: true,
-              count: { chatId, ...count }
+              count: { chatId, ...count2 }
             });
           } else {
             const page2 = await history(lookup);
@@ -55760,6 +56104,10 @@ var SidecarServer = class {
         ...otherUser !== void 0 && { otherUser },
         ...this.#viaSsh(attached.sessionId) && { viaSsh: true },
         ...this.#wrappers.has(attached.sessionId) && { wrapped: true },
+        ...(() => {
+          const facts = this.factsOf(attached.sessionId);
+          return facts === void 0 ? {} : { facts };
+        })(),
         ...asking !== void 0 && attached.sessionId === asking && { self: true }
       };
     });
@@ -59282,6 +59630,8 @@ var SessionStore = class {
   #frontDeskChoice;
   #roles;
   #setRoles;
+  #setFacts;
+  #facts;
   #everyRoles;
   #unlinkIdentity;
   #roleLead;
@@ -59361,6 +59711,12 @@ var SessionStore = class {
     );
     this.#setRoles = db.prepare(
       "UPDATE session_identities SET roles = ?, roles_by_command = ? WHERE id = ?"
+    );
+    this.#setFacts = db.prepare(
+      "UPDATE session_identities SET facts = ?, facts_at = ? WHERE id = ?"
+    );
+    this.#facts = db.prepare(
+      "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL"
     );
     this.#everyRoles = db.prepare(
       "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL"
@@ -59528,6 +59884,18 @@ var SessionStore = class {
       roles === void 0 ? null : byCommand ? 1 : 0,
       id
     );
+  }
+  /**
+   * An identity's facts (docs/design/session-metadata.md): the latest report
+   * replaces the last, whole, with when it was taken.
+   */
+  setFacts(id, facts, at) {
+    this.#setFacts.run(JSON.stringify(facts), at, id);
+  }
+  /** An identity's latest facts, if it reported any. */
+  facts(id) {
+    const row = this.#facts.get(id);
+    return row === void 0 ? void 0 : parseStoredFacts(row.facts);
   }
   /** Every identity with roles set, for dropping roles the config no longer defines. */
   everyRoles() {
@@ -60721,7 +61089,7 @@ function storePath(bot, dir = dataDir()) {
   return path20.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 51;
+var SCHEMA_VERSION = 52;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -61128,6 +61496,15 @@ var MessageStore = class _MessageStore {
     }
     if (version < 51) {
       db.exec(FAN_OUT_SCHEMA);
+    }
+    if (version < 52) {
+      const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+      if (!columns.some((column) => column.name === "facts")) {
+        db.exec(`
+          ALTER TABLE session_identities ADD COLUMN facts TEXT;
+          ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
+        `);
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -61745,9 +62122,9 @@ var MessageStore = class _MessageStore {
       `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
     ).all(chatId, ...messageIds);
     for (const row of counts) {
-      for (const { reaction, count } of JSON.parse(row.counts)) {
+      for (const { reaction, count: count2 } of JSON.parse(row.counts)) {
         const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
-        entry.count = Math.max(entry.count, count);
+        entry.count = Math.max(entry.count, count2);
         tally(row.message_id).set(reaction, entry);
       }
     }
@@ -61969,9 +62346,9 @@ var MessageStore = class _MessageStore {
     const params = [...scopeParams];
     const where = [scope2];
     const range = query.range;
-    const delivered = /* @__PURE__ */ __name((count) => this.#db.prepare(
+    const delivered = /* @__PURE__ */ __name((count2) => this.#db.prepare(
       `SELECT id FROM messages WHERE ${scope2} AND action = 'forward' ORDER BY id DESC LIMIT ?`
-    ).all(...scopeParams, count), "delivered");
+    ).all(...scopeParams, count2), "delivered");
     switch (range.kind) {
       case "since-instruction": {
         const latest = delivered(2);
@@ -64780,8 +65157,8 @@ var EPHEMERAL_REPLY_MARGIN_MS = 2e3;
 var ENABLE_TOPICS_RETRY_MS = 10 * 6e4;
 var STALE_SETTLE_MS = 2e3;
 var LATE_DELIVERY_MS = 6e4;
-function staleNotice(count) {
-  return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
+function staleNotice(count2) {
+  return `I was offline; ${count2} earlier message${count2 === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
 __name(staleNotice, "staleNotice");
 var PHOTO_CAPTION_CHARS = 1024;
@@ -65288,8 +65665,8 @@ async function startSidecar(deps) {
     }).messages;
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
-    const count = request.messageIds.length;
-    const head = `[${label} ${count} message${count === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const count2 = request.messageIds.length;
+    const head = `[${label} ${count2} message${count2 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
@@ -65721,6 +66098,22 @@ async function startSidecar(deps) {
         return;
     }
   }, "roleCommand");
+  const withSessionFacts = /* @__PURE__ */ __name((command, message, reply) => {
+    if (command !== "info" || message.chat.id !== bot.ownerId) {
+      return reply;
+    }
+    const threadId = threadOf(message);
+    const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    const known = identity2 === void 0 ? void 0 : server.identityFacts(identity2);
+    if (known === void 0) {
+      return reply;
+    }
+    const lines = factLines(known.facts, now());
+    return `${reply}
+
+This session (${known.name}):
+${lines.map((line) => `  ${line}`).join("\n")}`;
+  }, "withSessionFacts");
   const renameCommand = /* @__PURE__ */ __name(async (message, args) => {
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
@@ -66029,7 +66422,7 @@ async function startSidecar(deps) {
         }
       }
     });
-    await answerIn(message, reply);
+    await answerIn(message, withSessionFacts(decision.command, message, reply));
     if (decision.command === "status" && message.from?.id === bot.ownerId) {
       await statusBoard?.refresh();
     }
@@ -66716,12 +67109,12 @@ async function startSidecar(deps) {
     membership.observe(update.chatId);
     const at = update.date * 1e3;
     if (update.kind === "count") {
-      const counts = update.counts.map((count) => ({
-        reaction: reactionText(count.type),
-        count: count.total
+      const counts = update.counts.map((count2) => ({
+        reaction: reactionText(count2.type),
+        count: count2.total
       }));
       store.recordReactionCounts(update.chatId, update.messageId, counts, at);
-      void lookUpCustomEmoji(counts.map((count) => count.reaction));
+      void lookUpCustomEmoji(counts.map((count2) => count2.reaction));
       return;
     }
     const old = update.old.map(reactionText);
@@ -68582,11 +68975,11 @@ async function startSidecar(deps) {
             formatFallback = reason;
           }
         ), "send");
-        const count = request.files.length;
-        const text4 = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        const count2 = request.files.length;
+        const text4 = `[${count2 === 1 ? "file" : `${count2} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
         if (request.toUserId !== void 0) {
-          if (count > 1) {
+          if (count2 > 1) {
             throw new Error(
               "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
             );
@@ -68643,8 +69036,8 @@ async function startSidecar(deps) {
         };
       }, "send")
     },
-    onKept: /* @__PURE__ */ __name((role, count) => {
-      void keptBoard.update(role, count);
+    onKept: /* @__PURE__ */ __name((role, count2) => {
+      void keptBoard.update(role, count2);
     }, "onKept"),
     onSessionsChange: /* @__PURE__ */ __name((sessionIds) => {
       permissions.sessionsChanged(sessionIds);

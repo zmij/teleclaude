@@ -22805,7 +22805,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/ctl/main.ts
-import { homedir as homedir5, hostname as hostname2, userInfo as userInfo2 } from "node:os";
+import { arch, homedir as homedir5, hostname as hostname2, platform, release, userInfo as userInfo2 } from "node:os";
 import path13 from "node:path";
 import { parseArgs } from "node:util";
 
@@ -25491,11 +25491,13 @@ function parseConfigBody(text4, source, managed, options2) {
           if (bot["api-key"] !== void 0) {
             throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }
+              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
           continue;
@@ -25543,7 +25545,8 @@ function parseConfigBody(text4, source, managed, options2) {
             "roles",
             "instructions",
             "instructions-file",
-            "extensions"
+            "extensions",
+            "facts"
           ],
           where
         );
@@ -25614,6 +25617,7 @@ function parseConfigBody(text4, source, managed, options2) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
           where,
@@ -25715,6 +25719,7 @@ function parseConfigBody(text4, source, managed, options2) {
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...wrapper !== void 0 && { wrapper },
+          ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
@@ -26238,10 +26243,33 @@ function remoteBot(environment, name, remote, extra = {}) {
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper }
+    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
 __name(remoteBot, "remoteBot");
+var DEFAULT_FACTS = {
+  everyMs: 5 * 60 * 1e3,
+  dirSizeEveryMs: 30 * 60 * 1e3,
+  dirSizeBudgetMs: 60 * 1e3
+};
+function parseFacts(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+  }
+  const map = value;
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
+  return {
+    everyMs: duration("every", DEFAULT_FACTS.everyMs),
+    dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+  };
+}
+__name(parseFacts, "parseFacts");
 function withRemoteFromEnv(config, env = process.env) {
   const socket = env.TELECLAUDE_SOCKET;
   if (socket === void 0 || socket === "") {
@@ -29055,6 +29083,159 @@ function pollSpecFromTool(input) {
 }
 __name(pollSpecFromTool, "pollSpecFromTool");
 
+// src/shared/session-facts.ts
+var MAX_FACT = 64;
+function collectFacts(sources) {
+  const { env } = sources;
+  const facts = {};
+  const put = /* @__PURE__ */ __name((key, value) => {
+    const text4 = value?.trim();
+    if (text4 !== void 0 && text4 !== "") {
+      facts[key] = text4.slice(0, MAX_FACT);
+    }
+  }, "put");
+  put("os", sources.platform);
+  put("arch", sources.arch);
+  put("osVersion", sources.release);
+  put("harness", harnessOf(env));
+  const mode = modeOf(env);
+  if (mode !== void 0) {
+    facts.mode = mode;
+  }
+  put("service", serviceOf(env));
+  return facts;
+}
+__name(collectFacts, "collectFacts");
+function harnessOf(env) {
+  const agent = /^claude-code_(\d+)-(\d+)-(\d+)/.exec(env.AI_AGENT ?? "");
+  if (agent !== null) {
+    return `claude-code ${agent[1]}.${agent[2]}.${agent[3]}`;
+  }
+  const exec = /(?:^|[/\\])(\d+\.\d+\.\d+[\w.-]*)$/.exec(env.CLAUDE_CODE_EXECPATH ?? "");
+  if (exec !== null) {
+    return `claude-code ${exec[1]}`;
+  }
+  return env.CLAUDECODE === "1" ? "claude-code" : void 0;
+}
+__name(harnessOf, "harnessOf");
+function modeOf(env) {
+  if (env.TELECLAUDE_WRAPPED === "1") {
+    return "headless";
+  }
+  if (env.CLAUDE_CODE_ENVIRONMENT_KIND === "bridge") {
+    return "remote-control";
+  }
+  return env.CLAUDECODE === "1" ? "interactive" : void 0;
+}
+__name(modeOf, "modeOf");
+function serviceOf(env) {
+  const given = env.TELECLAUDE_SERVICE?.trim();
+  if (given !== void 0 && given !== "") {
+    return given;
+  }
+  if ((env.INVOCATION_ID ?? "") !== "") {
+    return "systemd";
+  }
+  const xpc = env.XPC_SERVICE_NAME ?? "";
+  if (xpc !== "" && xpc !== "0" && !xpc.startsWith("application.")) {
+    return "launchd";
+  }
+  return void 0;
+}
+__name(serviceOf, "serviceOf");
+function factLines(facts, now) {
+  const lines = [];
+  const os = [facts.os, facts.osVersion].filter((part) => part !== void 0).join(" ");
+  if (os !== "") {
+    lines.push(`os: ${os}${facts.arch !== void 0 ? ` (${facts.arch})` : ""}`);
+  } else if (facts.arch !== void 0) {
+    lines.push(`arch: ${facts.arch}`);
+  }
+  if (facts.harness !== void 0) {
+    lines.push(`harness: ${facts.harness}`);
+  }
+  if (facts.mode !== void 0) {
+    lines.push(`mode: ${facts.mode}`);
+  }
+  if (facts.service !== void 0) {
+    lines.push(`service: ${facts.service}`);
+  }
+  if (facts.model !== void 0) {
+    lines.push(`model: ${facts.model}`);
+  }
+  if (facts.via !== void 0) {
+    lines.push(`via: ${facts.via}`);
+  }
+  if (facts.load !== void 0) {
+    lines.push(`load: ${loadText(facts.load)}, ${ago(facts.load.at, now)}`);
+  }
+  if (facts.disk !== void 0) {
+    lines.push(
+      `disk: ${bytesText(facts.disk.free)} free of ${bytesText(facts.disk.total)}, ${ago(facts.disk.at, now)}`
+    );
+  }
+  if (facts.dirSize !== void 0) {
+    lines.push(`directory: ${dirSizeText(facts.dirSize)}, ${ago(facts.dirSize.at, now)}`);
+  }
+  if (facts.reportedAt !== void 0) {
+    lines.push(`reported: ${ago(facts.reportedAt, now)}`);
+  }
+  return lines;
+}
+__name(factLines, "factLines");
+function factsSummary(facts) {
+  return [
+    [facts.os, facts.osVersion, facts.arch].filter((part) => part !== void 0).join(" "),
+    facts.harness,
+    facts.mode,
+    facts.service,
+    facts.model,
+    facts.load !== void 0 ? `load ${loadShare(facts.load)}` : void 0,
+    facts.disk !== void 0 ? `${bytesText(facts.disk.free)} free` : void 0
+  ].filter((part) => part !== void 0 && part !== "").join(" \xB7 ");
+}
+__name(factsSummary, "factsSummary");
+function loadText(load) {
+  const cpus = `${load.cpus} CPU${load.cpus === 1 ? "" : "s"}`;
+  return `${load.avg5.toFixed(2)} over 5 min on ${cpus} (${loadShare(load)})`;
+}
+__name(loadText, "loadText");
+function loadShare(load) {
+  return `${Math.round(load.avg5 / Math.max(load.cpus, 1) * 100)}%`;
+}
+__name(loadShare, "loadShare");
+function dirSizeText(size) {
+  return size.complete ? bytesText(size.bytes) : `at least ${bytesText(size.bytes)} (the count stopped short)`;
+}
+__name(dirSizeText, "dirSizeText");
+function bytesText(bytes2) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let value = bytes2;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+__name(bytesText, "bytesText");
+function ago(at, now) {
+  const seconds = Math.max(0, Math.round((now - at) / 1e3));
+  if (seconds < 60) {
+    return "just now";
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes} min ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) {
+    return `${hours} h ago`;
+  }
+  return `${Math.floor(hours / 24)} d ago`;
+}
+__name(ago, "ago");
+
 // src/shared/spawn.ts
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -29695,6 +29876,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.lead !== void 0 && { lead: message.lead },
         ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
+        ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
@@ -29917,8 +30099,8 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path7.join(root, "RELEASE"), "utf8");
-    const match = /built from ([0-9a-f]{7,})/.exec(release);
+    const release2 = readFileSync2(path7.join(root, "RELEASE"), "utf8");
+    const match = /built from ([0-9a-f]{7,})/.exec(release2);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
     }
@@ -31205,8 +31387,8 @@ var BY_SEVERITY = new Map(
 );
 
 // src/shared/telemetry/files.ts
-function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir3()) {
-  if (platform === "darwin") {
+function defaultTelemetryDir(env = process.env, platform2 = process.platform, home = homedir3()) {
+  if (platform2 === "darwin") {
     return path10.join(home, "Library", "Logs", "teleclaude", "otel");
   }
   const base = env.XDG_STATE_HOME || path10.join(home, ".local", "state");
@@ -32093,6 +32275,23 @@ function keepUntil(value) {
   return { ms: parseDuration(value, "--for") };
 }
 __name(keepUntil, "keepUntil");
+function withFactsText(sessions) {
+  return sessions.map((session) => {
+    const text4 = session.facts === void 0 ? "" : factsSummary(session.facts);
+    return text4 === "" ? session : { ...session, factsText: text4 };
+  });
+}
+__name(withFactsText, "withFactsText");
+function statusWithFactsText(status) {
+  return {
+    ...status,
+    ...status.facts !== void 0 && { factLines: factLines(status.facts, Date.now()) },
+    ...status.attachedSessions !== void 0 && {
+      attachedSessions: withFactsText(status.attachedSessions)
+    }
+  };
+}
+__name(statusWithFactsText, "statusWithFactsText");
 var print = /* @__PURE__ */ __name((result) => {
   process.stdout.write(`${JSON.stringify(result)}
 `);
@@ -33026,7 +33225,14 @@ async function identityClaim(bot) {
     name: sessionName(values.name, project),
     project: project.slice(0, 512),
     host: hostname2().slice(0, 512) || "localhost",
-    ...user !== void 0 && { user: user.slice(0, 512) }
+    ...user !== void 0 && { user: user.slice(0, 512) },
+    // What it is and where it runs, as this host and the harness's environment say.
+    facts: collectFacts({
+      platform: platform(),
+      arch: arch(),
+      release: release(),
+      env: process.env
+    })
   };
 }
 __name(identityClaim, "identityClaim");
@@ -33298,7 +33504,16 @@ async function main() {
       ...reply,
       ...body.type === "commands" && { commands: Object.keys(body.commands) },
       ...body.type === "status" && configWarnings(target),
-      ...reply.usage !== void 0 && { usageText: formatUsage(reply.usage) }
+      ...reply.usage !== void 0 && { usageText: formatUsage(reply.usage) },
+      // The facts as text, for the plugin to show as they are (it formats nothing itself).
+      ...reply.sessions !== void 0 && { sessions: withFactsText(reply.sessions) },
+      ...reply.status !== void 0 && { status: statusWithFactsText(reply.status) },
+      ...reply.sessionFacts !== void 0 && {
+        sessionFacts: {
+          ...reply.sessionFacts,
+          lines: factLines(reply.sessionFacts.facts, Date.now())
+        }
+      }
     });
     return reply.health === void 0 ? 0 : healthExitCode(reply.health.status);
   } catch (error) {

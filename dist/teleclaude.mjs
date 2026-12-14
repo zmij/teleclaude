@@ -9809,11 +9809,13 @@ function parseConfigBody(text2, source, managed, options) {
           if (bot["api-key"] !== void 0) {
             throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }
+              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
           continue;
@@ -9861,7 +9863,8 @@ function parseConfigBody(text2, source, managed, options) {
             "roles",
             "instructions",
             "instructions-file",
-            "extensions"
+            "extensions",
+            "facts"
           ],
           where
         );
@@ -9932,6 +9935,7 @@ function parseConfigBody(text2, source, managed, options) {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
         const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
           where,
@@ -10033,6 +10037,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...wrapper !== void 0 && { wrapper },
+          ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
@@ -10556,10 +10561,33 @@ function remoteBot(environment, name, remote, extra = {}) {
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper }
+    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
 __name(remoteBot, "remoteBot");
+var DEFAULT_FACTS = {
+  everyMs: 5 * 60 * 1e3,
+  dirSizeEveryMs: 30 * 60 * 1e3,
+  dirSizeBudgetMs: 60 * 1e3
+};
+function parseFacts(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+  }
+  const map = value;
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
+  return {
+    everyMs: duration("every", DEFAULT_FACTS.everyMs),
+    dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+  };
+}
+__name(parseFacts, "parseFacts");
 function withRemoteFromEnv(config, env = process.env) {
   const socket = env.TELECLAUDE_SOCKET;
   if (socket === void 0 || socket === "") {
@@ -12568,6 +12596,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.lead !== void 0 && { lead: message.lead },
         ...message.forgotten !== void 0 && { forgotten: message.forgotten },
         ...message.info !== void 0 && { info: message.info },
+        ...message.sessionFacts !== void 0 && { sessionFacts: message.sessionFacts },
         ...message.history !== void 0 && { history: message.history },
         ...message.count !== void 0 && { count: message.count },
         ...message.kept !== void 0 && { kept: message.kept },
@@ -13476,7 +13505,10 @@ async function buildSpec(args, manager, deps) {
       exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
     });
   }
-  const env = [["PATH", pathValue]];
+  const env = [
+    ["PATH", pathValue],
+    ["TELECLAUDE_SERVICE", manager]
+  ];
   let workingDir;
   let command;
   let name = args.name;

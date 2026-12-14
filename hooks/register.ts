@@ -877,6 +877,8 @@ interface CtlResult {
   status?: {
     registered: boolean;
     attached: boolean;
+    /** This session's facts as lines, with their ages (docs/design/session-metadata.md). */
+    factLines?: string[];
     /** No owner-id configured: the bot only tells people their id. */
     setupMode?: boolean;
     environment?: "test";
@@ -973,6 +975,8 @@ interface CtlResult {
   /** Bots set aside because their own config section is invalid: name → why. */
   invalid?: Record<string, string>;
   info?: InfoResult;
+  /** `ctl info` from an attached session: its own facts too, as lines. */
+  sessionFacts?: { name: string; lines: string[] };
   // delegate-settings: the mode, and each helper's model and instructions
   model?: string;
   mode?: string;
@@ -4516,7 +4520,17 @@ export const register: Register = (on, options) => {
           }
           case "info": {
             const result = await ctl($, ["info"], bot);
-            return { text: result.ok && result.info ? formatInfo(result.info) : failure(result) };
+            if (!result.ok || !result.info) {
+              return { text: failure(result) };
+            }
+            // Run in an attached session: that session's facts too.
+            const facts = result.sessionFacts;
+            return {
+              text:
+                facts === undefined || facts.lines.length === 0
+                  ? formatInfo(result.info)
+                  : `${formatInfo(result.info)}\n\nThis session (${facts.name}):\n${facts.lines.map((line) => `  ${line}`).join("\n")}`,
+            };
           }
           case "logs": {
             // The last hour at a glance, then the latest warnings and errors.
@@ -9236,6 +9250,8 @@ interface AttachedSessionView {
   self?: boolean;
   otherUser?: "trusted" | "limited";
   viaSsh?: boolean;
+  /** Its facts on one line (OS, harness, mode, load, free disk), as ctl writes them. */
+  factsText?: string;
 }
 
 /** One line per attached session: the front desk first, this session marked. */
@@ -9266,7 +9282,8 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
       `, attached ${shortAge(now - session.attachedAt)} ago` +
       `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
       (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
-      (session.identity === undefined ? "" : ` — ${session.identity}`)
+      (session.identity === undefined ? "" : ` — ${session.identity}`) +
+      (session.factsText === undefined ? "" : `\n    ${session.factsText}`)
     );
   });
 }
@@ -10120,6 +10137,9 @@ function describeStatus(
         : "No session is connected.",
     );
     lines.push(`Run /teleclaude connect ${result.bot} to connect this session.`);
+  }
+  if (status?.factLines !== undefined && status.factLines.length > 0) {
+    lines.push("This session's facts:", ...status.factLines.map((line) => `  ${line}`));
   }
   if (status?.attachedSessions !== undefined && status.attachedSessions.length > 1) {
     lines.push(`Attached sessions (${status.attachedSessions.length}):`);
