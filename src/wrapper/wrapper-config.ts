@@ -1,0 +1,298 @@
+/**
+ * The wrapper config (docs/design/roles.md#wrapper-config): the settings of one wrapped
+ * session, the harness's and teleclaude's, in a file that lives wherever its user wants.
+ * `teleclaude run --config <path>` names it; without it `.teleclaude.yaml` in the launch
+ * folder is read when there is one. Parsed and checked here without side effects; the
+ * options of `teleclaude run` win over it, key by key.
+ */
+import path from "node:path";
+import { parse } from "yaml";
+import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import type { RunArgs } from "./args.js";
+
+/** The file read when `--config` is not given, in the launch folder. */
+export const DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
+
+/** claude's `--effort` levels. */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+export interface WrapperConfig {
+  /** The file it was read from. */
+  file: string;
+  /** `dir`: the session's working folder. */
+  dir?: string;
+  /** `add-dirs`: more folders the session may access (claude's --add-dir). */
+  addDirs: string[];
+  /** `claude`: the harness, when not the one on PATH. */
+  claude?: string;
+  /** `harness.plugins`: plugin folders (claude's --plugin-dir). */
+  plugins: string[];
+  /** `harness.settings`: a settings file (claude's --settings). */
+  settings?: string;
+  /** `harness.tools.allow` / `deny`: claude's --allowedTools / --disallowedTools. */
+  allowTools: string[];
+  denyTools: string[];
+  /** `model.name`, `model.effort`: claude's --model and --effort. */
+  model?: string;
+  effort?: Effort;
+  /** `teleclaude.bots`: the bots to attach to, with the session's roles on each. */
+  bots: Map<string, { roles: string[] }>;
+}
+
+export class WrapperConfigError extends Error {}
+
+const TOP_KEYS = ["dir", "add-dirs", "claude", "harness", "model", "spawn", "teleclaude"];
+
+/** Parses a wrapper config's text; paths are taken relative to the file's folder. */
+export function parseWrapperConfig(text: string, file: string, home: string): WrapperConfig {
+  let raw: unknown;
+  try {
+    raw = parse(text);
+  } catch (error) {
+    throw new WrapperConfigError(`${file}: not valid YAML: ${(error as Error).message}`);
+  }
+  const fail = (message: string): never => {
+    throw new WrapperConfigError(`${file}: ${message}`);
+  };
+  const config: WrapperConfig = {
+    file,
+    addDirs: [],
+    plugins: [],
+    allowTools: [],
+    denyTools: [],
+    bots: new Map(),
+  };
+  if (raw === null || raw === undefined) {
+    return config;
+  }
+  const top = mapping(raw, "the file", fail);
+  known(top, TOP_KEYS, "", fail);
+  const base = path.dirname(file);
+  const place = (value: unknown, where: string): string =>
+    resolvePlace(text_(value, where, fail), base, home);
+
+  if (top.dir !== undefined) {
+    config.dir = place(top.dir, "dir");
+  }
+  if (top["add-dirs"] !== undefined) {
+    config.addDirs = list(top["add-dirs"], "add-dirs", fail).map((value, index) =>
+      place(value, `add-dirs[${index}]`),
+    );
+  }
+  if (top.claude !== undefined) {
+    config.claude = place(top.claude, "claude");
+  }
+  if (top.harness !== undefined) {
+    const harness = mapping(top.harness, "harness", fail);
+    known(harness, ["plugins", "settings", "tools"], "harness.", fail);
+    if (harness.plugins !== undefined) {
+      config.plugins = list(harness.plugins, "harness.plugins", fail).map((value, index) =>
+        place(value, `harness.plugins[${index}]`),
+      );
+    }
+    if (harness.settings !== undefined) {
+      config.settings = place(harness.settings, "harness.settings");
+    }
+    if (harness.tools !== undefined) {
+      const tools = mapping(harness.tools, "harness.tools", fail);
+      known(tools, ["allow", "deny"], "harness.tools.", fail);
+      if (tools.allow !== undefined) {
+        config.allowTools = list(tools.allow, "harness.tools.allow", fail).map((value, index) =>
+          text_(value, `harness.tools.allow[${index}]`, fail),
+        );
+      }
+      if (tools.deny !== undefined) {
+        config.denyTools = list(tools.deny, "harness.tools.deny", fail).map((value, index) =>
+          text_(value, `harness.tools.deny[${index}]`, fail),
+        );
+      }
+    }
+  }
+  if (top.model !== undefined) {
+    const model = mapping(top.model, "model", fail);
+    known(model, ["name", "effort"], "model.", fail);
+    if (model.name !== undefined) {
+      config.model = text_(model.name, "model.name", fail);
+    }
+    if (model.effort !== undefined) {
+      const effort = text_(model.effort, "model.effort", fail);
+      if (!(EFFORT_LEVELS as readonly string[]).includes(effort)) {
+        fail(`model.effort takes ${EFFORT_LEVELS.join(", ")}, not "${effort}"`);
+      }
+      config.effort = effort as Effort;
+    }
+  }
+  if (top.spawn !== undefined) {
+    const spawn = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
+    if (Object.keys(spawn).length > 0) {
+      fail("spawn: is planned, not built yet: leave it empty");
+    }
+  }
+  if (top.teleclaude !== undefined) {
+    const teleclaude = mapping(top.teleclaude, "teleclaude", fail);
+    known(teleclaude, ["bots"], "teleclaude.", fail);
+    if (teleclaude.bots !== undefined) {
+      const bots = mapping(teleclaude.bots, "teleclaude.bots", fail);
+      for (const [bot, value] of Object.entries(bots)) {
+        const where = `teleclaude.bots.${bot}`;
+        const entry = value === null ? {} : mapping(value, where, fail);
+        known(entry, ["roles"], `${where}.`, fail);
+        const roles: string[] = [];
+        if (entry.roles !== undefined) {
+          for (const [index, item] of list(entry.roles, `${where}.roles`, fail).entries()) {
+            const role = text_(item, `${where}.roles[${index}]`, fail);
+            if (!ROLE_NAME.test(role) || role === GENERIC_ROLE) {
+              fail(
+                `${where}.roles: "${role}" is not a role (lowercase letters, digits and dashes; generic is no role)`,
+              );
+            }
+            if (!roles.includes(role)) {
+              roles.push(role);
+            }
+          }
+        }
+        config.bots.set(bot, { roles });
+      }
+    }
+  }
+  return config;
+}
+
+/**
+ * Finds and parses the wrapper config: the file `--config` names (it must exist), else
+ * `.teleclaude.yaml` in the launch folder when there is one, else none. `read` gives a
+ * file's text, or undefined when there is no such file.
+ */
+export function findWrapperConfig(
+  given: string | undefined,
+  launchDir: string,
+  home: string,
+  read: (file: string) => string | undefined,
+): WrapperConfig | undefined {
+  if (given !== undefined) {
+    const file = resolvePlace(given, launchDir, home);
+    const text = read(file);
+    if (text === undefined) {
+      throw new WrapperConfigError(`--config: there is no ${file}`);
+    }
+    return parseWrapperConfig(text, file, home);
+  }
+  const file = path.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const text = read(file);
+  return text === undefined ? undefined : parseWrapperConfig(text, file, home);
+}
+
+/** What `teleclaude run` uses: its options, and the config where they say nothing. */
+export interface EffectiveRun {
+  /** The session's working folder. */
+  cwd: string;
+  /** The claude executable asked for, if any (else the one on PATH). */
+  claude?: string;
+  /** The bot to attach to; undefined: the project's bot. */
+  bot?: string;
+  roles: string[];
+  /** claude arguments from the config, ahead of the ones after `--`. */
+  configArgs: string[];
+}
+
+/**
+ * Merges `teleclaude run`'s options with the wrapper config: the command line wins for
+ * every key. The wrapper attaches to one bot; a config naming several needs `--bot`.
+ */
+export function effectiveRun(
+  run: RunArgs,
+  config: WrapperConfig | undefined,
+  launchDir: string,
+): EffectiveRun {
+  const cwd = config?.dir ?? launchDir;
+  const bots = config === undefined ? [] : [...config.bots.keys()];
+  let bot = run.bot;
+  if (bot === undefined && bots.length === 1) {
+    bot = bots[0];
+  } else if (bot === undefined && bots.length > 1) {
+    throw new WrapperConfigError(
+      `${config?.file}: teleclaude.bots names ${bots.join(", ")}, but the wrapper attaches to one bot: choose it with --bot`,
+    );
+  }
+  const configured = bot === undefined ? undefined : config?.bots.get(bot);
+  const roles = run.roles.length > 0 ? run.roles : (configured?.roles ?? []);
+  const claude = run.claude ?? config?.claude;
+  const given = new Set(run.extraArgs.map((arg) => arg.split("=")[0]));
+  const configArgs: string[] = [];
+  if (config !== undefined) {
+    for (const dir of config.addDirs) {
+      configArgs.push("--add-dir", dir);
+    }
+    for (const dir of config.plugins) {
+      configArgs.push("--plugin-dir", dir);
+    }
+    if (config.settings !== undefined && !given.has("--settings")) {
+      configArgs.push("--settings", config.settings);
+    }
+    if (config.allowTools.length > 0) {
+      configArgs.push("--allowedTools", ...config.allowTools);
+    }
+    if (config.denyTools.length > 0) {
+      configArgs.push("--disallowedTools", ...config.denyTools);
+    }
+    if (config.model !== undefined && !given.has("--model")) {
+      configArgs.push("--model", config.model);
+    }
+    if (config.effort !== undefined && !given.has("--effort")) {
+      configArgs.push("--effort", config.effort);
+    }
+  }
+  return {
+    cwd,
+    ...(claude !== undefined && { claude }),
+    ...(bot !== undefined && { bot }),
+    roles,
+    configArgs,
+  };
+}
+
+function resolvePlace(value: string, base: string, home: string): string {
+  if (value === "~" || value.startsWith("~/")) {
+    return path.join(home, value.slice(1));
+  }
+  return path.resolve(base, value);
+}
+
+function mapping(
+  value: unknown,
+  where: string,
+  fail: (message: string) => never,
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return fail(`${where} must be a mapping`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function list(value: unknown, where: string, fail: (message: string) => never): unknown[] {
+  if (!Array.isArray(value)) {
+    return fail(`${where} must be a list`);
+  }
+  return value;
+}
+
+function text_(value: unknown, where: string, fail: (message: string) => never): string {
+  if (typeof value !== "string" || value === "") {
+    return fail(`${where} must be a non-empty string`);
+  }
+  return value;
+}
+
+function known(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+  prefix: string,
+  fail: (message: string) => never,
+): void {
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) {
+      fail(`unknown key ${prefix}${key} (known: ${keys.map((k) => prefix + k).join(", ")})`);
+    }
+  }
+}

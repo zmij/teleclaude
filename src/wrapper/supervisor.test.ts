@@ -182,6 +182,29 @@ describe("claudeArgs", () => {
       "x",
     ]);
   });
+
+  it("puts the wrapper config's arguments ahead of a flag of its own, before the ones after --", () => {
+    const controller = new AbortController();
+    const args = claudeArgs(
+      {
+        ...base,
+        configArgs: ["--disallowedTools", "Bash", "WebFetch", "--model", "opus"],
+        extraArgs: ["--effort", "low"],
+        signal: controller.signal,
+      },
+      undefined,
+    );
+    const at = args.indexOf("--disallowedTools");
+    expect(args.slice(at, at + 6)).toEqual([
+      "--disallowedTools",
+      "Bash",
+      "WebFetch",
+      "--model",
+      "opus",
+      "--verbose",
+    ]);
+    expect(args.slice(-2)).toEqual(["--effort", "low"]);
+  });
 });
 
 describe("parseOutputLine", () => {

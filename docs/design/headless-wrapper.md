@@ -271,6 +271,20 @@ one bot (a topic each) came with [#225](https://github.com/zmij/teleclaude/issue
 for the session, which the plugin sends on attach as roles given at launch
 ([roles](roles.md)).
 
+**The wrapper config** (`src/wrapper/wrapper-config.ts`): `--config <path>`, or `.teleclaude.yaml`
+in the launch folder when there is one, holds the session's folder, extra folders, the harness and
+its settings (plugins, a settings file, allowed and denied tools), the model and its effort, and
+the bot with the session's roles on it ([roles: wrapper config](roles.md#wrapper-config); the
+user's guide is in [running as a service](../running-as-a-service.md#the-wrapper-config)). It is
+read and checked once at start, with no side effects, and merged with `teleclaude run`'s options,
+which win key by key. What it sets for claude becomes arguments (`--add-dir`, `--plugin-dir`,
+`--settings`, `--allowedTools`, `--disallowedTools`, `--model`, `--effort`) placed after the
+wrapper's own `--allowedTools` and before its next flag, since some of them take several values,
+and ahead of the arguments after `--`. A single-valued one given after `--` is left out of the
+config's. The folder from `dir:` is where claude runs, and it keys the wrapper's state file as the
+launch folder does without one. The wrapper attaches to one bot; a config naming several needs
+`--bot`.
+
 Relation to what exists:
 
 - **Today's path stays** for interactive and remote-control sessions: the plugin's bridge delivers

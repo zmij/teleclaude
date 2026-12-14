@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import { parseArgs, type RunArgs } from "./args.js";
+import {
+  effectiveRun,
+  findWrapperConfig,
+  parseWrapperConfig,
+  type WrapperConfig,
+  WrapperConfigError,
+} from "./wrapper-config.js";
+
+const FILE = "/etc/wrap/proj.yaml";
+const HOME = "/home/u";
+
+const parse = (text: string): WrapperConfig => parseWrapperConfig(text, FILE, HOME);
+
+function run(...args: string[]): RunArgs {
+  const parsed = parseArgs(["run", ...args]);
+  if (parsed.kind !== "run") {
+    throw new Error(`not a run: ${JSON.stringify(parsed)}`);
+  }
+  return parsed.run;
+}
+
+const FULL = `
+dir: ../src/project
+add-dirs: [~/src/shared-lib, /opt/lib]
+claude: ~/.local/bin/claude
+harness:
+  plugins: [plugins/mine]
+  settings: settings.json
+  tools: { allow: ["Bash(git *)"], deny: [WebFetch, WebSearch] }
+model:
+  name: opus
+  effort: high
+spawn: {}
+teleclaude:
+  bots:
+    my_bot: { roles: [designer, reviewer, designer] }
+`;
+
+describe("parseWrapperConfig", () => {
+  it("reads every key; paths relative to the file's folder, ~ to home", () => {
+    expect(parse(FULL)).toEqual({
+      file: FILE,
+      dir: "/etc/src/project",
+      addDirs: ["/home/u/src/shared-lib", "/opt/lib"],
+      claude: "/home/u/.local/bin/claude",
+      plugins: ["/etc/wrap/plugins/mine"],
+      settings: "/etc/wrap/settings.json",
+      allowTools: ["Bash(git *)"],
+      denyTools: ["WebFetch", "WebSearch"],
+      model: "opus",
+      effort: "high",
+      bots: new Map([["my_bot", { roles: ["designer", "reviewer"] }]]),
+    });
+  });
+
+  it("takes an empty file, and a bot without roles", () => {
+    const empty = { file: FILE, addDirs: [], plugins: [], allowTools: [], denyTools: [] };
+    expect(parse("")).toEqual({ ...empty, bots: new Map() });
+    expect(parse("# nothing\n")).toEqual({ ...empty, bots: new Map() });
+    expect(parse("teleclaude: { bots: { a: , b: {} } }\nspawn:\n").bots).toEqual(
+      new Map([
+        ["a", { roles: [] }],
+        ["b", { roles: [] }],
+      ]),
+    );
+  });
+
+  it("refuses what it doesn't know, naming the file and the key", () => {
+    const refuses = (text: string, message: RegExp) =>
+      expect(() => parse(text)).toThrowError(message);
+    refuses("dri: x", /^\/etc\/wrap\/proj\.yaml: unknown key dri \(known: dir, /);
+    refuses("harness: { tools: { block: [] } }", /unknown key harness\.tools\.block/);
+    refuses("model: { name: opus, temperature: 1 }", /unknown key model\.temperature/);
+    refuses("teleclaude: { bots: { a: { role: x } } }", /unknown key teleclaude\.bots\.a\.role/);
+    refuses("- a list", /the file must be a mapping/);
+    refuses("dir: 3", /dir must be a non-empty string/);
+    refuses("dir: ''", /dir must be a non-empty string/);
+    refuses("add-dirs: /one", /add-dirs must be a list/);
+    refuses("add-dirs: [a, 1]", /add-dirs\[1\] must be a non-empty string/);
+    refuses("model: { effort: extreme }", /model\.effort takes low, medium, high, xhigh, max/);
+    refuses("spawn: { siblings: 2 }", /spawn: is planned, not built yet/);
+    refuses("teleclaude: { bots: [a] }", /teleclaude\.bots must be a mapping/);
+    refuses("teleclaude: { bots: { a: { roles: [Designer] } } }", /"Designer" is not a role/);
+    refuses("teleclaude: { bots: { a: { roles: [generic] } } }", /"generic" is not a role/);
+    refuses("dir: [unclosed", /^\/etc\/wrap\/proj\.yaml: not valid YAML/);
+    expect(() => parse("dri: x")).toThrowError(WrapperConfigError);
+  });
+});
+
+describe("findWrapperConfig", () => {
+  const files = new Map([
+    ["/launch/.teleclaude.yaml", "model: { name: sonnet }"],
+    ["/elsewhere/w.yaml", "model: { name: opus }"],
+  ]);
+  const read = (file: string) => files.get(file);
+
+  it("reads the file --config names, relative to the launch folder", () => {
+    expect(findWrapperConfig("../elsewhere/w.yaml", "/launch", HOME, read)).toMatchObject({
+      file: "/elsewhere/w.yaml",
+      model: "opus",
+    });
+  });
+
+  it("without --config, reads .teleclaude.yaml in the launch folder when there is one", () => {
+    expect(findWrapperConfig(undefined, "/launch", HOME, read)).toMatchObject({ model: "sonnet" });
+    expect(findWrapperConfig(undefined, "/other", HOME, read)).toBeUndefined();
+  });
+
+  it("refuses a --config that isn't there", () => {
+    expect(() => findWrapperConfig("nope.yaml", "/launch", HOME, read)).toThrowError(
+      "--config: there is no /launch/nope.yaml",
+    );
+  });
+});
+
+describe("effectiveRun", () => {
+  it("without a config: the launch folder, the options as given, no arguments", () => {
+    expect(effectiveRun(run("--bot", "b", "--role", "x"), undefined, "/launch")).toEqual({
+      cwd: "/launch",
+      bot: "b",
+      roles: ["x"],
+      configArgs: [],
+    });
+    expect(effectiveRun(run(), undefined, "/launch")).toEqual({
+      cwd: "/launch",
+      roles: [],
+      configArgs: [],
+    });
+  });
+
+  it("takes the config's folder, claude, bot, roles and claude arguments", () => {
+    expect(effectiveRun(run(), parse(FULL), "/launch")).toEqual({
+      cwd: "/etc/src/project",
+      claude: "/home/u/.local/bin/claude",
+      bot: "my_bot",
+      roles: ["designer", "reviewer"],
+      configArgs: [
+        "--add-dir",
+        "/home/u/src/shared-lib",
+        "--add-dir",
+        "/opt/lib",
+        "--plugin-dir",
+        "/etc/wrap/plugins/mine",
+        "--settings",
+        "/etc/wrap/settings.json",
+        "--allowedTools",
+        "Bash(git *)",
+        "--disallowedTools",
+        "WebFetch",
+        "WebSearch",
+        "--model",
+        "opus",
+        "--effort",
+        "high",
+      ],
+    });
+  });
+
+  it("lets the command line win, key by key", () => {
+    const effective = effectiveRun(
+      run(
+        "--claude",
+        "/usr/bin/claude",
+        "--role",
+        "lead",
+        "--",
+        "--model=sonnet",
+        "--effort",
+        "low",
+        "--settings",
+        "{}",
+      ),
+      parse(FULL),
+      "/launch",
+    );
+    expect(effective).toMatchObject({ claude: "/usr/bin/claude", bot: "my_bot", roles: ["lead"] });
+    expect(effective.configArgs).not.toContain("--model");
+    expect(effective.configArgs).not.toContain("--effort");
+    expect(effective.configArgs).not.toContain("--settings");
+    // Lists add up: claude takes them from both.
+    expect(effective.configArgs).toContain("--add-dir");
+  });
+
+  it("with --bot naming a bot the config doesn't: no roles from the config", () => {
+    expect(effectiveRun(run("--bot", "other"), parse(FULL), "/launch")).toMatchObject({
+      bot: "other",
+      roles: [],
+    });
+  });
+
+  it("needs --bot when the config names several bots", () => {
+    const config = parse("teleclaude: { bots: { a: { roles: [x] }, b: { roles: [y] } } }");
+    expect(() => effectiveRun(run(), config, "/launch")).toThrowError(
+      /teleclaude\.bots names a, b, but the wrapper attaches to one bot: choose it with --bot/,
+    );
+    expect(effectiveRun(run("--bot", "b"), config, "/launch")).toMatchObject({
+      bot: "b",
+      roles: ["y"],
+    });
+  });
+});

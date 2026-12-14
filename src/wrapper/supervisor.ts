@@ -83,6 +83,8 @@ export interface SupervisorOptions {
    * (`--permission-prompt-tool stdio`), answered on stdin.
    */
   promptOnStdio?: boolean;
+  /** Arguments from the wrapper config (--add-dir, --model, ...), ahead of extraArgs. */
+  configArgs?: string[];
   /** More arguments for claude, after the wrapper's own. */
   extraArgs?: string[];
   /** How long a stop waits for the current turn before ending claude. */
@@ -115,6 +117,8 @@ export function claudeArgs(options: SupervisorOptions, resume: string | undefine
     "stream-json",
     "--allowedTools",
     TELECLAUDE_TOOLS,
+    // Ahead of a flag of the wrapper's own: some of claude's options take several values.
+    ...(options.configArgs ?? []),
     "--verbose",
     ...(options.partialMessages === true ? ["--include-partial-messages"] : []),
     ...(options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : []),

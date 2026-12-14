@@ -60,6 +60,14 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--front-desk"])).toMatchObject({ kind: "error" });
   });
 
+  it("takes --config, the wrapper config's path as given", () => {
+    expect(parseArgs(["run", "--config", "../w.yaml"])).toMatchObject({
+      run: { config: "../w.yaml" },
+    });
+    expect(parseArgs(["run", "--config=w.yaml"])).toMatchObject({ run: { config: "w.yaml" } });
+    expect(parseArgs(["run", "--config"])).toMatchObject({ kind: "error" });
+  });
+
   it("takes the progress level and the session's topic name", () => {
     expect(parseArgs(["run", "--progress=each", "--name", "my project"])).toMatchObject({
       kind: "run",
