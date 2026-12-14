@@ -28,6 +28,8 @@ describe("parseRequest", () => {
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
     { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
+    { id: 15, type: "wrap-check", sessionId: "s" },
+    { id: 16, type: "wrap-check", sessionId: "s", notify: true },
     {
       id: 13,
       type: "limits",

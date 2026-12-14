@@ -10,9 +10,55 @@ import {
   launcherPath,
   launcherScript,
   removeLauncher,
+  stableNodePath,
 } from "./cli-launcher.js";
 
 const run = promisify(execFile);
+
+describe("the node the launcher names", () => {
+  const cellar = "/opt/homebrew/Cellar/node/25.2.0/bin/node";
+  const links: Record<string, string> = {
+    [cellar]: cellar,
+    "/opt/homebrew/bin/node": cellar,
+    "/usr/local/bin/node": "/usr/local/Cellar/node/24.0.0/bin/node",
+  };
+  const resolve = async (file: string): Promise<string> => {
+    const target = links[file];
+    if (target === undefined) {
+      throw new Error("ENOENT");
+    }
+    return target;
+  };
+  const executable = async (file: string): Promise<void> => {
+    if (links[file] === undefined) {
+      throw new Error("ENOENT");
+    }
+  };
+
+  it("takes the link on PATH to the same node, which survives an upgrade", async () => {
+    expect(
+      await stableNodePath(
+        cellar,
+        "/usr/local/bin:/nope:/opt/homebrew/bin:/usr/bin",
+        resolve,
+        executable,
+      ),
+    ).toBe("/opt/homebrew/bin/node");
+  });
+
+  it("keeps the given path when no node on PATH is the same one", async () => {
+    expect(await stableNodePath(cellar, "/usr/local/bin:/usr/bin", resolve, executable)).toBe(
+      cellar,
+    );
+    expect(await stableNodePath(cellar, undefined, resolve, executable)).toBe(cellar);
+  });
+
+  it("keeps the given path when it can't be resolved", async () => {
+    expect(await stableNodePath("/gone/node", "/opt/homebrew/bin", resolve, executable)).toBe(
+      "/gone/node",
+    );
+  });
+});
 
 describe("the teleclaude launcher", () => {
   let home: string;

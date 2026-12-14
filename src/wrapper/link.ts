@@ -47,6 +47,13 @@ export const READY_WAIT_MS = 30_000;
  * up to {@link READY_WAIT_MS} in all.
  */
 export const ATTACH_RETRY_MS = [500, 1_000, 2_000, 5_000] as const;
+/**
+ * How long after linking claude's session gets to attach to the bot through
+ * the plugin's bridge before the wrapper says it hasn't (in its log, and to
+ * the owner through the sidecar). The bridge fails where the wrapper doesn't
+ * when a service's PATH has no node.
+ */
+export const ATTACH_GRACE_MS = 60_000;
 
 /** Starts a spawned session; resolves with what started, rejects with why nothing did. */
 export type SpawnHandler = (event: SpawnEvent) => Promise<Omit<SpawnResult, "wrapper">>;
@@ -73,6 +80,8 @@ export class SidecarLink implements TelegramOut {
   #waiters: (() => void)[] = [];
   /** Wakes the run loop when the session id changes. */
   #wake: (() => void) | undefined;
+  /** The session the owner was told has not attached: told once per session. */
+  #toldUnattached: string | undefined;
 
   constructor(
     deps: LinkDeps,
@@ -119,6 +128,35 @@ export class SidecarLink implements TelegramOut {
       });
     } catch (error) {
       this.#deps.log(`answering spawn ${event.request} failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Linked before claude's session attached: gives it {@link ATTACH_GRACE_MS},
+   * then asks the sidecar whether it has, and says so when it hasn't.
+   */
+  async #checkAttached(wrapped: Wrapped, signal: AbortSignal): Promise<void> {
+    if (this.#toldUnattached === wrapped.sessionId) {
+      return;
+    }
+    await this.#deps.sleep(ATTACH_GRACE_MS, signal);
+    if (signal.aborted || this.#wrapped !== wrapped) {
+      return;
+    }
+    try {
+      const reply = await wrapped.connection.request({
+        type: "wrap-check",
+        sessionId: wrapped.sessionId,
+        notify: true,
+      });
+      if (reply.attached === false) {
+        this.#toldUnattached = wrapped.sessionId;
+        this.#deps.log(
+          `claude's session has not attached to the bot ${ATTACH_GRACE_MS / 1000} s after linking: the plugin's bridge did not come up (under a service, check that node is on its PATH); the owner's messages still reach it, but its answers can't`,
+        );
+      }
+    } catch (error) {
+      this.#deps.debug(`checking the session's attachment failed: ${(error as Error).message}`);
     }
   }
 
@@ -179,6 +217,9 @@ export class SidecarLink implements TelegramOut {
         );
         if (this.#waiting) {
           void this.#sendStatus(this.#wrapped);
+        }
+        if (place.attached === false) {
+          void this.#checkAttached(this.#wrapped, signal);
         }
         if (this.#limits !== undefined) {
           void this.#sendLimits(this.#wrapped, this.#limits);
