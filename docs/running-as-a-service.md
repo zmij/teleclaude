@@ -433,10 +433,6 @@ paths with yours; launchd does not expand `~` or variables):
 </plist>
 ```
 
-For a **headless** session (untested on macOS), make `ProgramArguments` the `screen` command from
-the Linux section (`/usr/bin/screen`, `-DmS`, `claude-myproject`, then `claude` and its options),
-add `TERM` to `EnvironmentVariables`, and set `KeepAlive` to `<true/>`.
-
 Load and start it:
 
 ```sh
@@ -444,6 +440,67 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.claude-mypro
 launchctl kickstart -k gui/$(id -u)/com.example.claude-myproject   # restart later
 launchctl bootout gui/$(id -u)/com.example.claude-myproject        # stop and unload
 ```
+
+### The teleclaude wrapper on macOS
+
+For a **headless** session, run the [teleclaude wrapper](#the-teleclaude-wrapper) (after
+`/teleclaude install-cli`) with its [config](#the-wrapper-config), not `screen`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.claude-myproject</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/alice/.local/bin/teleclaude</string>
+    <string>run</string>
+    <string>--config</string>
+    <string>/Users/alice/src/myproject/.teleclaude.yaml</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/alice/src/myproject</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/alice/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/alice/Library/Logs/claude-myproject.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/alice/Library/Logs/claude-myproject.err.log</string>
+</dict>
+</plist>
+```
+
+Tested on macOS 26 (Apple Silicon) with Homebrew's node:
+
+- **`PATH` is required**, with node on it (Homebrew's `/opt/homebrew/bin`, or fnm's default
+  alias). launchd's own is `/usr/bin:/bin:/usr/sbin:/sbin`. Without node there, the wrapper and
+  `claude` still start, but the plugin's bridge inside the session doesn't: `/teleclaude connect`
+  prints "the bridge for my_bot did not come up", and the session runs unattached. The wrapper says
+  so in its log and the bot tells you in the session's topic about a minute later.
+- **A folder:** `WorkingDirectory`, or `dir:` in the wrapper config. launchd starts in `/`.
+- **`KeepAlive` `<true/>`** is fine: the wrapper restarts `claude` itself, and launchd only
+  restarts the wrapper. A killed wrapper takes `claude` and the bridge with it, and comes back
+  resuming the same session.
+- **Graceful stops:** `bootout` and `kickstart -k` send SIGTERM, so the current turn finishes and
+  the session is resumed on the next start.
+- **Logs:** the wrapper writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
+  `tail -f ~/Library/Logs/claude-myproject.err.log`.
+- **No terminal needed:** no `TERM` or `LANG`.
+- **Your user-level hooks load** in the headless session, as in any other (a terminal's Stop hook,
+  for example): harmless, but they run.
+- **Not yet tried on macOS:** the wrapper's self-update on a new plugin release, a sidecar restart,
+  and sleep and wake.
 
 A launch agent runs while you are logged in. Keep the Mac awake for as long as you want to reach
 the session (for example with _Prevent automatic sleeping when the display is off_ on a power
@@ -493,14 +550,17 @@ To update the plugin:
 ```sh
 claude plugin marketplace update teleclaude
 claude plugin update teleclaude@teleclaude
-systemctl --user restart claude-myproject
+systemctl --user restart claude-myproject                       # Linux
+launchctl kickstart -k gui/$(id -u)/com.example.claude-myproject  # macOS
 ```
 
 ## Troubleshooting
 
 - **No `/teleclaude` command:** check that the plugin is installed (`claude plugin list`) and
   that the service was restarted afterwards.
-- **"cannot start the bridge":** `node` is not on the service's `PATH`.
+- **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
+  sidecar log":** `node` is not on the service's `PATH`. Under the wrapper the session still runs,
+  unattached; the wrapper's log and a notice in the session's topic say so.
 - **Wrong bot, or "several bots are configured":** set `TELECLAUDE_BOT` in the service, or map
   the project under `projects` in `config.yaml`.
 - **A headless service exits at once:** look at its screen (`screen -r claude-myproject`) or the

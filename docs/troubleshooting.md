@@ -88,6 +88,11 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no sidecar runs):
   asks the running sidecar to stop (the status message notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
   session again, with its project commands and delegation. It works after a plugin reload too.
+- **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
+  sidecar log".** The session's bridge couldn't start; under a service (systemd or launchd) it's
+  almost always `node` missing from the service's `PATH`. A session run by the teleclaude wrapper
+  keeps running unattached, and the wrapper's log and a notice in the session's topic say so. See
+  [Running as a service](running-as-a-service.md#the-teleclaude-wrapper-on-macos).
 - **`/teleclaude resume` says the session isn't attached.** Polling is back, but messages go
   nowhere until you run `/teleclaude connect`.
 - **"Polling stopped" (conflict).** Another program polls the same bot token (another machine, a
