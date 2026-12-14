@@ -1,6 +1,7 @@
 /** The `teleclaude` command line, parsed without side effects. */
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import type { CredentialArgs } from "./credential.js";
 import { ownedFlag } from "./harness-args.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
@@ -20,6 +21,13 @@ export const USAGE = `Usage:
   teleclaude relay <bot>
       What a session on another host runs here over SSH: connect to the bot's
       sidecar as this account and pass the connection through stdin/stdout.
+  teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
+      A git credential helper: a GitHub token from the bot's GitHub extension for the
+      session it runs in (the bot owner's own token, or the bot's GitHub App's).
+      Set it up with: git config credential.https://github.com.helper '!teleclaude
+      git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
+  teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
+      Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude --version
   teleclaude --help
 
@@ -72,7 +80,9 @@ export type Parsed =
   | { kind: "run"; run: RunArgs }
   | { kind: "share"; share: ShareArgs }
   | { kind: "join"; join: JoinArgs }
-  | { kind: "relay"; bot: string };
+  | { kind: "relay"; bot: string }
+  | { kind: "git-credential"; credential: CredentialArgs }
+  | { kind: "github-token"; credential: CredentialArgs };
 
 export interface RunArgs {
   /** --config: the wrapper config's path, as given. */
@@ -113,6 +123,47 @@ const VALUED = new Set([
   "--role",
 ]);
 
+/** `git-credential` and `github-token`: `--bot`, `--repo`, `--app`, `--session`, and git's operation. */
+function parseCredentialArgs(
+  command: "git-credential" | "github-token",
+  rest: readonly string[],
+): Parsed {
+  const credential: CredentialArgs = {};
+  const keys = {
+    "--bot": "bot",
+    "--repo": "repo",
+    "--app": "app",
+    "--session": "session",
+  } as const;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (!arg.startsWith("-")) {
+      if (command === "git-credential" && credential.operation === undefined) {
+        credential.operation = arg;
+        continue;
+      }
+      return { kind: "error", message: `${command}: unexpected "${arg}"` };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!(name in keys)) {
+      return { kind: "error", message: `${command}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${command}: ${name} needs a value` };
+    }
+    credential[keys[name as keyof typeof keys]] = value;
+  }
+  if (command === "git-credential" && credential.operation === undefined) {
+    return {
+      kind: "error",
+      message: "git-credential: git names the operation (get, store or erase)",
+    };
+  }
+  return { kind: command, credential };
+}
+
 export function parseArgs(argv: readonly string[]): Parsed {
   const [command, ...rest] = argv;
   if (command === undefined || command === "--help" || command === "-h" || command === "help") {
@@ -130,6 +181,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
       return { kind: "error", message: "relay takes the bot's name, and nothing else" };
     }
     return { kind: "relay", bot };
+  }
+  if (command === "git-credential" || command === "github-token") {
+    return parseCredentialArgs(command, rest);
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };

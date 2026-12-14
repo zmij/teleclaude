@@ -1,8 +1,10 @@
 // Types for scripts/github-app-token.mjs, for its tests.
 import type { Stats } from "node:fs";
 
-export declare const DEFAULT_PERMISSIONS: string[];
 export declare class TokenError extends Error {}
+export declare function permissionsOf(
+  list: string[] | undefined,
+): Record<string, "read" | "write"> | undefined;
 export declare function expandHome(file: string): string;
 export declare function readPrivateKey(
   file: string,

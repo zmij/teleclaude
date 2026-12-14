@@ -578,6 +578,13 @@ Telegram reports reactions only when the bot is an administrator.
   names the watch's chat when it has one. Events that came while no session was attached arrive
   when you attach; those older than the bot's stale-after come as one `GitHub watch backlog`
   summary instead. Like a Telegram backlog, ask the owner before acting on old events.
+- `github_token` (the GitHub extension's, on a bot with `extensions.github`): a GitHub token
+  for you, to push and open pull requests without keys of your own: the owner's own token, or an
+  installation token of the bot's GitHub App (name the repository with `repo: owner/name`; you
+  then act as the App's bot). For git, set `teleclaude git-credential` as the credential helper
+  rather than putting the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token
+  --bot=<bot> --repo=owner/name)"`. The `teleclaude:extensions` skill has the details
+  (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.

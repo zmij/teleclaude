@@ -84,7 +84,7 @@ describe("appJwt", () => {
 });
 
 describe("installationToken", () => {
-  it("asks for a token narrowed to the repository and read-only permissions", async () => {
+  it("asks for a token narrowed to the repository, with the installation's permissions", async () => {
     const github = fakeGithub(OK);
     const token = await installationToken({
       appId: "6177466",
@@ -97,24 +97,28 @@ describe("installationToken", () => {
       "GET /repos/zmij/teleclaude/installation",
       "POST /app/installations/42/access_tokens",
     ]);
-    expect(github.calls[1]?.body).toEqual({
-      repositories: ["teleclaude"],
-      permissions: { metadata: "read", issues: "read", pull_requests: "read" },
-    });
+    // No permissions field: the token has every permission the installation grants, write too.
+    expect(github.calls[1]?.body).toEqual({ repositories: ["teleclaude"] });
     expect(github.calls[0]?.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   });
 
-  it("takes other permissions, always read-only", async () => {
+  it("narrows the permissions when asked: a bare name reads, :write writes", async () => {
     const github = fakeGithub(OK);
     await installationToken({
       appId: 1,
       key: privateKey,
       repo: "zmij/teleclaude",
-      permissions: ["metadata", "contents"],
+      permissions: ["metadata", "contents:write", "pull_requests:write", "issues:read"],
       fetch: github.fetch,
     });
-    expect(github.calls[1]?.body).toMatchObject({
-      permissions: { metadata: "read", contents: "read" },
+    expect(github.calls[1]?.body).toEqual({
+      repositories: ["teleclaude"],
+      permissions: {
+        metadata: "read",
+        contents: "write",
+        pull_requests: "write",
+        issues: "read",
+      },
     });
   });
 
@@ -142,7 +146,9 @@ describe("installationToken", () => {
       });
     await expect(call({ appId: "app" })).rejects.toBeInstanceOf(TokenError);
     await expect(call({ repo: "teleclaude" })).rejects.toBeInstanceOf(TokenError);
-    await expect(call({ permissions: ["pull_requests:write"] })).rejects.toBeInstanceOf(TokenError);
+    await expect(call({ permissions: ["pull_requests:admin"] })).rejects.toBeInstanceOf(TokenError);
+    await expect(call({ permissions: ["Contents"] })).rejects.toBeInstanceOf(TokenError);
+    await expect(call({ permissions: [] })).rejects.toBeInstanceOf(TokenError);
     expect(github.calls).toEqual([]);
   });
 });

@@ -372,6 +372,11 @@ export interface ToolResult {
   text: string;
   /** A failure: the text says why. */
   error?: boolean;
+  /**
+   * The same answer as JSON, for programs that call the tool through ctl or
+   * the `teleclaude` command (a session's model sees only the text).
+   */
+  data?: Record<string, unknown>;
 }
 
 export interface TelegramCommandDefinition {

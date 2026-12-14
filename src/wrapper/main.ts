@@ -10,7 +10,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { SidecarConnection } from "../shared/client.js";
+import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
@@ -28,6 +28,7 @@ import { type SpawnRequester, spawnPrompt } from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
+import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import { relay } from "./relay.js";
@@ -787,6 +788,10 @@ async function main(): Promise<number> {
         stdout: process.stdout,
         err: (line) => process.stderr.write(`${line}\n`),
       });
+    case "git-credential":
+      return gitCredential(parsed.credential, credentialDeps());
+    case "github-token":
+      return githubToken(parsed.credential, credentialDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -818,6 +823,48 @@ async function main(): Promise<number> {
       });
     }
   }
+}
+
+/** The system as git-credential and github-token see it: the bot's sidecar, reached as ctl does. */
+function credentialDeps(): CredentialDeps {
+  return {
+    env: process.env,
+    readStdin: async () => {
+      if (process.stdin.isTTY) {
+        return "";
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    },
+    out: (text) => process.stdout.write(text),
+    err: (line) => process.stderr.write(`${line}\n`),
+    ask: async (bot, sessionId, input) => {
+      const target = await resolveTarget(undefined, bot);
+      let connection: SidecarConnection;
+      try {
+        connection = await connectToBot(target.bot);
+      } catch (error) {
+        if (error instanceof SidecarError) {
+          throw error;
+        }
+        throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+      }
+      try {
+        const reply = await connection.request({
+          type: "extension-call",
+          sessionId,
+          tool: TOKEN_TOOL,
+          input,
+        });
+        return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+      } finally {
+        connection.close();
+      }
+    },
+  };
 }
 
 /** The system as share and join see it. */

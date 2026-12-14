@@ -115,6 +115,8 @@
 //       skill text and names; docs/design/extensions.md)
 //   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
 //   node ctl.mjs extension-command --session <id> [--bot <name>] --extension=<name> [--line=<args>]
+//   node ctl.mjs github-token --session <id> [--bot <name>] [--repo=<owner/name>] [--github-app=<name>]
+//       (a GitHub token for the session from the bot's GitHub extension: extensionAnswer.data.token)
 
 import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
@@ -297,6 +299,9 @@ const options = {
   tool: { type: "string" },
   extension: { type: "string" },
   line: { type: "string" },
+  // github-token: the repository (owner/name) and, optionally, which of the bot's GitHub Apps.
+  repo: { type: "string" },
+  "github-app": { type: "string" },
 } as const satisfies ParseArgsConfig["options"];
 
 /**
@@ -568,6 +573,17 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       }
       return { type: "extension-call", sessionId, tool: values.tool, input };
     }
+    case "github-token":
+      // The GitHub extension's github_token tool: the token is in extensionAnswer.data.token.
+      return {
+        type: "extension-call",
+        sessionId,
+        tool: "github_token",
+        input: {
+          ...(values.repo !== undefined && { repo: values.repo }),
+          ...(values["github-app"] !== undefined && { app: values["github-app"] }),
+        },
+      };
     case "extension-command":
       if (values.extension === undefined) {
         throw new Error("--extension is required");

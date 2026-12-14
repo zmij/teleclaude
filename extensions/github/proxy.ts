@@ -125,6 +125,8 @@ export interface GithubProxyDeps {
   now?: () => number;
   /** Logged: the repository, path and status; never the token or a body. */
   log?: (event: string, text: string, attributes: Record<string, string | number>) => void;
+  /** With no token source (only Apps): a token of the bot's App installed on the repository. */
+  appToken?: (repo: string) => Promise<Secret | undefined>;
 }
 
 interface Cached {
@@ -206,7 +208,10 @@ export class GithubProxy {
     if (cached !== undefined && now - cached.at < FRESH_MS) {
       return this.#answer(cached, ifNoneMatch);
     }
-    const token = await this.#currentToken();
+    const token =
+      config.token !== undefined
+        ? await this.#currentToken()
+        : await this.#deps.appToken?.(repo.toLowerCase()).catch(() => undefined);
     if (token === undefined) {
       return fail(503, "unavailable", "the bot's GitHub token couldn't be read");
     }
@@ -301,6 +306,11 @@ export class GithubProxy {
       }
       this.#cache.delete(oldest);
     }
+  }
+
+  /** The bot's own token, from its token source (none without one). */
+  async ownToken(): Promise<Secret | undefined> {
+    return this.#deps.config?.token === undefined ? undefined : this.#currentToken();
   }
 
   async #currentToken(): Promise<Secret | undefined> {

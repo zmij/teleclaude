@@ -1,9 +1,11 @@
 /**
- * A bot's optional GitHub access (`github:`, private config file only):
- * where its token comes from and which repositories apps may read through the
- * sidecar's read-only proxy (`github` routes, #186). The config names the
- * token's source, never the token; the token is read when needed and held in
- * a Secret.
+ * A bot's optional GitHub access (`extensions.github`, private config file
+ * only): where its token comes from, or the GitHub Apps it uses (`app`, from
+ * the config's `github.apps`), and which repositories apps may read through
+ * the sidecar's read-only proxy (`github` routes, #186). Sessions get their
+ * tokens from the same place (`github_token`, `teleclaude git-credential`).
+ * The config names the token's source, never the token; the token is read
+ * when needed and held in a Secret.
  */
 
 /** Where the token comes from: exactly one of these. */
@@ -14,7 +16,10 @@ export type GithubTokenSource =
   | { kind: "command"; argv: string[]; ttlMs: number };
 
 export interface GithubAccessConfig {
-  token: GithubTokenSource;
+  /** The token's source; there is this, `apps`, or both. */
+  token?: GithubTokenSource;
+  /** The GitHub Apps the bot uses (`app`), in order: the first installed on a repository wins. */
+  apps: string[];
   /** Repositories apps may read, as lower-case owner/name (deny by default). */
   repos: string[];
   /** People signing in to GitHub as themselves inside Mini Apps (`user-auth:`), when set. */
@@ -48,6 +53,7 @@ export const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1
 export const DEFAULT_TOKEN_TTL_MINUTES = 50;
 
 const KEYS = [
+  "app",
   "token-env",
   "token-file",
   "token-command",
@@ -80,14 +86,17 @@ export function parseGithubAccess(
   const given = ["token-env", "token-file", "token-command"].filter(
     (key) => map[key] !== undefined && map[key] !== null,
   );
-  if (given.length !== 1) {
-    throw new Error(`${where} needs one of token-env, token-file or token-command`);
+  const apps = parseAppNames(map.app, `${where}.app`);
+  if (given.length > 1 || (given.length === 0 && apps.length === 0)) {
+    throw new Error(`${where} needs one of token-env, token-file or token-command, or an app`);
   }
   if (map["token-ttl-minutes"] !== undefined && given[0] !== "token-command") {
     throw new Error(`${where}.token-ttl-minutes is for token-command`);
   }
-  let token: GithubTokenSource;
-  if (given[0] === "token-env") {
+  let token: GithubTokenSource | undefined;
+  if (given.length === 0) {
+    token = undefined;
+  } else if (given[0] === "token-env") {
     const name = map["token-env"];
     if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
       throw new Error(`${where}.token-env must be the name of an environment variable`);
@@ -123,8 +132,8 @@ export function parseGithubAccess(
       ttlMs: ttl * 60_000,
     };
   }
-  const repos = map.repos;
-  if (!Array.isArray(repos) || repos.length === 0) {
+  const repos = map.repos ?? [];
+  if (!Array.isArray(repos)) {
     throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
   }
   const list: string[] = [];
@@ -141,7 +150,33 @@ export function parseGithubAccess(
     map["user-auth"] === undefined || map["user-auth"] === null
       ? undefined
       : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath);
-  return { token, repos: list, ...(userAuth !== undefined && { userAuth }) };
+  return {
+    ...(token !== undefined && { token }),
+    apps,
+    repos: list,
+    ...(userAuth !== undefined && { userAuth }),
+  };
+}
+
+/** `app`: a name from the config's `github.apps`, or a list of them, in order. */
+function parseAppNames(value: unknown, where: string): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  const list = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error(`${where} must name a GitHub App of github.apps, or list them`);
+  }
+  const names: string[] = [];
+  for (const name of list) {
+    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
+      throw new Error(`${where}: ${JSON.stringify(name)} is not an App name of github.apps`);
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  return names;
 }
 
 function parseUserAuth(
