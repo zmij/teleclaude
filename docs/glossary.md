@@ -142,8 +142,8 @@ route's values (`triage`, `delegate`, `agent`); other app routes are `static-jso
 **Sidecar.** The long-lived process per bot that polls Telegram, keeps the store and routes
 updates to sessions.
 
-**Spawn.** A session a [wrapper](#wrapper) starts on request: from the owner's `/spawn`, a
-session's tool or an extension. A **persistent** spawn (the default) is resumed when its wrapper
+**Spawn.** A new interactive session a [wrapper](#wrapper) starts on the user's request: their
+`/spawn`, a session's tool used for them, or an extension. A **persistent** spawn (the default) is resumed when its wrapper
 restarts; a **transient** one is not. The **spawn wizard** is `/spawn` in Telegram, walking through
 the choices with reply keyboards (designed; see [Spawning sessions](design/spawning.md)).
 

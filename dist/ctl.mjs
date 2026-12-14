@@ -25283,7 +25283,8 @@ var RESERVED_COMMANDS = [
   "frontdesk",
   "rename",
   "handoff",
-  "role"
+  "role",
+  "spawn"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);

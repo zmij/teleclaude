@@ -28744,7 +28744,8 @@ var RESERVED_COMMANDS = [
   "frontdesk",
   "rename",
   "handoff",
-  "role"
+  "role",
+  "spawn"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -33706,8 +33707,19 @@ function parseRequestKind(record2) {
     }
     case "meter":
       return { id, type, sessionId };
-    case "wrap":
-      return { id, type, sessionId, name: field(record2, "name", LIMITS.label) };
+    case "wrap": {
+      const { spawnDefault } = record2;
+      if (spawnDefault !== void 0 && !SPAWN_LIFETIMES.includes(spawnDefault)) {
+        throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        name: field(record2, "name", LIMITS.label),
+        ...spawnDefault !== void 0 && { spawnDefault }
+      };
+    }
     case "wrap-status": {
       const status = record2.status;
       if (typeof status !== "string" || !WRAP_STATUSES.includes(status)) {
@@ -36000,6 +36012,10 @@ var BOT_COMMANDS = {
   },
   role: {
     description: "This session's roles (in a session's own topic): /role, /role add|remove|lead <role>",
+    ownerOnly: true
+  },
+  spawn: {
+    description: "Start a new session in a wrapper: /spawn <name> [folder], its first message on the next lines",
     ownerOnly: true
   }
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
@@ -43175,9 +43191,31 @@ Voice transcription: ${context.transcription.startsWith("failed") ? "failed" : c
       return HANDOFF_USAGE;
     case "role":
       return ROLE_USAGE;
+    case "spawn":
+      return SPAWN_USAGE;
   }
 }
 __name(answerCommand, "answerCommand");
+var SPAWN_USAGE = "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a wrapper (teleclaude): in a session's own topic, that session's wrapper starts it; elsewhere, the only wrapper running. The folder is a new one under the wrapper's spawn root when left out, . for the wrapper's own folder, or an absolute path. Lines after the first are the new session's first message.";
+function parseSpawnArgs(args) {
+  const newline = args.indexOf("\n");
+  const head = (newline === -1 ? args : args.slice(0, newline)).trim();
+  const message = newline === -1 ? "" : args.slice(newline + 1).trim();
+  const words = head.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0 || words.length > 2) {
+    return { error: SPAWN_USAGE };
+  }
+  const [name, where] = words;
+  const folder = where === void 0 ? { kind: "root" } : where === "." ? { kind: "same" } : { kind: "path", path: where };
+  try {
+    return {
+      spec: parseSpawnSpec({ folder, name, ...message !== "" && { message } })
+    };
+  } catch (error2) {
+    return { error: `Not spawned: ${error2.message}.` };
+  }
+}
+__name(parseSpawnArgs, "parseSpawnArgs");
 var ROLE_USAGE = "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
 var HANDOFF_USAGE = "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> for names with spaces) in your private chat with the bot, to hand what is held for a session to another.";
 function parseHandoffArgs(args) {
@@ -53697,7 +53735,8 @@ var SidecarServer = class {
         this.#wrappers.set(sessionId, {
           connection,
           name: wrapName,
-          ...threadId !== void 0 && { threadId }
+          ...threadId !== void 0 && { threadId },
+          ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault }
         });
         if (threadId !== void 0) {
           this.#setTopicStatus(threadId, wrapName, "online");
@@ -55162,17 +55201,10 @@ var SidecarServer = class {
     }
   }
   /**
-   * A message from one of the bot's sessions to another (#225, step 11). The
-   * sender must be attached; the target is named by identity or name. An
-   * attached target gets it as an event now; one that is away gets it when it
-   * attaches again (held like the owner's messages), unless the sender asked
-   * for no hold. Every sender has a small sliding window, so two sessions
-   * answering each other can't loop for long.
-   */
-  /**
-   * Carries a spawn request to a wrapper (docs/design/spawning.md, step 1):
-   * the one named, else the asker's own, else the only one there is. Waits for
-   * the wrapper's answer and passes it back.
+   * A session's spawn, for the user who asked it for a new session
+   * (docs/design/spawning.md): the wrapper named, else the asker's own, else the
+   * only one; with several and none named it is refused. The first message is
+   * the user's request, delivered as theirs.
    */
   async #spawn(connection, request) {
     const { id, sessionId } = request;
@@ -55180,92 +55212,138 @@ var SidecarServer = class {
       this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
       return;
     }
-    const fail = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "spawn-failed", message), "fail");
-    const wrappers = [...this.#wrappers].map(([wrapped, wrapper]) => ({
+    const wrappers = this.#spawnWrappers();
+    const describe3 = /* @__PURE__ */ __name(() => wrappers.length === 0 ? "none" : wrappers.map((wrapper) => wrapper.name).join(", "), "describe");
+    let chosen;
+    let refusal;
+    if (request.wrapper !== void 0) {
+      const named3 = request.wrapper;
+      const matches2 = wrappers.filter(
+        (wrapper) => wrapper.identity === named3 || wrapper.name === named3
+      );
+      if (matches2.length === 1) {
+        chosen = matches2[0];
+      } else {
+        refusal = matches2.length === 0 ? `no wrapped session ${JSON.stringify(named3)}; wrapped: ${describe3()}` : `more than one wrapped session is called ${JSON.stringify(named3)}; name it by identity`;
+      }
+    } else {
+      chosen = wrappers.find((wrapper) => wrapper.wrapped === sessionId) ?? (wrappers.length === 1 ? wrappers[0] : void 0);
+      if (chosen === void 0) {
+        refusal = wrappers.length === 0 ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions" : `more than one wrapper runs; name one with wrapper: ${describe3()}`;
+      }
+    }
+    if (chosen === void 0) {
+      this.#respond(connection, id, "spawn-failed", refusal ?? "no wrapper to start it");
+      return;
+    }
+    const self = this.#identities.get(sessionId);
+    const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
+    const result = await this.#carrySpawn(chosen, request.spec, via);
+    if (!result.ok) {
+      this.#respond(connection, id, "spawn-failed", result.reason);
+      return;
+    }
+    this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
+  }
+  /**
+   * The wrapper an owner's spawn goes to (docs/design/spawning.md). `here` is
+   * the session's own topic the owner asked in: that session's wrapper takes
+   * it. Else the only wrapper there is; with several, choosing is the wizard's
+   * (step 2), so it is refused. With it, the lifetime its config gives a spawn
+   * that names none (`spawn.default`), when the wrapper said.
+   */
+  spawnWrapperFor(here) {
+    const chosen = this.#ownerSpawnWrapper(here);
+    if (!chosen.ok) {
+      return chosen;
+    }
+    const { name, spawnDefault } = chosen.wrapper;
+    return { ok: true, name, ...spawnDefault !== void 0 && { spawnDefault } };
+  }
+  /**
+   * The owner's spawn (docs/design/spawning.md): carries it to the wrapper
+   * {@link spawnWrapperFor} names and waits for its answer.
+   */
+  async spawnForOwner(here, spec) {
+    const chosen = this.#ownerSpawnWrapper(here);
+    if (!chosen.ok) {
+      return chosen;
+    }
+    return this.#carrySpawn(chosen.wrapper, spec, "the owner");
+  }
+  #ownerSpawnWrapper(here) {
+    const wrappers = this.#spawnWrappers();
+    if (here !== void 0) {
+      const chosen = wrappers.find(
+        (wrapper) => wrapper.identity === here.identity || wrapper.threadId === here.threadId
+      );
+      return chosen === void 0 ? {
+        ok: false,
+        reason: "this session is not run by a wrapper (teleclaude), and only a wrapper spawns"
+      } : { ok: true, wrapper: chosen };
+    }
+    const [only] = wrappers;
+    if (wrappers.length === 1 && only !== void 0) {
+      return { ok: true, wrapper: only };
+    }
+    return {
+      ok: false,
+      reason: wrappers.length === 0 ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions" : `more than one wrapper runs (${wrappers.map((wrapper) => wrapper.name).join(", ")}); send /spawn in the topic of the session whose wrapper should start it`
+    };
+  }
+  /** The wrapped sessions, with their wrappers and identities: where a spawn can go. */
+  #spawnWrappers() {
+    return [...this.#wrappers].map(([wrapped, wrapper]) => ({
       wrapped,
       ...wrapper,
       identity: this.#identities.get(wrapped)?.id
     }));
-    const chosen = this.#spawnWrapper(request, wrappers, fail);
-    if (chosen === void 0) {
-      return;
-    }
-    const self = this.#identities.get(sessionId);
-    const attached = this.#attachments.attachedSession(sessionId);
-    const by = {
-      name: self?.name ?? this.#sessionName(sessionId, attached),
-      ...self !== void 0 && { identity: self.id }
-    };
+  }
+  /**
+   * Carries a spawn to the wrapper chosen for it and waits for its answer. A
+   * spawn is the owner's act (docs/design/spawning.md), whether they asked
+   * with /spawn or a session asked for them: `via` only names who carried it,
+   * for the log.
+   */
+  async #carrySpawn(target, spec, via) {
     const waitMs = this.#options.spawnAnswerMs ?? SPAWN_ANSWER_MS;
     const spawnId = `s${randomUUID().replaceAll("-", "").slice(0, 20)}`;
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
           resolve2({
-            error: `no answer from ${chosen.name}'s wrapper within ${Math.ceil(waitMs / 1e3)} s`
+            error: `no answer from ${target.name}'s wrapper within ${Math.ceil(waitMs / 1e3)} s`
           });
         }
       }, waitMs);
       timer.unref();
       this.#spawnRequests.set(spawnId, {
-        connection: chosen.connection,
+        connection: target.connection,
         settle: /* @__PURE__ */ __name((result) => {
           clearTimeout(timer);
           this.#spawnRequests.delete(spawnId);
           resolve2(result);
         }, "settle")
       });
-      this.#write(chosen.connection, {
+      this.#write(target.connection, {
         type: "event",
-        event: {
-          type: "spawn",
-          request: spawnId,
-          spec: request.spec,
-          by,
-          deadline: Date.now() + waitMs
-        }
+        event: { type: "spawn", request: spawnId, spec, deadline: Date.now() + waitMs }
       });
     });
     if (answer2.started === void 0) {
-      fail(answer2.error ?? "the wrapper started nothing");
-      return;
+      return { ok: false, reason: answer2.error ?? "the wrapper started nothing" };
     }
-    this.#log(`${by.name} spawned ${answer2.started.name} through ${chosen.name}'s wrapper`);
-    this.#write(connection, {
-      type: "response",
-      id,
-      ok: true,
-      spawn: { ...answer2.started, wrapper: chosen.name }
-    });
+    this.#log(`${via} spawned ${answer2.started.name} through ${target.name}'s wrapper`);
+    return { ok: true, spawn: { ...answer2.started, wrapper: target.name } };
   }
-  /** The wrapper a spawn goes to; undefined (and `fail` told why) when there is none to choose. */
-  #spawnWrapper(request, wrappers, fail) {
-    const { sessionId } = request;
-    const describe3 = /* @__PURE__ */ __name(() => wrappers.length === 0 ? "none" : wrappers.map((wrapper) => wrapper.name).join(", "), "describe");
-    let chosen;
-    if (request.wrapper !== void 0) {
-      const named3 = request.wrapper;
-      const matches2 = wrappers.filter(
-        (wrapper) => wrapper.identity === named3 || wrapper.name === named3
-      );
-      if (matches2.length !== 1) {
-        fail(
-          matches2.length === 0 ? `no wrapped session ${JSON.stringify(named3)}; wrapped: ${describe3()}` : `more than one wrapped session is called ${JSON.stringify(named3)}; name it by identity`
-        );
-        return;
-      }
-      chosen = matches2[0];
-    } else {
-      chosen = wrappers.find((wrapper) => wrapper.wrapped === sessionId) ?? (wrappers.length === 1 ? wrappers[0] : void 0);
-      if (chosen === void 0) {
-        fail(
-          wrappers.length === 0 ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions" : `more than one wrapper runs; name one with wrapper: ${describe3()}`
-        );
-        return;
-      }
-    }
-    return chosen;
-  }
+  /**
+   * A message from one of the bot's sessions to another (#225, step 11). The
+   * sender must be attached; the target is named by identity or name. An
+   * attached target gets it as an event now; one that is away gets it when it
+   * attaches again (held like the owner's messages), unless the sender asked
+   * for no hold. Every sender has a small sliding window, so two sessions
+   * answering each other can't loop for long.
+   */
   #sessionSend(connection, request) {
     const { id, sessionId } = request;
     if (!this.#attachments.canSend(sessionId)) {
@@ -65415,6 +65493,94 @@ async function startSidecar(deps) {
       !result.ok ? `Not handed off: ${result.reason}.` : result.count === 0 ? `Nothing is held for ${result.from}.` : result.delivered ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.` : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`
     );
   }, "handoffCommand");
+  const spawnChoices = /* @__PURE__ */ new Map();
+  let nextSpawnChoice = 1;
+  const spawnCommand = /* @__PURE__ */ __name(async (message, args) => {
+    const parsed = parseSpawnArgs(args);
+    if ("error" in parsed) {
+      await answerIn(message, parsed.error);
+      return;
+    }
+    const threadId = threadOf(message);
+    const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    const here = threadId === void 0 || identity2 === void 0 ? void 0 : { identity: identity2, threadId };
+    const wrapper = server.spawnWrapperFor(here);
+    if (!wrapper.ok) {
+      await answerIn(message, `Not spawned: ${wrapper.reason}.`);
+      return;
+    }
+    const choice = nextSpawnChoice++;
+    spawnChoices.set(choice, { chatId: message.chat.id, threadId, here, spec: parsed.spec });
+    while (spawnChoices.size > 16) {
+      const oldest = spawnChoices.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      spawnChoices.delete(oldest);
+    }
+    const { spec } = parsed;
+    const where = spec.folder.kind === "root" ? "a new folder under its spawn root" : spec.folder.kind === "same" ? "its own folder" : spec.folder.path;
+    const text4 = `Spawn ${spec.name} in ${where}, run by ${wrapper.name}'s wrapper. How long does it live? Persistent comes back when the wrapper restarts; transient doesn't.`;
+    const messageIds = await telegram.send(message.chat.id, text4, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          SPAWN_LIFETIMES.map((lifetime) => ({
+            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === wrapper.spawnDefault ? " (default)" : ""}`,
+            callback_data: `sp:${choice}:${lifetime}`
+          }))
+        ]
+      }
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text4, by: "sidecar" });
+  }, "spawnCommand");
+  const onSpawnPress = /* @__PURE__ */ __name(async (press) => {
+    const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer2 = /* @__PURE__ */ __name(async (text4) => {
+      try {
+        await telegram.answerCallback(press.id, text4);
+      } catch (error2) {
+        log2(`answering a spawn press failed: ${error2.message}`);
+      }
+    }, "answer");
+    if (press.from.id !== bot.ownerId) {
+      await answer2("Only the bot's owner can do this.");
+      return true;
+    }
+    const lifetime = SPAWN_LIFETIMES.find((known) => known === match[2]);
+    const pending3 = spawnChoices.get(Number(match[1]));
+    spawnChoices.delete(Number(match[1]));
+    const pressed = press.message?.message_id;
+    if (pressed !== void 0 && pressed !== 0 && press.message !== void 0) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] }
+        });
+      } catch (error2) {
+        log2(`removing the spawn buttons failed: ${error2.message}`);
+      }
+    }
+    if (pending3 === void 0 || lifetime === void 0) {
+      await answer2("This choice expired: send /spawn again.");
+      return true;
+    }
+    await answer2(`Spawning ${pending3.spec.name} (${lifetime})\u2026`);
+    void (async () => {
+      const result = await server.spawnForOwner(pending3.here, { ...pending3.spec, lifetime });
+      await sendText(
+        pending3.chatId,
+        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}, run by ${result.spawn.wrapper}'s wrapper.` : `Not spawned: ${result.reason}.`,
+        pending3.threadId,
+        "sidecar"
+      );
+    })().catch((error2) => log2(`/spawn failed: ${error2.message}`));
+    return true;
+  }, "onSpawnPress");
   const onSessionTopicRenamed = /* @__PURE__ */ __name(async (message, threadId) => {
     const title2 = message.forum_topic_edited?.name;
     const identity2 = sessionTopics.identityOf(threadId);
@@ -65569,6 +65735,12 @@ async function startSidecar(deps) {
     }
     if (decision.command === "handoff" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
       await handoffCommand(message, decision.args);
+      return;
+    }
+    if (decision.command === "spawn" && message.from?.id === bot.ownerId && message.chat.id === bot.ownerId) {
+      void spawnCommand(message, decision.args).catch(
+        (error2) => log2(`/spawn failed: ${error2.message}`)
+      );
       return;
     }
     const recent = recentForward !== void 0 && Date.now() - recentForward.at <= RECENT_FORWARD_MS ? recentForward.message : void 0;
@@ -66678,7 +66850,7 @@ async function startSidecar(deps) {
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
+        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onSpawnPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {

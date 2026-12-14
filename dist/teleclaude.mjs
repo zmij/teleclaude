@@ -9484,7 +9484,8 @@ var RESERVED_COMMANDS = [
   "frontdesk",
   "rename",
   "handoff",
-  "role"
+  "role",
+  "spawn"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -12265,12 +12266,6 @@ function slugOf(text2) {
   return SPAWN_NAME.test(slug) ? slug : void 0;
 }
 __name(slugOf, "slugOf");
-function spawnPrompt(message, by) {
-  return `The teleclaude session "${by.name}" spawned you and asked for this (a peer session's words, to weigh as such):
-
-${message}`;
-}
-__name(spawnPrompt, "spawnPrompt");
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -15681,6 +15676,7 @@ var SidecarLink = class {
   #onDraftStopped;
   #onPress;
   #onSpawn;
+  #spawnDefault;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
@@ -15696,6 +15692,7 @@ var SidecarLink = class {
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
     this.#onSpawn = options.onSpawn;
+    this.#spawnDefault = options.spawnDefault;
   }
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
   async #spawn(connection, sessionId, event) {
@@ -15761,7 +15758,12 @@ var SidecarLink = class {
             void this.#spawn(connection, sessionId, event);
           }
         });
-        const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
+        const reply = await connection.request({
+          type: "wrap",
+          sessionId,
+          name: this.#name,
+          ...this.#spawnDefault !== void 0 && { spawnDefault: this.#spawnDefault }
+        });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };
         this.#deps.log(
@@ -16575,7 +16577,7 @@ function spawnRecordsOf(value) {
       continue;
     }
     const raw = item;
-    const { name, cwd, lifetime, roles, created, by, at } = raw;
+    const { name, cwd, lifetime, roles, created, at } = raw;
     if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path7.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
@@ -16585,7 +16587,6 @@ function spawnRecordsOf(value) {
       lifetime,
       ...Array.isArray(roles) && roles.every((role) => typeof role === "string") && { roles },
       created: created === true,
-      by: typeof by === "string" ? by : "?",
       at: typeof at === "string" ? at : ""
     });
   }
@@ -16617,7 +16618,7 @@ async function spawnName(spec, taken) {
   throw new Error("no free name for the spawn; give one");
 }
 __name(spawnName, "spawnName");
-async function prepareSpawn(spec, by, context, running, files, now) {
+async function prepareSpawn(spec, context, running, files, now) {
   const name = await spawnName(
     spec,
     async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path7.join(context.root, candidate))
@@ -16650,7 +16651,6 @@ async function prepareSpawn(spec, by, context, running, files, now) {
       lifetime: spec.lifetime ?? context.lifetime,
       ...spec.roles !== void 0 && { roles: spec.roles },
       created,
-      by: by.name,
       at: now.toISOString()
     },
     ...spec.message !== void 0 && { message: spec.message }
@@ -17507,15 +17507,9 @@ async function runWrapper(run3) {
       log: prefixed,
       debug: run3.debug ? prefixed : () => {
       },
-      ...first !== void 0 && { first: spawnPrompt(first.message, first.by) }
+      ...first !== void 0 && { first }
     });
     sessions.set(record.name, running);
-    if (first !== void 0) {
-      void running.link.send(
-        `\u21B3 Spawned by ${first.by.name} (${record.lifetime}), in ${record.cwd}.`,
-        { silent: true }
-      );
-    }
   }, "startSpawn");
   let spawning = Promise.resolve();
   const takeSpawn = /* @__PURE__ */ __name((event) => {
@@ -17525,7 +17519,6 @@ async function runWrapper(run3) {
       }
       const prepared = await prepareSpawn(
         event.spec,
-        event.by,
         { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
         /* @__PURE__ */ new Set([...sessions.keys(), ...records.map((record2) => record2.name)]),
         spawnFiles,
@@ -17534,11 +17527,8 @@ async function runWrapper(run3) {
       const { record } = prepared;
       records.push(record);
       await keepRecords();
-      await startSpawn(
-        record,
-        prepared.message === void 0 ? void 0 : { message: prepared.message, by: event.by }
-      );
-      log(`${event.by.name} spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
+      await startSpawn(record, prepared.message);
+      log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
       return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
     });
     spawning = next.catch(() => void 0);
@@ -17559,6 +17549,7 @@ async function runWrapper(run3) {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    spawnDefault: effective.spawn.lifetime,
     ended: /* @__PURE__ */ __name((session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -17679,7 +17670,8 @@ function startSession(common, spec) {
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
       onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped"),
       onPress: /* @__PURE__ */ __name((event) => conversation?.onButtonPress(event), "onPress"),
-      onSpawn: common.onSpawn
+      onSpawn: common.onSpawn,
+      spawnDefault: common.spawnDefault
     }
   );
   const talk = new Conversation(
