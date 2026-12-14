@@ -29,6 +29,7 @@ harness:
   plugins: [plugins/mine]
   settings: settings.json
   tools: { allow: ["Bash(git *)"], deny: [WebFetch, WebSearch] }
+  args: [--permission-mode, auto, --max-turns, 5]
 model:
   name: opus
   effort: high
@@ -49,6 +50,7 @@ describe("parseWrapperConfig", () => {
       settings: "/etc/wrap/settings.json",
       allowTools: ["Bash(git *)"],
       denyTools: ["WebFetch", "WebSearch"],
+      args: ["--permission-mode", "auto", "--max-turns", "5"],
       model: "opus",
       effort: "high",
       bots: new Map([["my_bot", { roles: ["designer", "reviewer"] }]]),
@@ -56,7 +58,14 @@ describe("parseWrapperConfig", () => {
   });
 
   it("takes an empty file, and a bot without roles", () => {
-    const empty = { file: FILE, addDirs: [], plugins: [], allowTools: [], denyTools: [] };
+    const empty = {
+      file: FILE,
+      addDirs: [],
+      plugins: [],
+      allowTools: [],
+      denyTools: [],
+      args: [],
+    };
     expect(parse("")).toEqual({ ...empty, bots: new Map() });
     expect(parse("# nothing\n")).toEqual({ ...empty, bots: new Map() });
     expect(parse("teleclaude: { bots: { a: , b: {} } }\nspawn:\n").bots).toEqual(
@@ -161,6 +170,10 @@ describe("effectiveRun", () => {
         "opus",
         "--effort",
         "high",
+        "--permission-mode",
+        "auto",
+        "--max-turns",
+        "5",
       ],
     });
   });
@@ -225,6 +238,27 @@ describe("effectiveRun", () => {
         { bot: "c", roles: [] },
       ],
     });
+  });
+
+  it("lets a flag after -- replace the same flag of harness.args", () => {
+    const config = parse("harness: { args: [--permission-mode, auto, --max-turns, 5] }");
+    expect(effectiveRun(run("--", "--permission-mode=plan"), config, "/launch").configArgs).toEqual(
+      ["--max-turns", "5"],
+    );
+    expect(effectiveRun(run("--", "--max-turns", "9"), config, "/launch").configArgs).toEqual([
+      "--permission-mode",
+      "auto",
+    ]);
+  });
+
+  it("refuses in harness.args the flags the wrapper sets itself", () => {
+    expect(() => parse("harness: { args: [--model, opus, --resume, abc] }")).toThrowError(
+      "harness.args: --resume can't go to claude here",
+    );
+    expect(() => parse("harness: { args: [--output-format=json] }")).toThrowError(
+      WrapperConfigError,
+    );
+    expect(() => parse("harness: { args: --model }")).toThrowError("harness.args must be a list");
   });
 
   it("passes inline harness settings to claude as JSON", () => {

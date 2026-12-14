@@ -468,7 +468,6 @@ async function runWrapper(run: RunArgs): Promise<number> {
         [target.bot.name, roles],
         ...others.map((other): [string, string[]] => [other.bot, other.roles]),
       ]),
-      ...(run.permissionMode !== undefined && { permissionMode: run.permissionMode }),
       ...(shell !== undefined && { shell }),
       configArgs: effective.configArgs,
       extraArgs: run.extraArgs,

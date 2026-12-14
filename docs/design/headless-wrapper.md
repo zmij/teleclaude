@@ -65,7 +65,10 @@ A new executable, `teleclaude` (`dist/teleclaude.mjs`, run as `teleclaude run`),
 service instead of `claude`:
 
 1. Starts `claude -p --input-format stream-json --output-format stream-json --verbose
-   --permission-mode <mode> [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set.
+   [--resume <id>]` in the project folder, with `TELECLAUDE_BOT` set. claude's other arguments
+   come from the wrapper config and from what follows `--`, such as
+   `teleclaude run -- --permission-mode auto` (see
+   [Running as a service](../running-as-a-service.md#the-wrapper-config)).
 2. On the first start, writes one user message: `/teleclaude connect`. The plugin attaches the
    session to the bot exactly as in an interactive session; from then on Telegram messages reach
    the session the way they do today (the plugin submits them between turns).
