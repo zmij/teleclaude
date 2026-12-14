@@ -42,7 +42,12 @@ export interface ConfigPlace {
 /** What an extension may use. */
 export interface ExtensionSdk<C = unknown> {
   readonly name: string;
-  readonly bot: { name: string; ownerId: number };
+  readonly bot: {
+    name: string;
+    ownerId: number;
+    /** Whether a person has access to the bot now (allowlists, roles); asked when needed. */
+    hasAccess: (userId: number) => boolean;
+  };
   /** Its config section, as `parseConfig` returned it. */
   readonly config: C;
   readonly log: ExtensionLog;
@@ -73,6 +78,12 @@ export interface ExtensionSdk<C = unknown> {
      * (a route's `notify`). Rejects when the bot may not post there.
      */
     notify: (target: "owner" | number, text: string) => Promise<void>;
+    /** An app of the bot, if there is one by that id (discarded ones too, marked). */
+    get: (appId: string) => AppInfo | undefined;
+    /** Whether a person may open an app (its `access`). */
+    canOpen: (appId: string, userId: number) => Promise<boolean>;
+    /** The app's direct link (`t.me/<bot>/<name>?startapp=<param>`), when it has one. */
+    directLink: (appId: string, param?: string) => string | undefined;
   };
   readonly tools: {
     /** A tool for the sessions attached to the bot (an MCP tool in each). */
@@ -237,6 +248,17 @@ export interface AppContext {
   isolation: "path" | "sandbox";
 }
 
+/** An app as `apps.get` describes it. */
+export interface AppInfo {
+  id: string;
+  title: string;
+  isolation: "path" | "sandbox";
+  /** Discarded: its pages and routes are gone. */
+  discarded: boolean;
+  /** Its routes of extensions' route types: the route's name, type and handler params. */
+  routes: { name: string; type: string; params: Record<string, unknown> }[];
+}
+
 /** Who asks: a Telegram user signed in to the app. */
 export interface AppPerson {
   userId: number;
@@ -329,6 +351,11 @@ export interface Caller {
   identity: string;
   name?: string;
   roles: string[];
+  /**
+   * Whether the bot may post in a chat for this session, as the core's `send`
+   * checks it: a tool posting for its caller asks first.
+   */
+  maySendTo: (chatId: number) => boolean;
 }
 
 export interface ToolResult {
@@ -371,6 +398,8 @@ export interface ButtonPress {
   data: string;
   chatId: number;
   messageId: number;
+  /** The message's forum topic, if any. */
+  threadId?: number;
   user: { id: number; username?: string };
 }
 
@@ -378,6 +407,8 @@ export interface ButtonPress {
 export interface ButtonAnswer {
   toast?: string;
   alert?: boolean;
+  /** A message only the presser sees, sent before the toast (a link to sign in, say). */
+  ephemeral?: { text: string; buttons?: ExtensionButton[][] };
 }
 
 export interface SendOptions {

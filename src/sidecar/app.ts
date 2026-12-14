@@ -3052,11 +3052,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (press.data === undefined || message === undefined) {
       return false;
     }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
     return extensions.onPress(
       press.data,
       {
         chatId: message.chat.id,
         messageId: message.message_id,
+        ...(threadOfPress !== undefined && { threadId: threadOfPress }),
         user: {
           id: press.from.id,
           ...(press.from.username !== undefined && { username: press.from.username }),
@@ -3067,6 +3069,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await telegram.answerCallback(press.id, text, alert);
         } catch (error) {
           log(`answering a button press failed: ${(error as Error).message}`);
+        }
+      },
+      async (text, keyboard) => {
+        // Only the presser sees it (Bot API 10.4), sent before the press is answered.
+        try {
+          await telegram.callApi("sendMessage", {
+            chat_id: message.chat.id,
+            text,
+            ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+            ...(keyboard !== undefined && { reply_markup: keyboard }),
+            ephemeral_message_parameters: { callback_query_id: press.id },
+          });
+        } catch (error) {
+          log(`sending a message to a presser failed: ${(error as Error).message}`);
         }
       },
     );
@@ -3656,6 +3672,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   // Extensions (extensions:): loaded into this sidecar when the bot's config turns them on.
   const extensions = new ExtensionHost({
     bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
     sections: bot.extensions ?? [],
     load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
     bundled:
@@ -3677,6 +3694,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               }
               await sendText(target, text, undefined, "sidecar", { silent: true });
             },
+            get: (appId) => {
+              const app = apps?.get(appId);
+              return app === undefined
+                ? undefined
+                : {
+                    id: app.id,
+                    title: app.title,
+                    isolation: app.spec.isolation,
+                    discarded: app.discardedAt !== undefined,
+                    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
+                      route.handler.type === "extension"
+                        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
+                        : [],
+                    ),
+                  };
+            },
+            canOpen: async (appId, userId) => {
+              const app = apps?.get(appId);
+              return (
+                app !== undefined &&
+                (await apps?.openerAccess(app.spec.access, userId)) !== undefined
+              );
+            },
+            directLink: (appId, param) => apps?.directLink({ id: appId }, param),
           },
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),

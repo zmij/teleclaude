@@ -3,6 +3,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import {
+  type AppInfo,
   type AppPageDefinition,
   type AppPushEvent,
   type AppRouteTypeDefinition,
@@ -116,10 +117,15 @@ export function bundledManifests(distDir: string): ReadonlyMap<string, BundledMa
 export interface HostApps {
   push: (appId: string, event: AppPushEvent) => void;
   notify: (target: "owner" | number, text: string) => Promise<void>;
+  get: (appId: string) => AppInfo | undefined;
+  canOpen: (appId: string, userId: number) => Promise<boolean>;
+  directLink: (appId: string, param?: string) => string | undefined;
 }
 
 export interface ExtensionHostDeps {
   bot: { name: string; ownerId: number; fileKey: string };
+  /** Whether a person has access to the bot now (default: only the owner). */
+  hasAccess?: (userId: number) => boolean;
   sections: readonly ExtensionSection[];
   load: ExtensionLoader;
   events: Logger;
@@ -289,7 +295,11 @@ export class ExtensionHost {
     };
     return {
       name,
-      bot: { name: deps.bot.name, ownerId: deps.bot.ownerId },
+      bot: {
+        name: deps.bot.name,
+        ownerId: deps.bot.ownerId,
+        hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
+      },
       config,
       log: {
         debug: (event, message, attributes) => log.debug(event, message, attributes),
@@ -341,6 +351,9 @@ export class ExtensionHost {
           }
           await apps.notify(target, text);
         },
+        get: (appId) => deps.apps?.()?.get(appId),
+        canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
+        directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
       },
       tools: {
         register: (definition) => {
@@ -674,6 +687,8 @@ export class ExtensionHost {
     data: string,
     press: Omit<ButtonPress, "data">,
     answer: (text?: string, alert?: boolean) => Promise<void>,
+    /** Sends a message only the presser sees (before the press is answered). */
+    ephemeral?: (text: string, keyboard: InlineKeyboard | undefined) => Promise<void>,
   ): Promise<boolean> {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
@@ -687,6 +702,13 @@ export class ExtensionHost {
     }
     try {
       const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      if (result?.ephemeral !== undefined && ephemeral !== undefined) {
+        const { text, buttons } = result.ephemeral;
+        await ephemeral(
+          text,
+          buttons === undefined ? undefined : extensionKeyboard(prefixed(loaded.name, buttons)),
+        );
+      }
       await answer(result?.toast, result?.alert);
     } catch (error) {
       this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {

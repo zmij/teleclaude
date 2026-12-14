@@ -19,7 +19,7 @@ import { MessageStore } from "../src/sidecar/store.js";
 import probeExtension, { probe } from "./fixtures/extensions/probe.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const CALLER = { identity: "id-1", name: "main", roles: [] };
+const CALLER = { identity: "id-1", name: "main", roles: [], maySendTo: () => true };
 
 describe("extensions config", () => {
   it("turns an extension on by its section; false turns it off", () => {

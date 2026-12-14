@@ -168,6 +168,10 @@ GitHub sign-in needs:
   channel, say, when they sign in or out).
 - **Notices.** An extension tells the owner, or a chat the bot may post in, of what an app did (a
   route's `notify`).
+- **Apps from outside a request.** For a button under a message (GitHub's Approve), an extension
+  looks up an app and its routes, asks whether a person may open it, and gets its direct link. A
+  press can answer with a message only the presser sees, and a tool asks whether the bot may post
+  in a chat for its caller, as `send` checks.
 
 Later steps add:
 
