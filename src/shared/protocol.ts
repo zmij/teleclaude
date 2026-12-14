@@ -58,7 +58,9 @@ import { ROLE_NAME, type SessionGuidance } from "./roles.js";
 import {
   parseSpawnSpec,
   parseSpawnStarted,
+  SPAWN_LIFETIMES,
   type SpawnEvent,
+  type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
 } from "./spawn.js";
@@ -722,7 +724,14 @@ type RequestKind =
    * as events on this connection instead of to the session's bridge. `name`
    * names the session's topic. Ends when the connection closes.
    */
-  | { id: number; type: "wrap"; sessionId: string; name: string }
+  | {
+      id: number;
+      type: "wrap";
+      sessionId: string;
+      name: string;
+      /** The lifetime its config gives a spawn that names none (`spawn.default`). */
+      spawnDefault?: SpawnLifetime;
+    }
   /**
    * The wrapper's coarse status, shown in the session topic's name (where the
    * owner's chat has topics): online, or waiting for the owner (a question or
@@ -2620,8 +2629,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "meter":
       return { id, type, sessionId };
-    case "wrap":
-      return { id, type, sessionId, name: field(record, "name", LIMITS.label) };
+    case "wrap": {
+      const { spawnDefault } = record;
+      if (
+        spawnDefault !== undefined &&
+        !(SPAWN_LIFETIMES as readonly unknown[]).includes(spawnDefault)
+      ) {
+        throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        name: field(record, "name", LIMITS.label),
+        ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
+      };
+    }
     case "wrap-status": {
       const status = record.status;
       if (typeof status !== "string" || !(WRAP_STATUSES as readonly string[]).includes(status)) {

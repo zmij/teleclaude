@@ -288,12 +288,15 @@ the owner's own; files follow the same rule.
   `via_ssh` means it runs on another host (its files are not on this machine).
   Answer with `session_send` to the sender's identity, only when there is something to say:
   two sessions acknowledging each other loop.
-- `spawn` starts a new session for a piece of work, run by a wrapper (`teleclaude run`) with its
-  harness, model and bots, in its own topic: your own wrapper when you run under one, else the one
-  you name in `wrapper` (or the only one). `folder` is `root` (a new folder, the default), `same`
-  (the wrapper's) or an existing absolute path; `message` is its first input, marked as your words;
-  `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. Follow up with
-  `session_send` to its name.
+- `spawn` starts a new interactive session for the user, run by a wrapper (`teleclaude run`) with
+  its harness, model and bots, in its own topic. Use it only when the user asks for a new session
+  ("do this big job in another session"): it is the user's act, and you carry it out for them; never
+  to hand your own work to another session. `message` is the user's request, written as theirs
+  (quote them where you can): the new session gets it as the owner's request. Your own wrapper
+  takes it when you run under one, else the one you name in `wrapper` (or the only one). `folder`
+  is `root` (a new folder, the default), `same` (the wrapper's) or an existing absolute path;
+  `lifetime` is `persistent` (revived when the wrapper restarts) or `transient`. The owner can also
+  spawn directly with `/spawn` in Telegram.
 - As the front desk you may get what was meant for another session: `meant_for` (the attribute
   says why: `not-owner`, someone else's private chat, which only the front desk answers; `offline`,
   that session is away and the bot passes its messages on). `meant_for_role` instead names a role

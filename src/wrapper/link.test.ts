@@ -319,7 +319,6 @@ describe("SidecarLink", () => {
       type: "spawn",
       request,
       spec: { folder: { kind: "root" }, name },
-      by: { name: "asker" },
       deadline: Date.now() + 30_000,
     });
     connections[0]?.emit(spawn("r1", "fresh"));
