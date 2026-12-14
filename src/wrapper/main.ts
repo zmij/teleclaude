@@ -20,7 +20,12 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { launcherPath, stableNodePath, wellKnownNodeDirs } from "../shared/cli-launcher.js";
+import {
+  launcherPath,
+  reexecNodePath,
+  stableNodePath,
+  wellKnownNodeDirs,
+} from "../shared/cli-launcher.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
   DEFAULT_WRAPPER_STALL,
@@ -344,14 +349,24 @@ async function restartOn(root: string): Promise<number> {
   const entry = entryOf(root);
   const args = [entry, ...process.argv.slice(2)];
   const env = { ...process.env, [UPDATED_FROM_ENV]: readBuild().version };
+  // Not process.execPath as it is: that is the resolved file (Homebrew's Cellar),
+  // which an upgrade removes; a link that follows upgrades, as the launcher has.
+  const { node, replaced } = await reexecNodePath(
+    process.execPath,
+    process.env.PATH,
+    wellKnownNodeDirs(homedir(), process.env),
+  );
+  if (replaced) {
+    log(`${process.execPath} is gone; running ${entry} with ${node}`);
+  }
   if (typeof process.execve === "function") {
     try {
-      process.execve(process.execPath, [process.execPath, ...args], env);
+      process.execve(node, [node, ...args], env);
     } catch (error) {
       log(`could not run ${entry} in place: ${(error as Error).message}; running it as a child`);
     }
   }
-  const child = spawn(process.execPath, args, { env, stdio: "inherit" });
+  const child = spawn(node, args, { env, stdio: "inherit" });
   const pass = (signal: NodeJS.Signals) => () => child.kill(signal);
   process.on("SIGTERM", pass("SIGTERM"));
   process.on("SIGINT", pass("SIGINT"));

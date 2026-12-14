@@ -145,6 +145,43 @@ export async function stableNodePath(
   return execPath;
 }
 
+/**
+ * The node to run the wrapper again with, after it updated itself. The running
+ * node's own path (`execPath`) is the resolved file, which a package manager's
+ * upgrade removes (Homebrew's Cellar), so a link that follows upgrades wins, as
+ * for a launcher ({@link stableNodePath}). When even the running node's file is
+ * gone, any `node` on PATH or in `extraDirs` serves, with `replaced` set so the
+ * caller can say which it took; with none, `execPath` stays.
+ */
+export async function reexecNodePath(
+  execPath: string,
+  pathList: string | undefined,
+  extraDirs: readonly string[] = [],
+  resolve: (file: string) => Promise<string> = realpath,
+  executable: (file: string) => Promise<void> = (file) => access(file, constants.X_OK),
+): Promise<{ node: string; replaced: boolean }> {
+  const stable = await stableNodePath(execPath, pathList, resolve, executable, extraDirs);
+  try {
+    await executable(stable);
+    return { node: stable, replaced: false };
+  } catch {
+    // the running node's file is gone (an upgrade): take any node there is
+  }
+  for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
+    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
+      continue;
+    }
+    const candidate = path.join(dir, "node");
+    try {
+      await executable(candidate);
+      return { node: candidate, replaced: true };
+    } catch {
+      // not there or not runnable: look further
+    }
+  }
+  return { node: execPath, replaced: false };
+}
+
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }

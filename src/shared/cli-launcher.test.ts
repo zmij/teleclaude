@@ -10,6 +10,7 @@ import {
   LAUNCHER_MARKER,
   launcherPath,
   launcherScript,
+  reexecNodePath,
   removeLauncher,
   stableNodePath,
   wellKnownNodeDirs,
@@ -111,6 +112,65 @@ describe("the node the launcher names", () => {
     expect(isTransientDir("/home/a/.local/bin")).toBe(false);
     // Only the folders themselves, not names that start the same.
     expect(isTransientDir("/runtime/bin")).toBe(false);
+  });
+});
+
+describe("the node the wrapper runs again with after updating itself", () => {
+  const cellar = "/opt/homebrew/Cellar/node/25.2.0/bin/node";
+  const upgraded = "/opt/homebrew/Cellar/node/25.3.0/bin/node";
+  const fake = (links: Record<string, string>) => ({
+    resolve: async (file: string): Promise<string> => {
+      const target = links[file];
+      if (target === undefined) {
+        throw new Error("ENOENT");
+      }
+      return target;
+    },
+    executable: async (file: string): Promise<void> => {
+      if (links[file] === undefined) {
+        throw new Error("ENOENT");
+      }
+    },
+  });
+
+  it("takes Homebrew's link, not the Cellar folder the running node resolves to", async () => {
+    const { resolve, executable } = fake({ [cellar]: cellar, "/opt/homebrew/bin/node": cellar });
+    expect(
+      await reexecNodePath(cellar, "/opt/homebrew/bin:/usr/bin", [], resolve, executable),
+    ).toEqual({ node: "/opt/homebrew/bin/node", replaced: false });
+  });
+
+  it("takes any node there is when the running one's folder went with an upgrade", async () => {
+    // brew upgrade node: the old Cellar folder is gone, the link points at the new one.
+    const { resolve, executable } = fake({
+      [upgraded]: upgraded,
+      "/opt/homebrew/bin/node": upgraded,
+    });
+    expect(
+      await reexecNodePath(
+        cellar,
+        "/run/user/1000/fnm_multishells/1_2/bin:/usr/bin",
+        wellKnownNodeDirs("/Users/alice"),
+        resolve,
+        executable,
+      ),
+    ).toEqual({ node: "/opt/homebrew/bin/node", replaced: true });
+  });
+
+  it("keeps the running node when nothing better is there", async () => {
+    const { resolve, executable } = fake({ [cellar]: cellar });
+    expect(await reexecNodePath(cellar, "/usr/bin", [], resolve, executable)).toEqual({
+      node: cellar,
+      replaced: false,
+    });
+  });
+
+  it("keeps the running node's path when no node can be found at all", async () => {
+    const { resolve, executable } = fake({});
+    expect(await reexecNodePath(cellar, "/usr/bin", [], resolve, executable)).toEqual({
+      node: cellar,
+      replaced: false,
+    });
   });
 });
 
