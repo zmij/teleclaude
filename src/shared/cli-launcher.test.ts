@@ -6,11 +6,13 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   installLauncher,
+  isTransientDir,
   LAUNCHER_MARKER,
   launcherPath,
   launcherScript,
   removeLauncher,
   stableNodePath,
+  wellKnownNodeDirs,
 } from "./cli-launcher.js";
 
 const run = promisify(execFile);
@@ -57,6 +59,58 @@ describe("the node the launcher names", () => {
     expect(await stableNodePath("/gone/node", "/opt/homebrew/bin", resolve, executable)).toBe(
       "/gone/node",
     );
+  });
+
+  it("finds the link in a well-known folder when PATH has no node", async () => {
+    expect(
+      await stableNodePath(
+        cellar,
+        "/usr/bin:/bin",
+        resolve,
+        executable,
+        wellKnownNodeDirs("/Users/alice"),
+      ),
+    ).toBe("/opt/homebrew/bin/node");
+  });
+
+  it("never takes a per-shell folder, such as fnm's multishells", async () => {
+    const real = "/home/a/.local/share/fnm/node-versions/v24.1.0/installation/bin/node";
+    const shell = "/run/user/1000/fnm_multishells/4242_1700000000000/bin/node";
+    const alias = "/home/a/.local/share/fnm/aliases/default/bin/node";
+    const fnm: Record<string, string> = { [real]: real, [shell]: real, [alias]: real };
+    const fnmResolve = async (file: string) => {
+      const target = fnm[file];
+      if (target === undefined) {
+        throw new Error("ENOENT");
+      }
+      return target;
+    };
+    const fnmExecutable = async (file: string) => {
+      if (fnm[file] === undefined) {
+        throw new Error("ENOENT");
+      }
+    };
+    expect(
+      await stableNodePath(
+        real,
+        "/run/user/1000/fnm_multishells/4242_1700000000000/bin:/usr/bin",
+        fnmResolve,
+        fnmExecutable,
+        wellKnownNodeDirs("/home/a"),
+      ),
+    ).toBe(alias);
+  });
+
+  it("knows per-shell, per-boot and temporary folders", () => {
+    expect(isTransientDir("/run/user/1000/fnm_multishells/1_2/bin")).toBe(true);
+    expect(
+      isTransientDir("/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin"),
+    ).toBe(true);
+    expect(isTransientDir("/private/tmp/x")).toBe(true);
+    expect(isTransientDir("/opt/homebrew/bin")).toBe(false);
+    expect(isTransientDir("/home/a/.local/bin")).toBe(false);
+    // Only the folders themselves, not names that start the same.
+    expect(isTransientDir("/runtime/bin")).toBe(false);
   });
 });
 

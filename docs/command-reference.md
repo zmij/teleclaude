@@ -49,7 +49,8 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude service install --config <file>`                 | Run the wrapper as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service)) |
 | `teleclaude service install --remote-control --dir <folder>` | The same for `claude remote-control`                                                                                                |
 | `teleclaude service list`                                    | The services it installed, with their state                                                                                         |
-| `teleclaude service status\|restart\|uninstall <name>`       | A service's state and logs, a graceful restart, or removing it                                                                      |
+| `teleclaude service status\|restart\|uninstall <name>`       | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                            |
+| `teleclaude service --help`                                  | The service commands and options (`--path`, `--dry-run`, ...)                                                                       |
 | `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a sidecar with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                       |
 | `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                    |
 

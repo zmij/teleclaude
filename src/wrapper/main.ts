@@ -4,13 +4,23 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { launcherPath, stableNodePath } from "../shared/cli-launcher.js";
+import { launcherPath, stableNodePath, wellKnownNodeDirs } from "../shared/cli-launcher.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
   DEFAULT_WRAPPER_STALL,
@@ -758,13 +768,13 @@ async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2));
   switch (parsed.kind) {
     case "help":
-      process.stdout.write(`${USAGE}\n`);
+      process.stdout.write(`${parsed.usage ?? USAGE}\n`);
       return 0;
     case "version":
       process.stdout.write(`teleclaude ${readBuild().version}\n`);
       return 0;
     case "error":
-      process.stderr.write(`teleclaude: ${parsed.message}\n\n${USAGE}\n`);
+      process.stderr.write(`teleclaude: ${parsed.message}\n\n${parsed.usage ?? USAGE}\n`);
       return 2;
     case "run":
       return runWrapper(parsed.run);
@@ -835,15 +845,32 @@ function serviceDeps(): ServiceDeps {
       throw error;
     }
   };
-  const nodePath = () => stableNodePath(process.execPath, process.env.PATH);
+  // A node that follows upgrades: on PATH, else in a well-known folder (Homebrew's
+  // link, fnm's default alias), as long as it is this one; never a per-shell folder.
+  const nodePath = () =>
+    stableNodePath(
+      process.execPath,
+      process.env.PATH,
+      undefined,
+      undefined,
+      wellKnownNodeDirs(home, process.env),
+    );
   return {
     platform: process.platform,
     home,
     uid: process.getuid?.() ?? 0,
     user: userInfo().username,
     cwd: process.cwd(),
-    pathList: process.env.PATH,
     readFile: readText,
+    tailFile: (file, lines) => tailLines(file, lines),
+    exists: async (file) => {
+      try {
+        await stat(file);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     writeFile: async (file, text) => {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text, { mode: 0o644 });
@@ -892,6 +919,31 @@ function serviceDeps(): ServiceDeps {
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
   };
+}
+
+/** The last lines of a file, read from its end (a log may be large); undefined when there is none. */
+async function tailLines(file: string, lines: number): Promise<string[] | undefined> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(file, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 64 * 1024);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    const text = buffer.toString("utf8").replace(/\n$/, "");
+    const all = text.split("\n");
+    // Reading from the middle of the file: the first line may be cut.
+    return (length < size ? all.slice(1) : all).slice(-lines);
+  } finally {
+    await handle.close();
+  }
 }
 
 /** The system as git-credential and github-token see it: the bot's sidecar, reached as ctl does. */
