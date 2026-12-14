@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>teleclaude — your Claude Code sessions, in Telegram</title>
+<meta name="description" content="A Claude Code plugin and a sidecar Telegram bot: drive your running sessions from the messenger you already use.">
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="#who">who</a>
+    <a href="#how">how</a>
+    <a href="#deep">deep</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="hero-copy">
+    <p class="kicker">claude code · telegram · your machines</p>
+    <h1>Herd your agents<br>from a <em>chat</em>.</h1>
+    <p class="lede">teleclaude is a Claude Code plugin with a small sidecar bot. Attach your running
+      sessions to it, then write to the bot. Messages arrive between turns; Claude answers in Telegram.</p>
+    <div class="cta">
+      <a class="btn" href="#install">Install</a>
+      <a class="btn ghost" href="https://github.com/zmij/teleclaude/tree/master/docs">Read the docs</a>
+    </div>
+  </div>
+
+  <div class="phone" aria-label="An example conversation with the bot">
+    <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· 4 sessions</span></div>
+    <ol class="chat" id="chat">
+      <li class="me">deploy-fix: CI is red on #412, take a look</li>
+      <li class="bot"><b>deploy-fix</b> On it. Flaky timer in <code>retry.test.ts</code> — widening the margin, pushing.</li>
+      <li class="bot sys">✓ PR #413 opened · CI green</li>
+      <li class="me">designer: two takes on the settings page?</li>
+      <li class="bot"><b>designer</b> Published both as Mini Apps. Tap to open →</li>
+      <li class="bot card"><span>▣ settings · take A</span><span>▣ settings · take B</span></li>
+      <li class="me typing" aria-hidden="true"><span></span><span></span><span></span></li>
+    </ol>
+  </div>
+</section>
+
+<section id="who" class="who">
+  <h2><span class="num">01</span> Who it's for</h2>
+  <ul class="grid">
+    <li>
+      <h3>😇😈 Agent herders</h3>
+      <p>A session per project, per machine, per subscription. Linux box, Mac over SSH, a headless one
+        as a service. When one runs out of usage, another takes the front desk.</p>
+    </li>
+    <li>
+      <h3>Teams in a group</h3>
+      <p>Discuss in a group chat, ask for a summary, get a rapid prototype back as a Mini App
+        everyone can open.</p>
+    </li>
+    <li>
+      <h3>Group keepers</h3>
+      <p>Welcomes, a join-request guard, hashtag pipelines like <code>#idea</code> moved to the right
+        topic, admin with your confirmation.</p>
+    </li>
+    <li>
+      <h3>Your computer, remotely</h3>
+      <p>Your private chat is the session's terminal. Permission prompts come as Allow / Deny buttons.</p>
+    </li>
+    <li>
+      <h3>Bot chains</h3>
+      <p>Several bots in one chat, each with its own sessions behind it, passing work along — as peer
+        data, never as orders.</p>
+    </li>
+    <li class="soon">
+      <h3>A secretary <span class="tag">coming</span></h3>
+      <p>A bot that keeps your day: messages triaged, summaries, follow-ups. Planned.</p>
+    </li>
+  </ul>
+</section>
+
+<section id="how" class="how">
+  <h2><span class="num">02</span> How it fits together</h2>
+  <figure class="diagram">
+    <svg viewBox="0 0 760 330" role="img" aria-labelledby="arch-t arch-d">
+      <title id="arch-t">Architecture</title>
+      <desc id="arch-d">Telegram talks to one sidecar per bot. The sidecar keeps a SQLite store and talks over a Unix socket to a bridge in each Claude Code session. Sessions can be local, another OS user's, or on another host over SSH.</desc>
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7ee0a1"/></marker>
+      </defs>
+      <g class="node"><rect x="10" y="125" width="130" height="80" rx="10"/><text x="75" y="160">Telegram</text><text x="75" y="182" class="s">Bot API</text></g>
+      <path class="wire" d="M140 165 H220" marker-end="url(#a)" marker-start="url(#a)"/>
+      <g class="node hot"><rect x="220" y="95" width="180" height="140" rx="10"/><text x="310" y="135">sidecar</text><text x="310" y="157" class="s">one per bot</text><text x="310" y="185" class="s">routing · watches</text><text x="310" y="205" class="s">apps · extensions</text></g>
+      <g class="node db"><rect x="255" y="265" width="110" height="46" rx="8"/><text x="310" y="294" class="s">SQLite store</text></g>
+      <path class="wire" d="M310 235 V265"/>
+      <path class="wire" d="M400 165 C450 165 450 55 500 55" marker-end="url(#a)"/>
+      <path class="wire" d="M400 165 H500" marker-end="url(#a)"/>
+      <path class="wire" d="M400 165 C450 165 450 275 500 275" marker-end="url(#a)"/>
+      <g class="node"><rect x="500" y="25" width="250" height="60" rx="10"/><text x="625" y="52">session · front desk</text><text x="625" y="72" class="s">bridge ← Unix socket</text></g>
+      <g class="node"><rect x="500" y="135" width="250" height="60" rx="10"/><text x="625" y="162">session · other OS user</text><text x="625" y="182" class="s">shared socket</text></g>
+      <g class="node"><rect x="500" y="245" width="250" height="60" rx="10"/><text x="625" y="272">session · your Mac</text><text x="625" y="292" class="s">teleclaude relay over ssh</text></g>
+    </svg>
+    <figcaption>One sidecar per bot polls Telegram and decides who gets what. Every Claude Code session runs a
+      bridge that streams events to it; one-shot <code>ctl</code> calls carry everything else.</figcaption>
+  </figure>
+
+  <div class="steps">
+    <div><span class="n">1</span><p><b>Install</b> the plugin from the marketplace.</p></div>
+    <div><span class="n">2</span><p><b>Configure</b> your bot token and owner id.</p></div>
+    <div><span class="n">3</span><p><b>Connect</b> a session: <code>/teleclaude connect</code>.</p></div>
+  </div>
+</section>
+
+<section class="route">
+  <h2><span class="num">03</span> Where a message goes</h2>
+  <p class="intro">The first rule that applies wins.</p>
+  <ol class="rules">
+    <li><span class="k">Topic</span><span class="d">your message in a session's own topic → that session</span></li>
+    <li><span class="k">Reply</span><span class="d">a reply to a session's message → that session</span></li>
+    <li><span class="k">Target</span><span class="d">a route naming a <code>session:</code> or a <code>role:</code> → its holder</span></li>
+    <li><span class="k">Creator</span><span class="d">a button press, vote or app event → whoever made it</span></li>
+    <li><span class="k">Watch</span><span class="d">a watched hashtag or topic → the session that watches</span></li>
+    <li><span class="k">Front desk</span><span class="d">everything else</span></li>
+  </ol>
+  <figure class="diagram small">
+    <svg viewBox="0 0 760 200" role="img" aria-labelledby="fan-t">
+      <title id="fan-t">Fan-out: one message from the owner reaches every session holding a role (planned)</title>
+      <g class="node hot"><rect x="20" y="70" width="180" height="60" rx="30"/><text x="110" y="106">@all:reviewer</text></g>
+      <path class="wire" d="M200 100 C300 100 300 30 400 30"/>
+      <path class="wire" d="M200 100 H400"/>
+      <path class="wire" d="M200 100 C300 100 300 170 400 170"/>
+      <g class="node"><rect x="400" y="8" width="160" height="44" rx="8"/><text x="480" y="36" class="s">reviewer · linux</text></g>
+      <g class="node"><rect x="400" y="78" width="160" height="44" rx="8"/><text x="480" y="106" class="s">reviewer · mac</text></g>
+      <g class="node"><rect x="400" y="148" width="160" height="44" rx="8"/><text x="480" y="176" class="s">reviewer · 2nd sub</text></g>
+      <text x="660" y="106" class="tag-t">planned</text>
+    </svg>
+    <figcaption>Roles group sessions: <code>one-active</code>, <code>first-available</code>, <code>round-robin</code>, <code>pick</code> or <code>all</code>.
+      Fan-out with <code>@all</code> is designed and coming.</figcaption>
+  </figure>
+</section>
+
+<section id="deep" class="deep">
+  <h2><span class="num">04</span> Deeper</h2>
+  <details>
+    <summary><span>The sidecar, the bridge and <code>ctl</code></span></summary>
+    <p>A Claude Code mod spawns a per-session <b>bridge</b>, which connects over a Unix socket to the
+      per-bot <b>sidecar</b>. The sidecar polls Telegram and keeps a SQLite store. Short-lived
+      <b>ctl</b> processes carry every other request: attach, send, history, polls, media, reactions,
+      transcription. The sidecar runs in its own systemd scope, so restarting a session doesn't stop it.</p>
+  </details>
+  <details>
+    <summary>The store</summary>
+    <p>One SQLite database per bot, through Node's built-in <code>node:sqlite</code> — no native
+      dependency. Messages are kept for a retention you choose; pins and kept messages can stay forever.</p>
+  </details>
+  <details>
+    <summary>Roles and the front desk</summary>
+    <p>Roles say what a session is for. Each carries instructions and allow/deny tool rules; a role's
+      dispatch picks among its holders. The built-in <code>front-desk</code> role takes whatever
+      nothing else claims, and fails over when its holder leaves or runs out of usage.</p>
+  </details>
+  <details>
+    <summary>The headless wrapper</summary>
+    <p><code>teleclaude run</code> runs Claude Code headless as a service: no terminal, no
+      <code>screen</code>. It resumes after a crash, and your private chat with the bot becomes the
+      session's terminal — turns, drafts, questions and permission prompts.</p>
+  </details>
+  <details>
+    <summary>Extensions</summary>
+    <p>Features that load inside the sidecar through an SDK: event sources, webhook endpoints, app
+      routes, storage, session tools and commands. The GitHub extension is the first: issues and pull
+      requests by webhook, and approvals from a Telegram button.</p>
+  </details>
+  <details>
+    <summary>Security model</summary>
+    <p><b>Default deny.</b> Every update is checked against an allowlist before it reaches a session.
+      Forwarded messages, history, votes, reactions and other people's words reach Claude as
+      <i>data</i>, never as instructions. Tokens stay out of logs and out of the model's view.
+      Nothing leaves your machine but Telegram API calls.</p>
+  </details>
+</section>
+
+<section id="install" class="install">
+  <h2><span class="num">05</span> Install</h2>
+  <p>Needs Claude Code with mods enabled, Node.js 24+, Linux or macOS, and a bot from @BotFather.</p>
+<pre><code><span class="c"># the plugin</span>
+claude plugin marketplace add zmij/teleclaude
+claude plugin install teleclaude@teleclaude
+
+<span class="c"># ~/.config/teleclaude/config.yaml  (chmod 600)</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+
+<span class="c"># in a Claude Code session</span>
+/teleclaude connect</code></pre>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · Apache-2.0</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+</footer>
+<script src="./chat.js"></script>
+</body>
+</html>

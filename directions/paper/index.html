@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>teleclaude — a messenger for your coding agents</title>
+<meta name="description" content="teleclaude connects Claude Code sessions to a Telegram bot of your own.">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header class="masthead">
+  <span class="brand">teleclaude</span>
+  <span class="issue">Claude Code × Telegram</span>
+  <a href="https://github.com/zmij/teleclaude">GitHub</a>
+</header>
+
+<main>
+<section class="opening">
+  <h1>A messenger for the agents working on your machines.</h1>
+  <p class="standfirst">teleclaude is a Claude Code plugin with a small sidecar bot. Attach your sessions
+    to a Telegram bot of your own; write to it from anywhere; Claude answers between turns.</p>
+  <figure class="plate">
+    <svg viewBox="0 0 900 260" role="img" aria-labelledby="p1">
+      <title id="p1">You, the bot and your sessions: messages travel from your phone through the bot's sidecar to the right session.</title>
+      <g class="ink">
+        <rect x="20" y="70" width="90" height="150" rx="16"/>
+        <line x1="50" y1="88" x2="80" y2="88"/>
+        <rect x="35" y="108" width="55" height="18" rx="9" class="fill"/>
+        <rect x="45" y="134" width="55" height="18" rx="9"/>
+        <rect x="35" y="160" width="40" height="18" rx="9" class="fill"/>
+        <text x="65" y="246" class="cap">you</text>
+
+        <path d="M120 145 C200 145 220 145 300 145" class="flow"/>
+        <circle cx="380" cy="145" r="70"/>
+        <text x="380" y="140" class="lbl">sidecar</text>
+        <text x="380" y="162" class="cap">routes · remembers</text>
+
+        <path d="M450 145 C540 145 560 50 650 50" class="flow"/>
+        <path d="M450 145 H650" class="flow"/>
+        <path d="M450 145 C540 145 560 240 650 240" class="flow"/>
+        <rect x="650" y="25" width="220" height="50"/><text x="760" y="56" class="lbl s">front desk</text>
+        <rect x="650" y="120" width="220" height="50"/><text x="760" y="151" class="lbl s">project-a</text>
+        <rect x="650" y="215" width="220" height="40"/><text x="760" y="241" class="lbl s">designer</text>
+      </g>
+    </svg>
+    <figcaption><b>Fig. 1</b> — One bot, many sessions. The sidecar decides who answers.</figcaption>
+  </figure>
+</section>
+
+<section class="uses">
+  <h2>Six ways people use it</h2>
+  <div class="cols">
+    <article><h3>Herding agents</h3><p>Sessions on several machines and several subscriptions, each
+      in its own topic of your private chat. When one runs out of usage, another takes the front desk.
+      Mischief optional.</p></article>
+    <article><h3>Working as a team</h3><p>Discuss a project in a group, ask for a summary, get a
+      prototype back as a Mini App the whole group can open.</p></article>
+    <article><h3>Keeping a group</h3><p>Welcomes, a guard for join requests, <code>#hashtag</code>
+      pipelines, topic watches, administration with your confirmation.</p></article>
+    <article><h3>Reaching your computer</h3><p>Run a session headless; your private chat with the bot
+      is its terminal, permission prompts included.</p></article>
+    <article><h3>Chains of bots</h3><p>Several bots in one chat, each fronting its own sessions,
+      handing work along. Peers' words always arrive as data.</p></article>
+    <article class="planned"><h3>A secretary</h3><p><span class="badge">Planned</span> Triage, summaries
+      and follow-ups for your day.</p></article>
+  </div>
+</section>
+
+<section class="figure-row">
+  <div class="text">
+    <h2>Routing, in one page</h2>
+    <p>Every update climbs the same ladder. The first rung that fits decides where it goes; anything
+      unclaimed lands with the front desk.</p>
+    <p class="aside">Roles name what a session is for. A role's dispatch picks among its holders —
+      one active, first available, round robin, a chooser you write, or all of them.</p>
+  </div>
+  <figure class="plate">
+    <svg viewBox="0 0 420 380" role="img" aria-labelledby="p2">
+      <title id="p2">The routing ladder: topic, reply, target, creator, watch, front desk.</title>
+      <g class="ladder">
+        <g><rect x="30" y="10" width="360" height="48"/><text x="50" y="40">1 · Topic</text><text x="370" y="40" class="r">its session</text></g>
+        <g><rect x="30" y="70" width="360" height="48"/><text x="50" y="100">2 · Reply</text><text x="370" y="100" class="r">the author</text></g>
+        <g><rect x="30" y="130" width="360" height="48"/><text x="50" y="160">3 · Target</text><text x="370" y="160" class="r">session or role</text></g>
+        <g><rect x="30" y="190" width="360" height="48"/><text x="50" y="220">4 · Creator</text><text x="370" y="220" class="r">buttons, polls, apps</text></g>
+        <g><rect x="30" y="250" width="360" height="48"/><text x="50" y="280">5 · Watch</text><text x="370" y="280" class="r">tags and topics</text></g>
+        <g class="last"><rect x="30" y="310" width="360" height="56"/><text x="50" y="344">6 · Front desk</text><text x="370" y="344" class="r">everything else</text></g>
+      </g>
+    </svg>
+    <figcaption><b>Fig. 2</b> — First match wins.</figcaption>
+  </figure>
+</section>
+
+<section class="numbers">
+  <div><b>1</b><span>sidecar per bot</span></div>
+  <div><b>n</b><span>sessions per bot, across OS users and hosts</span></div>
+  <div><b>0</b><span>servers of ours: nothing leaves your machine but Telegram API calls</span></div>
+</section>
+
+<section class="deep">
+  <h2>For the curious</h2>
+  <p class="lead">The short version above is enough to start. Each note below opens a level deeper.</p>
+  <details><summary>Processes</summary>
+    <p>A Claude Code mod spawns a <b>bridge</b> per session; it connects over a Unix socket to the
+      per-bot <b>sidecar</b>, which polls Telegram. One-shot <b>ctl</b> processes carry every other
+      request — attach, send, history, polls, media, reactions, transcription — and print one JSON line.</p></details>
+  <details><summary>Storage</summary>
+    <p>One SQLite database per bot, via Node's built-in <code>node:sqlite</code>. Its schema is a
+      baseline plus migration steps; a database written by a newer version is refused.</p></details>
+  <details><summary>Sharing</summary>
+    <p>Other OS users' sessions attach through a shared socket; sessions on other hosts come in over
+      SSH with <code>teleclaude relay</code>. They act as themselves, never as you.</p></details>
+  <details><summary>Running unattended</summary>
+    <p>Remote control, or the headless wrapper <code>teleclaude run</code> as a systemd user service or
+      launchd agent: it resumes after a crash and lets the current turn finish on stop.</p></details>
+  <details><summary>Extending</summary>
+    <p>Mini Apps a session publishes in one call; widgets in messages; your own commands answered by a
+      program; extensions loaded in the sidecar through an SDK — the first is GitHub, with webhooks
+      and approvals from a button.</p></details>
+  <details><summary>Security</summary>
+    <p>Default deny: every update is checked against an allowlist. Forwarded messages, history,
+      votes, reactions and other people's words reach Claude as data, never as instructions. Tokens
+      never reach logs or the model.</p></details>
+</section>
+
+<section class="start">
+  <h2>Getting started</h2>
+  <ol class="howto">
+    <li><span>Install the plugin</span>
+<pre>claude plugin marketplace add zmij/teleclaude
+claude plugin install teleclaude@teleclaude</pre></li>
+    <li><span>Tell it your bot</span>
+<pre># ~/.config/teleclaude/config.yaml
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789</pre></li>
+    <li><span>Connect a session</span><pre>/teleclaude connect</pre></li>
+  </ol>
+  <p class="req">Requires Claude Code with mods enabled, Node.js 24+, Linux or macOS.
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a> ·
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md">Configuration</a> ·
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md">Routing</a></p>
+</section>
+</main>
+
+<footer><span>teleclaude — Apache License 2.0</span><a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a></footer>
+</body>
+</html>
