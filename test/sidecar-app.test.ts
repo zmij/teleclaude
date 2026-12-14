@@ -1710,18 +1710,33 @@ describe("sidecar with Telegram, store and sessions", () => {
 
     it("makes a request right after the comment wait for the forwards still coming", async () => {
       await attachedSession("a");
-      await telegram.receive(dm(OWNER, "apply these comments"));
-      const asked = request({
-        type: "history",
-        sessionId: "a",
-        range: { kind: "after-instruction" },
-      });
-      // The forwards trickle in after the request was made, well inside the quiet window.
-      for (const text of ["one", "two", "three"]) {
-        await new Promise((resolve) => setTimeout(resolve, QUIET_MS / 10));
-        await telegram.receive(forwarded(text));
+      // The quiet window is measured on Date.now(), which is frozen here, so the burst can't
+      // end however late a loaded runner fires the timers; the test ends it by moving the
+      // clock on. Timers stay real: the request's wait keeps re-checking the clock.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await telegram.receive(dm(OWNER, "apply these comments"));
+        let answered = false;
+        const asked = request({
+          type: "history",
+          sessionId: "a",
+          range: { kind: "after-instruction" },
+        }).finally(() => {
+          answered = true;
+        });
+        // The forwards trickle in after the request was made, inside the quiet window.
+        for (const text of ["one", "two", "three"]) {
+          await new Promise((resolve) => setTimeout(resolve, QUIET_MS / 10));
+          await telegram.receive(forwarded(text));
+        }
+        // Still waiting: the chat hasn't been quiet for the window yet.
+        await new Promise((resolve) => setTimeout(resolve, QUIET_MS * 2));
+        expect(answered).toBe(false);
+        vi.setSystemTime(Date.now() + QUIET_MS);
+        expect(texts(await asked)).toEqual(["one", "two", "three"]);
+      } finally {
+        vi.useRealTimers();
       }
-      expect(texts(await asked)).toEqual(["one", "two", "three"]);
     });
 
     it("counts without marking read, and filters unread", async () => {
