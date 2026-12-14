@@ -145,6 +145,25 @@ export function guidanceText(byBot: readonly (readonly [string, Guidance])[]): s
 }
 
 /**
+ * Where a role's instructions are for this session on one bot (#255), from
+ * the guidance in force there: held with or without instructions of its own,
+ * or not held (handed); unknown while the bot sent no guidance.
+ */
+export function roleStanding(
+  guidance: Guidance | undefined,
+  role: string,
+): "held" | "held-bare" | "handed" | "unknown" {
+  if (guidance === undefined) {
+    return "unknown";
+  }
+  const held = guidance.roles.find((entry) => entry.role === role);
+  if (held === undefined) {
+    return "handed";
+  }
+  return held.instructions !== undefined && held.instructions.trim() !== "" ? "held" : "held-bare";
+}
+
+/**
  * The first-time line for a role's work reaching a session that does not
  * hold the role (#255): the owner's instructions for it. Later work of the
  * same role relies on the context block.
