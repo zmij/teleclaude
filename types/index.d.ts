@@ -78,6 +78,8 @@ declare module "claude-code" {
       attachments: PersistedAttachments;
       /** What this session was last told about the front desk, per bot (true: it holds the role); survives plugin reloads. */
       "front-desk": Record<string, boolean>;
+      /** The one-active roles this session was last told it leads, per bot; survives plugin reloads. */
+      "role-leads": Record<string, string[]>;
     };
   }
 }

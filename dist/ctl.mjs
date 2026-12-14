@@ -32303,6 +32303,8 @@ var options = {
   // attach: where --roles come from: command (the plugin's, the default) or launch.
   "roles-from": { type: "string" },
   "was-front": { type: "boolean" },
+  // attach: the one-active roles the session was last told it leads (comma-separated).
+  leads: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -32501,6 +32503,7 @@ async function request(verb, sessionId) {
         ...values.takeover === true && { takeover: true },
         ...attachRoles(),
         ...values["was-front"] === true && { wasFront: true },
+        ...values.leads !== void 0 && values.leads !== "" && { leads: parseRoleList(values.leads) },
         ...values.model !== void 0 && values.model !== "" && { model: values.model }
       };
     case "session-model":
