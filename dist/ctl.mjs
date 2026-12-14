@@ -23668,13 +23668,13 @@ function parseAppsAction(value) {
       if (channel !== "user" && user !== void 0) {
         throw new Error("user is only for the user channel");
       }
-      let access2;
+      let access3;
       if (map.access !== void 0 && map.access !== null) {
         if (channel === "app" || channel === "user") {
           throw new Error(`access is for named channels; ${channel} has its own`);
         }
         const errors = [];
-        access2 = parseRouteAccess(map.access, "access", errors);
+        access3 = parseRouteAccess(map.access, "access", errors);
         if (errors.length > 0) {
           throw new Error(errors.join("; "));
         }
@@ -23686,7 +23686,7 @@ function parseAppsAction(value) {
         type,
         ...map.data !== void 0 && { data: map.data },
         ...user !== void 0 && { user },
-        ...access2 !== void 0 && { access: access2 }
+        ...access3 !== void 0 && { access: access3 }
       };
     }
     case "answer": {
@@ -25979,7 +25979,7 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access2 = checkCodeAccess(map.access, `${at}.access`);
+  const access3 = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
@@ -26012,7 +26012,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes2;
     }
   }
-  return { handler: { type: "code", dir, run: run2, args }, access: access2, limits };
+  return { handler: { type: "code", dir, run: run2, args }, access: access3, limits };
 }
 __name(parseCodeCommand, "parseCodeCommand");
 function checkCodeSpec(value, at) {
@@ -26025,7 +26025,7 @@ function checkCodeSpec(value, at) {
   }
   const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access2 = checkCodeAccess(map.access, `${at}.access`);
+  const access3 = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive2 = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
@@ -26034,7 +26034,7 @@ function checkCodeSpec(value, at) {
   }
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args },
-    access: access2,
+    access: access3,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
@@ -27552,9 +27552,9 @@ function parseApps(value, where, baseDir) {
       if (title2 !== void 0 && (typeof title2 !== "string" || title2.trim() === "" || title2.length > 64)) {
         throw new ConfigError(`${at}.title must be 1-64 characters`);
       }
-      const access2 = parseAccess(entry.access);
-      if (typeof access2 === "object" && "error" in access2) {
-        throw new ConfigError(`${at}: ${access2.error}`);
+      const access3 = parseAccess(entry.access);
+      if (typeof access3 === "object" && "error" in access3) {
+        throw new ConfigError(`${at}: ${access3.error}`);
       }
       const manifest = entry.manifest === void 0 || entry.manifest === null ? void 0 : parsePermanentManifest(entry.manifest, `${at}.manifest`);
       const files = entry.files === void 0 || entry.files === null ? void 0 : parsePermanentFiles(entry.files, `${at}.files`);
@@ -27563,7 +27563,7 @@ function parseApps(value, where, baseDir) {
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title2 === "string" && { title: title2.trim() },
-        access: access2,
+        access: access3,
         ...manifest !== void 0 && { manifest },
         ...files !== void 0 && { files }
       });
@@ -28516,7 +28516,16 @@ var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
 // src/shared/cli-launcher.ts
-import { chmod, mkdir as mkdir2, readFile as readFile3, rm as rm3, writeFile as writeFile2 } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  constants,
+  mkdir as mkdir2,
+  readFile as readFile3,
+  realpath,
+  rm as rm3,
+  writeFile as writeFile2
+} from "node:fs/promises";
 import path4 from "node:path";
 var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
 var RESOLVER = [
@@ -28560,6 +28569,32 @@ function launcherScript(nodePath) {
   ].join("\n");
 }
 __name(launcherScript, "launcherScript");
+async function stableNodePath(execPath, pathList, resolve = realpath, executable = (file) => access(file, constants.X_OK)) {
+  let target;
+  try {
+    target = await resolve(execPath);
+  } catch {
+    return execPath;
+  }
+  for (const dir of (pathList ?? "").split(":")) {
+    if (dir === "" || !path4.isAbsolute(dir)) {
+      continue;
+    }
+    const candidate = path4.join(dir, "node");
+    if (candidate === target) {
+      continue;
+    }
+    try {
+      await executable(candidate);
+      if (await resolve(candidate) === target) {
+        return candidate;
+      }
+    } catch {
+    }
+  }
+  return execPath;
+}
+__name(stableNodePath, "stableNodePath");
 function shellQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -29650,6 +29685,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
         ...message.transfer !== void 0 && { transfer: message.transfer },
@@ -29764,8 +29800,8 @@ async function checkDownloadDir(dir) {
 __name(checkDownloadDir, "checkDownloadDir");
 
 // src/shared/doctor.ts
-import { constants } from "node:fs";
-import { access, lstat as lstat2, readdir, readFile as readFile4, stat as stat3 } from "node:fs/promises";
+import { constants as constants2 } from "node:fs";
+import { access as access2, lstat as lstat2, readdir, readFile as readFile4, stat as stat3 } from "node:fs/promises";
 import path8 from "node:path";
 
 // src/shared/scope.ts
@@ -30184,7 +30220,7 @@ async function checkTelemetryDir(dir, uid) {
     return base;
   }
   try {
-    await access(dir, constants.W_OK);
+    await access2(dir, constants2.W_OK);
   } catch {
     return {
       name: "telemetry folder",
@@ -30460,7 +30496,7 @@ async function checkRemote(bot, deps) {
     return [];
   }
   const name = "remote sidecar";
-  const canConnect = deps.share?.canConnect ?? ((at) => access(at, constants.W_OK).then(
+  const canConnect = deps.share?.canConnect ?? ((at) => access2(at, constants2.W_OK).then(
     () => true,
     () => false
   ));
@@ -31182,7 +31218,7 @@ __name(renderPrometheus, "renderPrometheus");
 // src/shared/transcription-env.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir4, readdir as readdir2, readFile as readFile7, realpath, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir4, readdir as readdir2, readFile as readFile7, realpath as realpath2, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -31603,11 +31639,11 @@ async function removeModel(config, model) {
 __name(removeModel, "removeModel");
 async function linkTargets(folder, within) {
   const targets = /* @__PURE__ */ new Set();
-  const base = await realpath(within).catch(() => within);
+  const base = await realpath2(within).catch(() => within);
   const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isSymbolicLink()) {
-      const target = await realpath(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const target = await realpath2(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
       if (target !== void 0 && target.startsWith(`${base}${path11.sep}`)) {
         targets.add(target);
       }
@@ -31622,7 +31658,7 @@ async function modelSize(folder) {
   const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() || entry.isSymbolicLink()) {
-      const file = await realpath(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const file = await realpath2(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
       if (file === void 0 || seen.has(file)) {
         continue;
       }
@@ -33042,7 +33078,7 @@ async function main() {
     }
     const result = action === "remove" ? await removeLauncher({ home: homedir5() }) : await installLauncher({
       home: homedir5(),
-      nodePath: process.execPath,
+      nodePath: await stableNodePath(process.execPath, process.env.PATH),
       pathList: process.env.PATH
     });
     print({ ...result, action });

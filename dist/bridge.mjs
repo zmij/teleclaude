@@ -12360,6 +12360,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
         ...message.transfer !== void 0 && { transfer: message.transfer },

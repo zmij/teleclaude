@@ -12462,6 +12462,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
         ...message.transfer !== void 0 && { transfer: message.transfer },
@@ -15666,6 +15667,7 @@ var RETRY_DELAYS_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var TYPING_MS = 6e4;
 var READY_WAIT_MS = 3e4;
 var ATTACH_RETRY_MS = [500, 1e3, 2e3, 5e3];
+var ATTACH_GRACE_MS = 6e4;
 var SidecarLink = class {
   static {
     __name(this, "SidecarLink");
@@ -15685,6 +15687,8 @@ var SidecarLink = class {
   #waiters = [];
   /** Wakes the run loop when the session id changes. */
   #wake;
+  /** The session the owner was told has not attached: told once per session. */
+  #toldUnattached;
   constructor(deps, options) {
     this.#deps = deps;
     this.#name = options.name;
@@ -15715,6 +15719,34 @@ var SidecarLink = class {
       });
     } catch (error) {
       this.#deps.log(`answering spawn ${event.request} failed: ${error.message}`);
+    }
+  }
+  /**
+   * Linked before claude's session attached: gives it {@link ATTACH_GRACE_MS},
+   * then asks the sidecar whether it has, and says so when it hasn't.
+   */
+  async #checkAttached(wrapped, signal) {
+    if (this.#toldUnattached === wrapped.sessionId) {
+      return;
+    }
+    await this.#deps.sleep(ATTACH_GRACE_MS, signal);
+    if (signal.aborted || this.#wrapped !== wrapped) {
+      return;
+    }
+    try {
+      const reply = await wrapped.connection.request({
+        type: "wrap-check",
+        sessionId: wrapped.sessionId,
+        notify: true
+      });
+      if (reply.attached === false) {
+        this.#toldUnattached = wrapped.sessionId;
+        this.#deps.log(
+          `claude's session has not attached to the bot ${ATTACH_GRACE_MS / 1e3} s after linking: the plugin's bridge did not come up (under a service, check that node is on its PATH); the owner's messages still reach it, but its answers can't`
+        );
+      }
+    } catch (error) {
+      this.#deps.debug(`checking the session's attachment failed: ${error.message}`);
     }
   }
   /** The session claude runs (from its init event): wrap it, again if it changed. */
@@ -15771,6 +15803,9 @@ var SidecarLink = class {
         );
         if (this.#waiting) {
           void this.#sendStatus(this.#wrapped);
+        }
+        if (place.attached === false) {
+          void this.#checkAttached(this.#wrapped, signal);
         }
         if (this.#limits !== void 0) {
           void this.#sendLimits(this.#wrapped, this.#limits);
@@ -17128,8 +17163,9 @@ function effectiveRun(run3, config, launchDir) {
         typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings)
       );
     }
-    if (config.allowTools.length > 0) {
-      configArgs.push("--allowedTools", ...config.allowTools);
+    const allowTools = config.allowTools.filter((tool) => tool !== TELECLAUDE_TOOLS);
+    if (allowTools.length > 0) {
+      configArgs.push("--allowedTools", ...allowTools);
     }
     if (config.denyTools.length > 0) {
       configArgs.push("--disallowedTools", ...config.denyTools);

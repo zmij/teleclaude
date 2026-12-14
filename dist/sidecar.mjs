@@ -33720,6 +33720,13 @@ function parseRequestKind(record2) {
         ...spawnDefault !== void 0 && { spawnDefault }
       };
     }
+    case "wrap-check": {
+      const { notify } = record2;
+      if (notify !== void 0 && typeof notify !== "boolean") {
+        throw new ProtocolError("notify must be a boolean");
+      }
+      return { id, type, sessionId, ...notify === true && { notify } };
+    }
     case "wrap-status": {
       const status = record2.status;
       if (typeof status !== "string" || !WRAP_STATUSES.includes(status)) {
@@ -35207,6 +35214,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
         ...message.transfer !== void 0 && { transfer: message.transfer },
@@ -53750,9 +53758,33 @@ var SidecarServer = class {
           ok: true,
           wrap: {
             chatId: this.#options.ownerChatId,
-            ...threadId !== void 0 && { threadId }
+            ...threadId !== void 0 && { threadId },
+            attached: this.#attachments.canSend(sessionId)
           }
         });
+        return;
+      }
+      case "wrap-check": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper checks it");
+          return;
+        }
+        const attached = this.#attachments.canSend(sessionId);
+        if (!attached && request.notify === true) {
+          this.#log(`wrapped session ${sessionId} has not attached to the bot`);
+          try {
+            await this.#options.messenger.send(
+              this.#options.ownerChatId,
+              `${wrapper.name} runs, but its session has not attached to the bot: the plugin's bridge did not come up. Check the session's log; under a service, node must be on its PATH.`,
+              wrapper.threadId,
+              "sidecar"
+            );
+          } catch (error2) {
+            this.#log(`telling the owner about ${sessionId}: ${error2.message}`);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true, attached });
         return;
       }
       case "wrap-status": {
