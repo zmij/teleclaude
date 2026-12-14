@@ -420,6 +420,8 @@ describe("install on Linux", () => {
       `ExecStart=${HOME}/.local/bin/claude remote-control --name proj --spawn worktree`,
     );
     expect(unit).toContain('Environment="TELECLAUDE_BOT=my_bot"');
+    // The session's `service` fact (docs/design/session-metadata.md).
+    expect(unit).toContain('Environment="TELECLAUDE_SERVICE=systemd"');
     expect(unit).toContain(`WorkingDirectory=${HOME}/src/proj\n`);
   });
 });
@@ -464,6 +466,9 @@ describe("install on macOS", () => {
     expect(output.match(/running: launchctl bootstrap/g)).toHaveLength(1);
     expect(output).toContain("launchd is still releasing the old agent; retrying (1/4)");
     expect(output).toContain("launchd is still releasing the old agent; retrying (2/4)");
+    expect(system.files.get(plist)).toMatch(
+      /<key>TELECLAUDE_SERVICE<\/key>\s*<string>launchd<\/string>/,
+    );
   });
 
   it("takes node's folder as found, never a resolved versioned one, and the existing usual ones", async () => {

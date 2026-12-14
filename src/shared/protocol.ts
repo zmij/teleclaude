@@ -56,6 +56,13 @@ import {
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { ROLE_NAME, type SessionGuidance } from "./roles.js";
 import {
+  type PeriodicFacts,
+  parsePeriodicFacts,
+  parseReportedFacts,
+  type ReportedFacts,
+  type SessionFacts,
+} from "./session-facts.js";
+import {
   parseSpawnSpec,
   parseSpawnStarted,
   SPAWN_LIFETIMES,
@@ -855,6 +862,11 @@ type RequestKind =
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
+  /**
+   * The session's periodic facts (load, free disk, its directory's size), from
+   * its bridge, over the connection that registered it.
+   */
+  | { id: number; type: "session-facts"; sessionId: string; facts: PeriodicFacts }
   | { id: number; type: "detach"; sessionId: string }
   /**
    * Sets the attached session's roles on this bot (#255): a person's command
@@ -1879,6 +1891,13 @@ export interface AttachedSessionInfo {
   otherUser?: "trusted" | "limited";
   /** A session on another host, through `teleclaude relay` over SSH (step 13). */
   viaSsh?: boolean;
+  /**
+   * Its facts (docs/design/session-metadata.md): what it reported on attach,
+   * how it reaches the sidecar, and its latest periodic facts.
+   */
+  facts?: SessionFacts;
+  /** The facts on one line, as ctl adds them for the plugin to show. */
+  factsText?: string;
 }
 
 /** A command name several attached sessions' projects add (`status.commandClashes`). */
@@ -1894,6 +1913,10 @@ export interface CommandClash {
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
+  /** This session's facts, when it is attached (docs/design/session-metadata.md). */
+  facts?: SessionFacts;
+  /** The facts as lines, with their ages, as ctl adds them for the plugin to show. */
+  factLines?: string[];
   /** The shared socket sessions of other OS users connect to, when the bot shares its sidecar. */
   sharedSocket?: string;
   /** Why the configured shared socket is not open (the sidecar keeps trying), for the owner's sessions. */
@@ -2165,6 +2188,8 @@ export type Response =
       /** On a spawn: what the wrapper started. */
       spawn?: SpawnResult;
       info?: InfoResult;
+      /** On an info request from an attached session: its own facts (docs/design/session-metadata.md). */
+      sessionFacts?: { name: string; facts: SessionFacts };
       history?: HistoryResult;
       count?: HistoryCount;
       kept?: KeepResult;
@@ -2833,6 +2858,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "session-model":
       return { id, type, sessionId, model: parseModelName(record.model) };
+    case "session-facts":
+      try {
+        return { id, type, sessionId, facts: parsePeriodicFacts(record.facts) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     case "rename": {
       const name = record.name;
       if (typeof name !== "string") {
@@ -4015,6 +4046,8 @@ export interface IdentityClaimInput {
   project?: string;
   host?: string;
   user?: string;
+  /** What the session reports about where and how it runs (docs/design/session-metadata.md). */
+  facts?: ReportedFacts;
 }
 
 const IDENTITY_TEXT = 512;
@@ -4041,6 +4074,13 @@ function parseIdentityClaim(value: unknown): IdentityClaimInput {
       throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
     }
     claim[name] = text;
+  }
+  if (record.facts !== undefined) {
+    try {
+      claim.facts = parseReportedFacts(record.facts, "identity.facts");
+    } catch (error) {
+      throw new ProtocolError((error as Error).message);
+    }
   }
   return claim;
 }

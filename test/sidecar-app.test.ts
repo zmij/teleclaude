@@ -5417,6 +5417,46 @@ lines.on("line", async (line) => {
       await vi.waitFor(() => expect(store.sessions.identity(b.identity)?.name).toBe("whq"));
     });
 
+    it("adds a session's facts to /info in its own topic, and nowhere else", async () => {
+      await restartWith();
+      const bridge = await SidecarConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      const reply = await bridge.request({
+        type: "attach",
+        sessionId: "a",
+        identity: { name: "mac", facts: { os: "darwin", arch: "arm64", mode: "headless" } },
+        model: "opus-x",
+      });
+      const identity = reply.identity?.id ?? "";
+      // A second session: each then has its own topic.
+      const other = await SidecarConnection.connect(socketPath);
+      connections.push(other);
+      await other.request({ type: "register", sessionId: "b", label: "b" });
+      await other.request({ type: "attach", sessionId: "b", identity: { name: "linux" } });
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() =>
+        expect(store.dmTopics.get(OWNER, `session:${identity}`)).toBeDefined(),
+      );
+      const thread = store.dmTopics.get(OWNER, `session:${identity}`);
+      const info = (threadId: number | undefined): TgMessage => ({
+        ...dm(OWNER, "/info"),
+        ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
+        entities: [{ type: "bot_command", offset: 0, length: 5 }],
+      });
+      await telegram.receive(info(thread));
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toContain("This session (mac):\n  os: darwin (arm64)"),
+      );
+      const text = telegram.sent.at(-1)?.text ?? "";
+      expect(text).toContain("@test_bot (900)");
+      expect(text).toContain("  mode: headless\n  model: opus-x\n  via: local");
+      // Outside its topic: /info as it is.
+      await telegram.receive(info(undefined));
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).not.toContain("This session"));
+      expect(telegram.sent.at(-1)?.text).toContain("@test_bot (900)");
+    });
+
     it("handles /frontdesk in a wrapped session's own topic itself, never handing it to the wrapper", async () => {
       await restartWith();
       const attachAs = async (id: string) => {

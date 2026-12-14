@@ -41,6 +41,7 @@ import {
   type UsageReport,
   type WrapResult,
 } from "./protocol.js";
+import type { SessionFacts } from "./session-facts.js";
 import type { SpawnResult } from "./spawn.js";
 import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
@@ -84,6 +85,8 @@ export interface Reply {
   lead?: LeadResult;
   forgotten?: boolean;
   info?: InfoResult;
+  /** On an info request from an attached session: its own facts. */
+  sessionFacts?: { name: string; facts: SessionFacts };
   history?: HistoryResult;
   count?: HistoryCount;
   kept?: KeepResult;
@@ -248,6 +251,7 @@ export class SidecarConnection {
         ...(message.lead !== undefined && { lead: message.lead }),
         ...(message.forgotten !== undefined && { forgotten: message.forgotten }),
         ...(message.info !== undefined && { info: message.info }),
+        ...(message.sessionFacts !== undefined && { sessionFacts: message.sessionFacts }),
         ...(message.history !== undefined && { history: message.history }),
         ...(message.count !== undefined && { count: message.count }),
         ...(message.kept !== undefined && { kept: message.kept }),

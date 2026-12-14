@@ -107,7 +107,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 51;
+const SCHEMA_VERSION = 52;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -806,6 +806,18 @@ export class MessageStore {
     if (version < 51) {
       // 50 → 51: the owner's fan-outs (fan-out-store.ts).
       db.exec(FAN_OUT_SCHEMA);
+    }
+    if (version < 52) {
+      // 51 → 52: each identity's latest facts (docs/design/session-metadata.md), as JSON.
+      const columns = db.prepare("PRAGMA table_info(session_identities)").all() as {
+        name: string;
+      }[];
+      if (!columns.some((column) => column.name === "facts")) {
+        db.exec(`
+          ALTER TABLE session_identities ADD COLUMN facts TEXT;
+          ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
+        `);
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

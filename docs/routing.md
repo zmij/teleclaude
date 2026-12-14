@@ -26,6 +26,29 @@ own OS user on another host, `name@user` for another OS user, then `name@user@ho
 `-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
 renames it, and the name stays with the identity. Routes name sessions by this name.
 
+### Session facts
+
+Each session reports what it is and where it runs when it attaches: its OS, arch and OS version,
+its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under the wrapper, or
+`remote-control`), the service manager running it (`systemd` or `launchd`, which
+`teleclaude service` writes into the unit), and its model (as [attribution](design/fan-out.md#attribution)
+knows it). The sidecar adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
+them; each attach replaces the last report.
+
+Its bridge also measures **periodic facts** on the session's host, each kept with when it was
+measured: the 5-minute load average (with the CPU count, so it reads as a share), the free disk
+on the filesystem holding the session's folder, and how much space that folder takes. The load
+and the disk are measured when the bridge starts, when the session attaches and every 5 minutes;
+the folder's size, the expensive one, when the bridge starts and every 30 minutes, by a walk
+that stops after a minute: then the size shown is a lower bound and says so, as it does when
+some entries could not be read. The intervals and the budget are set per bot with
+[`facts:`](configuration.md#sessions).
+
+The facts are shown in the `sessions` tool and `/teleclaude status` (each session's on one line),
+in `/teleclaude info` run in a session (that session's, with how old each periodic one is), and
+in `/info` sent in a session's own topic. The sidecar stores the latest per identity. They are
+metadata, never authentication: a session could misreport them.
+
 ### The front desk
 
 The **front desk** is the one session that gets everything not routed to a particular session:

@@ -359,6 +359,11 @@ export interface BotConfig {
   /** The headless wrapper (`teleclaude run`) of sessions on this bot (`wrapper:`). */
   wrapper?: WrapperConfig;
   /**
+   * How often sessions measure their periodic facts (`facts:`,
+   * docs/design/session-metadata.md); the defaults when unset.
+   */
+  facts?: FactsConfig;
+  /**
    * The roles sessions may hold on this bot (`roles:`, docs/design/roles.md):
    * the default role and the defined ones. Unset: only the built-in front
    * desk, default generic (`DEFAULT_ROLES`).
@@ -1253,12 +1258,14 @@ function parseConfigBody(
           if (bot["api-key"] !== undefined) {
             throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper"], where);
+          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
               ...(bot.wrapper !== undefined &&
                 bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) }),
+              ...(remoteFacts !== undefined && { facts: remoteFacts }),
             }),
           );
           continue;
@@ -1307,6 +1314,7 @@ function parseConfigBody(
             "instructions",
             "instructions-file",
             "extensions",
+            "facts",
           ],
           where,
         );
@@ -1412,6 +1420,7 @@ function parseConfigBody(
           bot.wrapper === undefined || bot.wrapper === null
             ? undefined
             : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
           where,
@@ -1554,6 +1563,7 @@ function parseConfigBody(
           ...(offline === "front-desk" && { offline }),
           ...(streamDrafts && { streamDrafts: true }),
           ...(wrapper !== undefined && { wrapper }),
+          ...(facts !== undefined && { facts }),
           ...(roles !== undefined && { roles }),
           permissionRelay,
           permissionRelayTimeoutMs,
@@ -2188,7 +2198,7 @@ export function remoteBot(
   environment: BotEnvironment,
   name: string,
   remote: RemoteConfig,
-  extra: { wrapper?: WrapperConfig } = {},
+  extra: { wrapper?: WrapperConfig; facts?: FactsConfig } = {},
 ): BotConfig {
   return {
     name: canonicalBotName(environment, name),
@@ -2213,6 +2223,42 @@ export function remoteBot(
     tags: [],
     remote,
     ...(extra.wrapper !== undefined && { wrapper: extra.wrapper }),
+    ...(extra.facts !== undefined && { facts: extra.facts }),
+  };
+}
+
+/** How often sessions measure their periodic facts (`facts:` in a bot's section). */
+export interface FactsConfig {
+  /** The load and the free disk (`every`). */
+  everyMs: number;
+  /** The session directory's size, the expensive one (`dir-size-every`). */
+  dirSizeEveryMs: number;
+  /** How long one count of the directory may take before it stops at a lower bound (`dir-size-budget`). */
+  dirSizeBudgetMs: number;
+}
+
+export const DEFAULT_FACTS: FactsConfig = {
+  everyMs: 5 * 60 * 1000,
+  dirSizeEveryMs: 30 * 60 * 1000,
+  dirSizeBudgetMs: 60 * 1000,
+};
+
+/** `facts:`: `every`, `dir-size-every` and `dir-size-budget`, each a short duration (90s, 5m, 1h). */
+function parseFacts(value: unknown, where: string): FactsConfig | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+  }
+  const map = value as Record<string, unknown>;
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  const duration = (key: string, fallback: number): number =>
+    map[key] === undefined ? fallback : parseShortDuration(map[key], `${where}.${key}`);
+  return {
+    everyMs: duration("every", DEFAULT_FACTS.everyMs),
+    dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs),
   };
 }
 

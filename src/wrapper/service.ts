@@ -496,7 +496,11 @@ async function buildSpec(
       exists: (dir) => existing.has(dir),
     });
   }
-  const env: [string, string][] = [["PATH", pathValue]];
+  // TELECLAUDE_SERVICE: the session's `service` fact (docs/design/session-metadata.md).
+  const env: [string, string][] = [
+    ["PATH", pathValue],
+    ["TELECLAUDE_SERVICE", manager],
+  ];
   let workingDir: string;
   let command: string[];
   let name = args.name;

@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { parseStoredFacts, type SessionFacts } from "../shared/session-facts.js";
 
 /**
  * The sessions attached to the bot (schema 18): who, when, and how each
@@ -472,6 +473,8 @@ export class SessionStore {
   readonly #frontDeskChoice;
   readonly #roles;
   readonly #setRoles;
+  readonly #setFacts;
+  readonly #facts;
   readonly #everyRoles;
   readonly #unlinkIdentity;
   readonly #roleLead;
@@ -552,6 +555,12 @@ export class SessionStore {
     );
     this.#setRoles = db.prepare(
       "UPDATE session_identities SET roles = ?, roles_by_command = ? WHERE id = ?",
+    );
+    this.#setFacts = db.prepare(
+      "UPDATE session_identities SET facts = ?, facts_at = ? WHERE id = ?",
+    );
+    this.#facts = db.prepare(
+      "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL",
     );
     this.#everyRoles = db.prepare(
       "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL",
@@ -746,6 +755,20 @@ export class SessionStore {
       roles === undefined ? null : byCommand ? 1 : 0,
       id,
     );
+  }
+
+  /**
+   * An identity's facts (docs/design/session-metadata.md): the latest report
+   * replaces the last, whole, with when it was taken.
+   */
+  setFacts(id: string, facts: SessionFacts, at: number): void {
+    this.#setFacts.run(JSON.stringify(facts), at, id);
+  }
+
+  /** An identity's latest facts, if it reported any. */
+  facts(id: string): SessionFacts | undefined {
+    const row = this.#facts.get(id) as { facts: string } | undefined;
+    return row === undefined ? undefined : parseStoredFacts(row.facts);
   }
 
   /** Every identity with roles set, for dropping roles the config no longer defines. */

@@ -5,12 +5,15 @@
 import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { SidecarConnection } from "../shared/client.js";
+import { DEFAULT_FACTS } from "../shared/config.js";
+import { measureDirSize, measureDisk, measureLoad } from "../shared/measure-facts.js";
 import { encode } from "../shared/ndjson.js";
 import { restartSidecar } from "../shared/restart.js";
 import { connectOrStartSidecar, resolveTarget, sidecarScript } from "../shared/sidecar.js";
 import { SidecarUpgrader } from "../shared/upgrade.js";
 import { readBuild } from "../shared/version.js";
 import { type BridgeOutput, REMOTE_RETRY_DELAYS_MS, runBridge } from "./bridge.js";
+import { FactsReporter } from "./facts.js";
 
 /** When this build was installed: the sidecar script's mtime, if it can be read. */
 function installedAt(script: string): { ownInstalledAt?: number } {
@@ -78,10 +81,31 @@ async function main(): Promise<number> {
     log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
   });
 
+  // The periodic facts of the session's host and directory (docs/design/session-metadata.md).
+  const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
+  const directory = values.project || process.cwd();
+  const facts = new FactsReporter({
+    everyMs: factsConfig.everyMs,
+    dirSizeEveryMs: factsConfig.dirSizeEveryMs,
+    measure: {
+      load: measureLoad,
+      disk: (now) => measureDisk(directory, now),
+      dirSize: (signal) =>
+        measureDirSize(directory, { budgetMs: factsConfig.dirSizeBudgetMs, signal }),
+    },
+    log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
+  });
+  facts.start();
+
   await runBridge({
     bot: target.bot.name,
     sessionId,
     label: values.label || sessionId,
+    onRegistered: (connection) => {
+      void facts.connected(async (measured) => {
+        await connection.request({ type: "session-facts", sessionId, facts: measured });
+      });
+    },
     connect: async () => {
       const connection = await connectOrStartSidecar(target);
       if (target.bot.remote !== undefined) {
@@ -98,10 +122,16 @@ async function main(): Promise<number> {
       connection.close();
       return connectOrStartSidecar(target);
     },
-    emit,
+    emit: (output) => {
+      emit(output);
+      if (output.type === "event" && output.event.type === "attached") {
+        void facts.attached();
+      }
+    },
     ...(remote && { retryDelaysMs: REMOTE_RETRY_DELAYS_MS }),
     signal: controller.signal,
   });
+  facts.stop();
   upgrader.stop();
   return 0;
 }

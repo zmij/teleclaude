@@ -191,6 +191,7 @@ describe("sidecar IPC with several sessions", () => {
         attachedAt: expect.any(Number),
         frontDesk: true,
         roles: [],
+        facts: { via: "local", reportedAt: expect.any(Number) },
       },
       {
         name: "project-b",
@@ -199,6 +200,7 @@ describe("sidecar IPC with several sessions", () => {
         frontDesk: false,
         roles: [],
         self: true,
+        facts: { via: "local", reportedAt: expect.any(Number) },
       },
     ];
     const status = await ctl({ type: "status", sessionId: "b" });
@@ -207,6 +209,7 @@ describe("sidecar IPC with several sessions", () => {
       attached: true,
       attachedLabel: "project-a",
       attachedSessions: listed,
+      facts: { via: "local", reportedAt: expect.any(Number) },
       pid: process.pid,
       polling: true,
       connections: 3,
