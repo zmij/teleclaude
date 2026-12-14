@@ -1,0 +1,145 @@
+# Spawning sessions: design
+
+Status: designed, not built ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
+here are the owner's, from the comments on #266. Builds on [the headless wrapper](headless-wrapper.md),
+[Roles](roles.md) and [Extensions](extensions.md). The **wrapper**, **wrapper config**, **bot
+config** and the other words are used as defined in the [glossary](../glossary.md).
+
+Today a session runs because someone started it: an interactive `claude` with the plugin, or a
+wrapper (`teleclaude run`) as a service. **Spawning** lets the owner, a session or an extension
+start another session from Telegram: in the same folder, in a new one, or in an existing worktree,
+optionally continuing a conversation that was there before.
+
+## Who spawns
+
+- **Only a wrapper spawns.** A wrapper starts and supervises the spawned session the way it
+  supervises its own: headless `claude`, resumed when it exits, its answers in its own topic.
+  The sidecar never runs a harness; it carries spawn requests to a wrapper.
+- **An interactive session never spawns.** To get another interactive session, start one and
+  attach it to the bot, as today.
+- **Who may ask:**
+  - the owner, from Telegram, with `/spawn`;
+  - a session, through a tool;
+  - an extension, through the SDK hook ([below](#the-extension-hook)).
+- **No gate for now.** Each of those passes only the checks it already passes: the owner is the
+  owner, a session is an attached session, and an extension is loaded for the bot. The request's
+  handler marks the one place where trust gating will be added later
+  ([#258](https://github.com/zmij/teleclaude/issues/258)); nothing is gated yet.
+- **No cap** on how many spawned sessions run.
+
+## Which wrapper takes a request
+
+- **From a session's thread:** that session's wrapper, unless the request names another. `/spawn`
+  there opens the [wizard](#the-wizard) with the current wrapper already selected.
+- **From General** (or anywhere outside a session's thread): the wizard starts by choosing the
+  wrapper, and skips that step when only one wrapper can spawn.
+- **From a session outside any wrapper** (an interactive session asking through the tool): the full
+  wizard, put to the owner.
+
+A wrapper that can't take spawns isn't offered. When none can, `/spawn` says so.
+
+## The wizard
+
+`/spawn` in Telegram is a wizard: each step is a message with a reply keyboard of the choices. The
+steps (to be polished later):
+
+1. **Wrapper:** which one takes the spawn ([above](#which-wrapper-takes-a-request)).
+2. **Folder:** the same one as the wrapper, a new one under the root, an explicit one, or an existing
+   worktree or folder from a list ([Folders](#folders)).
+3. **Session:** a fresh one, or one of that folder's earlier sessions to continue
+   ([Continuing a session](#continuing-a-session)).
+4. **Lifetime:** persistent or transient ([Lifetime](#lifetime)).
+5. **Roles:** the spawned session's roles, by default the wrapper's.
+6. **First message:** optional, sent to the new session as its first input.
+
+Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
+extension fills in what it knows, and the wizard asks the owner for the rest only when the request
+comes from a session outside any wrapper.
+
+## Folders
+
+- **The same folder** as the wrapper's session.
+- **A new folder under a root:** the wrapper creates one per spawn in `spawn.root`
+  ([Config](#config)).
+- **An explicit folder:** named in the request. It also tells a GitHub spawn where to start the
+  worktree.
+- **A worktree:** with a Git repository, the [extension hook](#the-extension-hook) shapes the folder,
+  for example the GitHub extension's new worktree on a branch for an issue or a pull request.
+  Checkouts of several repositories are a later follow-up.
+- **Reuse:** a spawn can start in an existing folder or worktree.
+
+### Continuing a session
+
+When a spawn starts in an existing folder, the wrapper looks for a session to continue there. It
+lists that folder's Claude Code conversations (`~/.claude/projects/<folder>`) and offers the most
+recent ones, with their last activity, next to "fresh". When that folder's session is already
+running, the spawn is refused and the wizard points to its topic.
+
+## Lifetime
+
+The owner decides whether a spawn is kept and revived:
+
+- **Persistent** (the default): resumed when its wrapper restarts, until it is ended.
+- **Transient:** stated when spawning. It isn't revived when its wrapper restarts.
+
+On restart, a transient spawn's clean folder is removed, and one with uncommitted or unpushed work
+is kept. A bare folder (no version control) can't be told dirty or clean, so it is kept. Kept
+folders are removed with the [cleanup commands](#cleanup).
+
+## Cleanup
+
+- `/spawns` lists the spawned sessions with their state: running, stopped, and their folder dirty
+  or clean.
+- `/spawn end <name>` stops one.
+- `/spawn clean` removes the folders of stopped sessions, and asks first for a dirty folder or a
+  bare one.
+
+Each offers a reply keyboard, so nothing needs typing.
+
+## Streaming
+
+Every spawned session gets its own topic in the owner's private chat, like any session, and every
+one streams its answers there as drafts. Telegram limits the edits and messages a bot sends to one
+chat, so the wrapper shares that budget fairly between the sessions streaming at once: with one,
+drafts update as today (about once a second); with several, each updates less often. Finished
+messages are never dropped, only drafts thinned.
+
+## Config
+
+The wrapper config's `spawn:` key, reserved until now:
+
+```yaml
+spawn:
+  root: ~/work/spawns # where "new folder under the root" creates folders
+  default: persistent # or transient
+```
+
+A spawned session inherits its wrapper's config (harness, model, bots); the request can change its
+folder, roles and first message.
+
+## The extension hook
+
+An extension takes part in spawning through the SDK ([Extensions](extensions.md#spawning-sessions)):
+
+- it asks for a spawn, which goes to a wrapper by the rules [above](#which-wrapper-takes-a-request);
+- it shapes the spawn: the GitHub extension, given an issue or a pull request, asks for a new
+  worktree of the repository on a branch for it, started in an explicit folder when one is given,
+  or continues the worktree already there.
+
+## Steps
+
+1. **A wrapper spawns, from a request:** the spawn request in the sidecar, carried to a wrapper; the
+   wrapper starts and supervises the new session in the same, a root or an explicit folder; the
+   session tool; persistent and transient; `spawn:` in the wrapper config.
+2. **The wizard and cleanup:** `/spawn` with reply keyboards, `/spawns`, `/spawn end`,
+   `/spawn clean`; continuing an earlier session in a reused folder.
+3. **Streaming several sessions:** the fair share of the chat's rate budget.
+4. **The extension hook:** the SDK call, and the GitHub extension's worktrees.
+
+## Open questions
+
+- **Naming:** what a spawned session and its folder under the root are called, and how the name is
+  chosen in the wizard.
+- **A wrapper's own session ending:** whether its spawned sessions keep running with the wrapper
+  process, or the wrapper outlives its first session.
+- **"Can spawn":** whether every wrapper takes spawns, or only ones whose config has `spawn:`.
