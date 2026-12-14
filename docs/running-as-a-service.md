@@ -225,7 +225,9 @@ harness:
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
-spawn: {} # planned (docs/design/spawning.md); must stay empty for now
+spawn: # sessions this wrapper starts on request (below)
+  root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
+  default: persistent # or transient: a spawn's lifetime when the request names none
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
@@ -264,6 +266,19 @@ session's turns, drafts, questions and permission requests go, and the bot confi
 settings are that bot's. On the other bots the session is attached like any other session: your
 private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
 (Planned: a terminal in every attached bot's private chat, [#287](https://github.com/zmij/teleclaude/issues/287).)
+
+#### Spawned sessions
+
+A wrapper also starts sessions on request ([design](design/spawning.md)): a session asks with the
+`spawn` tool, and the wrapper runs the new one next to its own, with the same harness, model, bots
+and config, in its own topic of your private chat. It runs in the wrapper's folder (`same`), in a
+new folder `<spawn.root>/<name>` (the default), or in an existing folder the request names; the
+request may also give its name, its roles on the wrapper's own bot and its first message. A
+persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
+one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
+lose (empty, or a git work tree with nothing uncommitted, unpushed or stashed). The wrapper's log
+names each spawn's lines (`[name]`); its state file lists the spawns. The wrapper stops once all its
+sessions have stopped, and an update waits until every one of them is idle.
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml

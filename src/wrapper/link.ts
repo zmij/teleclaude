@@ -7,6 +7,7 @@
  */
 import { type Reply, SidecarError } from "../shared/client.js";
 import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
+import type { SpawnEvent, SpawnResult } from "../shared/spawn.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 
@@ -47,6 +48,9 @@ export const READY_WAIT_MS = 30_000;
  */
 export const ATTACH_RETRY_MS = [500, 1_000, 2_000, 5_000] as const;
 
+/** Starts a spawned session; resolves with what started, rejects with why nothing did. */
+export type SpawnHandler = (event: SpawnEvent) => Promise<Omit<SpawnResult, "wrapper">>;
+
 interface Wrapped {
   connection: LinkConnection;
   sessionId: string;
@@ -59,6 +63,7 @@ export class SidecarLink implements TelegramOut {
   readonly #onMessage: (message: OwnerMessage) => void;
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
+  readonly #onSpawn: SpawnHandler | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -77,6 +82,8 @@ export class SidecarLink implements TelegramOut {
       onDraftStopped?: (draftId: number) => void;
       /** The owner pressed a button under one of the wrapper's messages. */
       onPress?: (event: ButtonPressEvent) => void;
+      /** A session asked this wrapper for a new one (docs/design/spawning.md). */
+      onSpawn?: SpawnHandler;
     },
   ) {
     this.#deps = deps;
@@ -84,6 +91,31 @@ export class SidecarLink implements TelegramOut {
     this.#onMessage = options.onMessage;
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
+    this.#onSpawn = options.onSpawn;
+  }
+
+  /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
+  async #spawn(connection: LinkConnection, sessionId: string, event: SpawnEvent): Promise<void> {
+    let answer: { started: Omit<SpawnResult, "wrapper"> } | { error: string };
+    if (this.#onSpawn === undefined) {
+      answer = { error: "this wrapper takes no spawns" };
+    } else {
+      try {
+        answer = { started: await this.#onSpawn(event) };
+      } catch (error) {
+        answer = { error: (error as Error).message.slice(0, 1000) || "the spawn failed" };
+      }
+    }
+    try {
+      await connection.request({
+        type: "spawn-answer",
+        sessionId,
+        request: event.request,
+        ...answer,
+      });
+    } catch (error) {
+      this.#deps.log(`answering spawn ${event.request} failed: ${(error as Error).message}`);
+    }
   }
 
   /** The session claude runs (from its init event): wrap it, again if it changed. */
@@ -126,6 +158,8 @@ export class SidecarLink implements TelegramOut {
             this.#onDraftStopped?.(event.draftId);
           } else if (event.type === "button-press") {
             this.#onPress?.(event);
+          } else if (event.type === "spawn" && connection !== undefined) {
+            void this.#spawn(connection, sessionId, event);
           }
         });
         const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });

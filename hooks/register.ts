@@ -860,6 +860,8 @@ interface CtlResult {
   handoff?: { count: number; from: string; to: string; delivered: boolean };
   /** `ctl session-send`: delivered to the attached session, or held while it is away. */
   sessionSend?: { status: "delivered" | "held"; to: { identity?: string; name: string } };
+  /** `ctl spawn`: what the wrapper started (docs/design/spawning.md). */
+  spawn?: { name: string; folder: string; lifetime: string; wrapper: string };
   status?: {
     registered: boolean;
     attached: boolean;
@@ -1654,6 +1656,8 @@ const SESSIONS_TOOL = "sessions";
 const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL = "session_send";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
+const SPAWN_TOOL = "spawn";
+const SPAWN_TOOL_NAME = "mcp__teleclaude__spawn";
 const SESSION_NAME_TOOL = "session_name";
 const SESSION_NAME_TOOL_NAME = "mcp__teleclaude__session_name";
 const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
@@ -1725,6 +1729,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   STATUS_TOOL_NAME,
   SESSIONS_TOOL_NAME,
   SESSION_SEND_TOOL_NAME,
+  SPAWN_TOOL_NAME,
   SESSION_NAME_TOOL_NAME,
   DOCTOR_TOOL_NAME,
   ESCALATE_TOOL_NAME,
@@ -3946,6 +3951,63 @@ export const register: Register = (on, options) => {
         isDeferred: true,
       });
       await $.tool.register({
+        name: SPAWN_TOOL,
+        description:
+          "Start a new Claude session for a piece of work: a teleclaude wrapper (a session run " +
+          "by `teleclaude`) starts it and keeps it running, with its own topic on the bot. It " +
+          "runs with the wrapper's harness, model and bots. Only wrappers spawn: from a wrapped " +
+          "session its own wrapper takes it; else name one (see the sessions tool). Persistent " +
+          "spawns (the default, unless the wrapper's config says otherwise) come back when the " +
+          "wrapper restarts; transient ones do not. Message it later with session_send.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            message: {
+              type: "string",
+              description:
+                "Its first input: the work to do (at most 16000 characters). It reaches the new " +
+                "session marked as this session's words.",
+            },
+            name: {
+              type: "string",
+              description:
+                "Its name, also its topic's and its folder's: lowercase letters, digits and " +
+                "dashes. Else made from the message, or spawn-N.",
+            },
+            folder: {
+              type: "string",
+              description:
+                "Where it runs: root (a new folder under the wrapper's spawn root, the " +
+                "default), same (the wrapper's own folder), or the absolute path of an " +
+                "existing folder.",
+            },
+            roles: {
+              type: "array",
+              items: { type: "string" },
+              description: "Its roles on the wrapper's bot; else the wrapper's own session's.",
+            },
+            lifetime: {
+              type: "string",
+              enum: ["persistent", "transient"],
+              description:
+                "persistent: revived when the wrapper restarts; transient: not (its clean " +
+                "folder under the root is removed). Else the wrapper's spawn.default.",
+            },
+            wrapper: {
+              type: "string",
+              description:
+                "The wrapped session whose wrapper starts it, by name or identity; else this " +
+                "session's own wrapper, or the only one.",
+            },
+            bot: {
+              type: "string",
+              description: "The bot; defaults to the project's bot (see /teleclaude bots).",
+            },
+          },
+        },
+        isDeferred: true,
+      });
+      await $.tool.register({
         name: "doctor",
         description:
           "Read-only: check teleclaude's setup (the same as /teleclaude doctor): the config file and " +
@@ -4539,6 +4601,55 @@ export const register: Register = (on, options) => {
           : `Delivered to ${named} via ${bot}.`,
     };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: session_send failed" }));
+  on("tool.run", { tool: SPAWN_TOOL_NAME }, async ($, e) => {
+    if (startupProblem !== undefined) {
+      return { deny: `teleclaude could not start in this session: ${startupProblem}` };
+    }
+    const input = e as unknown as {
+      bot?: unknown;
+      message?: unknown;
+      name?: unknown;
+      folder?: unknown;
+      roles?: unknown;
+      lifetime?: unknown;
+      wrapper?: unknown;
+    };
+    const flags: string[] = [];
+    for (const key of ["name", "folder", "lifetime", "wrapper"] as const) {
+      const value = input[key];
+      if (value === undefined) {
+        continue;
+      }
+      if (typeof value !== "string" || value.trim() === "") {
+        return { deny: `teleclaude: ${key} must be a non-empty text` };
+      }
+      flags.push(`--${key}=${value.trim()}`);
+    }
+    if (input.roles !== undefined) {
+      if (!Array.isArray(input.roles) || !input.roles.every((role) => typeof role === "string")) {
+        return { deny: "teleclaude: roles must be a list of role names" };
+      }
+      flags.push(`--roles=${input.roles.join(",")}`);
+    }
+    if (input.message !== undefined && typeof input.message !== "string") {
+      return { deny: "teleclaude: message must be a text" };
+    }
+    const bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : await defaultBot($);
+    if (bot === undefined) {
+      return { deny: "teleclaude: no default bot for this project; name one" };
+    }
+    const result = await ctl($, ["spawn", ...flags], bot, input.message ?? "");
+    if (!result.ok || result.spawn === undefined) {
+      return { deny: failure(result) };
+    }
+    const spawned = result.spawn;
+    return {
+      result:
+        `Spawned ${spawned.name} (${spawned.lifetime}) in ${spawned.folder}, run by ` +
+        `${spawned.wrapper}'s wrapper. It attaches to ${bot} on its own; message it with ` +
+        `${SESSION_SEND_TOOL_NAME} (to: "${spawned.name}").`,
+    };
+  }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: spawn failed" }));
   on("tool.run", { tool: SESSION_NAME_TOOL_NAME }, async ($, e) => {
     if (startupProblem !== undefined) {
       return { deny: `teleclaude could not start in this session: ${startupProblem}` };

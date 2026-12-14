@@ -41,6 +41,7 @@ import {
   type UsageReport,
   type WrapResult,
 } from "./protocol.js";
+import type { SpawnResult } from "./spawn.js";
 import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
 import type { MetricData } from "./telemetry/metrics.js";
@@ -69,6 +70,8 @@ export interface Reply {
   sessionSend?: SessionSendResult;
   /** What a handoff did (#225). */
   handoff?: HandoffResult;
+  /** What a spawn started (docs/design/spawning.md). */
+  spawn?: SpawnResult;
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
@@ -233,6 +236,7 @@ export class SidecarConnection {
         ...(message.sessions !== undefined && { sessions: message.sessions }),
         ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
         ...(message.handoff !== undefined && { handoff: message.handoff }),
+        ...(message.spawn !== undefined && { spawn: message.spawn }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),

@@ -1048,6 +1048,117 @@ describe("sidecar IPC with several sessions", () => {
         a.bridge.request({ type: "draft", sessionId: "a", draftId: 3, text: "x", canStop: true }),
       ).rejects.toMatchObject({ code: "bad-request" });
     });
+
+    describe("spawning (docs/design/spawning.md)", () => {
+      const spawnEvent = async (events: SessionEvent[]) =>
+        vi.waitFor(() => {
+          const event = events.find((e) => e.type === "spawn");
+          expect(event).toBeDefined();
+          return event as Extract<SessionEvent, { type: "spawn" }>;
+        });
+
+      it("carries a spawn to the asker's own wrapper and passes its answer back", async () => {
+        const a = await session("a");
+        await ctl({ type: "attach", sessionId: "a" });
+        const wrapped = await wrapper("a");
+        const asked = ctl({
+          type: "spawn",
+          sessionId: "a",
+          spec: { folder: { kind: "root" }, message: "fix the bug", lifetime: "transient" },
+        });
+        const event = await spawnEvent(wrapped.events);
+        expect(event).toMatchObject({
+          spec: { folder: { kind: "root" }, message: "fix the bug", lifetime: "transient" },
+          by: { name: "project-a" },
+        });
+        expect(a.events.some((e) => e.type === "spawn")).toBe(false);
+        // Only the wrapper's link answers it.
+        await expect(
+          a.bridge.request({
+            type: "spawn-answer",
+            sessionId: "a",
+            request: event.request,
+            error: "not mine",
+          }),
+        ).rejects.toMatchObject({ code: "spawn-unknown" });
+        await wrapped.connection.request({
+          type: "spawn-answer",
+          sessionId: "a",
+          request: event.request,
+          started: {
+            name: "fix-the-bug",
+            folder: "/work/spawns/fix-the-bug",
+            lifetime: "transient",
+          },
+        });
+        expect((await asked).spawn).toEqual({
+          name: "fix-the-bug",
+          folder: "/work/spawns/fix-the-bug",
+          lifetime: "transient",
+          wrapper: "project",
+        });
+        // Answered once only.
+        await expect(
+          wrapped.connection.request({
+            type: "spawn-answer",
+            sessionId: "a",
+            request: event.request,
+            error: "again",
+          }),
+        ).rejects.toMatchObject({ code: "spawn-unknown" });
+      });
+
+      it("refuses without a wrapper, and passes the wrapper's refusal on", async () => {
+        await session("a");
+        await ctl({ type: "attach", sessionId: "a" });
+        const spawn = {
+          type: "spawn",
+          sessionId: "a",
+          spec: { folder: { kind: "same" } },
+        } as const;
+        await expect(ctl(spawn)).rejects.toMatchObject({
+          code: "spawn-failed",
+          message: expect.stringMatching(/no wrapper runs on this bot/),
+        });
+        await expect(ctl({ ...spawn, wrapper: "elsewhere" })).rejects.toMatchObject({
+          code: "spawn-failed",
+          message: expect.stringMatching(/no wrapped session "elsewhere"/),
+        });
+        const wrapped = await wrapper("w");
+        const asked = ctl({ ...spawn, wrapper: "project" });
+        const event = await spawnEvent(wrapped.events);
+        await wrapped.connection.request({
+          type: "spawn-answer",
+          sessionId: "w",
+          request: event.request,
+          error: "the name x is taken here",
+        });
+        await expect(asked).rejects.toMatchObject({
+          code: "spawn-failed",
+          message: "the name x is taken here",
+        });
+      });
+
+      it("fails a spawn whose wrapper goes away before it answers", async () => {
+        await session("a");
+        await ctl({ type: "attach", sessionId: "a" });
+        const wrapped = await wrapper("w");
+        const asked = ctl({ type: "spawn", sessionId: "a", spec: { folder: { kind: "root" } } });
+        await spawnEvent(wrapped.events);
+        wrapped.connection.close();
+        await expect(asked).rejects.toMatchObject({
+          code: "spawn-failed",
+          message: expect.stringMatching(/disconnected/),
+        });
+      });
+
+      it("takes spawns only from attached sessions", async () => {
+        await session("a");
+        await expect(
+          ctl({ type: "spawn", sessionId: "a", spec: { folder: { kind: "root" } } }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+      });
+    });
   });
 });
 
