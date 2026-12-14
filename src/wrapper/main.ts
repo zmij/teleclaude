@@ -1,10 +1,10 @@
 // `teleclaude`: the headless wrapper. `teleclaude run` runs Claude Code with
 // JSON on stdin and stdout in the current folder, attached to a Telegram bot,
 // and keeps it running (see docs/design/headless-wrapper.md).
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -24,13 +24,22 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/sidecar.js";
+import { type SpawnRequester, spawnPrompt } from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
-import { SidecarLink } from "./link.js";
+import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import { relay } from "./relay.js";
 import { join, type ShareDeps, share } from "./share.js";
+import {
+  type FolderState,
+  prepareSpawn,
+  revival,
+  type SpawnFiles,
+  type SpawnRecord,
+  spawnRecordsOf,
+} from "./spawns.js";
 import {
   type ClaudeProcess,
   type SpawnRequest,
@@ -175,10 +184,62 @@ function stallSettings(
   };
 }
 
-function stateFile(cwd: string): string {
-  const key = projectKey(cwd, (text) => createHash("sha256").update(text).digest("hex"));
+/** The state file of the session in `cwd`: the wrapper's own, or (with its name) a spawn's. */
+function stateFile(cwd: string, spawned?: string): string {
+  const key = projectKey(spawned === undefined ? cwd : `${cwd}#${spawned}`, (text) =>
+    createHash("sha256").update(text).digest("hex"),
+  );
   return path.join(homedir(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
+
+/** Runs git in `dir`; its output, or undefined when it fails. No shell. */
+function git(dir: string, args: string[]): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile("git", ["-C", dir, ...args], { timeout: 30_000 }, (error, stdout) =>
+      resolve(error === null ? stdout : undefined),
+    );
+  });
+}
+
+/** How a folder stands, for what a restart does with a transient spawn's (see FolderState). */
+async function folderState(dir: string): Promise<FolderState> {
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return "missing";
+    }
+    throw error;
+  }
+  if (entries.length === 0) {
+    return "empty";
+  }
+  // Only a work tree of its own counts: a folder inside another repository is bare here.
+  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
+  if (top === undefined || path.resolve(top) !== path.resolve(dir)) {
+    return "bare";
+  }
+  const status = await git(dir, ["status", "--porcelain"]);
+  const unpushed = await git(dir, ["log", "--branches", "--not", "--remotes", "--oneline"]);
+  const stashed = await git(dir, ["stash", "list"]);
+  if (status === undefined || unpushed === undefined || stashed === undefined) {
+    return "dirty";
+  }
+  return status.trim() === "" && unpushed.trim() === "" && stashed.trim() === ""
+    ? "clean"
+    : "dirty";
+}
+
+const spawnFiles: SpawnFiles = {
+  isDirectory: async (dir) => (await stat(dir).catch(() => undefined))?.isDirectory() ?? false,
+  exists: async (file) => (await lstat(file).catch(() => undefined)) !== undefined,
+  mkdir: async (dir) => {
+    await mkdir(dir, { recursive: true });
+  },
+  remove: (dir) => rm(dir, { recursive: true, force: true }),
+  folderState,
+};
 
 /**
  * The wrapper's state file: the session id, and the conversation's turn and
@@ -327,9 +388,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const updatedFrom = process.env[UPDATED_FROM_ENV];
   // Not passed on to claude, nor to the next update.
   delete process.env[UPDATED_FROM_ENV];
+  // Every session's supervisor stops when this aborts: a signal, or an update.
   const controller = new AbortController();
-  // The link outlives the supervisor: what the last turn left still reaches the owner.
-  const linkController = new AbortController();
   const onSignal = (name: string) => () => {
     if (controller.signal.aborted) {
       return;
@@ -343,50 +403,102 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const shell = resolveShell(run);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
-  const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
-  const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
-  const stall = stallSettings(run, target.bot.wrapper?.stall);
   const name = run.name ?? (path.basename(cwd) || "session");
   const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     delay(ms, undefined, { signal }).catch(() => undefined);
+  const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
   const debug = run.debug ? log : () => {};
 
-  // The owner's private chat as the session's terminal (#203).
-  let conversation: Conversation | undefined;
-  const link = new SidecarLink(
-    { connect: () => connectOrStartSidecar(target), sleep, log, debug },
-    {
-      name,
-      onMessage: (message) => void conversation?.onOwnerMessage(message),
-      onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
-      onPress: (event) => conversation?.onButtonPress(event),
+  // The wrapper's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
+  const sessions = new Map<string, RunningSession>();
+  // The spawns it keeps, in its own state: persistent ones come back when it starts again.
+  let records = spawnRecordsOf(saved.spawns);
+  const keepRecords = (): Promise<void> =>
+    state.update({ spawns: records.length === 0 ? undefined : records });
+  const startSpawn = async (
+    record: SpawnRecord,
+    first?: { message: string; by: SpawnRequester },
+  ): Promise<void> => {
+    const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
+    const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
+    const running = startSession(common, {
+      name: record.name,
+      cwd: record.cwd,
+      roles: record.roles ?? roles,
+      state: spawnState,
+      saved: await spawnState.load(),
+      log: prefixed,
+      debug: run.debug ? prefixed : () => {},
+      ...(first !== undefined && { first: spawnPrompt(first.message, first.by) }),
+    });
+    sessions.set(record.name, running);
+    if (first !== undefined) {
+      void running.link.send(
+        `↳ Spawned by ${first.by.name} (${record.lifetime}), in ${record.cwd}.`,
+        { silent: true },
+      );
+    }
+  };
+  // One spawn at a time: each one's name is checked against the ones before it.
+  let spawning: Promise<unknown> = Promise.resolve();
+  const takeSpawn: SpawnHandler = (event) => {
+    const next = spawning.then(async () => {
+      if (controller.signal.aborted) {
+        throw new Error("the wrapper is stopping");
+      }
+      const prepared = await prepareSpawn(
+        event.spec,
+        event.by,
+        { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
+        new Set([...sessions.keys(), ...records.map((record) => record.name)]),
+        spawnFiles,
+        new Date(),
+      );
+      const { record } = prepared;
+      records.push(record);
+      await keepRecords();
+      await startSpawn(
+        record,
+        prepared.message === undefined ? undefined : { message: prepared.message, by: event.by },
+      );
+      log(`${event.by.name} spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
+      return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
+    });
+    spawning = next.catch(() => undefined);
+    return next;
+  };
+
+  const common: SessionCommon = {
+    claude,
+    ...(bot !== undefined && { bot }),
+    others,
+    target,
+    ...(shell !== undefined && { shell }),
+    configArgs: effective.configArgs,
+    extraArgs: run.extraArgs,
+    ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+    progress: run.progress ?? target.bot.wrapper?.progress ?? "line",
+    drafts: run.drafts ?? target.bot.wrapper?.drafts ?? true,
+    stall: stallSettings(run, target.bot.wrapper?.stall),
+    sleep,
+    signal: controller.signal,
+    onSpawn: takeSpawn,
+    ended: (session, running) => {
+      if (sessions.get(session) === running) {
+        sessions.delete(session);
+      }
     },
-  );
-  conversation = new Conversation(
-    {
-      out: link,
-      now: Date.now,
-      setTimer: (ms, fn) => {
-        const timer = setTimeout(fn, ms);
-        return { cancel: () => clearTimeout(timer) };
-      },
-      log,
-      debug,
-      persist: (value) => void state.update({ conversation: conversationField(value) }),
-      processes: claudeProcesses(),
-    },
-    {
-      progress,
-      drafts,
-      ...(stall !== undefined && { stall }),
-      onWaiting: (waiting) => link.setWaiting(waiting),
-      onLimits: (reading) => link.reportLimits(reading),
-    },
-  );
-  // What the previous run left: messages for claude, a turn it was cut off in.
-  conversation.restore(conversationStateOf(saved.conversation));
-  const linking = link.run(linkController.signal);
+  };
+  const own = startSession(common, {
+    name,
+    cwd,
+    roles,
+    state,
+    saved,
+    log,
+    debug,
+  });
+  sessions.set(name, own);
   const version = readBuild().version;
   log(
     `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
@@ -396,7 +508,39 @@ async function runWrapper(run: RunArgs): Promise<number> {
   }
   if (updatedFrom !== undefined && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
-    void link.send(`↻ The wrapper updated itself: ${updatedFrom} → ${version}.`, { silent: true });
+    void own.link.send(`↻ The wrapper updated itself: ${updatedFrom} → ${version}.`, {
+      silent: true,
+    });
+  }
+
+  // The spawns of the previous run: persistent ones come back; transient ones
+  // end, and their clean folders go.
+  const revived: SpawnRecord[] = [];
+  for (const record of records) {
+    const what = await revival(record, spawnFiles).catch(
+      (error: unknown) => ({ kind: "keep", why: (error as Error).message }) as const,
+    );
+    if (what.kind === "revive") {
+      log(`reviving spawn ${record.name} in ${record.cwd}`);
+      revived.push(record);
+      await startSpawn(record);
+      continue;
+    }
+    if (what.kind === "remove") {
+      log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
+      await spawnFiles
+        .remove(record.cwd)
+        .catch((error: unknown) =>
+          log(`removing ${record.cwd} failed: ${(error as Error).message}`),
+        );
+    } else if (what.kind === "keep") {
+      log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
+    }
+    await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
+  }
+  if (revived.length !== records.length) {
+    records = revived;
+    void keepRecords();
   }
 
   // A newly installed plugin version: once nothing runs, stop and start again on it.
@@ -422,7 +566,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
       if (target === undefined) {
         return;
       }
-      if (!conversation.idle) {
+      if (![...sessions.values()].every((session) => session.conversation.idle)) {
         if (announced !== target) {
           announced = target;
           log(`another plugin version is installed (${target}); restarting on it once idle`);
@@ -436,6 +580,120 @@ async function runWrapper(run: RunArgs): Promise<number> {
     checking.unref();
   }
 
+  // The process lives as long as any of its sessions.
+  for (;;) {
+    const running = [...sessions.values()];
+    if (running.length === 0) {
+      break;
+    }
+    await Promise.all(running.map((session) => session.done));
+  }
+  controller.abort();
+  if (checking !== undefined) {
+    clearInterval(checking);
+  }
+  await state.flushed();
+  if (upgradeTo !== undefined) {
+    log(`stopped; starting ${entryOf(upgradeTo)}`);
+    return restartOn(upgradeTo);
+  }
+  log("stopped");
+  return 0;
+}
+
+/** What the wrapper's sessions share: the harness, the bots, the settings. */
+interface SessionCommon {
+  claude: string;
+  bot?: string;
+  others: EffectiveRun["others"];
+  target: Awaited<ReturnType<typeof resolveTarget>>;
+  shell?: string;
+  configArgs: string[];
+  extraArgs: string[];
+  stopTimeoutMs?: number;
+  progress: ConstructorParameters<typeof Conversation>[1]["progress"];
+  drafts: boolean;
+  stall: WrapperStall | undefined;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** Aborting it stops every session. */
+  signal: AbortSignal;
+  onSpawn: SpawnHandler;
+  /** A session stopped. */
+  ended(name: string, running: RunningSession): void;
+}
+
+/** One session of the wrapper: its own, or a spawned one. */
+interface SessionSpec {
+  name: string;
+  cwd: string;
+  /** Its roles on the wrapper's own bot. */
+  roles: string[];
+  state: StateFile;
+  saved: Record<string, unknown>;
+  log(line: string): void;
+  debug(line: string): void;
+  /** Its first input, when it is new. */
+  first?: string;
+}
+
+interface RunningSession {
+  link: SidecarLink;
+  conversation: Conversation;
+  /** Resolves once it stopped and what its last turn left went out. */
+  done: Promise<void>;
+}
+
+/**
+ * Starts one session: its link to the owner's chat (its own topic), the
+ * conversation, and the supervisor that keeps claude running.
+ */
+function startSession(common: SessionCommon, spec: SessionSpec): RunningSession {
+  const { log, debug, state } = spec;
+  // The link outlives the supervisor: what the last turn left still reaches the owner.
+  const linkController = new AbortController();
+  // The owner's private chat as the session's terminal (#203).
+  let conversation: Conversation | undefined;
+  const link = new SidecarLink(
+    { connect: () => connectOrStartSidecar(common.target), sleep: common.sleep, log, debug },
+    {
+      name: spec.name,
+      onMessage: (message) => void conversation?.onOwnerMessage(message),
+      onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
+      onPress: (event) => conversation?.onButtonPress(event),
+      onSpawn: common.onSpawn,
+    },
+  );
+  const talk = new Conversation(
+    {
+      out: link,
+      now: Date.now,
+      setTimer: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
+      debug,
+      persist: (value) => void state.update({ conversation: conversationField(value) }),
+      processes: claudeProcesses(),
+    },
+    {
+      progress: common.progress,
+      drafts: common.drafts,
+      ...(common.stall !== undefined && { stall: common.stall }),
+      onWaiting: (waiting) => link.setWaiting(waiting),
+      onLimits: (reading) => link.reportLimits(reading),
+    },
+  );
+  conversation = talk;
+  // What the previous run left: messages for claude, a turn it was cut off in; a new
+  // spawn's first message after them.
+  const restored = conversationStateOf(spec.saved.conversation);
+  talk.restore({
+    ...restored,
+    queue: [...(restored.queue ?? []), ...(spec.first === undefined ? [] : [spec.first])],
+  });
+  const linking = link.run(linkController.signal);
+
   const deps: SupervisorDeps = {
     spawn: spawnClaude,
     readState: async (): Promise<WrapperState> => {
@@ -445,57 +703,56 @@ async function runWrapper(run: RunArgs): Promise<number> {
     },
     writeState: (value) => state.update({ sessionId: value.sessionId }),
     now: Date.now,
-    sleep,
+    sleep: common.sleep,
     log,
     debug,
     hooks: {
-      started: (write, info) => conversation?.attach(write, info),
-      output: (record) => conversation?.onOutput(record),
+      started: (write, info) => talk.attach(write, info),
+      output: (record) => talk.onOutput(record),
       session: (sessionId) => link.setSession(sessionId),
-      exited: () => conversation?.detach(),
-      stopping: () => conversation?.hold(),
+      exited: () => talk.detach(),
+      stopping: () => talk.hold(),
     },
   };
-  await supervise(
-    {
-      claude,
-      cwd,
-      ...(bot !== undefined && { bot }),
-      name,
-      ...(others.length > 0 && { others: others.map((other) => other.bot) }),
-      // Keyed by the bot's name: the project's bot when the wrapper's own is not named.
-      roles: new Map([
-        [target.bot.name, roles],
-        ...others.map((other): [string, string[]] => [other.bot, other.roles]),
-      ]),
-      ...(shell !== undefined && { shell }),
-      configArgs: effective.configArgs,
-      extraArgs: run.extraArgs,
-      ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
-      appendSystemPrompt: WRAPPED_PROMPT,
-      // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
-      partialMessages: true,
-      // Questions and permission requests come to the wrapper, which asks the owner.
-      promptOnStdio: true,
-      signal: controller.signal,
-    },
-    deps,
-  );
-  controller.abort();
-  if (checking !== undefined) {
-    clearInterval(checking);
-  }
-  // What the last turn left goes out (or not, once the sidecar can't be reached for a while).
-  await Promise.race([conversation.settled(), delay(SETTLE_MS)]);
-  linkController.abort();
-  await linking;
-  await state.flushed();
-  if (upgradeTo !== undefined) {
-    log(`stopped; starting ${entryOf(upgradeTo)}`);
-    return restartOn(upgradeTo);
-  }
-  log("stopped");
-  return 0;
+  const running: RunningSession = { link, conversation: talk, done: Promise.resolve() };
+  running.done = (async () => {
+    try {
+      await supervise(
+        {
+          claude: common.claude,
+          cwd: spec.cwd,
+          ...(common.bot !== undefined && { bot: common.bot }),
+          name: spec.name,
+          ...(common.others.length > 0 && { others: common.others.map((other) => other.bot) }),
+          // Keyed by the bot's name: the project's bot when the wrapper's own is not named.
+          roles: new Map([
+            [common.target.bot.name, spec.roles],
+            ...common.others.map((other): [string, string[]] => [other.bot, other.roles]),
+          ]),
+          ...(common.shell !== undefined && { shell: common.shell }),
+          configArgs: common.configArgs,
+          extraArgs: common.extraArgs,
+          ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
+          appendSystemPrompt: WRAPPED_PROMPT,
+          // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
+          partialMessages: true,
+          // Questions and permission requests come to the wrapper, which asks the owner.
+          promptOnStdio: true,
+          signal: common.signal,
+        },
+        deps,
+      );
+    } catch (error) {
+      log(`the session stopped on an error: ${(error as Error).message}`);
+    }
+    // What the last turn left goes out (or not, once the sidecar can't be reached for a while).
+    await Promise.race([talk.settled(), delay(SETTLE_MS)]);
+    linkController.abort();
+    await linking;
+    await state.flushed();
+    common.ended(spec.name, running);
+  })();
+  return running;
 }
 
 /** On the way out, how long what the last turn left may take to reach Telegram. */

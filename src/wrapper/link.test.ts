@@ -284,4 +284,64 @@ describe("SidecarLink", () => {
     controller.abort();
     await running;
   });
+
+  it("starts what a spawn event asks for and answers on the same connection", async () => {
+    const connections: FakeConnection[] = [];
+    const asked: string[] = [];
+    const link = new SidecarLink(
+      {
+        connect: async () => {
+          const connection = new FakeConnection({ chatId: 7 });
+          connections.push(connection);
+          return connection;
+        },
+        sleep: async () => {},
+        log: () => {},
+        debug: () => {},
+      },
+      {
+        name: "project",
+        onMessage: () => {},
+        onSpawn: async (event) => {
+          asked.push(event.request);
+          if (event.spec.name === "taken") {
+            throw new Error("the name taken is taken here");
+          }
+          return { name: "fresh", folder: "/work/spawns/fresh", lifetime: "persistent" };
+        },
+      },
+    );
+    const controller = new AbortController();
+    const running = link.run(controller.signal);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    const spawn = (request: string, name: string): SessionEvent => ({
+      type: "spawn",
+      request,
+      spec: { folder: { kind: "root" }, name },
+      by: { name: "asker" },
+      deadline: Date.now() + 30_000,
+    });
+    connections[0]?.emit(spawn("r1", "fresh"));
+    connections[0]?.emit(spawn("r2", "taken"));
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.filter((r) => r.type === "spawn-answer")).toEqual([
+        {
+          type: "spawn-answer",
+          sessionId: "s1",
+          request: "r1",
+          started: { name: "fresh", folder: "/work/spawns/fresh", lifetime: "persistent" },
+        },
+        {
+          type: "spawn-answer",
+          sessionId: "s1",
+          request: "r2",
+          error: "the name taken is taken here",
+        },
+      ]),
+    );
+    expect(asked).toEqual(["r1", "r2"]);
+    controller.abort();
+    await running;
+  });
 });

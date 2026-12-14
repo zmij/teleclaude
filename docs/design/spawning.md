@@ -1,6 +1,7 @@
 # Spawning sessions: design
 
-Status: designed, not built ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
+Status: step 1 built (a wrapper spawns, from a request; see [Steps](#steps)), the rest designed
+([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the headless wrapper](headless-wrapper.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **wrapper**, **wrapper config**, **bot
 config** and the other words are used as defined in the [glossary](../glossary.md).
@@ -157,6 +158,28 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
    `/spawn clean`, `/clear`; continuing an earlier session in a reused folder.
 3. **Streaming several sessions:** the fair share of the chat's rate budget.
 4. **The extension hook:** the SDK call, and the GitHub extension's worktrees.
+
+### Step 1, as built
+
+- **The request:** a session asks with the `spawn` tool (`ctl spawn`, the `spawn` request). The
+  sidecar picks the wrapper: the one the request names (by name or identity), else the asker's own,
+  else the only one attached; with several and none named it refuses (the wizard chooses, step 2).
+  It carries a `spawn` event to that wrapper's link and passes the wrapper's `spawn-answer` back,
+  or fails after 30 s. Nothing is gated: any attached session may ask, another OS user's too
+  (`share.users` and `share.trusted` are the only gates). The wrapper runs as its own user and
+  makes folders under its own root; the sidecar writes into no one's folders. The handler marks
+  where trust gating goes ([#258](https://github.com/zmij/teleclaude/issues/258)).
+- **The folder:** `same`, `root` (the default: `<spawn.root>/<name>`, made by the wrapper, refused
+  when it is there already) or an absolute path, which must exist.
+- **The name:** the one asked for (refused when the wrapper runs a session by it), else a slug of the
+  first message, else `spawn-N`; a made-up one gets `-2`, `-3`... when taken.
+- **The session:** run like the wrapper's own, with its harness, model, bots and config arguments,
+  its own state file, link and topic; the request may set its roles on the wrapper's own bot.
+  Its first message is marked as the asking session's words (a peer's, as with `session_send`).
+- **Records:** the wrapper keeps its spawns in its own state file. On start it revives the
+  persistent ones; a transient one ends, and its folder is removed only when the wrapper made it
+  and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).
+- An update waits until every session of the wrapper is idle.
 
 ## Open questions
 
