@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { AppRouteAnswer, AppRouteRequest } from "../extension-sdk/index.js";
+import type { AppPageDefinition, AppRouteAnswer, AppRouteRequest } from "../extension-sdk/index.js";
 import {
   type AppAccess,
   type AppInfo,
@@ -110,6 +110,8 @@ export interface SharedLinkPost {
 export interface ExtensionRoutes {
   types: () => ReadonlyMap<string, ExtensionRouteType>;
   handle: (type: string, request: AppRouteRequest) => Promise<AppRouteAnswer>;
+  /** An extension's app page (`_tc/<extension>/<path>`), if one is registered. */
+  page?: (extension: string, path: string) => AppPageDefinition | undefined;
 }
 
 export interface AppsDeps {

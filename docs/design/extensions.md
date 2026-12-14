@@ -148,9 +148,28 @@ registered: a route type's handler and the paths it serves, such as the `_tc/git
 paths. The GitHub extension brings `github` and `github-user`, so the apps that use them keep
 working unchanged.
 
+A bundled extension declares its route types beside its module (`extensions/<name>/extension.json`),
+so they are known without loading it. An app naming the route type of a bundled extension that is
+off on its bot still loads, and those routes answer 503; a name no extension declares is refused,
+so typos are still caught.
+
 ### Mini Apps using extensions
 
-On top of route types, a Mini App can use what an extension provides:
+On top of route types, a Mini App can use what an extension provides. Step 1 brings what the
+GitHub sign-in needs:
+
+- **The app and the person.** A route or page request names the app (its mount, public URL and
+  isolation) and the person, with their app session, so a flow started in one request is tied to
+  the same session in the next.
+- **Pages.** An extension serves pages under every app's `<mount>_tc/<extension>/<path>`: open ones
+  that a third party redirects to (a sign-in callback, no session), and ones that need the app's
+  session (the sign-in's `finish`).
+- **Live channels.** An extension pushes events to an app's live channels (a person's `user`
+  channel, say, when they sign in or out).
+- **Notices.** An extension tells the owner, or a chat the bot may post in, of what an app did (a
+  route's `notify`).
+
+Later steps add:
 
 - **Calling an extension's methods.** An app's server-side handlers call methods an extension
   exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
@@ -211,9 +230,11 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
 1. **The SDK surface, with GitHub moved onto it unchanged.** Build the extension loader and the SDK
    above, and move the GitHub code into `extensions/github/`. The config, the paths and the
    behaviour stay the same, and the existing tests move with it. The GitHub specifics of this
-   document move to `extensions/github/README.md`. Two parts of the SDK wait for later steps: the
-   hook into spawning (spawning is not designed yet), and Mini Apps calling an extension's methods
-   (app route types cover what apps need from extensions until then).
+   document move to `extensions/github/README.md`. The part of
+   [Mini Apps using extensions](#mini-apps-using-extensions) the GitHub sign-in needs comes with
+   it: the app and the person in requests, pages, live channels and notices. The rest of the SDK
+   waits for later steps: the hook into spawning (spawning is not designed yet), and Mini Apps
+   calling an extension's methods or following its event sources.
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, the job `scripts/github-app-token.mjs` does today through `token-command`.
    `token-command` keeps working. This step also brings

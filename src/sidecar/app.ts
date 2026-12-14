@@ -98,7 +98,9 @@ import {
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
 import {
+  type BundledManifest,
   bundledLoader,
+  bundledManifests,
   ExtensionHost,
   type ExtensionLoader,
   extensionKeyboard,
@@ -457,6 +459,8 @@ export interface SidecarDeps {
   restartBot?: (canonicalName: string) => Promise<void>;
   /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
   loadExtension?: ExtensionLoader;
+  /** The bundled extensions' manifests (default: read from dist/extensions). */
+  bundledExtensions?: ReadonlyMap<string, BundledManifest>;
   /** Where extensions keep their storage (tests use a temp dir; default the data dir). */
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
@@ -3654,6 +3658,26 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
     sections: bot.extensions ?? [],
     load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
+    bundled:
+      deps.bundledExtensions ?? bundledManifests(path.dirname(fileURLToPath(import.meta.url))),
+    apps: () =>
+      apps === undefined
+        ? undefined
+        : {
+            push: (appId, event) => {
+              apps?.channels.push(appId, event);
+            },
+            notify: async (target, text) => {
+              if (target === "owner") {
+                await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
+                return;
+              }
+              if (!store.canReplyTo(target, bot.ownerId)) {
+                throw new Error("the bot may not post in that chat");
+              }
+              await sendText(target, text, undefined, "sidecar", { silent: true });
+            },
+          },
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
@@ -3933,17 +3957,27 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }),
       }),
       extensionRoutes: {
-        types: () => extensions.appRouteTypes(),
+        types: () => extensions.knownRouteTypes(),
         handle: async (type, request) => {
           const definition = extensions.appRouteType(type);
           if (definition === undefined) {
+            const off = extensions.knownRouteTypes().get(type)?.off;
             return {
               status: 503,
-              json: { error: { code: "unavailable", message: `${type} is off` } },
+              json: {
+                error: {
+                  code: "unavailable",
+                  message:
+                    off === undefined
+                      ? `${type} is off`
+                      : `${type} routes need the ${off} extension, which is off on this bot`,
+                },
+              },
             };
           }
           return await definition.handle(request);
         },
+        page: (extension, pagePath) => extensions.appPage(extension, pagePath),
       },
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });

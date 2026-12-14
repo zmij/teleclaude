@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
+import type { AppPageDefinition, AppRouteRequest } from "../extension-sdk/index.js";
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -722,6 +723,105 @@ describe("extension route types", () => {
       { path: ["file"], method: "GET" },
       { path: ["file"], method: "GET", match: '"v1"' },
       { path: ["json"], method: "POST" },
+    ]);
+  });
+
+  it("tells the route its app and the person's session", async () => {
+    const seen: AppRouteRequest[] = [];
+    const routes: ExtensionRoutes = {
+      types: () => new Map([["echo", { check: () => [] }]]),
+      handle: async (_type, request) => {
+        seen.push(request);
+        return { status: 200, json: {} };
+      },
+    };
+    await teardown();
+    h = await harness({}, undefined, undefined, routes);
+    const manifest = JSON.stringify({ routes: { ext: { handler: { type: "echo" } } } });
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
+    const cookie = await enter("board");
+    await fetch(`${h.base}/tlc/apps/board/_tc/api/ext`, { headers: { cookie } });
+    expect(seen[0]?.app).toMatchObject({
+      id: "board",
+      mountPath: "/tlc/apps/board/",
+      isolation: "path",
+    });
+    expect(seen[0]?.app.url).toMatch(/\/apps\/board\/$/);
+    expect(seen[0]?.person).toMatchObject({ userId: OWNER });
+    expect(typeof seen[0]?.person?.session).toBe("string");
+  });
+
+  it("loads an app naming the route type of an extension that is off, which answers 503", async () => {
+    const routes: ExtensionRoutes = {
+      types: () => new Map([["gh", { methods: ["GET"], check: () => [] }]]),
+      handle: async () => ({
+        status: 503,
+        json: { error: { code: "unavailable", message: "gh routes need the x extension" } },
+      }),
+    };
+    await teardown();
+    h = await harness({}, undefined, undefined, routes);
+    const manifest = JSON.stringify({ routes: { g: { handler: { type: "gh", repo: "a/b" } } } });
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest }));
+    const cookie = await enter("board");
+    const answer = await fetch(`${h.base}/tlc/apps/board/_tc/api/g`, { headers: { cookie } });
+    expect(answer.status).toBe(503);
+    // A name no extension has is still refused.
+    const typo = JSON.stringify({ routes: { g: { handler: { type: "ghh" } } } });
+    await expect(
+      publish(await folder("other", { "index.html": "x", "app.json": typo })),
+    ).rejects.toThrow(/handler\.type/);
+  });
+
+  it("serves an extension's pages: open ones without a session, the others with it", async () => {
+    const asked: { page: string; method: string; person?: number; body?: unknown }[] = [];
+    const page = (pagePath: string, session: boolean): AppPageDefinition => ({
+      path: pagePath,
+      session,
+      methods: session ? ["POST"] : ["GET"],
+      handle: async (request) => {
+        asked.push({
+          page: pagePath,
+          method: request.method,
+          ...(request.person !== undefined && { person: request.person.userId }),
+          ...(request.body !== undefined && { body: request.body }),
+        });
+        return session
+          ? { status: 200, json: { ok: true } }
+          : { status: 200, body: "<p>hi</p>", contentType: "text/html" };
+      },
+    });
+    const pages = new Map([
+      ["x/callback", page("callback", false)],
+      ["x/finish", page("finish", true)],
+    ]);
+    const routes: ExtensionRoutes = {
+      types: () => new Map(),
+      handle: async () => ({ status: 404 }),
+      page: (extension, pagePath) => pages.get(`${extension}/${pagePath}`),
+    };
+    await teardown();
+    h = await harness({}, undefined, undefined, routes);
+    await publish(await folder("board", { "index.html": "x" }));
+    const open = await fetch(`${h.base}/tlc/apps/board/_tc/x/callback?code=1`);
+    expect(open.status).toBe(200);
+    expect(await open.text()).toBe("<p>hi</p>");
+    const refused = await fetch(`${h.base}/tlc/apps/board/_tc/x/finish`, {
+      method: "POST",
+      headers: { origin: ORIGIN, "x-teleclaude": "1", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(refused.status).toBe(401);
+    const cookie = await enter("board");
+    const finished = await fetch(`${h.base}/tlc/apps/board/_tc/x/finish`, {
+      method: "POST",
+      headers: { cookie, origin: ORIGIN, "x-teleclaude": "1", "content-type": "application/json" },
+      body: JSON.stringify({ state: "s" }),
+    });
+    expect(finished.status).toBe(200);
+    expect(asked).toEqual([
+      { page: "callback", method: "GET" },
+      { page: "finish", method: "POST", person: OWNER, body: { state: "s" } },
     ]);
   });
 });

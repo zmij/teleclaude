@@ -2,6 +2,12 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import type {
+  AppContext,
+  AppPageDefinition,
+  AppPerson,
+  AppRouteAnswer,
+} from "../extension-sdk/index.js";
 import {
   type AppRoute,
   AUTH_RATE,
@@ -518,6 +524,11 @@ export class AppsHttp {
       this.#githubCallback(req, res, app);
       return;
     }
+    const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
+    if (openPage !== undefined && !openPage.session) {
+      await this.#extensionPage(req, res, app, openPage, undefined, headers);
+      return;
+    }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
       await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
       return;
@@ -764,6 +775,11 @@ export class AppsHttp {
     }
     if (sub === "github/finish") {
       await this.#githubFinish(req, res, app, person, headers);
+      return;
+    }
+    const page = this.#pageAt(sub);
+    if (page?.session === true) {
+      await this.#extensionPage(req, res, app, page, person, headers);
       return;
     }
     if (sub.startsWith("api/")) {
@@ -1276,42 +1292,110 @@ export class AppsHttp {
     }
     try {
       const answer = await routes.handle(handler.routeType, {
-        app: { id: app.id },
+        app: this.#appContext(app),
         route: { name, params: handler.params },
         method: req.method === "HEAD" ? "GET" : (req.method ?? "GET"),
         path: restPath,
         query: queryOf(req),
-        headers: Object.fromEntries(
-          Object.entries(req.headers).map(([key, value]) => [
-            key,
-            Array.isArray(value) ? value.join(", ") : value,
-          ]),
-        ),
+        headers: headersOf(req),
         ...(body !== undefined && { body }),
-        ...(person.userId !== undefined && { person: { userId: person.userId } }),
+        ...this.#personOf(person),
       });
-      if (answer.status === 304) {
-        res.writeHead(304, { ...headers, ...answer.headers });
-        res.end();
-        return;
-      }
-      if (answer.body === undefined) {
-        json(res, answer.status, headers, answer.json ?? null, answer.headers);
-        return;
-      }
-      const raw = typeof answer.body === "string" ? Buffer.from(answer.body) : answer.body;
-      res.writeHead(answer.status, {
-        ...headers,
-        ...answer.headers,
-        "content-type": answer.contentType ?? "application/octet-stream",
-        "content-length": String(raw.length),
-      });
-      res.end(req.method === "HEAD" ? undefined : raw);
+      sendExtensionAnswer(req, res, headers, answer);
     } catch (cause) {
       this.#apps.events.warn("apps.extension_route_failed", "an extension route failed", {
         app: app.id,
         route: name,
         type: handler.routeType,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+      json(res, 500, headers, error("internal", "the extension failed"));
+    }
+  }
+
+  /** The app as an extension sees it. */
+  #appContext(app: AppRecord): AppContext {
+    return {
+      id: app.id,
+      title: app.spec.title,
+      mountPath: `${this.#apps.basePath}${app.mount}`,
+      url: `${this.#publicUrl}${app.mount}`,
+      isolation: app.spec.isolation,
+    };
+  }
+
+  #personOf(person: Person | undefined): { person?: AppPerson } {
+    return person?.userId === undefined
+      ? {}
+      : {
+          person: {
+            userId: person.userId,
+            ...(person.hash !== undefined && { session: person.hash }),
+          },
+        };
+  }
+
+  /** An extension's app page at `<extension>/<path>` (after `_tc/`), if one is registered. */
+  #pageAt(sub: string): AppPageDefinition | undefined {
+    const slash = sub.indexOf("/");
+    if (slash <= 0) {
+      return undefined;
+    }
+    return this.#apps.extensionRoutes?.page?.(sub.slice(0, slash), sub.slice(slash + 1));
+  }
+
+  /** `_tc/<extension>/<path>`: an extension's page, with the app session when it asks for one. */
+  async #extensionPage(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    page: AppPageDefinition,
+    person: Person | undefined,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
+    const methods: readonly string[] = page.methods ?? ["GET"];
+    if (!methods.includes(method)) {
+      json(res, 405, headers, error("bad_request", `${methods.join(" or ")} only`));
+      return;
+    }
+    if (page.rate !== undefined) {
+      const wait = this.#limit(
+        `${app.id}:page:${page.path}`,
+        req,
+        person ?? { access: "public" },
+        page.rate,
+      );
+      if (wait !== undefined) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": String(wait),
+        });
+        return;
+      }
+    }
+    let body: unknown;
+    if (method === "POST") {
+      const read = await readJson(req, 4096);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    try {
+      const answer = await page.handle({
+        app: this.#appContext(app),
+        method,
+        query: queryOf(req),
+        headers: headersOf(req),
+        ...(body !== undefined && { body }),
+        ...(page.session ? this.#personOf(person) : {}),
+      });
+      sendExtensionAnswer(req, res, headers, answer);
+    } catch (cause) {
+      this.#apps.events.warn("apps.extension_page_failed", "an extension's app page failed", {
+        app: app.id,
+        page: page.path,
         error: cause instanceof Error ? cause.message : String(cause),
       });
       json(res, 500, headers, error("internal", "the extension failed"));
@@ -1896,4 +1980,40 @@ function page(
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+/** A request's headers as an extension sees them (lower-case names, one value each). */
+function headersOf(req: IncomingMessage): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(req.headers).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? value.join(", ") : value,
+    ]),
+  );
+}
+
+/** Sends an extension's answer: JSON, or a raw body; a 304 has none, a HEAD gets headers only. */
+function sendExtensionAnswer(
+  req: IncomingMessage,
+  res: ServerResponse,
+  headers: Record<string, string>,
+  answer: AppRouteAnswer,
+): void {
+  if (answer.status === 304) {
+    res.writeHead(304, { ...headers, ...answer.headers });
+    res.end();
+    return;
+  }
+  if (answer.body === undefined) {
+    json(res, answer.status, headers, answer.json ?? null, answer.headers);
+    return;
+  }
+  const raw = typeof answer.body === "string" ? Buffer.from(answer.body) : answer.body;
+  res.writeHead(answer.status, {
+    ...headers,
+    ...answer.headers,
+    "content-type": answer.contentType ?? "application/octet-stream",
+    "content-length": String(raw.length),
+  });
+  res.end(req.method === "HEAD" ? undefined : raw);
 }

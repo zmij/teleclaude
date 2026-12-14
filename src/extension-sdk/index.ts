@@ -62,6 +62,18 @@ export interface ExtensionSdk<C = unknown> {
     /** A route type Mini App manifests can name (`handler.type`). */
     register: (definition: AppRouteTypeDefinition) => void;
   };
+  /** Mini Apps using the extension (docs/design/extensions.md#mini-apps-using-extensions). */
+  readonly apps: {
+    /** A page every app serves under `<mount>_tc/<extension>/<path>`. */
+    pages: { register: (definition: AppPageDefinition) => void };
+    /** Pushes an event to an app's live channels (its `events` stream). */
+    push: (appId: string, event: AppPushEvent) => void;
+    /**
+     * Tells the owner, or a chat the bot may post in, of something an app did
+     * (a route's `notify`). Rejects when the bot may not post there.
+     */
+    notify: (target: "owner" | number, text: string) => Promise<void>;
+  };
   readonly tools: {
     /** A tool for the sessions attached to the bot (an MCP tool in each). */
     register: (definition: ToolDefinition) => void;
@@ -213,8 +225,30 @@ export interface AppRouteTypeDefinition {
   handle: (request: AppRouteRequest) => Promise<AppRouteAnswer>;
 }
 
+/** The app a route or page request is for. */
+export interface AppContext {
+  id: string;
+  title: string;
+  /** Its path on the listener, base path included, ending with / (e.g. /tlc/board/). */
+  mountPath: string;
+  /** Its public URL, ending with / (e.g. https://example.com/tlc/board/). */
+  url: string;
+  /** path: the app's pages share the listener's origin; sandbox: an opaque origin. */
+  isolation: "path" | "sandbox";
+}
+
+/** Who asks: a Telegram user signed in to the app. */
+export interface AppPerson {
+  userId: number;
+  /**
+   * The app session's id (opaque), to tie a flow started in one request to
+   * the same session in a later one; never shown to the page.
+   */
+  session?: string;
+}
+
 export interface AppRouteRequest {
-  app: { id: string };
+  app: AppContext;
   /** The route's name and its checked params. */
   route: { name: string; params: Record<string, unknown> };
   method: string;
@@ -226,7 +260,44 @@ export interface AppRouteRequest {
   /** The request's headers, lower-case names (untrusted; e.g. if-none-match). */
   headers: Record<string, string | undefined>;
   /** Who asks: a Telegram user signed in to the app, if any. */
-  person?: { userId: number };
+  person?: AppPerson;
+}
+
+/**
+ * A page under every app's `<mount>_tc/<extension>/<path>`. With `session`
+ * it needs the app's session (the cookie or bearer, and for POST the app's
+ * own origin), as routes do; without, anyone may open it (a sign-in callback
+ * a third party redirects to), and it gets no person.
+ */
+export interface AppPageDefinition {
+  /** a-z, 0-9, - and / (e.g. callback). */
+  path: string;
+  session: boolean;
+  /** Default GET. */
+  methods?: readonly ("GET" | "POST")[];
+  /** Per person (or address), e.g. { count: 10, windowMs: 60_000 }. */
+  rate?: { count: number; windowMs: number };
+  handle: (request: AppPageRequest) => Promise<AppRouteAnswer>;
+}
+
+export interface AppPageRequest {
+  app: AppContext;
+  method: string;
+  query: URLSearchParams;
+  headers: Record<string, string | undefined>;
+  /** A POST's body as JSON (untrusted). */
+  body?: unknown;
+  /** With `session`: who asks. */
+  person?: AppPerson;
+}
+
+/** An event for an app's live channels. */
+export interface AppPushEvent {
+  /** `user`: only `audience.userId` gets it. */
+  channel: string;
+  type: string;
+  data?: unknown;
+  audience?: { userId?: number };
 }
 
 /**
