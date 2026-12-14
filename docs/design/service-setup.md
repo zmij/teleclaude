@@ -1,6 +1,8 @@
 # Guided service setup: design
 
-Status: proposed. Issue [#201](https://github.com/zmij/teleclaude/issues/201).
+Status: proposed; step 6 (the service) is built as `teleclaude service`
+([Running as a service](../running-as-a-service.md#the-short-way-teleclaude-service)). Issue
+[#201](https://github.com/zmij/teleclaude/issues/201).
 
 Today a session runs as a service the way [Running as a service](../running-as-a-service.md)
 describes: you write a systemd unit or a launchd plist by hand, around `claude remote-control` or
@@ -45,7 +47,9 @@ is installed, `/teleclaude setup` for the parts that don't need a terminal. It w
 6. **The service.** Linux: a systemd user unit `teleclaude-<project>.service`, `daemon-reload`,
    `enable --now`, and `loginctl enable-linger` (asks for sudo, explains why, can be skipped).
    macOS: a launch agent `com.teleclaude.<project>.plist`, `bootstrap` and `kickstart`, and the
-   advice about sleep.
+   advice about sleep. **Built** as `teleclaude service install` (and `list`, `status`,
+   `restart`, `uninstall`), which the setup will call. It prints the `enable-linger` command
+   instead of running sudo itself.
 7. **Done.** The bot sends the owner "Your session for <project> is running" with the status.
 
 Also `setup status` (service state, the bot's status, the plugin's version), `setup restart`,

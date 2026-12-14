@@ -10,12 +10,55 @@ able to talk to you through your Telegram bot. It covers Linux (systemd user ser
 - **Headless:** an interactive `claude` runs in a terminal nobody looks at (a detached `screen` or
   `tmux`), attached to the bot from its first prompt. Telegram is the only way in.
 
-A guided setup and a headless wrapper that make this easier are planned; see the designs of
-[the setup](design/service-setup.md) and [the wrapper](design/headless-wrapper.md).
+The plugin's headless wrapper, [`teleclaude run`](#the-teleclaude-wrapper), replaces the
+`screen` for the headless variant, and [`teleclaude service`](#the-short-way-teleclaude-service)
+writes and starts the service for either variant. A guided setup around them (the bot, the owner,
+the plugin) is planned; see [its design](design/service-setup.md).
 
 In both, the teleclaude plugin is loaded into the session and starts the bot's sidecar on demand,
 and each service sets which bot its sessions use, so two projects can use two different bots on the
 same machine.
+
+## The short way: `teleclaude service`
+
+Once the plugin is installed ([1](#1-prerequisites) and [2](#2-install-the-plugin) below) and
+`/teleclaude install-cli` has been run once in a session, one command makes the service: a systemd
+user unit on Linux, a launchd agent on macOS. It starts at once and at each login.
+
+```sh
+# The headless wrapper, with its config (see "The wrapper config" below):
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml
+# Or remote control in a folder, for the Claude app:
+teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
+  -- --spawn worktree --permission-mode acceptEdits
+```
+
+- **What it writes:** `~/.config/systemd/user/teleclaude-<name>.service` or
+  `~/Library/LaunchAgents/com.teleclaude.<name>.plist`, nothing else, and it lists the file. The
+  name is the config's folder (or `--dir`'s) unless `--name` gives one. It runs the
+  `~/.local/bin/teleclaude` launcher, which follows plugin updates, never the plugin's versioned
+  folder.
+- **The service's `PATH`** is your shell's at install time, without Claude Code's plugin folders,
+  with node's folder and `~/.local/bin` added. Install from the shell you'd run the session from.
+- **Its folder** is the config's `dir:`, else the config's folder (`--dir` wins). `--bot` goes to
+  `teleclaude run --bot` (or `TELECLAUDE_BOT` for remote control); arguments after `--` go to
+  claude.
+- **`--dry-run`** prints the file and the commands and changes nothing. Running `install` again
+  rewrites the file and restarts the service.
+- **No sudo.** On Linux it tells you when your user services stop at logout and prints the
+  `sudo loginctl enable-linger` to run once yourself.
+
+Then:
+
+```sh
+teleclaude service list                # the services it installed, and their state
+teleclaude service status myproject    # state, the file and where the logs are
+teleclaude service restart myproject   # graceful: the current turn finishes first
+teleclaude service uninstall myproject # stops it and deletes its unit or plist
+```
+
+It only touches files it wrote (they carry a `written by teleclaude service install` line). The
+sections below are the same setups by hand, and what to know about each.
 
 ## 1. Prerequisites
 
@@ -107,7 +150,8 @@ do without asking:
 
 ## 4. Linux: a systemd user service
 
-Create `~/.config/systemd/user/claude-myproject.service`:
+[`teleclaude service install`](#the-short-way-teleclaude-service) writes and starts this for you.
+By hand, create `~/.config/systemd/user/claude-myproject.service`:
 
 ```ini
 [Unit]
@@ -385,7 +429,9 @@ See [the design](design/multi-session.md#choosing-the-front-desk).
 
 ## 5. macOS: a launchd agent
 
-Create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the
+[`teleclaude service install`](#the-short-way-teleclaude-service) writes and loads this for you,
+in the shape tested below ([the wrapper on macOS](#the-teleclaude-wrapper-on-macos)). By hand,
+create `~/Library/LaunchAgents/com.example.claude-myproject.plist` (replace `alice` and the
 paths with yours; launchd does not expand `~` or variables):
 
 ```xml
@@ -552,6 +598,7 @@ claude plugin marketplace update teleclaude
 claude plugin update teleclaude@teleclaude
 systemctl --user restart claude-myproject                       # Linux
 launchctl kickstart -k gui/$(id -u)/com.example.claude-myproject  # macOS
+teleclaude service restart myproject                            # either, if it installed it
 ```
 
 ## Troubleshooting

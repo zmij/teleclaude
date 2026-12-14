@@ -3,6 +3,7 @@ import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../s
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { CredentialArgs } from "./credential.js";
 import { ownedFlag } from "./harness-args.js";
+import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
 export const USAGE = `Usage:
@@ -28,6 +29,18 @@ export const USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
+  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
+                     [--bot <name>] [--dry-run] [-- <claude arguments>]
+  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
+                     [--bot <name>] [--dry-run] [-- <claude arguments>]
+      Run the session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS) that runs teleclaude run with the config (or claude remote-control)
+      with this shell's PATH, now and at each login. --dry-run prints the file and
+      the commands instead.
+  teleclaude service list
+  teleclaude service status|restart|uninstall <name> [--dry-run]
+      The services installed so: their state and logs, a graceful restart, and
+      removing one (stops it and deletes its unit or plist, nothing else).
   teleclaude --version
   teleclaude --help
 
@@ -82,7 +95,8 @@ export type Parsed =
   | { kind: "join"; join: JoinArgs }
   | { kind: "relay"; bot: string }
   | { kind: "git-credential"; credential: CredentialArgs }
-  | { kind: "github-token"; credential: CredentialArgs };
+  | { kind: "github-token"; credential: CredentialArgs }
+  | { kind: "service"; service: ServiceArgs };
 
 export interface RunArgs {
   /** --config: the wrapper config's path, as given. */
@@ -164,6 +178,64 @@ function parseCredentialArgs(
   return { kind: command, credential };
 }
 
+/** `service <action> [name] [options] [-- claude arguments]`. */
+function parseServiceArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  if (action === undefined || !(SERVICE_ACTIONS as readonly string[]).includes(action)) {
+    return { kind: "error", message: `service takes ${SERVICE_ACTIONS.join(", ")}` };
+  }
+  const service: ServiceArgs = {
+    action: action as ServiceAction,
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: [],
+  };
+  const keys = { "--name": "name", "--config": "config", "--dir": "dir", "--bot": "bot" } as const;
+  const installOnly = new Set(["--config", "--dir", "--bot", "--remote-control"]);
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index] as string;
+    if (arg === "--") {
+      if (service.action !== "install") {
+        return { kind: "error", message: `service ${action}: claude's arguments are install's` };
+      }
+      service.extraArgs = more.slice(index + 1);
+      break;
+    }
+    if (!arg.startsWith("-")) {
+      if (service.name !== undefined || service.action === "list") {
+        return { kind: "error", message: `service ${action}: unexpected "${arg}"` };
+      }
+      service.name = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (installOnly.has(name) && service.action !== "install") {
+      return { kind: "error", message: `service ${action}: ${name} is install's` };
+    }
+    if (arg === "--dry-run") {
+      service.dryRun = true;
+      continue;
+    }
+    if (arg === "--remote-control") {
+      service.remoteControl = true;
+      continue;
+    }
+    if (!(name in keys)) {
+      return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `service ${action}: ${name} needs a value` };
+    }
+    service[keys[name as keyof typeof keys]] = value;
+  }
+  if (service.action !== "install" && service.action !== "list" && service.name === undefined) {
+    return { kind: "error", message: `service ${action} takes the service's name` };
+  }
+  return { kind: "service", service };
+}
+
 export function parseArgs(argv: readonly string[]): Parsed {
   const [command, ...rest] = argv;
   if (command === undefined || command === "--help" || command === "-h" || command === "help") {
@@ -184,6 +256,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
+  }
+  if (command === "service") {
+    return parseServiceArgs(rest);
   }
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
