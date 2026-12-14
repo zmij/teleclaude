@@ -36,7 +36,8 @@ optionally continuing a conversation that was there before.
 - **From a session outside any wrapper** (an interactive session asking through the tool): the full
   wizard, put to the owner.
 
-A wrapper that can't take spawns isn't offered. When none can, `/spawn` says so.
+**Every wrapper takes spawns.** A wrapper with no `spawn:` key uses the defaults ([Config](#config));
+there is no gate. When no wrapper is attached, `/spawn` says so.
 
 ## The wizard
 
@@ -51,10 +52,17 @@ steps (to be polished later):
 4. **Lifetime:** persistent or transient ([Lifetime](#lifetime)).
 5. **Roles:** the spawned session's roles, by default the wrapper's.
 6. **First message:** optional, sent to the new session as its first input.
+7. **Name:** the wizard suggests one ([Naming](#naming)), and the owner can type another.
 
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
 extension fills in what it knows, and the wizard asks the owner for the rest only when the request
 comes from a session outside any wrapper.
+
+## Naming
+
+The wizard suggests a name: the branch for a GitHub spawn, otherwise a short slug of the first
+message, otherwise `spawn-N`. The owner can type another. The name is used for the session, its
+topic and its folder under the root.
 
 ## Folders
 
@@ -82,6 +90,10 @@ The owner decides whether a spawn is kept and revived:
 - **Persistent** (the default): resumed when its wrapper restarts, until it is ended.
 - **Transient:** stated when spawning. It isn't revived when its wrapper restarts.
 
+**When the wrapper's own session ends,** its spawned sessions keep running: the wrapper process lives
+as long as any of its sessions does. When the wrapper restarts, it brings back its persistent
+sessions.
+
 On restart, a transient spawn's clean folder is removed, and one with uncommitted or unpushed work
 is kept. A bare folder (no version control) can't be told dirty or clean, so it is kept. Kept
 folders are removed with the [cleanup commands](#cleanup).
@@ -95,6 +107,13 @@ folders are removed with the [cleanup commands](#cleanup).
   bare one.
 
 Each offers a reply keyboard, so nothing needs typing.
+
+## Clearing a session
+
+The owner can clear any wrapped session, spawned or not, from Telegram: `/clear` in the session's
+topic. The session starts a fresh conversation and keeps its binding: the same identity, name,
+topic, roles and folder. The earlier conversation stays in the folder's history, so it can still be
+continued later ([Continuing a session](#continuing-a-session)).
 
 ## Streaming
 
@@ -114,6 +133,9 @@ spawn:
   default: persistent # or transient
 ```
 
+Without the key, the root is a `spawns/` folder next to the wrapper's folder, and spawns are
+persistent.
+
 A spawned session inherits its wrapper's config (harness, model, bots); the request can change its
 folder, roles and first message.
 
@@ -131,15 +153,11 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
 1. **A wrapper spawns, from a request:** the spawn request in the sidecar, carried to a wrapper; the
    wrapper starts and supervises the new session in the same, a root or an explicit folder; the
    session tool; persistent and transient; `spawn:` in the wrapper config.
-2. **The wizard and cleanup:** `/spawn` with reply keyboards, `/spawns`, `/spawn end`,
-   `/spawn clean`; continuing an earlier session in a reused folder.
+2. **The wizard and cleanup:** `/spawn` with reply keyboards and naming, `/spawns`, `/spawn end`,
+   `/spawn clean`, `/clear`; continuing an earlier session in a reused folder.
 3. **Streaming several sessions:** the fair share of the chat's rate budget.
 4. **The extension hook:** the SDK call, and the GitHub extension's worktrees.
 
 ## Open questions
 
-- **Naming:** what a spawned session and its folder under the root are called, and how the name is
-  chosen in the wizard.
-- **A wrapper's own session ending:** whether its spawned sessions keep running with the wrapper
-  process, or the wrapper outlives its first session.
-- **"Can spawn":** whether every wrapper takes spawns, or only ones whose config has `spawn:`.
+None at the moment. The decisions are recorded on [#266](https://github.com/zmij/teleclaude/issues/266).
