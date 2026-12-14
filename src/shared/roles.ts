@@ -29,11 +29,22 @@ export type RoleOffline = "hold" | "front-desk";
 
 export const ROLE_OFFLINES: readonly RoleOffline[] = ["hold", "front-desk"];
 
+/**
+ * Where a `pick` role's holder is chosen (`pick:`): on the sidecar by its own
+ * rules (`deterministic`), or by a small model (`triage`, with its
+ * instructions and model, as a triage route has).
+ */
+export type RolePick =
+  | { route: "deterministic" }
+  | { route: "triage"; instructions: string; model?: string };
+
 /** One role in the bot config's `roles:`. */
 export interface RoleDefinition {
   dispatch: RoleDispatch;
-  /** Unset: as routing by role decides (step 2). */
+  /** Unset: the bot's `offline:`. */
   offline?: RoleOffline;
+  /** `dispatch: pick` only: where the holder is chosen; unset: misconfigured (routed as first-available). */
+  pick?: RolePick;
 }
 
 /** The bot config's `roles:`: the default role and the defined ones (the front desk among them). */

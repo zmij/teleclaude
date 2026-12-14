@@ -7,7 +7,7 @@
  */
 
 import { GITHUB_REPO } from "./github-access.js";
-import { parseRouteSession } from "./routes.js";
+import { parseRouteRole, parseRouteSession } from "./routes.js";
 
 /** Who may open an app (apart from the owner, who always may). */
 export type AppAccess =
@@ -105,6 +105,8 @@ export interface ModelHandler {
   mode: "sync" | "async";
   /** The session its requests go to, by name (`session:`); unset: the app's session, or the front desk. */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** A route an app declares. */
@@ -1198,7 +1200,14 @@ function parseRoutes(
   return routes;
 }
 
-const MODEL_HANDLER_KEYS = ["type", "instructions", "instructions-file", "model", "session"];
+const MODEL_HANDLER_KEYS = [
+  "type",
+  "instructions",
+  "instructions-file",
+  "model",
+  "session",
+  "role",
+];
 
 function parseModelHandler(
   handler: Record<string, unknown>,
@@ -1249,8 +1258,10 @@ function parseModelHandler(
     errors.push(`${at}.mode must be sync or async`);
   }
   let session: string | undefined;
+  let role: string | undefined;
   try {
     session = parseRouteSession(handler.session, `${at}.handler`);
+    role = parseRouteRole(handler.role, `${at}.handler`, handler.session);
   } catch (error) {
     errors.push((error as Error).message);
   }
@@ -1264,6 +1275,7 @@ function parseModelHandler(
     ...(typeof model === "string" && { model }),
     mode: mode === "async" ? "async" : "sync",
     ...(session !== undefined && { session }),
+    ...(role !== undefined && { role }),
   };
 }
 
@@ -1476,6 +1488,8 @@ export interface AppRequestEvent {
   deadline: number;
   /** The session its route names (`session:`), by name; the sidecar routes it there (#225). */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
 }
 
 /** Validates an `apps` action from the wire. Throws Error with a reason. */

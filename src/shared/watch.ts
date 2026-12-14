@@ -80,6 +80,8 @@ export interface WatchSessionEvent {
     threadId?: number;
     /** The session the watch names (`session:`), by name; the sidecar routes it there (#225). */
     session?: string;
+    /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+    role?: string;
   };
   event: WatchItemEvent;
 }

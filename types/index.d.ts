@@ -32,6 +32,10 @@ export interface PersistedTagOverride {
     chats?: number[];
     retention?: string;
     priority?: number;
+    /** The session its messages go to, by name. */
+    session?: string;
+    /** The role whose holders its messages go to (routing by role). */
+    role?: string;
   };
 }
 
@@ -44,6 +48,10 @@ export interface PersistedTopicWatch {
   model?: string;
   from?: "allowed" | "all";
   events?: string[];
+  /** The session its messages go to, by name. */
+  session?: string;
+  /** The role whose holders its messages go to (routing by role). */
+  role?: string;
 }
 
 export interface PersistedBot {

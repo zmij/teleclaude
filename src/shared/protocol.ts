@@ -172,6 +172,8 @@ export interface TagDelivery {
   model?: string;
   /** The session the watch names for it (`session:`), by name; unset: the default. */
   session?: string;
+  /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
+  role?: string;
   /** The other watched tags on the message. */
   others?: string[];
   addressed: boolean;
@@ -199,6 +201,8 @@ export interface TagDelivery {
  */
 export interface MeantFor {
   session: string;
+  /** Meant for a role's holders (`role:`), none of which was attached; `session` is its name. */
+  role?: string;
   /** `handoff`: the owner handed what was held for that session to this one. */
   reason: "not-owner" | "offline" | "handoff";
 }
@@ -374,6 +378,19 @@ export type SessionEvent =
       type: "front-desk";
       front: boolean;
       note: string;
+      reason?: string;
+      from?: FrontDeskHolder;
+      to?: FrontDeskHolder;
+    }
+  /**
+   * This session became the lead of a `one-active` role other than the front
+   * desk, or stopped being it (roles, step 2): `lead` says which; `from` and
+   * `to` the sessions that led it and lead it now (no `to`: none attached).
+   */
+  | {
+      type: "role-lead";
+      role: string;
+      lead: boolean;
       reason?: string;
       from?: FrontDeskHolder;
       to?: FrontDeskHolder;

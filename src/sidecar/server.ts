@@ -79,6 +79,7 @@ import {
   type RolesConfig,
   rolesText,
 } from "../shared/roles.js";
+import { type RouteNames, routeNames } from "../shared/routes.js";
 import {
   groupId,
   groupName,
@@ -123,6 +124,7 @@ import {
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
+import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
 import {
   describeCandidates,
   resolvePeer,
@@ -410,7 +412,7 @@ export interface SidecarServerOptions {
    * The session a private chat of someone with access (not the owner) goes
    * to, by name (`dms:`, #225); undefined: the front desk.
    */
-  dmSession?: (userId: number) => string | undefined;
+  dmSession?: (userId: number) => RouteNames;
   /**
    * The session names the config's routes give (`session:`), for status and
    * doctor to say which no session goes by (#225).
@@ -517,6 +519,12 @@ export interface SidecarServerOptions {
   /** Called when the set of attached sessions changes: their session ids, oldest first. */
   onSessionsChange?: (sessionIds: string[]) => void;
   /**
+   * Called when the number of messages kept for a role changes (#261,
+   * answer 3): the front desk's or another role's, kept while none of its
+   * holders is available. The owner's action message shows the count.
+   */
+  onKept?: (role: string, count: number) => void;
+  /**
    * Records attachments and how each ended (the store's sessions), so a session
    * whose connection dropped can resume after it restarts; resumes are refused
    * without it.
@@ -572,6 +580,18 @@ export interface SessionRecorder {
   setRoles?(identity: string, roles: readonly string[] | undefined, byCommand: boolean): void;
   /** Every identity with roles stored. */
   everyRoles?(): { id: string; stored: StoredRoles }[];
+  /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
+  roleLead?(role: string): string | undefined;
+  /** Records the owner's lead choice for a role. */
+  setRoleLead?(role: string, identity: string): void;
+  /** Forgets the lead choice for a role if it is this identity. */
+  clearRoleLead?(role: string, identity: string): void;
+  /** Whether some attached session ever held a role (#261, answer 3). */
+  roleEverHeld?(role: string): boolean;
+  /** Records that an attached session holds a role. */
+  markRoleHeld?(role: string): void;
+  /** How many messages are held for an identity (or a role's key). */
+  heldCount?(identity: string): number;
 }
 
 /**
@@ -910,6 +930,10 @@ export class SidecarServer {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   readonly #roles = new Map<string, string[]>();
+  /** Routing by role: what each role's dispatch keeps (its active holder, its last turn). */
+  readonly #roleStates = new Map<string, RoleState>();
+  /** The owner's lead choices per role when there is no store. */
+  readonly #roleLeadsInMemory = new Map<string, string>();
   /** The owner's notice of the front desk's latest move (and its reason), for the sessions' front-desk events. */
   #frontDeskNote: { text?: string; why?: string } | undefined;
   /** A topic sync runs; another is wanted after it. */
@@ -933,7 +957,14 @@ export class SidecarServer {
    * capable session has headroom (#225, step 6); they go to the front desk
    * once one can take them.
    */
-  #limitHeld: IncomingMessage[] = [];
+  /** Roles seen held, so the store is asked once (#261, answer 3). */
+  readonly #everHeld = new Set<string>();
+  /** Roles whose kept count changed, told to `onKept` together. */
+  readonly #keptDirty = new Set<string>();
+  /** Whether the kept counts were told after a start. */
+  #keptAnnounced = false;
+  /** The stand-in taking each never-held role's work (session id), told to the owner once per switch. */
+  readonly #roleStandIns = new Map<string, string>();
   /** Wakes the sidecar when an attached session's usage limit lifts. */
   #resetTimer: { at: number; timer: NodeJS.Timeout } | undefined;
 
@@ -943,11 +974,18 @@ export class SidecarServer {
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
       nameOf: (sessionId) => this.#noticeIdentity(sessionId)?.name,
+      standIn: {
+        allowed: () => this.#standInAllowed(),
+        generic: (sessionId) => this.#heldBy(sessionId).length === 0,
+        // Named as stand-ins only where the bot config defines roles.
+        explain: options.roles !== undefined,
+      },
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
     this.#groupsOf = cachedGroups(options.groupsOf);
     this.#sweepRoles();
+    this.#reportPickRoles();
   }
 
   /**
@@ -1105,55 +1143,70 @@ export class SidecarServer {
    * rule says. Someone else's private chat goes to the front desk, or to the
    * session its command (`session:`) or the `dms:` config names for them.
    */
-  async deliverMessage(
-    message: IncomingMessage,
-    route: { session?: string } = {},
-  ): Promise<boolean> {
+  async deliverMessage(message: IncomingMessage, route: RouteNames = {}): Promise<boolean> {
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const wrapper = notOwner ? undefined : this.#topicWrapper(message);
     if (wrapper !== undefined) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
       return true;
     }
-    // Someone else's private chat: the command's own `session:` over the
-    // user's `dms.users` entry over `dms:` itself.
+    // Someone else's private chat: the command's own `session:` or `role:`
+    // over the user's `dms.users` entry over `dms:` itself.
     const dmTarget =
       notOwner && message.chat.type === "private"
-        ? this.#namedTarget(route.session ?? this.#options.dmSession?.(message.from.id))
+        ? this.#routeTarget(named(route) ? route : this.#options.dmSession?.(message.from.id), true)
         : undefined;
+    const offline = (identity: string): OfflineRule => this.#offlineRule(identity);
+    const roleOffline = (role: string): OfflineRule => this.#roleOfflineRule(role);
     const decision =
       dmTarget !== undefined
-        ? // Someone else's private chat a session is named for: only that rule.
-          decideRoute({ target: dmTarget, offline: (identity) => this.#offlineRule(identity) })
+        ? // Someone else's private chat a session or role is named for: only that rule.
+          decideRoute({ target: dmTarget, offline, roleOffline })
         : decideRoute({
             topic: notOwner ? undefined : this.#topicTarget(message),
             reply: this.#replyTarget(message),
-            target: this.#namedTarget(route.session ?? message.tag?.session),
+            target: this.#routeTarget(named(route) ? route : message.tag, true),
             watch: this.#watchTarget(message),
             notOwner,
-            offline: (identity) => this.#offlineRule(identity),
+            offline,
+            roleOffline,
           });
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
       return false;
     }
+    if (decision.action === "hold-role") {
+      this.#hold(roleHeldKey(decision.role), message);
+      await this.#tellOffline(
+        roleHeldKey(decision.role),
+        decision.role,
+        message.chat,
+        roleOfflineReply(decision.role),
+      );
+      return false;
+    }
     const routed: IncomingMessage =
       decision.meantFor === undefined ? message : { ...message, meantFor: decision.meantFor };
     if (decision.session !== undefined) {
-      this.#write(this.#connectionFor(decision.session, routed), {
-        type: "event",
-        event: { type: "message", ...routed },
-      });
+      for (const session of [decision.session, ...(decision.also ?? [])]) {
+        this.#write(this.#connectionFor(session, routed), {
+          type: "event",
+          event: { type: "message", ...routed },
+        });
+      }
       return true;
     }
     const attached = this.#attachments.attached;
-    if (attached === undefined && this.#attachments.noFrontDesk) {
-      // Only other users' sessions are attached: they don't take the front
-      // desk's messages; held until a session of the owner's attaches.
-      this.#limitHeld.push(routed);
-      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
-      this.#log("a message for the front desk is held: only other OS users' sessions are attached");
+    if (
+      attached === undefined &&
+      (this.#attachments.noFrontDesk || this.#roleEverHeld(FRONT_DESK_ROLE))
+    ) {
+      // No front desk available: only other users' sessions are attached, or
+      // sessions held the role and none holding it is available now (#261,
+      // answer 3). Kept until one is, or the owner hands them over.
+      this.#hold(FRONT_DESK_KEPT, routed);
+      this.#log("a message for the front desk is kept: no front desk is available");
       return false;
     }
     if (attached === undefined) {
@@ -1183,10 +1236,9 @@ export class SidecarServer {
       return false;
     }
     if (this.#attachments.frontLimited()) {
-      // Out of usage limits, and no capable session has headroom: held until one has.
-      this.#limitHeld.push(routed);
-      this.#limitHeld.splice(0, Math.max(0, this.#limitHeld.length - MAX_HELD_IN_MEMORY));
-      this.#log("a message for the front desk is held: it is out of usage limits");
+      // Out of usage limits, and no capable session has headroom: kept until one has.
+      this.#hold(FRONT_DESK_KEPT, routed);
+      this.#log("a message for the front desk is kept: it is out of usage limits");
       return false;
     }
     this.#write(this.#connectionFor(attached, routed), {
@@ -1527,8 +1579,7 @@ export class SidecarServer {
 
   /**
    * Why a role can't be led (`/role lead`, `/teleclaude role lead`), or
-   * undefined when it can: only `one-active` roles have a lead, and so far
-   * only the front desk's is built (the others come with routing by role).
+   * undefined when it can: only `one-active` roles have a lead.
    */
   leadProblem(role: string): string | undefined {
     const definition = this.roleDefinition(role);
@@ -1538,10 +1589,365 @@ export class SidecarServer {
     if (definition.dispatch !== "one-active") {
       return `${role} has no lead: its dispatch is ${definition.dispatch}, not one-active.`;
     }
-    if (role !== FRONT_DESK_ROLE) {
-      return `${role} gets its lead with routing by role, which is not built yet; only the front desk has one so far.`;
-    }
     return undefined;
+  }
+
+  /**
+   * The owner's `/role lead <role>` (or the session's `/teleclaude role lead`)
+   * for a `one-active` role other than the front desk: the session attached
+   * under that identity takes the role's work now, and is the owner's choice
+   * when the one taking it goes (it outlives a sidecar restart). A session
+   * that does not hold the role gets it, as `/frontdesk` gives the front desk.
+   */
+  async makeRoleLead(identity: string, role: string): Promise<FrontDeskChoice> {
+    const target = this.#identityTarget(identity);
+    if (target.session === undefined) {
+      return { status: "not-attached", name: target.name };
+    }
+    const sessionId = target.session.sessionId;
+    const held = this.#heldBy(sessionId);
+    const added = !held.includes(role);
+    // The choice first: giving the role makes the role's lead be picked again.
+    this.#setRoleLead(role, this.#identityOf(sessionId));
+    const state = this.#roleStates.get(role) ?? {};
+    const before = state.active;
+    this.#roleStates.set(role, { ...state, active: sessionId });
+    if (added) {
+      await this.#setRoles(sessionId, [...held, role]);
+    }
+    const limited = this.#limitOf(sessionId);
+    const previous =
+      before === undefined || before === sessionId
+        ? undefined
+        : this.#attachments.attachedSession(before);
+    if (before !== sessionId) {
+      this.#roleLeadMoved(role, before, sessionId, "the owner's /role lead");
+    }
+    if (before === sessionId) {
+      return {
+        status: "already",
+        name: target.name,
+        ...(limited !== undefined && { limited }),
+        ...(added && { roleAdded: true }),
+      };
+    }
+    return {
+      status: "moved",
+      name: target.name,
+      sessionId,
+      ...(added && { roleAdded: true }),
+      ...(previous !== undefined && {
+        previous: {
+          sessionId: previous.sessionId,
+          name: this.#sessionName(previous.sessionId, previous),
+          // Watches go with the front desk only.
+          watches: 0,
+        },
+      }),
+      ...(limited !== undefined && { limited }),
+    };
+  }
+
+  /** The identity the owner chose to lead a role, while that choice stands. */
+  #roleLead(role: string): string | undefined {
+    try {
+      const stored = this.#options.sessions?.roleLead?.(role);
+      if (stored !== undefined) {
+        return stored;
+      }
+    } catch (error) {
+      this.#log(`reading the lead of ${role} failed: ${(error as Error).message}`);
+    }
+    return this.#roleLeadsInMemory.get(role);
+  }
+
+  /** Records the owner's lead choice for a role; a store that fails is logged. */
+  #setRoleLead(role: string, identity: string): void {
+    this.#roleLeadsInMemory.set(role, identity);
+    try {
+      this.#options.sessions?.setRoleLead?.(role, identity);
+    } catch (error) {
+      this.#log(`recording the lead of ${role} failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Forgets the lead choice for the roles a session no longer holds. */
+  #forgetRoleLeads(identity: string, held: readonly string[]): void {
+    for (const role of this.#rolesConfig.defined.keys()) {
+      if (role === FRONT_DESK_ROLE || held.includes(role)) {
+        continue;
+      }
+      if (this.#roleLeadsInMemory.get(role) === identity) {
+        this.#roleLeadsInMemory.delete(role);
+      }
+      try {
+        this.#options.sessions?.clearRoleLead?.(role, identity);
+      } catch (error) {
+        this.#log(`forgetting the lead of ${role} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /**
+   * The bot config's `pick` roles whose holder can't be chosen as configured:
+   * no `pick:` (nothing says where it is chosen), or `pick: { route: triage }`,
+   * whose model pick is not built yet. They are routed as `first-available`,
+   * and the owner is told once, when the sidecar starts. `route: deterministic`
+   * is the sidecar's own rule, which is `first-available` so far.
+   */
+  #reportPickRoles(): void {
+    const lines: string[] = [];
+    for (const [role, definition] of this.#rolesConfig.defined) {
+      if (definition.dispatch !== "pick") {
+        continue;
+      }
+      if (definition.pick === undefined) {
+        lines.push(`${role} has dispatch pick but no pick: saying where its holder is chosen`);
+      } else if (definition.pick.route === "triage") {
+        lines.push(`${role} picks its holder by triage, which is not built yet`);
+      }
+    }
+    if (lines.length === 0) {
+      return;
+    }
+    const text = `${lines.join("; ")}: routed as first-available.`;
+    this.#log(text);
+    void this.#notice("roles", this.#options.ownerChatId, text);
+  }
+
+  /**
+   * Where a route's names (`session:` or `role:`, never both) send its work:
+   * the session it names, or the role's holder as its dispatch picks.
+   * `fanOut`: `all` gives every holder a copy (messages and watch events; a
+   * request that needs one answer goes to the first holder only).
+   */
+  #routeTarget(
+    names: RouteNames | undefined,
+    fanOut: boolean,
+  ): RouteTarget<Registration> | undefined {
+    if (names?.role !== undefined && names.session === undefined) {
+      return this.#roleTarget(names.role, fanOut);
+    }
+    return this.#namedTarget(names?.session);
+  }
+
+  /**
+   * A role's holder as its dispatch picks (with the others for `all`), or,
+   * with none attached, the role alone (its offline rule applies). The front
+   * desk role is the front desk. A bot with one session ignores roles: the
+   * lone session takes it.
+   */
+  #roleTarget(role: string, fanOut: boolean): RouteTarget<Registration> | undefined {
+    const all = this.#attachments.attachedAll();
+    const [lone] = all;
+    if (all.length === 1 && lone !== undefined && !this.#roleMatters(lone)) {
+      return this.#sessionTarget(lone);
+    }
+    if (role === FRONT_DESK_ROLE) {
+      const front = this.#attachments.attached;
+      return front === undefined ? undefined : this.#sessionTarget(front);
+    }
+    const holders: RoleHolder<Registration>[] = this.#attachments
+      // In attach order: which session is the front desk does not change a role's dispatch.
+      .attachedInOrder()
+      .filter((session) => this.#heldBy(session.sessionId).includes(role))
+      .map((session) => {
+        const identity = this.#identities.get(session.sessionId)?.id;
+        return {
+          id: session.sessionId,
+          ...(identity !== undefined && { identity }),
+          session,
+          headroom: this.#attachments.hasHeadroom(session.sessionId),
+        };
+      });
+    if (holders.length === 0) {
+      // Nobody holds it: a role nobody ever held has a stand-in take its work
+      // (#261, answer 3); one that had holders keeps it (its offline rule).
+      const standIn =
+        this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold"
+          ? undefined
+          : this.#roleStandIn(role);
+      return standIn === undefined
+        ? { name: role, role }
+        : { ...this.#sessionTarget(standIn), role };
+    }
+    this.#roleStandIns.delete(role);
+    if (holders.every((holder) => !holder.headroom) && this.#roleOfflineRule(role) === "hold") {
+      // Every holder is out of limits: the work is kept for the owner to
+      // hand over or discard, or until one has headroom (#261, answer 3).
+      return { name: role, role };
+    }
+    const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
+    const before = this.#roleStates.get(role) ?? {};
+    const lead = dispatch === "one-active" ? this.#roleLead(role) : undefined;
+    const result = dispatchRole(dispatch, holders, before, lead);
+    this.#roleStates.set(role, result.state);
+    if (dispatch === "one-active" && result.state.active !== before.active) {
+      this.#roleLeadMoved(
+        role,
+        before.active,
+        result.state.active,
+        this.#leadLeftWhy(before.active),
+      );
+    }
+    const [first, ...rest] = result.to;
+    if (first === undefined) {
+      return { name: role, role };
+    }
+    return {
+      ...this.#sessionTarget(first.session),
+      role,
+      ...(fanOut && rest.length > 0 && { also: rest.map((holder) => holder.session) }),
+    };
+  }
+
+  /**
+   * The session standing in for a role nobody ever held (#261, answer 3): a
+   * generic session with headroom, else any with headroom; the oldest among
+   * them. The owner is told once per switch.
+   */
+  #roleStandIn(role: string): Registration | undefined {
+    const available = this.#attachments
+      .attachedInOrder()
+      .filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+    const chosen =
+      available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
+    if (chosen === undefined) {
+      this.#roleStandIns.delete(role);
+      return undefined;
+    }
+    if (this.#roleStandIns.get(role) !== chosen.sessionId) {
+      this.#roleStandIns.set(role, chosen.sessionId);
+      const name = this.#sessionName(chosen.sessionId, chosen);
+      void this.#notice(
+        "roles",
+        this.#options.ownerChatId,
+        `${name} stands in for ${role}: no session ever held it.`,
+      );
+    }
+    return chosen;
+  }
+
+  /** Why a one-active role's lead moved on from `previous` by itself. */
+  #leadLeftWhy(previous: string | undefined): string {
+    if (previous === undefined) {
+      return "the first session holding the role";
+    }
+    if (this.#attachments.attachedSession(previous) === undefined) {
+      return "the lead left";
+    }
+    if (!this.#attachments.hasHeadroom(previous)) {
+      return "the lead is out of usage limits";
+    }
+    return "the lead no longer holds the role";
+  }
+
+  /**
+   * A one-active role's lead moved (roles, step 2), as the front desk's does:
+   * logged, and the old and the new lead are told, each only while attached
+   * and able to take it in (not out of usage limits). A lone session is not
+   * told it leads.
+   */
+  #roleLeadMoved(
+    role: string,
+    previous: string | undefined,
+    current: string | undefined,
+    reason: string,
+  ): void {
+    this.#log(
+      `role ${role}: ${previous === undefined ? "none" : this.#identityOf(previous)} -> ${
+        current === undefined ? "none" : this.#identityOf(current)
+      }: ${reason}`,
+    );
+    const holder = (sessionId: string | undefined) =>
+      sessionId === undefined
+        ? undefined
+        : { session: this.#identityOf(sessionId), name: this.#sessionName(sessionId) };
+    const from = holder(previous);
+    const to = holder(current);
+    const moved = {
+      role,
+      reason,
+      ...(from !== undefined && { from }),
+      ...(to !== undefined && { to }),
+    };
+    const before = previous === undefined ? undefined : this.#attachments.attachedSession(previous);
+    if (before !== undefined && this.#attachments.hasHeadroom(before.sessionId)) {
+      this.#write(before.connection, {
+        type: "event",
+        event: { type: "role-lead", lead: false, ...moved },
+      });
+    }
+    const now = current === undefined ? undefined : this.#attachments.attachedSession(current);
+    if (
+      now !== undefined &&
+      this.#attachments.hasHeadroom(now.sessionId) &&
+      (previous !== undefined || this.#roleMatters(now))
+    ) {
+      this.#write(now.connection, {
+        type: "event",
+        event: { type: "role-lead", lead: true, ...moved },
+      });
+    }
+  }
+
+  /**
+   * After sessions came, went or changed roles: each one-active role (but the
+   * front desk, which moves by itself) picks its lead again, so a lead that
+   * left is replaced and both are told at once, not at the role's next message.
+   */
+  #reviewRoleLeads(): void {
+    for (const [role, definition] of this.#rolesConfig.defined) {
+      if (role !== FRONT_DESK_ROLE && definition.dispatch === "one-active") {
+        this.#roleTarget(role, false);
+      }
+    }
+  }
+
+  /**
+   * Why roles a session's watch names (tag_watch, topic_watch, manage_topics
+   * create) can't be routed to: the bot config does not define them, as a
+   * config route naming them is refused. Undefined when all are defined.
+   */
+  #undefinedRole(roles: readonly (string | undefined)[] | undefined): string | undefined {
+    const defined = this.#rolesConfig.defined;
+    const missing = [...new Set(roles ?? [])].filter(
+      (role): role is string => role !== undefined && !defined.has(role),
+    );
+    if (missing.length === 0) {
+      return undefined;
+    }
+    return `the bot config does not define ${missing.join(", ")}; it defines ${[
+      ...defined.keys(),
+    ].join(", ")}`;
+  }
+
+  /** What happens to a role's work with no holder attached: its `offline:`, else the bot's, else hold. */
+  #roleOfflineRule(role: string): OfflineRule {
+    return this.roleDefinition(role)?.offline ?? this.#options.offlineRule ?? "hold";
+  }
+
+  /**
+   * What was held for the roles a session holds (none of their holders was
+   * attached) goes to it now, together, as a session's own held messages do.
+   */
+  #deliverRoleHeld(session: Registration): void {
+    for (const role of this.#heldBy(session.sessionId)) {
+      if (role === FRONT_DESK_ROLE || !this.#attachments.hasHeadroom(session.sessionId)) {
+        // The front desk's kept messages go to the front desk; a session out
+        // of limits takes none (they stay kept).
+        continue;
+      }
+      const held = this.#takeHeld(roleHeldKey(role));
+      if (held.length === 0) {
+        continue;
+      }
+      this.#offlineTold.delete(roleHeldKey(role));
+      this.#deliverHeldItems(held, session, `role ${role}`);
+      this.#log(
+        `role ${role}: ${held.length} held message(s) delivered to ${this.#identityOf(session.sessionId)}`,
+      );
+    }
   }
 
   /**
@@ -1604,6 +2010,12 @@ export class SidecarServer {
     }
     await this.#apply(this.#attachments.setCapable(sessionId, this.#frontDeskCapable(roles)));
     this.#checkCommands();
+    if (identity !== undefined) {
+      this.#forgetRoleLeads(identity, effectiveRoles(roles, this.#rolesConfig));
+    }
+    if (session !== undefined) {
+      this.#deliverRoleHeld(session);
+    }
   }
 
   /**
@@ -1659,7 +2071,7 @@ export class SidecarServer {
           },
         };
         if (this.#attachments.frontLimited()) {
-          this.#limitHeld.push(moved);
+          this.#hold(FRONT_DESK_KEPT, moved);
           continue;
         }
         this.#write(this.#connectionFor(front, moved), {
@@ -1672,24 +2084,213 @@ export class SidecarServer {
     }
   }
 
-  /** Delivers the messages held while the front desk was out of limits, once it can take them. */
+  /**
+   * Delivers the messages kept for the front desk (none was available, or it
+   * was out of limits), once one can take them.
+   */
   #releaseLimitHeld(): void {
     const front = this.#attachments.attached;
-    if (this.#limitHeld.length === 0 || front === undefined || this.#attachments.frontLimited()) {
+    if (
+      front === undefined ||
+      this.#attachments.frontLimited() ||
+      this.#keptCount(FRONT_DESK_ROLE) === 0
+    ) {
       return;
     }
-    const held = this.#limitHeld;
-    this.#limitHeld = [];
+    const held = this.#takeHeld(FRONT_DESK_KEPT);
     // Together, as any held messages (#225).
-    this.#deliverHeldItems(
-      held.map((message) => JSON.stringify(message)),
-      front,
-      "the front desk",
-    );
-    for (const message of held) {
-      this.#queueForRole(front.sessionId, message);
+    this.#deliverHeldItems(held, front, "the front desk");
+    for (const text of held) {
+      const message = parseHeldMessage(text);
+      if (message !== undefined) {
+        this.#queueForRole(front.sessionId, message);
+      }
     }
-    this.#log(`${held.length} message(s) held for want of usage limits delivered`);
+    this.#log(`${held.length} message(s) kept for the front desk delivered`);
+  }
+
+  /**
+   * The work kept for other roles (none of their holders was available)
+   * goes to a holder once one is (#261, answer 3): attached, within limits.
+   */
+  #releaseRoleKept(): void {
+    for (const role of this.#rolesConfig.defined.keys()) {
+      if (role === FRONT_DESK_ROLE || this.#keptCount(role) === 0) {
+        continue;
+      }
+      const target = this.#roleTarget(role, true);
+      if (target?.session === undefined) {
+        continue;
+      }
+      const held = this.#takeHeld(roleHeldKey(role));
+      this.#offlineTold.delete(roleHeldKey(role));
+      for (const session of [target.session, ...(target.also ?? [])]) {
+        this.#deliverHeldItems(held, session, `role ${role}`);
+      }
+      this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
+    }
+  }
+
+  /** Whether some attached session ever held a role: in memory, else the store's record. */
+  #roleEverHeld(role: string): boolean {
+    if (this.#everHeld.has(role)) {
+      return true;
+    }
+    let held = false;
+    try {
+      held = this.#options.sessions?.roleEverHeld?.(role) ?? false;
+    } catch (error) {
+      this.#log(`reading whether ${role} was held failed: ${(error as Error).message}`);
+    }
+    if (held) {
+      this.#everHeld.add(role);
+    }
+    return held;
+  }
+
+  /**
+   * Records the roles the attached sessions hold, the front desk's included:
+   * the evidence that a role had holders (#261, answer 3). Not on a bot with
+   * one session, which ignores roles.
+   */
+  #markRolesHeld(): void {
+    for (const session of this.#attachments.attachedAll()) {
+      if (!this.#roleMatters(session)) {
+        continue;
+      }
+      for (const role of this.#heldBy(session.sessionId)) {
+        if (
+          this.#everHeld.has(role) ||
+          // The front desk counts as held once a session holding it is the
+          // front desk (other users' sessions never take it by themselves).
+          (role === FRONT_DESK_ROLE && this.#attachments.attached?.sessionId !== session.sessionId)
+        ) {
+          continue;
+        }
+        this.#everHeld.add(role);
+        try {
+          this.#options.sessions?.markRoleHeld?.(role);
+        } catch (error) {
+          this.#log(`recording that ${role} is held failed: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Whether a session that does not hold the front desk role may stand in
+   * for it: no session ever held it, or the bot has one session (roles are
+   * ignored then).
+   */
+  #standInAllowed(): boolean {
+    if (!this.#roleEverHeld(FRONT_DESK_ROLE)) {
+      return true;
+    }
+    const all = this.#attachments.attachedAll();
+    const [lone] = all;
+    return all.length === 1 && lone !== undefined && !this.#roleMatters(lone);
+  }
+
+  /** How many messages are kept for a role (the front desk's included). */
+  #keptCount(role: string): number {
+    const key = roleHeldKey(role);
+    let count = 0;
+    try {
+      count = this.#options.sessions?.heldCount?.(key) ?? 0;
+    } catch (error) {
+      this.#log(`counting the messages kept for ${role} failed: ${(error as Error).message}`);
+    }
+    return count + (this.#heldInMemory.get(key)?.length ?? 0);
+  }
+
+  /** Notes that what is held under a key changed: a role's kept count is told to `onKept`. */
+  #noteKept(identity: string): void {
+    if (!identity.startsWith(ROLE_HELD_PREFIX) || this.#options.onKept === undefined) {
+      return;
+    }
+    if (this.#keptDirty.size === 0) {
+      queueMicrotask(() => this.#tellKept());
+    }
+    this.#keptDirty.add(identity.slice(ROLE_HELD_PREFIX.length));
+  }
+
+  /** Tells `onKept` the kept counts that changed. */
+  #tellKept(): void {
+    const roles = [...this.#keptDirty];
+    this.#keptDirty.clear();
+    for (const role of roles) {
+      try {
+        this.#options.onKept?.(role, this.#keptCount(role));
+      } catch (error) {
+        this.#log(`telling the kept count of ${role} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  /** After a start: the roles with kept messages (from the store) get their action messages. */
+  #announceKept(): void {
+    if (this.#keptAnnounced || this.#options.onKept === undefined) {
+      return;
+    }
+    this.#keptAnnounced = true;
+    for (const { role, count } of this.keptRoles()) {
+      if (count > 0) {
+        this.#noteKept(roleHeldKey(role));
+      }
+    }
+  }
+
+  /** The roles with kept messages and how many (#261, answer 3). */
+  keptRoles(): { role: string; count: number }[] {
+    const roles = new Set([FRONT_DESK_ROLE, ...this.#rolesConfig.defined.keys()]);
+    return [...roles]
+      .map((role) => ({ role, count: this.#keptCount(role) }))
+      .filter((kept) => kept.count > 0);
+  }
+
+  /**
+   * The owner hands what is kept for a role to an attached session (#261,
+   * answer 3): it gets them together, marked as meant for the role.
+   */
+  handOverKept(
+    role: string,
+    sessionId: string,
+  ): { ok: true; count: number; name: string } | { ok: false; reason: string } {
+    const session = this.#attachments.attachedSession(sessionId);
+    if (session === undefined) {
+      return { ok: false, reason: "that session is not attached any more" };
+    }
+    const name = this.#sessionName(sessionId, session);
+    const held = this.#takeHeld(roleHeldKey(role));
+    this.#offlineTold.delete(roleHeldKey(role));
+    if (held.length === 0) {
+      return { ok: true, count: 0, name };
+    }
+    this.#deliverHeldItems(held, session, `role ${role}`, {
+      session: role,
+      role,
+      reason: "handoff",
+    });
+    this.#log(`${held.length} message(s) kept for ${role} handed to ${name}`);
+    return { ok: true, count: held.length, name };
+  }
+
+  /** The owner discards what is kept for a role; returns how many. */
+  discardKept(role: string): number {
+    const held = this.#takeHeld(roleHeldKey(role));
+    this.#offlineTold.delete(roleHeldKey(role));
+    if (held.length > 0) {
+      this.#log(`${held.length} message(s) kept for ${role} discarded by the owner`);
+    }
+    return held.length;
+  }
+
+  /** The sessions the owner may hand kept messages to: every attached one, by name. */
+  handOverTargets(): { sessionId: string; name: string }[] {
+    return this.#attachments.attachedAll().map((session) => ({
+      sessionId: session.sessionId,
+      name: this.#sessionName(session.sessionId, session),
+    }));
   }
 
   /**
@@ -1866,7 +2467,7 @@ export class SidecarServer {
   widgetTarget(
     widget: { type: string; chatId: number; messageId: number },
     config: WidgetsConfig | undefined,
-  ): string | undefined {
+  ): RouteNames {
     let identity: string | undefined;
     try {
       identity = this.#options.sessions?.madeBy?.(createdKey(widget.chatId, widget.messageId));
@@ -1885,9 +2486,17 @@ export class SidecarServer {
         own = {};
       }
     }
-    return (
-      own.type ?? config?.types[widget.type]?.session ?? own.default ?? config?.default.session
-    );
+    const forType = config?.types[widget.type];
+    if (own.type !== undefined) {
+      return { session: own.type };
+    }
+    if (named(forType)) {
+      return routeNames(forType);
+    }
+    if (own.default !== undefined) {
+      return { session: own.default };
+    }
+    return routeNames(config?.default);
   }
 
   /** The offline rule for a session: its own setting, else the bot's, else hold. */
@@ -1905,13 +2514,18 @@ export class SidecarServer {
    * The first message held for an away session gets one short reply, in the
    * owner's chat only (the topic or thread it was written in).
    */
-  async #tellOffline(identity: string, name: string, chat: ChatRef): Promise<void> {
+  async #tellOffline(identity: string, name: string, chat: ChatRef, text?: string): Promise<void> {
     if (chat.id !== this.#options.ownerChatId || this.#offlineTold.has(identity)) {
       return;
     }
     this.#offlineTold.add(identity);
     try {
-      await this.#options.messenger.send(chat.id, offlineReply(name), chat.threadId, "sidecar");
+      await this.#options.messenger.send(
+        chat.id,
+        text ?? offlineReply(name),
+        chat.threadId,
+        "sidecar",
+      );
     } catch (error) {
       this.#log(
         `telling the owner session ${identity} is away failed: ${(error as Error).message}`,
@@ -1938,6 +2552,7 @@ export class SidecarServer {
 
   /** Holds an item already in its stored form (JSON). */
   #holdText(identity: string, text: string): void {
+    this.#noteKept(identity);
     const hold = this.#options.sessions?.hold;
     if (hold !== undefined) {
       try {
@@ -1965,6 +2580,9 @@ export class SidecarServer {
     }
     held.push(...(this.#heldInMemory.get(identity) ?? []));
     this.#heldInMemory.delete(identity);
+    if (held.length > 0) {
+      this.#noteKept(identity);
+    }
     return held;
   }
 
@@ -2383,7 +3001,7 @@ export class SidecarServer {
     }
     const key = this.#creatorOf(event);
     let creator = key === undefined ? undefined : this.#madeByTarget(key);
-    let target = this.#namedTarget(routedSessionOf(event));
+    let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
     if (event.type === "widget-query" && creator?.session === undefined) {
       // A widget's request waits only moments: with its creator away, the
       // front desk answers it rather than nobody.
@@ -2404,11 +3022,19 @@ export class SidecarServer {
       notOwner:
         event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
       offline: (identity) => this.#offlineRule(identity),
+      roleOffline: (role) => this.#roleOfflineRule(role),
       event: true,
     });
     if (decision.action === "hold") {
       this.#hold(decision.identity, { heldEvent: event });
       return;
+    }
+    if (decision.action === "hold-role") {
+      this.#hold(roleHeldKey(decision.role), { heldEvent: event });
+      return;
+    }
+    for (const also of decision.also ?? []) {
+      this.#write(also.connection, { type: "event", event });
     }
     const attached = decision.session ?? this.#attachments.attached;
     if (attached === undefined) {
@@ -2776,6 +3402,11 @@ export class SidecarServer {
 
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
+    this.#markRolesHeld();
+    const standIn = this.#attachments.reviewStandIn();
+    if (standIn.length > 0) {
+      void this.#apply(standIn);
+    }
     const all = this.#attachments.attachedAll().map((attached) => attached.sessionId);
     const allKey = all.join(" ");
     if (allKey !== this.#reportedSessions) {
@@ -2797,6 +3428,9 @@ export class SidecarServer {
     }
     this.#moveRoleQueues();
     this.#releaseLimitHeld();
+    this.#releaseRoleKept();
+    this.#announceKept();
+    this.#reviewRoleLeads();
     this.#armResetTimer();
     const commands = this.attachedCommands;
     const key = JSON.stringify(commands);
@@ -3528,6 +4162,13 @@ export class SidecarServer {
             this.#deliverHeld(identity.id, session);
           }
         }
+        {
+          // What was held for its roles (no holder was attached) comes to it now.
+          const session = this.#attachments.attachedSession(sessionId);
+          if (session !== undefined) {
+            this.#deliverRoleHeld(session);
+          }
+        }
         return;
       }
       case "wrap": {
@@ -3781,6 +4422,11 @@ export class SidecarServer {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        const badTagRole = this.#undefinedRole(request.overrides?.map((o) => o.watch?.role));
+        if (badTagRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badTagRole);
+          return;
+        }
         if (request.overrides !== undefined) {
           if (request.overrides.length === 0) {
             this.#tagOverrides.delete(sessionId);
@@ -3801,6 +4447,11 @@ export class SidecarServer {
       case "topic-watches": {
         if (!this.#attachments.status(sessionId).registered) {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
+          return;
+        }
+        const badTopicRole = this.#undefinedRole(request.watches?.map((watch) => watch.role));
+        if (badTopicRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badTopicRole);
           return;
         }
         if (request.watches !== undefined) {
@@ -3870,7 +4521,10 @@ export class SidecarServer {
           );
           return;
         }
-        const choice = await this.makeFrontDesk(identity);
+        const choice =
+          request.role === FRONT_DESK_ROLE
+            ? await this.makeFrontDesk(identity)
+            : await this.makeRoleLead(identity, request.role);
         if (choice.status === "not-attached") {
           this.#respond(connection, id, "not-attached", "only an attached session takes a lead");
           return;
@@ -4384,6 +5038,14 @@ export class SidecarServer {
         const run = this.#options.admin;
         if (run === undefined) {
           this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
+          return;
+        }
+        const badCreateRole =
+          request.action.kind === "topic-create"
+            ? this.#undefinedRole([request.action.watch?.role])
+            : undefined;
+        if (badCreateRole !== undefined) {
+          this.#respond(connection, id, "undefined-role", badCreateRole);
           return;
         }
         try {
@@ -5750,10 +6412,6 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
 }
 
 /**
- * The session an event's route names (`session:`, #225), if it names one:
- * GitHub watch events, watched topics' events, app and widget requests, and
- * welcome and guard requests carry the name their route set.
- */
 /** Events that wait only moments: never held for an away target (#225). */
 const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "widget-query",
@@ -5761,17 +6419,52 @@ const SHORT_LIVED_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "welcome-request",
 ]);
 
-function routedSessionOf(event: SessionEvent): string | undefined {
+/** Events a role's `all` dispatch gives every holder a copy of (they need no single answer). */
+const FAN_OUT_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
+  "watch-event",
+  "topic-watch-event",
+]);
+
+function routedNamesOf(event: SessionEvent): RouteNames | undefined {
   switch (event.type) {
     case "watch-event":
-      return event.watch.session;
+      return routeNames(event.watch);
     case "topic-watch-event":
     case "app-request":
     case "widget-query":
     case "welcome-request":
     case "guard-request":
-      return event.session;
+      return routeNames(event);
     default:
       return undefined;
   }
+}
+
+/** Whether something names a session or a role to route to. */
+function named(names: RouteNames | undefined): names is RouteNames {
+  return names?.session !== undefined || names?.role !== undefined;
+}
+
+/** What is held for a role with no holder attached is kept under this key (never an identity). */
+function roleHeldKey(role: string): string {
+  return `${ROLE_HELD_PREFIX}${role}`;
+}
+
+const ROLE_HELD_PREFIX = "role:";
+/** What is kept for the front desk while none is available (#261, answer 3). */
+const FRONT_DESK_KEPT = roleHeldKey(FRONT_DESK_ROLE);
+
+/** A held item's message, if it is one (not an event) and readable. */
+function parseHeldMessage(text: string): IncomingMessage | undefined {
+  try {
+    const parsed = JSON.parse(text) as IncomingMessage | { heldEvent: SessionEvent };
+    return "heldEvent" in parsed ? undefined : parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The reply to the owner when a message for a role is held: no holder is attached. */
+export function roleOfflineReply(role: string): string {
+  return `No session holding ${role} is attached. Your message is held and reaches one when it attaches.`;
 }

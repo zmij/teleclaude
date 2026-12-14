@@ -22,6 +22,7 @@ import {
   type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
+import { routeNames } from "../shared/routes.js";
 import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { StorageRequest } from "./app-storage.js";
@@ -1354,7 +1355,7 @@ export class AppsHttp {
         ...(Object.keys(query).length > 0 && { query }),
         user: { id: person.userId, access: person.access },
         ...(body !== undefined && { body }),
-        ...(handler.session !== undefined && { session: handler.session }),
+        ...routeNames(handler),
       },
       route.limits.timeoutMs,
     );

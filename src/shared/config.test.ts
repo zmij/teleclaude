@@ -329,12 +329,63 @@ ${extra}`);
       /roles\.default: coder is not a defined role/,
     );
     expect(() => bot("    roles: [coder]")).toThrow(/roles must be a mapping/);
+    // A pick role says where its holder is chosen: the sidecar, or a model.
+    const picks = bot(
+      "    roles:\n      a: { dispatch: pick, pick: { route: deterministic } }\n      b: { dispatch: pick, pick: { route: triage, instructions: Choose one., model: haiku } }",
+    )?.roles?.defined;
+    expect(picks?.get("a")?.pick).toEqual({ route: "deterministic" });
+    expect(picks?.get("b")?.pick).toEqual({
+      route: "triage",
+      instructions: "Choose one.",
+      model: "haiku",
+    });
+    expect(() => bot("    roles:\n      a: { dispatch: pick, pick: { route: agent } }")).toThrow(
+      /route: agent is not allowed here/,
+    );
+    expect(() => bot("    roles:\n      a: { dispatch: pick, pick: { route: triage } }")).toThrow(
+      /needs instructions/,
+    );
+    expect(() =>
+      bot("    roles:\n      a: { dispatch: all, pick: { route: deterministic } }"),
+    ).toThrow(/only a role with dispatch: pick/);
     // An invalid roles: spares the other bots (#253).
     const both = parseConfig(
       `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    roles:\n      coder: {}\n  b:\n    api-key: "${TOKEN_B}"\n    owner-id: 2\n`,
     );
     expect(both.bots.has("b")).toBe(true);
     expect(both.invalidBots?.get("a")).toMatch(/dispatch is required/);
+  });
+
+  it("routes by role: role: on any route, checked against roles: (roles, step 2)", () => {
+    const roles = "    roles:\n      reviewer: { dispatch: round-robin }\n";
+    const config = bot(
+      `${roles}    commands:\n      review: { description: Review it, role: reviewer }\n    tags:\n      bug: { role: reviewer }\n    dms:\n      role: reviewer\n      users:\n        42: { session: alice }\n`,
+    );
+    expect(config?.commands.get("review")).toEqual({ description: "Review it", role: "reviewer" });
+    expect(config?.tags.find((watch) => watch.tag === "bug")).toMatchObject({
+      route: "agent",
+      role: "reviewer",
+    });
+    expect(dmSession(config?.dms, 43)).toEqual({ role: "reviewer" });
+    // A user's own entry wins as a whole.
+    expect(dmSession(config?.dms, 42)).toEqual({ session: "alice" });
+    // The built-in front desk can be named without roles:.
+    expect(bot("    tags:\n      ask: { role: front-desk }\n")?.tags[0]).toMatchObject({
+      role: "front-desk",
+    });
+    expect(() => bot("    tags:\n      bug: { role: reviewer }\n")).toThrow(
+      /routes name role reviewer, which roles: does not define/,
+    );
+    expect(() => bot("    tags:\n      bug: { role: generic }\n")).toThrow(/generic means no role/);
+    expect(() => bot(`${roles}    tags:\n      bug: { role: reviewer, session: x }\n`)).toThrow(
+      /give session or role, not both/,
+    );
+    expect(() =>
+      bot(`${roles}    commands:\n      r: { description: R, role: reviewer, session: x }\n`),
+    ).toThrow(/give session or role, not both/);
+    expect(() => bot("    tags:\n      bug: { role: Reviewer }\n")).toThrow(
+      /role must be a role's name/,
+    );
   });
 
   it("holds messages for an away session unless offline is front-desk (#225)", () => {
@@ -1040,10 +1091,10 @@ describe("commands", () => {
       "config.yaml",
     );
     const bot = config.bots.get("a");
-    expect(dmSession(bot?.dms, 42)).toBe("alice");
-    expect(dmSession(bot?.dms, 43)).toBe("support");
-    expect(dmSession(bot?.dms, 44)).toBe("support");
-    expect(dmSession(undefined, 44)).toBeUndefined();
+    expect(dmSession(bot?.dms, 42)).toEqual({ session: "alice" });
+    expect(dmSession(bot?.dms, 43)).toEqual({ session: "support" });
+    expect(dmSession(bot?.dms, 44)).toEqual({ session: "support" });
+    expect(dmSession(undefined, 44)).toEqual({});
     expect(() =>
       parseConfig(
         `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    dms:\n      users:\n        bob: { session: x }\n`,
@@ -1071,8 +1122,8 @@ describe("commands", () => {
     });
     // A user entry with only a session keeps everyone's route, and vice versa.
     expect(dmRoute(dms, 43)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });
-    expect(dmSession(dms, 43)).toBe("bob");
-    expect(dmSession(dms, 42)).toBe("support");
+    expect(dmSession(dms, 43)).toEqual({ session: "bob" });
+    expect(dmSession(dms, 42)).toEqual({ session: "support" });
     expect(dmRoute(dms, 44)).toEqual({ route: "deterministic", response: "Not now.", key: "44" });
     expect(dmRoute(dms, 45)).toEqual({ route: "agent", key: "45" });
     expect(dmRoute(dms, 46)).toEqual({ route: "triage", instructions: "Be brief.", key: "all" });

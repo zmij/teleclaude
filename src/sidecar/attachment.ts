@@ -105,6 +105,21 @@ export interface Status {
 interface Entry {
   connection: ConnectionId;
   at: number;
+  /** Attach order, for ties in `at`. */
+  seq: number;
+}
+
+/**
+ * Who may stand in as the front desk when no attached session holds the
+ * role (#261, answer 3). `allowed`: whether stand-ins are allowed at all
+ * (none ever held the role, or the bot has one session); `generic`: whether
+ * a session holds no role, so it stands in first.
+ */
+export interface StandInPolicy {
+  allowed(): boolean;
+  generic(sessionId: string): boolean;
+  /** Whether notices name a stand-in as such (the bot defines roles); default yes. */
+  explain?: boolean;
 }
 
 export class Attachments {
@@ -118,6 +133,12 @@ export class Attachments {
   readonly #foreign = new Set<ConnectionId>();
   /** Other users' sessions the owner made the front desk (`/frontdesk`), while they hold it. */
   readonly #chosen = new Set<ConnectionId>();
+  /** Sessions the owner made the front desk (`/frontdesk`), while they hold it. */
+  readonly #appointed = new Set<ConnectionId>();
+  readonly #standIn: StandInPolicy;
+  #nextSeq = 0;
+  /** Whether stand-ins are named as such in notices: only with a policy (roles in use). */
+  readonly #explainStandIn: boolean;
   readonly #pick: FrontDeskPicker;
   /** The latest usage reading of each connection that reported one (#225, step 6). */
   readonly #readings = new Map<ConnectionId, UsageReading>();
@@ -132,9 +153,12 @@ export class Attachments {
       now?: () => number;
       timeZone?: string;
       nameOf?: (sessionId: string) => string | undefined;
+      standIn?: StandInPolicy;
     } = {},
   ) {
     this.#pick = options.pick ?? ((candidates) => candidates[0]?.sessionId);
+    this.#standIn = options.standIn ?? { allowed: () => true, generic: () => true };
+    this.#explainStandIn = options.standIn !== undefined && options.standIn.explain !== false;
     this.#nameOf = options.nameOf ?? (() => undefined);
     this.#now = options.now ?? Date.now;
     this.#timeZone = options.timeZone;
@@ -195,7 +219,7 @@ export class Attachments {
       return { ok: true, effects: [this.#switched(connection, "taken over")] };
     }
     const effects: Effect[] = [];
-    const entry: Entry = { connection, at: options.at ?? Date.now() };
+    const entry: Entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced =
       options.replacing === undefined ? undefined : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === undefined ? -1 : this.#index(replaced);
@@ -222,14 +246,22 @@ export class Attachments {
       if (head !== undefined) {
         took = "taken over";
       }
-    } else if (head !== undefined && front === undefined && eligible) {
-      // Only other users' sessions are attached: the owner's takes the role.
+    } else if (
+      head !== undefined &&
+      front === undefined &&
+      eligible &&
+      (this.#capable.has(connection) || this.#standIn.allowed())
+    ) {
+      // No front desk: only other users' sessions are attached, or none
+      // available holds the role. The owner's (or a capable one) takes it.
+      took = this.#attached.every((other) => this.#foreign.has(other.connection))
+        ? "only other OS users' sessions were attached"
+        : "no session holding the front desk was available";
       this.#attached.unshift(entry);
-      took = "only other OS users' sessions were attached";
     } else if (
       front !== undefined &&
       eligible &&
-      !this.#capable.has(front) &&
+      !this.#holdsRole(front) &&
       this.#capable.has(connection)
     ) {
       // A capable session takes the role from one standing in for want of any.
@@ -297,6 +329,7 @@ export class Attachments {
       this.#chosen.add(connection);
     }
     this.#toHead(index);
+    this.#appointed.add(connection);
     return {
       ok: true,
       changed: true,
@@ -315,15 +348,18 @@ export class Attachments {
     if (connection === undefined || this.#capable.has(connection) === capable) {
       return [];
     }
+    const hadFront = this.#frontConnection() !== undefined;
     this.#setCapableFlag(connection, capable);
     const index = this.#index(connection);
-    const front = this.#frontConnection();
-    if (index < 0 || front === undefined) {
+    if (index < 0) {
       return [];
     }
-    if (capable && index > 0 && !this.#capable.has(front) && this.#eligible(connection)) {
-      this.#toHead(index);
-      return [this.#switched(connection, `${this.#label(front)} was standing in`)];
+    if (!hadFront) {
+      if (capable && this.#eligible(connection)) {
+        this.#toHead(index);
+        return [this.#switched(connection, "no session holding the front desk was available")];
+      }
+      return [];
     }
     if (!capable && index === 0) {
       const rest = this.#attached.slice(1).filter((entry) => this.#capable.has(entry.connection));
@@ -332,6 +368,26 @@ export class Attachments {
         this.#toHead(this.#index(next));
         return [this.#switched(next, `${this.#label(connection)} is no longer capable`)];
       }
+    }
+    if (!capable && index === 0 && this.#frontConnection() === undefined) {
+      return [
+        {
+          kind: "owner",
+          notice: "front-desk",
+          text: `No front desk: ${this.#label(connection)} no longer holds the role, and no session holding it is available; messages for it are kept.`,
+        },
+      ];
+    }
+    const front = this.#frontConnection();
+    if (front === undefined) {
+      return [];
+    }
+    if (capable && index > 0 && !this.#holdsRole(front) && this.#eligible(connection)) {
+      this.#toHead(index);
+      return [this.#switched(connection, `${this.#label(front)} was standing in`)];
+    }
+    if (!capable && index === 0) {
+      return this.reviewStandIn();
     }
     return [];
   }
@@ -375,6 +431,13 @@ export class Attachments {
     if (front === undefined || this.#headroom(front)) {
       return [];
     }
+    if (!this.#holdsRole(front)) {
+      // A stand-in out of limits: another session that is available stands in.
+      const moved = this.reviewStandIn();
+      if (moved.length > 0) {
+        return moved;
+      }
+    }
     const rest = this.#attached
       .slice(1)
       .filter((entry) => this.#capable.has(entry.connection) && this.#headroom(entry.connection));
@@ -390,6 +453,49 @@ export class Attachments {
         text: `No front desk: messages are held (${this.#outOfLimits(front)}).`,
       },
     ];
+  }
+
+  /**
+   * With no session that holds the front desk role, and none ever held it
+   * (#261, answer 3): the best stand-in takes it, a generic session with
+   * headroom first, then any with headroom. Switches only to a strictly
+   * better one, so the role does not bounce between equals.
+   */
+  reviewStandIn(): Effect[] {
+    if (!this.#standIn.allowed()) {
+      return [];
+    }
+    const front = this.#frontConnection();
+    if (front !== undefined && this.#holdsRole(front)) {
+      return [];
+    }
+    const best = this.#pickFrom(this.#attached);
+    if (best === undefined || best === front) {
+      return [];
+    }
+    if (
+      front !== undefined &&
+      !this.#foreign.has(front) &&
+      this.#standInRank(best) >= this.#standInRank(front)
+    ) {
+      return [];
+    }
+    if (this.#capable.has(best)) {
+      this.#toHead(this.#index(best));
+      return [this.#switched(best, "it holds the front desk role")];
+    }
+    const why =
+      front !== undefined && !this.#headroom(front)
+        ? this.#outOfLimits(front)
+        : this.#standInWhy(best);
+    this.#toHead(this.#index(best));
+    return [this.#switched(best, why)];
+  }
+
+  /** Whether the front desk is a stand-in: it neither holds the role nor was made it by the owner. */
+  get standingIn(): boolean {
+    const front = this.#frontConnection();
+    return front !== undefined && !this.#holdsRole(front);
   }
 
   /** The latest usage reading of a session, if it reported one. */
@@ -482,6 +588,21 @@ export class Attachments {
     return all;
   }
 
+  /** Every attached session in the order they attached, whichever is the front desk. */
+  attachedInOrder(): AttachedRegistration[] {
+    const sorted = [...this.#attached].sort(
+      (one, other) => one.at - other.at || one.seq - other.seq,
+    );
+    const all: AttachedRegistration[] = [];
+    for (const { connection, at } of sorted) {
+      const registration = this.#byConnection.get(connection);
+      if (registration !== undefined) {
+        all.push({ ...registration, attachedAt: at });
+      }
+    }
+    return all;
+  }
+
   /** The registration of an attached session; undefined when it is not attached. */
   attachedSession(sessionId: string): Registration | undefined {
     return this.canSend(sessionId) ? this.bySession(sessionId) : undefined;
@@ -552,8 +673,16 @@ export class Attachments {
       return { kind: "owner", notice, text: `${label} ${notice}.` };
     }
     this.#chosen.delete(connection);
+    this.#appointed.delete(connection);
     const next = this.#pickFrom(this.#attached);
     if (next === undefined) {
+      if (this.#attached.some((entry) => !this.#foreign.has(entry.connection))) {
+        return {
+          kind: "owner",
+          notice,
+          text: `${label} ${notice}. No front desk: no session holding it is available; messages for it are kept.`,
+        };
+      }
       if (this.#attached.length > 0) {
         return {
           kind: "owner",
@@ -566,11 +695,15 @@ export class Attachments {
       return { kind: "owner", notice, text: `${label} ${notice}.${none}` };
     }
     this.#toHead(this.#index(next));
+    const why =
+      this.#capable.has(next) || !this.#explainStandIn
+        ? `${label} ${notice}`
+        : `${label} ${notice}; ${this.#standInWhy(next)}`;
     return {
       kind: "owner",
       notice,
-      text: `Front desk is now ${this.#label(next)} (${label} ${notice}).`,
-      why: `${label} ${notice}`,
+      text: `Front desk is now ${this.#label(next)} (${why}).`,
+      why,
     };
   }
 
@@ -600,16 +733,45 @@ export class Attachments {
         candidates.find((candidate) => candidate.sessionId === picked) ?? candidates[0];
       return chosen?.connection;
     }
-    if (capableOnly) {
+    if (capableOnly || !this.#standIn.allowed()) {
       return undefined;
     }
-    let oldest: Entry | undefined;
+    // A stand-in: generic with headroom, then any with headroom, then the
+    // rest; the oldest among equals.
+    let best: Entry | undefined;
     for (const entry of owned) {
-      if (oldest === undefined || entry.at < oldest.at) {
-        oldest = entry;
+      if (
+        best === undefined ||
+        this.#standInRank(entry.connection) < this.#standInRank(best.connection) ||
+        (this.#standInRank(entry.connection) === this.#standInRank(best.connection) &&
+          entry.at < best.at)
+      ) {
+        best = entry;
       }
     }
-    return oldest?.connection;
+    return best?.connection;
+  }
+
+  /** A stand-in's rank, lower first: generic with headroom, any with headroom, generic, any. */
+  #standInRank(connection: ConnectionId): number {
+    const registration = this.#byConnection.get(connection);
+    const generic = registration !== undefined && this.#standIn.generic(registration.sessionId);
+    return (this.#headroom(connection) ? 0 : 2) + (generic ? 0 : 1);
+  }
+
+  /** Why a stand-in took the front desk, for the owner. */
+  #standInWhy(connection: ConnectionId): string {
+    if (!this.#explainStandIn) {
+      return "standing in";
+    }
+    const registration = this.#byConnection.get(connection);
+    const generic = registration !== undefined && this.#standIn.generic(registration.sessionId);
+    return `standing in: no session ever held the front desk role${generic ? "" : ", and no generic session is available"}`;
+  }
+
+  /** Whether a connection holds the front desk by right: it holds the role, or the owner made it. */
+  #holdsRole(connection: ConnectionId): boolean {
+    return this.#capable.has(connection) || this.#appointed.has(connection);
   }
 
   /** Moves the entry at `index` to the head: it becomes the front desk. */
@@ -623,15 +785,24 @@ export class Attachments {
       if (before !== undefined) {
         // Another user's session the owner chose keeps the role only while it holds it.
         this.#chosen.delete(before);
+        this.#appointed.delete(before);
       }
       this.#attached.unshift(entry);
     }
   }
 
-  /** The front desk's connection: the head, unless it is another user's the owner did not choose. */
+  /**
+   * The front desk's connection: the head, unless it is another user's the
+   * owner did not choose, or it does not hold the role while stand-ins are
+   * not allowed (the role had holders: its messages are kept instead).
+   */
   #frontConnection(): ConnectionId | undefined {
     const head = this.#attached[0]?.connection;
-    return head !== undefined && this.#eligible(head) ? head : undefined;
+    return head !== undefined &&
+      this.#eligible(head) &&
+      (this.#holdsRole(head) || this.#standIn.allowed())
+      ? head
+      : undefined;
   }
 
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
@@ -686,6 +857,7 @@ export class Attachments {
     this.#capable.delete(connection);
     this.#foreign.delete(connection);
     this.#chosen.delete(connection);
+    this.#appointed.delete(connection);
     this.#readings.delete(connection);
     this.#byConnection.delete(connection);
     if (this.#bySession.get(registration.sessionId) === connection) {

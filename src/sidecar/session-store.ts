@@ -188,6 +188,32 @@ export function upgradeRoles(db: DatabaseSync): void {
 }
 
 /**
+ * 47 → 48: the owner's lead choice for each `one-active` role other than the
+ * front desk (`/role lead <role>`, routing by role): the identity that takes
+ * the role's work when the one taking it now goes, and after a restart.
+ */
+export const ROLE_LEADS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS role_leads (
+    role       TEXT    PRIMARY KEY,
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    chosen_at  INTEGER NOT NULL
+  );
+`;
+
+/**
+ * 48 → 49: the roles some attached session ever held (#261, answer 3): the
+ * evidence that a role had holders. A role nobody ever held has its work
+ * taken by a stand-in; a role that had holders, none available now, has it
+ * kept for the owner to hand over or discard.
+ */
+export const ROLES_HELD_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS roles_held (
+    role      TEXT    PRIMARY KEY,
+    first_at  INTEGER NOT NULL
+  );
+`;
+
+/**
  * A session's runtime settings (schema 42; `session_settings` by harness
  * session id before): what it changed while attached (watched hashtags,
  * watched topics, delegation, widget handlers), as the plugin keeps them, so
@@ -448,6 +474,13 @@ export class SessionStore {
   readonly #setRoles;
   readonly #everyRoles;
   readonly #unlinkIdentity;
+  readonly #roleLead;
+  readonly #setRoleLead;
+  readonly #clearRoleLead;
+  readonly #forgetLeads;
+  readonly #roleHeld;
+  readonly #markRoleHeld;
+  readonly #heldCount;
   readonly #noteMade;
   readonly #madeBy;
   readonly #forgetMade;
@@ -524,6 +557,18 @@ export class SessionStore {
       "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL",
     );
     this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
+    this.#roleLead = db.prepare("SELECT identity FROM role_leads WHERE role = ?");
+    this.#setRoleLead = db.prepare(`
+      INSERT INTO role_leads (role, identity, chosen_at) VALUES (?, ?, ?)
+      ON CONFLICT (role) DO UPDATE SET identity = excluded.identity, chosen_at = excluded.chosen_at
+    `);
+    this.#clearRoleLead = db.prepare("DELETE FROM role_leads WHERE role = ? AND identity = ?");
+    this.#forgetLeads = db.prepare("DELETE FROM role_leads WHERE identity = ?");
+    this.#roleHeld = db.prepare("SELECT 1 AS held FROM roles_held WHERE role = ?");
+    this.#markRoleHeld = db.prepare(
+      "INSERT INTO roles_held (role, first_at) VALUES (?, ?) ON CONFLICT (role) DO NOTHING",
+    );
+    this.#heldCount = db.prepare("SELECT COUNT(*) AS count FROM held_messages WHERE identity = ?");
     this.#noteMade = db.prepare(`
       INSERT INTO made_by (key, identity, made_at) VALUES (?, ?, ?)
       ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at
@@ -650,6 +695,38 @@ export class SessionStore {
     this.#unchooseFrontDesk.run(identity);
   }
 
+  /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
+  roleLead(role: string): string | undefined {
+    const row = this.#roleLead.get(role) as { identity: string } | undefined;
+    return row?.identity;
+  }
+
+  /** Records the owner's lead choice for a role, replacing any earlier one. */
+  setRoleLead(role: string, identity: string, at = Date.now()): void {
+    this.#setRoleLead.run(role, identity, at);
+  }
+
+  /** Whether some attached session ever held a role (the evidence survives restarts). */
+  roleEverHeld(role: string): boolean {
+    return this.#roleHeld.get(role) !== undefined;
+  }
+
+  /** Records that an attached session holds a role; the first time is kept. */
+  markRoleHeld(role: string, at = Date.now()): void {
+    this.#markRoleHeld.run(role, at);
+  }
+
+  /** How many messages are held for an identity (or a role's key). */
+  heldCount(identity: string): number {
+    const row = this.#heldCount.get(identity) as { count: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
+
+  /** Forgets the lead choice for a role if it is this identity. */
+  clearRoleLead(role: string, identity: string): void {
+    this.#clearRoleLead.run(role, identity);
+  }
+
   /**
    * The roles set for an identity (#255), and whether a person's command set
    * them; undefined when none are set (it holds the bot's default role).
@@ -707,6 +784,7 @@ export class SessionStore {
     this.#clearSettings.run(id);
     this.#forgetMade.run(id);
     this.#forgetHeld.run(id);
+    this.#forgetLeads.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }

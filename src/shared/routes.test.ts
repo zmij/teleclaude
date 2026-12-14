@@ -5,6 +5,7 @@ import {
   RouteError,
   type RouteSpecOptions,
   routeDefinition,
+  routeNames,
 } from "./routes.js";
 
 const files: Record<string, string> = { "/i/delegate.md": "  Be thorough.\n", "/i/empty.md": " " };
@@ -109,5 +110,27 @@ describe("parseRouteSpec", () => {
     expect(() =>
       parseRouteSpec({ delegate: { instructions: "x" } }, "w", options(["deterministic"] as const)),
     ).toThrow(RouteError);
+  });
+});
+
+describe("role:", () => {
+  it("names a role beside or instead of a session", () => {
+    expect(parseRouteSpec({ role: "reviewer" }, "x", options(ALL))).toEqual({
+      route: "agent",
+      role: "reviewer",
+    });
+    expect(() =>
+      parseRouteSpec({ session: "design", role: "reviewer" }, "x", options(ALL)),
+    ).toThrow(/x: give session or role, not both/);
+    expect(() => parseRouteSpec({ role: "generic" }, "x", options(ALL))).toThrow(
+      /x\.role: generic means no role/,
+    );
+    expect(() => parseRouteSpec({ role: 3 }, "x", options(ALL))).toThrow(/x\.role must be/);
+  });
+
+  it("routeNames keeps only the names given", () => {
+    expect(routeNames(undefined)).toEqual({});
+    expect(routeNames({ role: "a" })).toEqual({ role: "a" });
+    expect(routeNames({ session: "s", role: "a" })).toEqual({ session: "s", role: "a" });
   });
 });

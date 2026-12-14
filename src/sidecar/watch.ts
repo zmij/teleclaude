@@ -1,4 +1,5 @@
 import type { Formatted } from "../shared/format.js";
+import { routeNames } from "../shared/routes.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import {
   describeRepoWatch,
@@ -319,7 +320,7 @@ export class WatchService {
         ...(definition?.model !== undefined && { model: definition.model }),
         ...(watch.chat !== undefined && { chatId: watch.chat }),
         ...(watch.topic !== undefined && { threadId: watch.topic }),
-        ...(watch.session !== undefined && { session: watch.session }),
+        ...routeNames(watch),
       },
       event,
     };

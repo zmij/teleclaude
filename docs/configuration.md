@@ -166,13 +166,25 @@ telegram:
       designer: # a role's name: lowercase letters, digits and dashes, starting with a letter
         dispatch: first-available # required: how a message for the role picks among its holders: one-active, all, first-available, round-robin or pick
         offline: front-desk # optional: when no holder is online: hold, or front-desk
+      reviewer:
+        dispatch: pick
+        pick: { route: deterministic } # dispatch: pick only: where the holder is chosen: deterministic (the sidecar's rule; first-available so far) or triage (a model: instructions, and model, as a triage route; not built yet)
       front-desk: # built in, always defined; only dispatch (default one-active) and offline may be tuned
         dispatch: one-active
 ```
 
-Today a role's `dispatch` and `offline` are validated but only the front desk acts: holding
-`front-desk` makes a session eligible for it. Routing by role follows. A role you remove from
-here is dropped from the sessions holding it, and they and you are told when they attach.
+Holding `front-desk` makes a session eligible for the front desk; any role can be named by a
+route's `role:` ([target sessions](#target-sessions)), and its `dispatch` picks the holder that
+gets the work. `offline` says what happens when no holder is attached: `hold` keeps it for the
+role until one attaches, `front-desk` gives it to the front desk, marked; unset, the bot's
+`offline:` applies. A `pick` role says where its holder is chosen with `pick: { route: ... }`:
+`deterministic` (the sidecar, by its own rule, which is `first-available` so far) or `triage` (a
+model with `instructions` and an optional `model`, as a triage route; not built yet). Without
+`pick:`, or with `triage` for now, you are told when the sidecar starts and it routes as
+`first-available`. A route names a session or a role, never both. The details are in
+[Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
+holding it, and they and you are told when they attach; a route naming a role this section does
+not define makes the bot's config invalid.
 
 ## The sidecar
 
@@ -258,6 +270,10 @@ routes, welcome messages, guard answers and other people's private chats (`dms:`
 then have a front desk for general questions, a design session, a coder and so on. Without
 `session:`, the front desk answers.
 
+Each also takes `role:`: a role the bot's [`roles:`](#roles) defines (or `front-desk`), whose
+holders get the work as the role's `dispatch` picks. A route names a session or a role, never
+both: the config refuses both, and so do the tools.
+
 ```yaml
 telegram:
   my_bot:
@@ -266,6 +282,7 @@ telegram:
       bug: { route: triage, instructions: "Thank the reporter.", session: coder } # its triage runs there
     commands:
       plan: { description: "Plan a feature", session: design }
+      review: { description: "Review a change", role: reviewer } # to the sessions holding reviewer
     dms: # optional: private chats of people with access (not yours); default the front desk
       session: support # everyone's
       route: triage # optional: agent, triage, delegate or deterministic; default as any message (delegation:)
@@ -278,7 +295,7 @@ telegram:
 - The session is named by its name (`/rename`, `session_name`, `sessions` lists them), any case.
   Unset: the front desk; a watch a session set with `tag_watch` or `topic_watch` (without
   `session`) still goes to that session.
-- `session:` alone is enough: the entry then takes its kind's default route (agent for tags,
+- `session:` (or `role:`) alone is enough: the entry then takes its kind's default route (agent for tags,
   topics, GitHub watches, app routes and widget types without a route of their own; for widget
   types, the `widgets: default:` route).
 - `dms:` takes a route too, for everyone and per user: `agent` (the session itself, past any
@@ -291,7 +308,8 @@ telegram:
   and so does a command it answers itself (`response`, `photo`, `app`, `handler`): there
   `session:` is ignored.
 - A tag's or topic's `stranger:` route goes to the tag's session unless it names its own.
-- The tools take it too: `tag_watch`, `topic_watch`, `manage_topics` create, `widget_handler`.
+- The tools take it too: `tag_watch`, `topic_watch`, `manage_topics` create, `widget_handler`;
+  `role` too, except `widget_handler` so far.
 - Rule order: a message in a session's own topic, or a reply to a session's message, goes to that
   session first; then the route's `session:`; then the maker of a widget, poll or button.
 - A session that is away gets the bot's offline rule (`offline:`): its messages and events are

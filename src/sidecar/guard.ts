@@ -13,6 +13,7 @@ import {
   guardRules,
 } from "../shared/guard.js";
 import type { JoinPerson, JoinSource } from "../shared/join-source.js";
+import { routeNames } from "../shared/routes.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { WelcomeLevel } from "../shared/welcome.js";
 import type { BotMembership } from "./admin-store.js";
@@ -249,7 +250,7 @@ export class GuardService {
       instructions: definition?.instructions ?? "",
       ...(definition?.model !== undefined && { model: definition.model }),
       deadline: now + timeout,
-      ...(answer.session !== undefined && { session: answer.session }),
+      ...routeNames(answer),
     };
     const timer = setTimeout(() => {
       void this.#fallback(requestId, "the model gave no decision in time");
