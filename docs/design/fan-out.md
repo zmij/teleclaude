@@ -1,6 +1,7 @@
 # Fan-out, multicast and response policies: design
 
-Status: designed, not built ([#262](https://github.com/zmij/teleclaude/issues/262),
+Status: step 1 built (fan-out in the owner's private chat); steps 2 to 6 designed, not built
+([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
 [Routing](../routing.md). The **owner**, **role**, **dispatch**, **generic** and the other words
@@ -220,7 +221,11 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
 1. **Fan-out in the owner's private chat:** the parser (pure, its own module), recipients from the
    attachments and their limits, the recipients line, delivery with the context above (a fan-out
    envelope in the plugin, and the guidance in the `telegram` skill), the fan-out id on `send`, and
-   the loop guard.
+   the loop guard. _Built:_ `src/sidecar/fan-out.ts` and `#fanOut` in `src/sidecar/server.ts`.
+   Each fan-out is kept once in the bot's store (`src/sidecar/fan-out-store.ts`, schema 51: where
+   the `@all` came from and who received it), for the bot's retention; answers naming it are
+   posted as replies to the `@all`. A bare `@all` does nothing. Wrapped sessions get their copy as
+   a teleclaude event on their bridge, like interactive ones.
 2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
    private chat posts outside a session's own topic, and on group answers to the owner's `@all`.
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.

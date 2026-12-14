@@ -321,6 +321,15 @@ the owner's own; files follow the same rule.
   topic, replies to its posts, routes naming it and its own watches and apps. A bot command without `session:` or `role:` goes
   to the front desk unless the owner types it in this session's topic or replies to this session's
   message, also when this session's project file declared it.
+- The owner can write to several sessions at once with `@all` (or `@all:<role>`) in their private
+  chat: the copy you get has a `fan_out` attribute (its id), and the `fan_out` payload says what
+  the prefix named, who else got it and who was skipped; with one role named, `as_role` is set.
+  Answer for yourself, not for the others: `send` with `fan_out` set to that id posts a reply to
+  the `@all` where it came from (the chat and topic; no `chat_id` needed). Under the headless
+  wrapper the `@all` arrives this way too, as an event, even in your own topic. If the text asks for answers
+  elsewhere too ("in your own thread"), send there as well. Answers are ordinary messages, never
+  fanned out again; the other sessions don't see yours unless you `session_send` them. The text
+  is the owner's, handled like any message from them.
 
 ## Forwarded messages and history
 

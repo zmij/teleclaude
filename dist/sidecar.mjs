@@ -34300,7 +34300,8 @@ function parseRequestKind(record2) {
         ...buttonsOption(record2),
         ...formattingOption(record2),
         ...deliveryOption(record2),
-        ...viaOption(record2)
+        ...viaOption(record2),
+        ...fanOutOption(record2)
       };
     }
     case "forward": {
@@ -34754,6 +34755,18 @@ var VIA_MAX = 80;
 var MAX_DRAFT_TEXT = 4096;
 var MAX_DRAFT_ID = 2 ** 31 - 1;
 var MAX_FORWARD = 100;
+var FAN_OUT_ID = /^fo-[0-9a-f]{12}$/;
+function fanOutOption(record2) {
+  const fanOut = record2.fanOut;
+  if (fanOut === void 0) {
+    return {};
+  }
+  if (typeof fanOut !== "string" || !FAN_OUT_ID.test(fanOut)) {
+    throw new ProtocolError("fanOut must be a fan-out id such as fo-0123456789ab");
+  }
+  return { fanOut };
+}
+__name(fanOutOption, "fanOutOption");
 function viaOption(record2) {
   const via = record2.via;
   if (via === void 0) {
@@ -49629,6 +49642,114 @@ var Attachments = class {
   }
 };
 
+// src/sidecar/fan-out.ts
+import { randomBytes as randomBytes13 } from "node:crypto";
+function parseFanOut(text4) {
+  const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text4);
+  if (match === null) {
+    return void 0;
+  }
+  const rest = text4.slice(match[0].length).replace(/^\s+/, "");
+  const list = match[1];
+  if (list === void 0) {
+    return { target: { kind: "all" }, label: "@all", text: rest };
+  }
+  const roles = [
+    ...new Set(
+      list.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
+    )
+  ];
+  if (roles.length === 0) {
+    return void 0;
+  }
+  return {
+    target: { kind: "roles", roles },
+    label: `@all:${roles.join(",")}`,
+    text: rest
+  };
+}
+__name(parseFanOut, "parseFanOut");
+function fanOutRecipients(target, candidates2, definedRoles) {
+  if (target.kind === "roles") {
+    const defined2 = new Set(definedRoles);
+    const unknownRoles = target.roles.filter(
+      (role) => role !== GENERIC_ROLE && (!ROLE_NAME.test(role) || !defined2.has(role))
+    );
+    if (unknownRoles.length > 0) {
+      return { recipients: [], skipped: [], unknownRoles };
+    }
+  }
+  const matches2 = /* @__PURE__ */ __name((candidate) => {
+    if (target.kind === "all") {
+      return true;
+    }
+    return target.roles.some(
+      (role) => role === GENERIC_ROLE ? candidate.roles.length === 0 : candidate.roles.includes(role)
+    );
+  }, "matches");
+  const recipients = [];
+  const skipped2 = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const candidate of candidates2) {
+    if (seen.has(candidate.sessionId) || !matches2(candidate)) {
+      continue;
+    }
+    seen.add(candidate.sessionId);
+    if (!candidate.attached) {
+      skipped2.push({ name: candidate.name, reason: "away" });
+    } else if (!candidate.headroom) {
+      skipped2.push({
+        name: candidate.name,
+        reason: "out-of-usage",
+        ...candidate.until !== void 0 && candidate.until !== "" && { until: candidate.until }
+      });
+    } else {
+      recipients.push(candidate);
+    }
+  }
+  return { recipients, skipped: skipped2, unknownRoles: [] };
+}
+__name(fanOutRecipients, "fanOutRecipients");
+function skipText(skip) {
+  return skip.reason === "away" ? `${skip.name} (away)` : `${skip.name} (out of usage${skip.until ?? ""})`;
+}
+__name(skipText, "skipText");
+function recipientsLine(result, definedRoles) {
+  if (result.unknownRoles.length > 0) {
+    const roles = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
+    return `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. Roles here: ${roles.join(", ")}.`;
+  }
+  const skipped2 = result.skipped.length === 0 ? "" : ` Skipped: ${result.skipped.map(skipText).join(", ")}.`;
+  if (result.recipients.length === 0) {
+    return `Sent to nobody: no session matches it.${skipped2}`;
+  }
+  const names = result.recipients.map((recipient) => recipient.name).join(", ");
+  return `Sent to ${result.recipients.length}: ${names}.${skipped2}`;
+}
+__name(recipientsLine, "recipientsLine");
+function newFanOutId() {
+  return `fo-${randomBytes13(6).toString("hex")}`;
+}
+__name(newFanOutId, "newFanOutId");
+var FanOuts = class {
+  static {
+    __name(this, "FanOuts");
+  }
+  #records = /* @__PURE__ */ new Map();
+  #now;
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  add(record2) {
+    const full = { ...record2, at: this.#now() };
+    this.#records.set(record2.id, full);
+    return full;
+  }
+  get(id) {
+    return this.#records.get(id);
+  }
+};
+
 // src/sidecar/peer-paths.ts
 import { execFile as execFile2 } from "node:child_process";
 import { constants as constants2 } from "node:fs";
@@ -49963,7 +50084,7 @@ function widgetTargetSetting(settings, type) {
 __name(widgetTargetSetting, "widgetTargetSetting");
 
 // src/sidecar/transfers.ts
-import { randomBytes as randomBytes13 } from "node:crypto";
+import { randomBytes as randomBytes14 } from "node:crypto";
 import { appendFile, mkdir as mkdir4, mkdtemp, open as open4, rm as rm6, stat as stat6 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path17 from "node:path";
@@ -49996,7 +50117,7 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes13(16).toString("hex");
+      id = randomBytes14(16).toString("hex");
       const extension = path17.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path17.join(await this.dir(), `${id}${safe}`), true);
@@ -50024,7 +50145,7 @@ var Transfers = class {
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes13(16).toString("hex");
+    const id = randomBytes14(16).toString("hex");
     const { size } = await stat6(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm6(file, { force: true });
@@ -50272,6 +50393,8 @@ var SidecarServer = class {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   #roles = /* @__PURE__ */ new Map();
+  /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
+  #fanOuts;
   /** The guidance last sent to each attached session (#255), as JSON. */
   #sentGuidance = /* @__PURE__ */ new Map();
   /** Looks for edited role instruction files (#255). */
@@ -50323,6 +50446,7 @@ var SidecarServer = class {
   #resetTimer;
   constructor(options) {
     this.#options = options;
+    this.#fanOuts = options.fanOuts ?? new FanOuts();
     this.#attachments = new Attachments({
       ...options.pickFrontDesk !== void 0 && { pick: options.pickFrontDesk },
       ...options.timeZone !== void 0 && { timeZone: options.timeZone },
@@ -50498,6 +50622,10 @@ var SidecarServer = class {
    */
   async deliverMessage(message, route2 = {}) {
     const notOwner = this.#notOwner(message.chat, message.from.id);
+    const fanOut = notOwner ? void 0 : this.#fanOutPrefix(message);
+    if (fanOut !== void 0) {
+      return this.#fanOut(message, fanOut);
+    }
     const wrapper = notOwner ? void 0 : this.#topicWrapper(message);
     if (wrapper !== void 0) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
@@ -50534,6 +50662,110 @@ var SidecarServer = class {
         await this.#pickedRoute(first, pickWorkOfMessage(message), user)
       )
     );
+  }
+  /**
+   * The `@all` prefix of the owner's message in their private chat (General
+   * or any topic), if it has one. From anyone else, in any other chat, as a
+   * command, ephemeral or from a peer bot, `@all` is ordinary text.
+   */
+  #fanOutPrefix(message) {
+    const owner = this.#options.ownerChatId;
+    if (message.chat.id !== owner || message.from.id !== owner || message.from.peer === true || message.command !== void 0 || message.ephemeral !== void 0 || message.fanOut !== void 0) {
+      return void 0;
+    }
+    return parseFanOut(message.text);
+  }
+  /**
+   * Fans the owner's `@all` out (docs/design/fan-out.md): a copy to every
+   * matching session that is attached and has usage budget left, each told
+   * who else got it, who was skipped and the fan-out id its answers name;
+   * the owner gets one quiet line saying who got it. Away and out-of-usage
+   * sessions are skipped, never held: a fan-out is about now.
+   */
+  async #fanOut(message, prefix2) {
+    if (prefix2.text.trim() === "" && message.media === void 0) {
+      this.#log(`fan-out (${prefix2.label}): nothing after it, ignored`);
+      return false;
+    }
+    const defined2 = [...this.#rolesConfig.defined.keys()];
+    const candidates2 = [];
+    const live = /* @__PURE__ */ new Set();
+    for (const session of this.#attachments.attachedAll()) {
+      const identity = this.#identities.get(session.sessionId);
+      if (identity !== void 0) {
+        live.add(identity.id);
+      }
+      const limit = this.#limitOf(session.sessionId);
+      candidates2.push({
+        sessionId: session.sessionId,
+        name: this.#sessionName(session.sessionId, session),
+        roles: this.#heldBy(session.sessionId),
+        attached: true,
+        headroom: limit === void 0,
+        ...limit !== void 0 && { until: limit.until }
+      });
+    }
+    if (prefix2.target.kind === "all") {
+      for (const [identity, topic] of this.#ownTopics) {
+        if (!live.has(identity)) {
+          candidates2.push({
+            sessionId: `identity:${identity}`,
+            name: this.#identityName(identity) ?? topic.name,
+            roles: [],
+            attached: false,
+            headroom: true
+          });
+        }
+      }
+    }
+    const result = fanOutRecipients(prefix2.target, candidates2, defined2);
+    const line = recipientsLine(result, defined2);
+    const threadId = message.chat.threadId;
+    if (result.recipients.length > 0) {
+      const id = newFanOutId();
+      this.#fanOuts.add({
+        id,
+        chatId: message.chat.id,
+        ...threadId !== void 0 && { threadId },
+        ...message.messageId !== void 0 && { messageId: message.messageId },
+        recipients: new Set(result.recipients.map((recipient) => recipient.sessionId))
+      });
+      const delivery = {
+        id,
+        label: prefix2.label,
+        recipients: result.recipients.map((recipient) => recipient.name),
+        skipped: result.skipped.map(skipText)
+      };
+      const named3 = prefix2.target.kind === "roles" && prefix2.target.roles.length === 1 && prefix2.target.roles[0] !== GENERIC_ROLE ? prefix2.target.roles[0] : void 0;
+      for (const recipient of result.recipients) {
+        const session = this.#attachments.bySession(recipient.sessionId);
+        if (session === void 0) {
+          continue;
+        }
+        this.#write(session.connection, {
+          type: "event",
+          event: {
+            type: "message",
+            ...message,
+            text: prefix2.text,
+            fanOut: delivery,
+            ...named3 !== void 0 && recipient.roles.includes(named3) && { role: named3 }
+          }
+        });
+      }
+      this.#log(`fan-out ${id} (${prefix2.label}): ${result.recipients.length} recipient(s)`);
+    } else {
+      this.#log(`fan-out (${prefix2.label}): no recipient`);
+    }
+    try {
+      await this.#options.messenger.send(message.chat.id, line, threadId, "sidecar", {
+        silent: true,
+        ...message.messageId !== void 0 && { replyTo: message.messageId }
+      });
+    } catch (error2) {
+      this.#log(`sending a fan-out's recipients line failed: ${error2.message}`);
+    }
+    return result.recipients.length > 0;
   }
   /** Delivers, holds or keeps a message as its routing decision says. */
   async #deliverDecided(message, decision) {
@@ -54608,7 +54840,29 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can send");
           return;
         }
-        const chatId = request.chatId ?? this.#options.ownerChatId;
+        const fanOut = request.fanOut === void 0 ? void 0 : this.#fanOuts.get(request.fanOut);
+        if (request.fanOut !== void 0) {
+          if (fanOut === void 0) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `no fan-out ${request.fanOut} is known (they go with the bot's retention); send to the chat itself`
+            );
+            return;
+          }
+          if (!fanOut.recipients.has(sessionId)) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `fan-out ${request.fanOut} was not sent to this session`
+            );
+            return;
+          }
+        }
+        const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
+        const chatId = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
         if (!this.#options.canSendTo(chatId)) {
           this.#respond(
             connection,
@@ -54619,14 +54873,16 @@ var SidecarServer = class {
           return;
         }
         this.#answeredIn(sessionId, chatId);
-        const threadId = this.#ownThread(sessionId, chatId, request);
+        const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId, request);
         let sent;
         try {
           const messenger = this.#options.messenger;
+          const replyTo = toOrigin && request.toUserId === void 0 ? fanOut.messageId : void 0;
           const extras = {
             ...buttonsOf2(request),
             ...request.silent === true && { silent: true },
-            ...request.via !== void 0 && { via: request.via }
+            ...request.via !== void 0 && { via: request.via },
+            ...replyTo !== void 0 && { replyTo }
           };
           if (messenger.sendStyled !== void 0) {
             sent = await messenger.sendStyled(
@@ -56128,7 +56384,7 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash5, randomBytes as randomBytes14 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes15 } from "node:crypto";
 import { lstat as lstat6, mkdtemp as mkdtemp2, readFile as readFile6, rm as rm8, stat as stat8, writeFile } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
 import path19 from "node:path";
@@ -57050,7 +57306,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes14(9).toString("base64url");
+      const id = randomBytes15(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -57067,7 +57323,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes14(9).toString("base64url");
+      const id = randomBytes15(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -58064,6 +58320,76 @@ function toRecord(row) {
   };
 }
 __name(toRecord, "toRecord");
+
+// src/sidecar/fan-out-store.ts
+var FAN_OUT_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS fan_outs (
+    id         TEXT PRIMARY KEY,
+    chat_id    INTEGER NOT NULL,
+    thread_id  INTEGER,
+    message_id INTEGER,
+    at         INTEGER NOT NULL      -- ms since epoch
+  );
+  CREATE INDEX IF NOT EXISTS fan_outs_at ON fan_outs (at);
+  CREATE TABLE IF NOT EXISTS fan_out_recipients (
+    fan_out_id TEXT NOT NULL REFERENCES fan_outs (id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (fan_out_id, session_id)
+  );
+`;
+var FanOutStore = class {
+  static {
+    __name(this, "FanOutStore");
+  }
+  #db;
+  #now;
+  constructor(db, now = Date.now) {
+    this.#db = db;
+    this.#now = now;
+  }
+  add(record2) {
+    const at = this.#now();
+    this.#db.exec("BEGIN");
+    try {
+      this.#db.prepare(
+        "INSERT INTO fan_outs (id, chat_id, thread_id, message_id, at) VALUES (?, ?, ?, ?, ?)"
+      ).run(record2.id, record2.chatId, record2.threadId ?? null, record2.messageId ?? null, at);
+      const insert = this.#db.prepare(
+        "INSERT OR IGNORE INTO fan_out_recipients (fan_out_id, session_id) VALUES (?, ?)"
+      );
+      for (const sessionId of record2.recipients) {
+        insert.run(record2.id, sessionId);
+      }
+      this.#db.exec("COMMIT");
+    } catch (error2) {
+      this.#db.exec("ROLLBACK");
+      throw error2;
+    }
+    return { ...record2, at };
+  }
+  get(id) {
+    const row = this.#db.prepare("SELECT id, chat_id, thread_id, message_id, at FROM fan_outs WHERE id = ?").get(id);
+    if (row === void 0) {
+      return void 0;
+    }
+    const recipients = this.#db.prepare("SELECT session_id FROM fan_out_recipients WHERE fan_out_id = ?").all(id);
+    return {
+      id: row.id,
+      chatId: row.chat_id,
+      ...row.thread_id !== null && { threadId: row.thread_id },
+      ...row.message_id !== null && { messageId: row.message_id },
+      recipients: new Set(recipients.map((recipient) => recipient.session_id)),
+      at: row.at
+    };
+  }
+  /** Drops the fan-outs made before `before` (the bot's retention); returns how many. */
+  pruneBefore(before) {
+    this.#db.prepare(
+      "DELETE FROM fan_out_recipients WHERE fan_out_id IN (SELECT id FROM fan_outs WHERE at < ?)"
+    ).run(before);
+    return Number(this.#db.prepare("DELETE FROM fan_outs WHERE at < ?").run(before).changes);
+  }
+};
 
 // src/sidecar/guard-store.ts
 var GUARD_SCHEMA = `
@@ -60052,7 +60378,7 @@ function storePath(bot, dir = dataDir()) {
   return path20.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = BASELINE_VERSION;
+var SCHEMA_VERSION = 51;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -60390,6 +60716,8 @@ var MessageStore = class _MessageStore {
   /** The sticker sets the bot created. */
   stickers;
   stickerStash;
+  /** The owner's fan-outs (`@all`): where their answers go. */
+  fanOuts;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -60410,6 +60738,7 @@ var MessageStore = class _MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
+    this.fanOuts = new FanOutStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -60453,6 +60782,9 @@ var MessageStore = class _MessageStore {
       db.exec(BASELINE_SCHEMA);
     } else if (version < BASELINE_VERSION) {
       upgradeToBaseline(db, version, file);
+    }
+    if (version < 51) {
+      db.exec(FAN_OUT_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -61503,6 +61835,7 @@ var MessageStore = class _MessageStore {
     this.polls.pruneClosedBefore(before);
     this.admin.pruneBefore(before);
     this.sessions.pruneMadeBefore(before);
+    this.fanOuts.pruneBefore(before);
     return Number(result.changes);
   }
   /** Related rows older than `before` whose message is gone (kept messages keep theirs). */
@@ -64382,7 +64715,8 @@ async function startSidecar(deps) {
       (keyboard) => telegram.send(chatId, text4, {
         threadId,
         replyMarkup: keyboard,
-        silent: extras?.silent
+        silent: extras?.silent,
+        replyTo: extras?.replyTo
       })
     );
     recordSent({ chatId, threadId, messageIds, text: text4, by });
@@ -64504,7 +64838,8 @@ async function startSidecar(deps) {
           replyMarkup: keyboard,
           entities,
           linkPreview,
-          silent: extras?.silent
+          silent: extras?.silent,
+          ...ephemeral === void 0 && extras?.replyTo !== void 0 && { replyTo: extras.replyTo }
         }),
         (reason) => {
           formatFallback = reason;
@@ -67712,6 +68047,7 @@ async function startSidecar(deps) {
       unsubscribe: /* @__PURE__ */ __name((chatId, messageId) => store.unsubscribeReactions(chatId, messageId), "unsubscribe")
     },
     ownerChatId: bot.ownerId,
+    fanOuts: store.fanOuts,
     wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
     sessionTopics,
     renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {

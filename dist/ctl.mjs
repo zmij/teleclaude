@@ -31937,6 +31937,7 @@ var options = {
   pin: { type: "boolean" },
   ephemeral: { type: "string" },
   via: { type: "string" },
+  "fan-out": { type: "string" },
   target: { type: "string" },
   // access: whose access; send: whose button presses count.
   who: { type: "string" },
@@ -32564,7 +32565,8 @@ async function request(verb, sessionId) {
         ...buttonOptions(),
         ...formatOptions(),
         ...values.silent === true && { silent: true },
-        ...values.via !== void 0 && { via: values.via }
+        ...values.via !== void 0 && { via: values.via },
+        ...values["fan-out"] !== void 0 && { fanOut: values["fan-out"] }
       };
     }
     case "session-send": {
