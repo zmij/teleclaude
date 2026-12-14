@@ -777,7 +777,9 @@ is the `route:` key of a type's handler.
   request's.
 - `session`: the session whose plugin answers the route, by name (see
   [Target sessions](configuration.md#target-sessions)); default the session that published the
-  app, else the front desk. While it is away, the bot's offline rule applies. `session` alone
+  app, else the front desk. While the publishing session is away, the app's requests are held for
+  it (as all events for an away creator are); a session the route names with `session` follows the
+  bot's offline rule instead ([Offline](routing.md#offline-and-limited-sessions)). `session` alone
   (no `type`) is an `agent` route for that session.
 - `role`: instead of `session`, a role whose holders answer, as the role's dispatch picks
   ([Routing: roles](routing.md#roles)). A route names one or the other, never both.

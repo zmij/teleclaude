@@ -165,7 +165,8 @@ From an update arriving to a session or helper getting it:
 3. **Which session.** The first rule that applies wins:
    1. **Topic:** your message in a session's own topic goes to that session (General and Status:
       the front desk).
-   2. **Reply:** a reply to a message a session sent goes to that session.
+   2. **Reply:** a reply to a message a session sent goes to that session. A reply to a message
+      no session wrote (a Status notice, say) goes to the front desk, as if written in General.
    3. **Target:** what a route names a session for with `session:` goes to that session; what it
       names a role for with `role:`, to the role's holder as its dispatch picks.
    4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
@@ -237,7 +238,9 @@ menu while that session is attached, and leave it when it detaches. They are rou
 other command: **without `session:`, a project command goes to the front desk**, not to the
 session whose project declared it, unless you type it in that session's own topic. Give a project
 command `session: <the session's name>` to send it there from anywhere. When two attached
-sessions declare the same name, the front desk's wins; a project command replaces a configured
+sessions declare the same name, the front desk's wins; when neither is the front desk, the
+session that attached first wins (that `/teleclaude status` mentions the clash is decided but not
+built yet); a project command replaces a configured
 one of the same name.
 
 ### What a session knows about a command
@@ -298,8 +301,10 @@ routed to it is the bot's `offline:` setting, which a session can override for i
 - `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
   front desk may acknowledge or queue it; it does not act for that project.
 
-Button presses, poll votes and app events for an away creator are always held: the front desk
-can't answer for what it doesn't own. What waits only moments (widget requests, join requests for
+Button presses, poll votes and app events for an away creator (an app's publisher included) are
+always held: the front desk can't answer for what it doesn't own. A session a route names
+explicitly with `session:` follows the offline rule instead, for events too. Deadlines you can tune
+for held routes are planned ([#269](https://github.com/zmij/teleclaude/issues/269)). What waits only moments (widget requests, join requests for
 the guard, welcomes) goes to the front desk at once.
 
 Held messages reach the session together when it comes back: those whose route is triage one by
