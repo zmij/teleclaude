@@ -44,6 +44,7 @@ function ok(body: unknown, headers: Record<string, string> = {}): () => Response
 
 const config: GithubAccessConfig = {
   token: { kind: "env", name: "GH_PROXY_TOKEN" },
+  apps: [],
   repos: ["zmij/teleclaude"],
 };
 
@@ -219,6 +220,7 @@ describe("GithubProxy", () => {
     const { instance, logs } = proxy([() => new Response("{}", { status: 401 }), ok([])], {
       config: {
         token: { kind: "command", argv: ["/bin/token"], ttlMs: 3_600_000 },
+        apps: [],
         repos: ["zmij/teleclaude"],
       },
       runCommand: async () => {
@@ -240,6 +242,7 @@ describe("GithubProxy", () => {
     const { instance, clock } = proxy([ok([]), ok([]), ok([])], {
       config: {
         token: { kind: "command", argv: ["/bin/token"], ttlMs: 60_000 },
+        apps: [],
         repos: ["zmij/teleclaude"],
       },
       runCommand: async () => {
@@ -259,6 +262,7 @@ describe("GithubProxy", () => {
     const { instance, logs, calls } = proxy([], {
       config: {
         token: { kind: "command", argv: ["/bin/token"], ttlMs: 60_000 },
+        apps: [],
         repos: ["zmij/teleclaude"],
       },
       runCommand: async () => {

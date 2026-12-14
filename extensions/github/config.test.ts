@@ -18,6 +18,7 @@ describe("extensions.github (the GitHub access)", () => {
         .access,
     ).toEqual({
       token: { kind: "file", path: path.join(homedir(), ".config/teleclaude/gh-token") },
+      apps: [],
       repos: ["zmij/teleclaude"],
     });
     expect(
@@ -34,7 +35,9 @@ describe("extensions.github (the GitHub access)", () => {
       "token-env: GH\ntoken-file: /x\nrepos: [zmij/teleclaude]",
       /needs one o|only one/,
     ],
-    ["no repositories", "token-env: GH", /repos/],
+    ["repositories that aren't a list", "token-env: GH\nrepos: zmij/teleclaude", /repos/],
+    ["a bad app name", "app: Not_An_App", /app/],
+    ["an empty app list", "app: []", /app/],
     ["a bad repository", 'token-env: GH\nrepos: ["../x"]', /repos/],
     [
       "a command found on PATH",
@@ -51,6 +54,57 @@ describe("extensions.github (the GitHub access)", () => {
   ])("refuses %s, naming where", (_name, yaml, message) => {
     expect(() => parse(yaml)).toThrow(message);
     expect(() => parse(yaml)).toThrow(/telegram\.a\.extensions\.github/);
+  });
+
+  it("takes the bot's GitHub Apps from the config's github.apps, in the bot's order", () => {
+    const apps = {
+      slave: { "app-id": 366444116, key: "~/.config/teleclaude/slave.pem" },
+      other: { "app-id": "42", key: "/etc/other.pem" },
+      unused: { "app-id": "not checked", key: 7 },
+    };
+    const parsed = parseGithubSection(
+      {
+        access: parseYaml("app: [other, slave]"),
+        accessAt: PLACE.where,
+        apps,
+        appsAt: "config: github.apps",
+      },
+      PLACE,
+    );
+    // Only the token source is optional: the Apps alone are enough, and repos default to none.
+    expect(parsed.access).toEqual({ apps: ["other", "slave"], repos: [] });
+    expect(parsed.apps).toEqual([
+      { name: "other", appId: "42", keyFile: "/etc/other.pem" },
+      {
+        name: "slave",
+        appId: "366444116",
+        keyFile: path.join(homedir(), ".config/teleclaude/slave.pem"),
+      },
+    ]);
+    // A single name is a list of one, next to a token source too.
+    expect(
+      parseGithubSection(
+        { access: { app: "slave", "token-env": "GH" }, accessAt: PLACE.where, apps },
+        PLACE,
+      ).apps.map((app) => app.name),
+    ).toEqual(["slave"]);
+  });
+
+  it.each([
+    ["an App github.apps lacks", { slave: { "app-id": 1, key: "/k.pem" } }, /names other/],
+    ["no github.apps at all", undefined, /names other/],
+    ["a bad app-id", { other: { "app-id": "abc", key: "/k.pem" } }, /app-id/],
+    ["no key", { other: { "app-id": 1 } }, /key/],
+    ["a relative key", { other: { "app-id": 1, key: "k.pem" } }, /absolute/],
+    ["an unknown key", { other: { "app-id": 1, key: "/k.pem", secret: "x" } }, /secret/],
+  ])("refuses %s, naming the App", (_name, apps, message) => {
+    const run = () =>
+      parseGithubSection(
+        { access: { app: "other" }, accessAt: PLACE.where, apps, appsAt: "config: github.apps" },
+        PLACE,
+      );
+    expect(run).toThrow(message);
+    expect(run).toThrow(/github\.apps\.other/);
   });
 
   const userAuth = (body: string) =>

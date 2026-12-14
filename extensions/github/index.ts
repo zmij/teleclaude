@@ -1,8 +1,10 @@
+import type { KeyObject } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   defineExtension,
   type EventSource,
   type ExtensionDefinition,
+  type ExtensionSdk,
 } from "../../src/extension-sdk/index.js";
 import { watchValues } from "../../src/shared/watch.js";
 import { GITHUB_REPO } from "./access.js";
@@ -12,6 +14,7 @@ import { importHandoff } from "./handoff.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
+import { describeToken, type SessionToken, SessionTokens, TokenRefusal } from "./session-tokens.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers } from "./users.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
@@ -35,6 +38,8 @@ export interface GithubExtensionOptions {
   env?: NodeJS.ProcessEnv;
   /** Reads the client secret and key files (tests). */
   readFile?: (file: string) => Promise<Buffer>;
+  /** Reads a GitHub App's private key (tests). */
+  readKey?: (file: string) => Promise<KeyObject>;
 }
 
 /** How often sign-ins of people who lost access to the bot are forgotten. */
@@ -47,6 +52,7 @@ export interface GithubExtensionHandle {
   proxy?: GithubProxy;
   users?: GithubUsers;
   approve?: ApproveButtons;
+  tokens?: SessionTokens;
 }
 
 export function githubExtension(
@@ -91,7 +97,16 @@ export function githubExtension(
       }
       let source: EventSource | undefined;
       const access = config.access;
-      // Reads for app routes and Approve buttons, with the bot's token.
+      const logAt = (event: string, text: string, attributes: Record<string, string | number>) => {
+        if (event.endsWith(".failed")) {
+          sdk.log.warn(event, text, attributes);
+        } else {
+          sdk.log.debug(event, text, attributes);
+        }
+      };
+      // Tokens for sessions: the bot's own, or its Apps' installation tokens.
+      let tokens: SessionTokens | undefined;
+      // Reads for app routes and Approve buttons, with the bot's token (or an App's).
       const proxy =
         access === undefined
           ? undefined
@@ -99,14 +114,24 @@ export function githubExtension(
               config: access,
               ...(options.fetch !== undefined && { fetch: options.fetch }),
               ...(options.env !== undefined && { env: options.env }),
-              log: (event, text, attributes) => {
-                if (event.endsWith(".failed")) {
-                  sdk.log.warn(event, text, attributes);
-                } else {
-                  sdk.log.debug(event, text, attributes);
-                }
-              },
+              log: logAt,
+              appToken: async (repo) => (await tokens?.token(repo))?.token,
             });
+      if (proxy !== undefined) {
+        tokens = new SessionTokens({
+          apps: config.apps,
+          repos: access?.repos ?? [],
+          ownToken: () => proxy.ownToken(),
+          ...(options.fetch !== undefined && { fetch: options.fetch }),
+          ...(options.now !== undefined && { now: options.now }),
+          ...(options.readKey !== undefined && { readKey: options.readKey }),
+          log: logAt,
+        });
+        handle.tokens = tokens;
+        registerTokenTool(sdk, tokens);
+        // Which configured repositories no App covers, for status; never in the way of starting.
+        void tokens.checkCoverage();
+      }
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
       if (access?.userAuth !== undefined) {
@@ -285,6 +310,7 @@ export function githubExtension(
         lines: [
           ...(config.webhook !== undefined ? [webhook.describe()] : []),
           ...github.describe(),
+          ...(tokens !== undefined ? [tokens.describe()] : []),
         ],
       }));
       watch.start();
@@ -297,6 +323,92 @@ export function githubExtension(
       usersDb?.close();
     },
   });
+}
+
+/** The help the sessions' `teleclaude:extensions` skill gets about tokens. */
+const TOKEN_SKILL = [
+  "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: the bot owner's own token, or an installation token of the bot's GitHub App (you then act as the App's bot). With an App, name the repository (`repo: owner/name`); `app` picks one of the bot's Apps when several are installed there. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
+  "For git, let it ask teleclaude itself, once per clone (the session must stay attached to the bot):",
+  "```sh\ngit config credential.https://github.com.helper '!teleclaude git-credential --bot=<bot>'\ngit config credential.https://github.com.useHttpPath true\n```",
+  'and for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot> --repo=owner/name)" gh ...`. Without `teleclaude` on PATH, the plugin\'s `bin/teleclaude` works the same.',
+].join("\n\n");
+
+/** `github_token`: a token for the calling session (README.md#whom-sessions-act-as). */
+function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionTokens): void {
+  sdk.tools.register({
+    name: "token",
+    description:
+      "A GitHub token for this session, to push and open pull requests without keys of its own: the bot owner's own token, or an installation token of the bot's GitHub App for the repository (then it acts as the App's bot).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: {
+          type: "string",
+          description: "owner/name: the repository (needed when the bot uses a GitHub App).",
+        },
+        app: {
+          type: "string",
+          description:
+            "One of the bot's GitHub Apps, when several are installed on the repository.",
+        },
+      },
+    },
+    handle: async (input) => {
+      const asked = parseTokenInput(input);
+      if (typeof asked === "string") {
+        return { text: asked, error: true };
+      }
+      let token: SessionToken;
+      try {
+        token = await tokens.token(asked.repo, asked.app);
+      } catch (error) {
+        if (error instanceof TokenRefusal) {
+          return { text: error.message, error: true };
+        }
+        throw error;
+      }
+      sdk.log.info("session_token.given", "a session got a GitHub token", {
+        kind: token.as.kind,
+        ...(token.as.kind === "app" && { app: token.as.app }),
+        ...(asked.repo !== undefined && { repo: asked.repo.toLowerCase() }),
+      });
+      return {
+        text: describeToken(token, asked.repo?.toLowerCase()),
+        data: {
+          token: token.token.reveal(),
+          ...(token.expiresAt !== undefined && { expiresAt: token.expiresAt }),
+          as: token.as.kind === "app" ? { app: token.as.app } : "personal",
+          ...(token.note !== undefined && { note: token.note }),
+        },
+      };
+    },
+  });
+  sdk.skills.add(TOKEN_SKILL);
+}
+
+/** `github_token`'s input; a string says what is wrong. */
+export function parseTokenInput(input: unknown): { repo?: string; app?: string } | string {
+  const value = (input ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(value).filter((key) => key !== "repo" && key !== "app");
+  if (unknown.length > 0) {
+    return `unknown field(s) ${unknown.join(", ")}`;
+  }
+  if (
+    value.repo !== undefined &&
+    (typeof value.repo !== "string" || !GITHUB_REPO.test(value.repo))
+  ) {
+    return "repo must be owner/name";
+  }
+  if (
+    value.app !== undefined &&
+    (typeof value.app !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(value.app))
+  ) {
+    return "app must name one of the bot's GitHub Apps";
+  }
+  return {
+    ...(typeof value.repo === "string" && { repo: value.repo }),
+    ...(typeof value.app === "string" && { app: value.app }),
+  };
 }
 
 /** An Approve button the core sent before the move: `approve:<app>:<owner/name>#<pr>@<sha>`. */

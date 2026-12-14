@@ -1406,6 +1406,24 @@ describe("extensions.github (the GitHub access)", () => {
     expect(config.warnings).toBeUndefined();
   });
 
+  it("hands the config's GitHub Apps (github.apps) to the extension of a bot with access", () => {
+    const apps = "github:\n  apps:\n    slave: { app-id: 1, key: ~/slave.pem }\n";
+    const config = parseConfig(`${apps}${bot("      app: slave\n")}`);
+    expect(sectionOf(config)?.value).toEqual({
+      access: { app: "slave" },
+      accessAt: "config: telegram.a.extensions.github",
+      apps: { slave: { "app-id": 1, key: "~/slave.pem" } },
+      appsAt: "config: github.apps",
+    });
+    expect(config.warnings).toBeUndefined();
+    expect(() =>
+      parseConfig(`github:\n  apps:\n    Bad_Name: {}\n${bot("      app: x\n")}`),
+    ).toThrow(/github\.apps: "Bad_Name" is not an App name/);
+    expect(() => parseConfig(`github:\n  apps: [x]\n${bot("      app: x\n")}`)).toThrow(
+      /github\.apps must be a mapping/,
+    );
+  });
+
   it("still reads the old github:, with a warning saying where it moved", () => {
     const config = parseConfig(
       `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n      token-env: GH\n      repos: [zmij/teleclaude]\n`,

@@ -1188,9 +1188,14 @@ function parseConfigBody(
       "confirm",
       "telemetry",
       "sidecar",
+      "github",
     ],
     source,
   );
+  const githubApps =
+    root.github === undefined || root.github === null
+      ? undefined
+      : parseGithubRoot(root.github, `${source}: github`);
   const defaultSidecarScope =
     root.sidecar === undefined ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
   const defaultTelemetry =
@@ -1569,7 +1574,14 @@ function parseConfigBody(
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
           ...(() => {
-            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            const all = withGithubSection(
+              extensions,
+              watch,
+              webhooks,
+              githubAccess,
+              where,
+              githubApps,
+            );
             return all === undefined ? {} : { extensions: all };
           })(),
           ...(inline !== undefined && { inline }),
@@ -2321,6 +2333,35 @@ function githubAccessOf(
 }
 
 /**
+ * The root `github:` section, in the private config file only: the GitHub
+ * Apps (`github.apps.<name>`: `app-id`, `key`), defined once for every bot. A
+ * bot names the ones it uses in `extensions.github.app`; the GitHub extension
+ * parses them (extensions/github/README.md#apps-and-bots). Here only the
+ * shape and the names are checked.
+ */
+interface GithubApps {
+  apps: Record<string, unknown>;
+  at: string;
+}
+
+function parseGithubRoot(value: unknown, where: string): GithubApps | undefined {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["apps"], where);
+  if (map.apps === undefined || map.apps === null) {
+    return undefined;
+  }
+  const apps = expectMap(map.apps, `${where}.apps`);
+  for (const name of Object.keys(apps)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
+      throw new ConfigError(
+        `${where}.apps: ${JSON.stringify(name)} is not an App name (lower-case letters, digits and -)`,
+      );
+    }
+  }
+  return { apps, at: `${where}.apps` };
+}
+
+/**
  * The GitHub extension is on when the bot watches GitHub (`watch.github`),
  * takes its webhooks (`webhooks.github`) or has `extensions.github` (or the
  * old `github:`). The watch and webhook keys stay where they are, with no
@@ -2333,6 +2374,7 @@ function withGithubSection(
   webhooks: WebhooksConfig | undefined,
   github: GithubAccessOf,
   where: string,
+  apps?: GithubApps,
 ): ExtensionSection[] | undefined {
   const section = extensions?.find((entry) => entry.name === "github");
   if (
@@ -2347,6 +2389,8 @@ function withGithubSection(
     ...(watch?.github !== undefined && { watch: watch.github }),
     ...(webhooks?.github !== undefined && { webhook: webhooks.github }),
     ...(github.value !== undefined && { access: github.value, accessAt: github.at }),
+    // The GitHub Apps of the whole config: the extension takes the ones the bot names.
+    ...(github.value !== undefined && apps !== undefined && { apps: apps.apps, appsAt: apps.at }),
   };
   return [
     ...(extensions ?? []).filter((entry) => entry !== section),

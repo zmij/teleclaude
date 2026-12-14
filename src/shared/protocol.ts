@@ -2119,6 +2119,8 @@ export interface ExtensionsResult {
 export interface ExtensionAnswer {
   text: string;
   error?: boolean;
+  /** The tool's answer as JSON, for programs (the session's model gets the text). */
+  data?: Record<string, unknown>;
 }
 
 export type Response =

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Prints a short-lived installation token of a GitHub App, limited to one repository and to
-// read-only permissions, for teleclaude's `github.token-command` (see docs/apps.md, "GitHub
-// routes"). No dependencies; Node 22 or later.
+// Prints a short-lived installation token of a GitHub App, limited to one repository, for
+// teleclaude's `token-command` (see docs/apps.md, "A GitHub App instead of a personal token") or
+// anything else that wants one (GH_TOKEN for gh, git). No dependencies; Node 22 or later.
 //
-//   node github-app-token.mjs <app-id> <private-key.pem> <owner/name> [--permissions=a,b,...]
+//   node github-app-token.mjs <app-id> <private-key.pem> <owner/name> [--permissions=a,b:write,...]
 //
-// --permissions lists the repository permissions to ask for, each read-only; default
-// metadata,issues,pull_requests (add contents if the app has it and a route reads files).
+// Without --permissions the token has every permission the app's installation grants, write
+// included. --permissions narrows it: each is a name (read), or name:read or name:write, such as
+// metadata,contents:write,pull_requests:write.
 // The token goes to stdout and nothing else does; errors go to stderr and never carry the key,
 // the signed request or a token.
 import { createPrivateKey, createSign } from "node:crypto";
@@ -15,9 +16,32 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DEFAULT_PERMISSIONS = ["metadata", "issues", "pull_requests"];
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const PERMISSION = /^[a-z_]+$/;
+const PERMISSION = /^([a-z_]+)(?::(read|write))?$/;
+
+/**
+ * `name`, `name:read` or `name:write` → GitHub's `{ name: "read" | "write" }`; undefined for
+ * none (the installation's own permissions). Throws on a malformed entry.
+ */
+export function permissionsOf(list) {
+  if (list === undefined) {
+    return undefined;
+  }
+  const map = {};
+  for (const entry of list) {
+    const match = PERMISSION.exec(entry);
+    if (match === null) {
+      throw new TokenError(
+        `${JSON.stringify(entry)} is not a permission: use a name, name:read or name:write`,
+      );
+    }
+    map[match[1]] = match[2] ?? "read";
+  }
+  if (Object.keys(map).length === 0) {
+    throw new TokenError("--permissions lists none: leave it out for the installation's own");
+  }
+  return map;
+}
 const API = "https://api.github.com";
 
 export class TokenError extends Error {}
@@ -64,13 +88,14 @@ export function appJwt(appId, key, now = Date.now()) {
 
 /**
  * Asks GitHub for an installation token of the app installed on `repo`, narrowed to that
- * repository and to read access of `permissions`.
+ * repository, with `permissions` (see permissionsOf), or every permission the installation
+ * grants when there are none.
  */
 export async function installationToken({
   appId,
   key,
   repo,
-  permissions = DEFAULT_PERMISSIONS,
+  permissions,
   fetch = globalThis.fetch,
   now = Date.now(),
 }) {
@@ -80,9 +105,7 @@ export async function installationToken({
   if (!REPO.test(repo)) {
     throw new TokenError(`${JSON.stringify(repo)} is not owner/name`);
   }
-  if (permissions.length === 0 || permissions.some((p) => !PERMISSION.test(p))) {
-    throw new TokenError("permissions must be names such as metadata,issues,pull_requests");
-  }
+  const asked = permissionsOf(permissions);
   const jwt = appJwt(String(appId), key, now);
   const call = async (url, init = {}) => {
     let response;
@@ -112,7 +135,7 @@ export async function installationToken({
     method: "POST",
     body: JSON.stringify({
       repositories: [repo.split("/")[1]],
-      permissions: Object.fromEntries(permissions.map((p) => [p, "read"])),
+      ...(asked !== undefined && { permissions: asked }),
     }),
   });
   if (typeof answer.token !== "string" || answer.token === "") {
@@ -143,7 +166,7 @@ export async function main(
 ) {
   const flags = argv.filter((arg) => arg.startsWith("--"));
   const args = argv.filter((arg) => !arg.startsWith("--"));
-  let permissions = DEFAULT_PERMISSIONS;
+  let permissions;
   for (const flag of flags) {
     if (flag.startsWith("--permissions=")) {
       permissions = flag.slice("--permissions=".length).split(",").filter(Boolean);
@@ -154,7 +177,7 @@ export async function main(
   }
   if (args.length !== 3) {
     err.write(
-      "usage: github-app-token.mjs <app-id> <private-key.pem> <owner/name> [--permissions=a,b]\n",
+      "usage: github-app-token.mjs <app-id> <private-key.pem> <owner/name> [--permissions=a,b:write]\n",
     );
     return 2;
   }

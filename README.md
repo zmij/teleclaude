@@ -76,6 +76,9 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   [Hashtag watch](docs/tags.md), [Watches](docs/watch.md#topics).
 - **GitHub watches:** issues and pull requests, polled or by webhook, to a session, a helper or a
   templated post. [Watches](docs/watch.md).
+- **GitHub tokens for sessions:** push and open pull requests from any attached session, as the
+  bot's GitHub App or with your token, through `teleclaude git-credential`.
+  [GitHub tokens](docs/github-tokens.md).
 - **Polls, media, reactions, stickers:** [Polls](docs/polls.md), [Media](docs/media.md),
   [Reactions](docs/reactions.md), [Stickers](docs/stickers.md).
 - **Voice notes** transcribed on your machine (opt-in). [Transcription](docs/transcription.md).

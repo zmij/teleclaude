@@ -499,9 +499,16 @@ telegram:
 ### A GitHub App instead of a personal token
 
 A personal token is tied to your account and expires. A GitHub App's installation token isn't
-tied to anyone and is minted fresh each hour from the app's private key. teleclaude ships a small
-script for that, `scripts/github-app-token.mjs` (no dependencies), which prints a token limited
-to one repository and to read-only permissions.
+tied to anyone and is minted fresh each hour from the app's private key.
+
+The simplest way is to give the bot the App itself (`github.apps` and `extensions.github.app`; see
+[GitHub tokens for sessions](github-tokens.md)): the sidecar then mints the tokens for these reads
+and for sessions, and `token-command` isn't needed. The rest of this section is the other way, a
+token command.
+
+teleclaude ships a small script for that, `scripts/github-app-token.mjs` (no dependencies), which
+prints a token limited to one repository, with every permission the App's installation grants
+unless `--permissions` narrows it.
 
 1. **Create the app**, or reuse the one for [GitHub sign-in](#github-sign-in): GitHub → Settings
    → Developer settings → GitHub Apps → New GitHub App. For reads it needs _Metadata_, _Issues_
@@ -540,9 +547,11 @@ to one repository and to read-only permissions.
      repos: [owner/name]
    ```
 
-   `--permissions=metadata,issues,pull_requests,contents` after the repository asks for other
-   permissions (always read-only; the app must have them, or GitHub answers 422). The script
-   prints the token and nothing else; its errors never include the key or a token.
+   `--permissions=metadata,issues,pull_requests` after the repository narrows the token: a bare
+   name reads, `name:write` writes (`contents:write`, `pull_requests:write`). The app must have
+   them, or GitHub answers 422. The proxy only ever reads, whatever the token may do; the bot's
+   sessions get this same token (`github_token`) unless the bot names an App. The script prints
+   the token and nothing else; its errors never include the key or a token.
 
 The same app can also serve [GitHub sign-in](#github-sign-in) (`user-auth`), with its client id
 and client secret; the private key is only for these reads.
