@@ -56,9 +56,9 @@ service, such as GitHub. It extends what sessions and Telegram can do through
 **Extension tool.** A tool an extension registers for sessions. Any session attached to a bot
 that has the extension on sees it as an MCP tool, next to teleclaude's own (designed).
 
-**Fan-out.** `@all` (or `@all:<role>`) at the start of a message: every matching session that is
-available gets it (designed; see [Fan-out](design/fan-out.md)). A session reaching a role's
-holders with `session_send` is a **multicast**.
+**Fan-out.** `@all` (or `@all:<role>`) at the start of the owner's message: every matching session
+that is available gets it (designed; see [Fan-out](design/fan-out.md)). A session reaching a
+role's holders, or a list of sessions, with `session_send` is a **multicast**.
 
 **Front desk.** The one attached session that gets whatever no rule routes to a particular
 session. See [Routing](routing.md#the-front-desk). Not the same as the **main session**.

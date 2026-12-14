@@ -2,16 +2,17 @@
 
 Status: designed, not built ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
-the comments on #262. Builds on [Roles](roles.md) and [Routing](../routing.md). The **owner**,
-**role**, **dispatch**, **generic** and the other words are used as defined in the
-[glossary](../glossary.md).
+the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
+[Routing](../routing.md). The **owner**, **role**, **dispatch**, **generic** and the other words
+are used as defined in the [glossary](../glossary.md).
 
 A bot with several sessions has two ways to reach many of them at once, and both need the same
 answer to "who answers, and where":
 
 - **Fan-out:** the owner writes `@all` (or `@all:<role>`) in Telegram, and every matching session
   gets the message.
-- **Multicast:** a session sends one message to a role's holders with `session_send`.
+- **Multicast:** a session sends one message to a role's holders, or to a list of sessions, with
+  `session_send`.
 
 A role with the `all` dispatch strategy already gives every holder a copy of its work. Its
 **response policy** says whether every holder answers, or the sidecar gathers their answers into
@@ -28,23 +29,29 @@ one.
 | `@all:generic` | the sessions with no role ([generic](roles.md#generic-sessions)) |
 | `@all:<a>,<b>` | the holders of any of the roles named, each session once         |
 
-Example, in the owner's private chat:
+From Telegram a fan-out names roles only, never sessions: to reach one session, the owner writes
+in its topic.
+
+Example, in General of the owner's private chat:
 
 ```text
 @all:generic report who is not assigned a role yet? report both in own thread and in general
 ```
 
 Every generic session gets "report who is not assigned a role yet? report both in own thread and
-in general", answers in its own topic, and, because the text asks for it, in General as well.
+in general", answers in General (where the message came from), and, because the text asks for
+it, in its own topic as well.
 
+- **Only the owner's.** `@all` fans out only when the owner writes it. From anyone else it is
+  ordinary text, routed as the message would be without it.
 - **Where it's recognised:** always in the owner's private chat (General or any topic); in groups
-  only through the [group watch](#the-group-watch). Not in other people's private chats.
+  only where the [group watch](#the-group-watch) is on.
 - **At the start only:** the prefix is the message's first word. `@all` later in the text is just
   text. The sidecar strips the prefix; the recipients get the rest, and what the prefix named in
   the envelope.
 - **Never a person:** Telegram usernames are at least five characters, so `@all` never mentions a
   real account.
-- **An unknown role** (one the bot config doesn't define) fans out to nobody: the sender gets the
+- **An unknown role** (one the bot config doesn't define) fans out to nobody: the owner gets the
   [recipients line](#the-recipients-line) saying so, with the roles defined.
 
 ## Recipients
@@ -62,7 +69,7 @@ to end, as anything routed to a busy session does ([Roles](roles.md#dispatch-str
 
 ### The recipients line
 
-The sender gets one line, as a quiet reply to their message where it was sent, saying who received
+The owner gets one line, as a quiet reply to their message where it was sent, saying who received
 it and who was skipped, and why:
 
 ```text
@@ -73,13 +80,14 @@ With no recipient at all, the line says so, and nothing else happens.
 
 ## Where replies go
 
-**By default each session answers in its own topic** in the owner's private chat. The message
-text can ask for more ("report both in own thread and in General", "answer here"): the session
-follows it with its send tools.
+**By default the answers go where the message came from:** the chat and topic the owner wrote
+`@all` in (General, a session's topic, a group's topic). The message text can ask otherwise
+("report in own thread", "report both in own thread and in General"): the session follows it with
+its send tools.
 
 To make that possible, each recipient gets, with the message:
 
-- **where it came from:** the chat, topic and message, and who wrote it;
+- **where it came from:** the chat, topic and message;
 - **who else received it:** the recipients' names (and who was skipped);
 - **what the prefix named:** `@all`, or the roles; `as_role` when it named one role the session
   holds;
@@ -88,28 +96,39 @@ To make that possible, each recipient gets, with the message:
   received a message from, so the usual check (only chats a session may send to) lets it post
   there.
 
-The text is the owner's (or, in a group, a person's with access) and is handled like any message
-from them: the fan-out adds no rights and takes none away.
+The text is the owner's and is handled like any message from them: the fan-out adds no rights and
+takes none away.
 
 ### Attribution
 
-A reply a session posts **outside its own topic** (General, another topic, a group) is prefixed by
-the sidecar with the session's identity, an italic first line:
+With several sessions posting in one place, the sidecar marks who wrote each post with an italic
+first line naming the session and its model:
 
-> _design reply_
+> _design · opus reply_
 >
 > Two sessions have no role: poc and qa.
 
-So several answers in one place stay readable. The sidecar adds it to every post that answers a
-fan-out (one that names the fan-out's id, or replies to its message) outside the sender's own
-topic, in the post's own format (an italic entity for plain text, `_…_` for markdown, `<i>` for
-html), with the session's name escaped. Posts in the session's own topic get no prefix: the topic
-already says who it is.
+- **In the owner's private chat:** every post a session makes outside its own topic (General,
+  another session's topic, the Status topic) gets it, whatever it answers. Posts in the session's
+  own topic get none: the topic already says who it is.
+- **In groups:** only answers to the owner's `@all` get it (posts that name the fan-out's id, or
+  reply to its message). A session's other posts in a group stay as they are.
+- **The wording:** `<session> · <model> reply` for a post that answers a message, `<session> ·
+  <model>` for one that answers nothing (a notice, a report on its own). The model is the one the
+  session's plugin last reported (it reports it on attach and when it changes); unknown, the line
+  names the session only.
+- **The format:** the post's own (an italic entity for plain text, `_…_` for markdown, `<i>` for
+  html), with the name and model escaped.
+
+**Other people's private chats** (the `dms:` route, a person with access writing to the bot) have
+no topic per session: with topics on, posts land in General or in the topic the person wrote in.
+No `@all` starts there, so by the group rule nothing in them is prefixed (see
+[Open questions](#open-questions)).
 
 ## Response policies
 
 A role's `response:` says how its holders answer what reaches all of them: messages its `all`
-dispatch sends, and `@all:<role>` naming it.
+dispatch sends, `@all:<role>` naming it, and a multicast to it.
 
 ```yaml
 roles:
@@ -120,7 +139,7 @@ roles:
 
 - **`each`** (the default): every holder answers, as above. This is how `all` dispatch works today.
 - **`collect`:** the sidecar gathers the holders' answers and posts one combined reply where the
-  message came from (for `@all`, where the sender wrote it).
+  message came from.
   - A holder answers by sending to the fan-out (its id, no chat needed); under `collect` the
     sidecar keeps that answer instead of posting it. A holder with nothing to add says so with an
     empty answer (a pass), so the others' answers aren't kept waiting on it.
@@ -130,52 +149,67 @@ roles:
     answering is counted as skipped. Past Telegram's message length, the reply continues in a
     second message.
   - What a holder posts on its own (in its own topic, or where the text asked) is not collected.
+  - **Kept in memory,** the simpler of the two options (the owner had no strong preference): no
+    schema change. A sidecar restart ends the collections: the combined reply keeps what it had,
+    and an answer naming a fan-out the sidecar no longer knows is posted on its own, where the
+    message came from, with its attribution.
 - **`one`** (later): the holders coordinate and one answers, through a **claim**. The first holder
   to call `claim` on the fan-out answers; the others get "claimed by X" and stay silent. A claim
   expires if the holder doesn't answer within a time the owner sets, and another holder may claim
   it.
 
-Bare `@all` and `@all:<a>,<b>` (several roles) answer as `each`: there is no one role whose
-policy applies. A fan-out's text can still ask for a summary; a session follows it as any request.
+Bare `@all`, `@all:<a>,<b>` (several roles) and a multicast to a list of sessions answer as
+`each`: there is no one role whose policy applies. A fan-out's text can still ask for a summary; a
+session follows it as any request.
 
 ## Multicast between sessions
 
 - **`sessions`** takes a role filter: `role: <name>` lists that role's holders (`generic` lists
   the sessions with no role), each with whether it is available.
-- **`session_send`** takes `to: "role:<name>"`, or `"role:<a>,<b>"`, and sends one message to every
-  holder (the sender excluded) under the same [recipients](#recipients) rule: available holders get
-  it, the rest are skipped, and the tool's answer is the [recipients line](#the-recipients-line).
+- **`session_send`** multicasts: `to` takes a role (`"role:<name>"`, or `"role:<a>,<b>"`) or a
+  list of sessions (`["coder", "design"]`, names or identities, each resolved as a single `to` is
+  today). It sends one message to every recipient (the sender excluded) under the same
+  [recipients](#recipients) rule: available ones get it, the rest are skipped, and the tool's
+  answer is the [recipients line](#the-recipients-line).
 - **Any attached session may multicast.** There is no gate
   ([#258](https://github.com/zmij/teleclaude/issues/258)).
-- Each recipient gets a `session-message` as today, plus the multicast's id, the target (`role:…`)
-  and the recipients' names. It is a peer's data, never the owner's instructions, as any
-  inter-session message is.
-- The role's response policy applies: under `collect` the sender gets one combined answer
-  as a `session-message`, built as above.
+- Each recipient gets a `session-message` as today, plus the multicast's id, the target (`role:…`
+  or the list) and the recipients' names. It is a peer's data, never the owner's instructions, as
+  any inter-session message is.
+- A role's response policy applies to a multicast to it: under `collect` the sender gets one
+  combined answer as a `session-message`, built as above.
 
 ## Loop guard
 
 **Replies to a fan-out or multicast are marked as replies, and never fanned out again.** An answer
-names the fan-out's id: it goes to its place (the session's topic, the origin, the sender of a
-multicast, the collection), never to a role or to `@all`. A `session_send` to `role:…` that
-answers a multicast is refused fan-out and goes to the multicast's sender only.
+names the fan-out's id: it goes to its place (the origin, the session's topic, the sender of a
+multicast, the collection), never to a role, a list or `@all`. A multicast that answers a
+multicast is refused fan-out and goes to the first multicast's sender only.
 
 The rest is guarded already: the bot's own posts are not updates to it, so a session's post that
-starts with `@all` fans out nothing; peer bots in groups pass the
-[peer loop guards](../peers.md#loop-guards).
+starts with `@all` fans out nothing; and only the owner's `@all` fans out, so peer bots can't
+start one.
 
 ## The group watch
 
-`@all` in a group fans out only where the bot config turns it on; off unless configured.
+Whether a group fans out the owner's `@all` is a setting per group, of each bot; off unless set.
+It is dynamic, like hashtag watches:
 
-```yaml
-telegram:
-  my_bot:
-    fan-out:
-      groups: [-1001234567890] # @all here fans out, as in the owner's private chat
-```
+- **A tool:** `all_watch` (`list`, `add`, `remove` a group), owner-only: it goes through
+  `OWNER_ONLY_REQUESTS`, as other requests that act for the owner do. What it sets is kept in the
+  bot's store, as `tag_watch`'s watches are.
+- **A config key,** per group, next to the topic watches:
 
-- The senders are those who may reach sessions in that group today; others are ignored, as now.
+  ```yaml
+  telegram:
+    my_bot:
+      watch:
+        all: # groups where your @all fans out
+          -1001234567890: true
+  ```
+
+In a watched group:
+
 - The recipients line is a quiet reply in the group.
 - The bot sees messages that don't address it only with privacy mode off, as for
   [tag watches](../tags.md).
@@ -188,24 +222,21 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    attachments and their limits, the recipients line, delivery with the context above (a fan-out
    envelope in the plugin, and the guidance in the `telegram` skill), the fan-out id on `send`, and
    the loop guard.
-2. **Attribution:** the italic prefix on posts answering a fan-out outside the session's own topic.
-3. **Multicast:** the `sessions` role filter and `session_send` to `role:…`.
-4. **Response policies:** `response:` on roles, `collect` for `all` dispatch, `@all:<role>` and
-   multicast.
-5. **The group watch.**
+2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
+   private chat posts outside a session's own topic, and on group answers to the owner's `@all`.
+3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
+4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
+   `@all:<role>` and multicast to a role.
+5. **The group watch:** the `watch.all` key and the `all_watch` tool.
 6. **Later:** `one` with `claim`.
 
 ## Open questions
 
-- **A group's `@all`:** answers go to each session's own topic by default, as in the owner's chat,
-  out of sight of the group. Should a fan-out from a group default to answering in the group?
-- **The inter-session rate window** (20 sends in 10 minutes per session): does a multicast count
-  once, or once per recipient? Proposed: once.
-- **Attribution beyond fan-outs:** prefix every post a session makes outside its own topic while
-  the bot has several sessions, not only fan-out answers?
-- **Multicast to a list of sessions** (`to: ["coder", "design"]`) and to all (`to: "all"`), which
-  #262's scope mentions: add with step 3?
-- **`collect` state across a restart:** keep the collection in the store (a schema bump) or in
-  memory (a restart posts what it has)?
-- **The group watch key:** `fan-out:` per bot, as above, or per group under the group's own
-  settings, and a session tool to turn it on, as `tag_watch` does for tags?
+- **Multicast and the inter-session rate window.** Today each session may send 20 messages to
+  other sessions in any 10 minutes. The window came with `session_send`
+  ([#225](https://github.com/zmij/teleclaude/issues/225) step 11) as a loop guard the owner never
+  decided on. How a multicast counts against it (once, or once per recipient) waits for the
+  owner's call on the window itself.
+- **Attribution in other people's private chats.** Read with the rules above, nothing there is
+  prefixed. When several sessions post in one person's chat (the `dms:` session, a session the
+  owner told to post there), should their posts be prefixed as in the owner's chat?
