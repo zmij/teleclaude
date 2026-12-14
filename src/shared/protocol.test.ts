@@ -26,6 +26,7 @@ describe("parseRequest", () => {
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
     { id: 81, type: "send", sessionId: "s", text: "an answer", fanOut: "fo-0123456789ab" },
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
+    { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
     {
       id: 13,
@@ -88,6 +89,12 @@ describe("parseRequest", () => {
 
   it("wants a name on wrap", () => {
     expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
+  });
+
+  it("takes only a spawn lifetime as a wrapper's spawn default", () => {
+    expect(() =>
+      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "p", spawnDefault: "forever" }),
+    ).toThrow(/spawnDefault/);
   });
 
   it("takes only online or waiting as a wrapper's status", () => {

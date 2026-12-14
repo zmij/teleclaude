@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseRequest } from "./protocol.js";
-import { parseSpawnSpec, parseSpawnStarted, slugOf, spawnPrompt } from "./spawn.js";
+import { parseSpawnSpec, parseSpawnStarted, slugOf } from "./spawn.js";
 
 describe("slugOf", () => {
   it("makes a name of the message's first words", () => {
@@ -92,13 +92,5 @@ describe("the spawn requests", () => {
     expect(() =>
       parseRequest({ id: 2, type: "spawn-answer", sessionId: "s", request: "a b", error: "x" }),
     ).toThrowError(/request must be the id/);
-  });
-});
-
-describe("spawnPrompt", () => {
-  it("marks the first message as the asking session's", () => {
-    expect(spawnPrompt("do it", { name: "front" })).toMatch(
-      /^The teleclaude session "front" spawned you .*\n\ndo it$/s,
-    );
   });
 });

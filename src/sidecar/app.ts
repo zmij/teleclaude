@@ -58,6 +58,7 @@ import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
 import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
 import { routeNames } from "../shared/routes.js";
+import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -86,6 +87,7 @@ import {
   answerCommand,
   HANDOFF_USAGE,
   parseHandoffArgs,
+  parseSpawnArgs,
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
@@ -1749,6 +1751,128 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
+   * `/spawn`'s choices waiting for the owner's press: the button's callback
+   * (`sp:<n>:<lifetime>`) names one of these, kept in memory (a restart
+   * forgets them, and the button then says so).
+   */
+  const spawnChoices = new Map<
+    number,
+    {
+      chatId: number;
+      threadId: number | undefined;
+      here: { identity: string; threadId: number } | undefined;
+      spec: SpawnSpec;
+    }
+  >();
+  let nextSpawnChoice = 1;
+
+  /**
+   * `/spawn <name> [folder]`, the owner's, in their private chat
+   * (docs/design/spawning.md): a wrapper starts a new interactive session. In
+   * a session's own topic, that session's wrapper; elsewhere, the only one.
+   * Lines after the first are its first message, the owner's words. The bot
+   * answers with a keyboard of lifetimes, the wrapper's `spawn.default`
+   * marked; the owner's press starts it.
+   */
+  const spawnCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseSpawnArgs(args);
+    if ("error" in parsed) {
+      await answerIn(message, parsed.error);
+      return;
+    }
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const here =
+      threadId === undefined || identity === undefined ? undefined : { identity, threadId };
+    const wrapper = server.spawnWrapperFor(here);
+    if (!wrapper.ok) {
+      await answerIn(message, `Not spawned: ${wrapper.reason}.`);
+      return;
+    }
+    const choice = nextSpawnChoice++;
+    spawnChoices.set(choice, { chatId: message.chat.id, threadId, here, spec: parsed.spec });
+    while (spawnChoices.size > 16) {
+      const oldest = spawnChoices.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      spawnChoices.delete(oldest);
+    }
+    const { spec } = parsed;
+    const where =
+      spec.folder.kind === "root"
+        ? "a new folder under its spawn root"
+        : spec.folder.kind === "same"
+          ? "its own folder"
+          : spec.folder.path;
+    const text = `Spawn ${spec.name} in ${where}, run by ${wrapper.name}'s wrapper. How long does it live? Persistent comes back when the wrapper restarts; transient doesn't.`;
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          SPAWN_LIFETIMES.map((lifetime) => ({
+            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === wrapper.spawnDefault ? " (default)" : ""}`,
+            callback_data: `sp:${choice}:${lifetime}`,
+          })),
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "sidecar" });
+  };
+
+  /** A press on `/spawn`'s keyboard; returns whether it was one. Owner only. */
+  const onSpawnPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a spawn press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const lifetime = SPAWN_LIFETIMES.find((known) => known === match[2]);
+    const pending = spawnChoices.get(Number(match[1]));
+    spawnChoices.delete(Number(match[1]));
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the spawn buttons failed: ${(error as Error).message}`);
+      }
+    }
+    if (pending === undefined || lifetime === undefined) {
+      await answer("This choice expired: send /spawn again.");
+      return true;
+    }
+    await answer(`Spawning ${pending.spec.name} (${lifetime})…`);
+    // Not awaited: the wrapper may take seconds to answer, and the chat goes on meanwhile.
+    void (async () => {
+      const result = await server.spawnForOwner(pending.here, { ...pending.spec, lifetime });
+      await sendText(
+        pending.chatId,
+        result.ok
+          ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}, run by ${result.spawn.wrapper}'s wrapper.`
+          : `Not spawned: ${result.reason}.`,
+        pending.threadId,
+        "sidecar",
+      );
+    })().catch((error: unknown) => log(`/spawn failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
    * The owner renamed a session's own topic in Telegram (#231): the session
    * takes the new name (without the status mark); a name that can't be taken
    * is answered in the topic, and the topic gets its name back.
@@ -1945,6 +2069,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       message.chat.id === bot.ownerId
     ) {
       await handoffCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "spawn" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      // Not awaited: the wrapper may take seconds to answer, and the chat goes on meanwhile.
+      void spawnCommand(message, decision.args).catch((error: unknown) =>
+        log(`/spawn failed: ${(error as Error).message}`),
+      );
       return;
     }
     const recent =
@@ -3372,6 +3507,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           if (
             !(await admin.onPress(press)) &&
             !(await onFrontDeskPress(press)) &&
+            !(await onSpawnPress(press)) &&
             !(await keptBoard.onPress(press)) &&
             !(await permissions.onPress(press)) &&
             !(await accessRequests.onPress(press)) &&

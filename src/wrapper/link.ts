@@ -7,7 +7,7 @@
  */
 import { type Reply, SidecarError } from "../shared/client.js";
 import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
-import type { SpawnEvent, SpawnResult } from "../shared/spawn.js";
+import type { SpawnEvent, SpawnLifetime, SpawnResult } from "../shared/spawn.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 
@@ -64,6 +64,7 @@ export class SidecarLink implements TelegramOut {
   readonly #onDraftStopped: ((draftId: number) => void) | undefined;
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   readonly #onSpawn: SpawnHandler | undefined;
+  readonly #spawnDefault: SpawnLifetime | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -84,6 +85,8 @@ export class SidecarLink implements TelegramOut {
       onPress?: (event: ButtonPressEvent) => void;
       /** A session asked this wrapper for a new one (docs/design/spawning.md). */
       onSpawn?: SpawnHandler;
+      /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
+      spawnDefault?: SpawnLifetime;
     },
   ) {
     this.#deps = deps;
@@ -92,6 +95,7 @@ export class SidecarLink implements TelegramOut {
     this.#onDraftStopped = options.onDraftStopped;
     this.#onPress = options.onPress;
     this.#onSpawn = options.onSpawn;
+    this.#spawnDefault = options.spawnDefault;
   }
 
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
@@ -162,7 +166,12 @@ export class SidecarLink implements TelegramOut {
             void this.#spawn(connection, sessionId, event);
           }
         });
-        const reply = await connection.request({ type: "wrap", sessionId, name: this.#name });
+        const reply = await connection.request({
+          type: "wrap",
+          sessionId,
+          name: this.#name,
+          ...(this.#spawnDefault !== undefined && { spawnDefault: this.#spawnDefault }),
+        });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };
         this.#deps.log(

@@ -24,7 +24,7 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/sidecar.js";
-import { type SpawnRequester, spawnPrompt } from "../shared/spawn.js";
+import type { SpawnLifetime } from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
@@ -416,10 +416,9 @@ async function runWrapper(run: RunArgs): Promise<number> {
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = (): Promise<void> =>
     state.update({ spawns: records.length === 0 ? undefined : records });
-  const startSpawn = async (
-    record: SpawnRecord,
-    first?: { message: string; by: SpawnRequester },
-  ): Promise<void> => {
+  // A spawn's first message is the owner's words (they asked for the session), so it goes in as
+  // they wrote it.
+  const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
     const running = startSession(common, {
@@ -430,15 +429,9 @@ async function runWrapper(run: RunArgs): Promise<number> {
       saved: await spawnState.load(),
       log: prefixed,
       debug: run.debug ? prefixed : () => {},
-      ...(first !== undefined && { first: spawnPrompt(first.message, first.by) }),
+      ...(first !== undefined && { first }),
     });
     sessions.set(record.name, running);
-    if (first !== undefined) {
-      void running.link.send(
-        `↳ Spawned by ${first.by.name} (${record.lifetime}), in ${record.cwd}.`,
-        { silent: true },
-      );
-    }
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
@@ -449,7 +442,6 @@ async function runWrapper(run: RunArgs): Promise<number> {
       }
       const prepared = await prepareSpawn(
         event.spec,
-        event.by,
         { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
         new Set([...sessions.keys(), ...records.map((record) => record.name)]),
         spawnFiles,
@@ -458,11 +450,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
       const { record } = prepared;
       records.push(record);
       await keepRecords();
-      await startSpawn(
-        record,
-        prepared.message === undefined ? undefined : { message: prepared.message, by: event.by },
-      );
-      log(`${event.by.name} spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
+      await startSpawn(record, prepared.message);
+      log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
       return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
     });
     spawning = next.catch(() => undefined);
@@ -484,6 +473,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    spawnDefault: effective.spawn.lifetime,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -619,6 +609,8 @@ interface SessionCommon {
   /** Aborting it stops every session. */
   signal: AbortSignal;
   onSpawn: SpawnHandler;
+  /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
+  spawnDefault: SpawnLifetime;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
 }
@@ -662,6 +654,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
       onPress: (event) => conversation?.onButtonPress(event),
       onSpawn: common.onSpawn,
+      spawnDefault: common.spawnDefault,
     },
   );
   const talk = new Conversation(

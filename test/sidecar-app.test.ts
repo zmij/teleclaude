@@ -1313,6 +1313,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "rename",
           "handoff",
           "role",
+          "spawn",
         ],
       },
     ]);
@@ -5457,6 +5458,118 @@ lines.on("line", async (line) => {
         expect(events.some((e) => e.type === "message" && e.text.startsWith("/frontdesk"))).toBe(
           false,
         );
+      }
+    });
+
+    it("spawns through the wrapper of the topic the owner sends /spawn in; elsewhere only one", async () => {
+      await restartWith();
+      const attachAs = async (id: string) => {
+        const bridge = await SidecarConnection.connect(socketPath);
+        connections.push(bridge);
+        const events: SessionEvent[] = [];
+        bridge.onEvent((event) => events.push(event));
+        await bridge.request({ type: "register", sessionId: id, label: id });
+        const reply = await bridge.request({
+          type: "attach",
+          sessionId: id,
+          identity: { name: id },
+        });
+        return { bridge, events, identity: reply.identity?.id ?? "" };
+      };
+      const wrapAs = async (id: string) => {
+        const link = await SidecarConnection.connect(socketPath);
+        connections.push(link);
+        const events: SessionEvent[] = [];
+        link.onEvent((event) => events.push(event));
+        await link.request({
+          type: "wrap",
+          sessionId: id,
+          name: id,
+          ...(id === "b" && { spawnDefault: "transient" }),
+        });
+        return { link, events };
+      };
+      const a = await attachAs("a");
+      const b = await attachAs("b");
+      const wrappedA = await wrapAs("a");
+      const wrappedB = await wrapAs("b");
+      const topicB = store.dmTopics.get(OWNER, `session:${b.identity}`);
+      const spawn = (text: string, threadId?: number): TgMessage => ({
+        ...dm(OWNER, text),
+        ...(threadId !== undefined && { message_thread_id: threadId, is_topic_message: true }),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      const lastReply = () => telegram.sent.at(-1)?.text;
+
+      // Two wrappers and no topic: ambiguous, refused.
+      await telegram.receive(spawn("/spawn helper"));
+      await vi.waitFor(() =>
+        expect(lastReply()).toMatch(/^Not spawned: more than one wrapper runs \(a, b\)/),
+      );
+      // Usage on a bad line.
+      await telegram.receive(spawn("/spawn", topicB));
+      await vi.waitFor(() => expect(lastReply()).toMatch(/^Send \/spawn <name> \[folder\]/));
+      // In b's topic: b's wrapper takes it, with the owner's first message as it is. The bot
+      // first asks how long it lives, b's spawn.default marked.
+      await telegram.receive(spawn("/spawn helper\nLook at the flaky test.", topicB));
+      await vi.waitFor(() => expect(lastReply()).toMatch(/^Spawn helper in a new folder under/));
+      expect(telegram.sent.at(-1)?.threadId).toBe(topicB);
+      const keyboardId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+      const buttons = telegram.keyboards.get(keyboardId)?.inline_keyboard.flat() ?? [];
+      expect(buttons.map((button) => button.text)).toEqual(["Persistent", "Transient (default)"]);
+      expect(wrappedB.events.some((e) => e.type === "spawn")).toBe(false);
+      const pressOn = (id: string, from: number, text: string): CallbackPress => ({
+        id,
+        from: { id: from, first_name: `user${from}` },
+        message: { message_id: keyboardId, chat: { id: OWNER } },
+        data: buttons.find((button) => button.text === text)?.callback_data ?? "",
+      });
+      // Only the owner's press counts.
+      await telegram.press(pressOn("cb-x", FRIEND, "Persistent"));
+      await vi.waitFor(() =>
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-x",
+          text: "Only the bot's owner can do this.",
+        }),
+      );
+      await telegram.press(pressOn("cb-p", OWNER, "Persistent"));
+      const event = await vi.waitFor(() => {
+        const found = wrappedB.events.find((e) => e.type === "spawn");
+        expect(found).toBeDefined();
+        return found as Extract<SessionEvent, { type: "spawn" }>;
+      });
+      expect(event.spec).toEqual({
+        folder: { kind: "root" },
+        name: "helper",
+        message: "Look at the flaky test.",
+        lifetime: "persistent",
+      });
+      expect(wrappedA.events.some((e) => e.type === "spawn")).toBe(false);
+      await wrappedB.link.request({
+        type: "spawn-answer",
+        sessionId: "b",
+        request: event.request,
+        started: { name: "helper", folder: "/w/spawns/helper", lifetime: "persistent" },
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)).toMatchObject({
+          text: "Spawned helper (persistent) in /w/spawns/helper, run by b's wrapper.",
+          threadId: topicB,
+        }),
+      );
+      // A second press on the same keyboard: the choice is used up.
+      await telegram.press(pressOn("cb-again", OWNER, "Transient (default)"));
+      await vi.waitFor(() =>
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-again",
+          text: "This choice expired: send /spawn again.",
+        }),
+      );
+      expect(wrappedB.events.filter((e) => e.type === "spawn")).toHaveLength(1);
+      // The command never reaches a session, and neither do the presses.
+      for (const events of [a.events, b.events, wrappedA.events, wrappedB.events]) {
+        expect(events.some((e) => e.type === "message" && e.text.startsWith("/spawn"))).toBe(false);
+        expect(events.some((e) => e.type === "button-press")).toBe(false);
       }
     });
 

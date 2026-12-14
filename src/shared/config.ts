@@ -914,6 +914,7 @@ export const RESERVED_COMMANDS = [
   "rename",
   "handoff",
   "role",
+  "spawn",
 ] as const;
 
 /** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */

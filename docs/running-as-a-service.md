@@ -269,12 +269,15 @@ private chat with them reaches it as ordinary Telegram messages, which it answer
 
 #### Spawned sessions
 
-A wrapper also starts sessions on request ([design](design/spawning.md)): a session asks with the
-`spawn` tool, and the wrapper runs the new one next to its own, with the same harness, model, bots
-and config, in its own topic of your private chat. It runs in the wrapper's folder (`same`), in a
-new folder `<spawn.root>/<name>` (the default), or in an existing folder the request names; the
-request may also give its name, its roles on the wrapper's own bot and its first message. A
-persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
+A wrapper also starts new interactive sessions when you ask ([design](design/spawning.md)): send
+`/spawn <name> [folder]` in your private chat with the bot, in the topic of the session whose
+wrapper should start it (or anywhere, when only one wrapper runs). The wrapper runs the new one
+next to its own, with the same harness, model, bots and config, in its own topic. It runs in a new
+folder `<spawn.root>/<name>` (no folder given), in the wrapper's own (`.`), or in an existing
+folder named by its absolute path; lines after the first are its first message, passed as you
+wrote them. The bot answers with buttons for how long it lives (persistent or transient, the
+wrapper's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
+you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
 one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
 lose (empty, or a git work tree with nothing uncommitted, unpushed or stashed). The wrapper's log
 names each spawn's lines (`[name]`); its state file lists the spawns. The wrapper stops once all its

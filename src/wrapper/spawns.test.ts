@@ -37,7 +37,6 @@ const context: SpawnContext = {
   root: "/work/spawns",
   lifetime: "persistent",
 };
-const by = { name: "front" };
 const now = new Date("2026-12-14T10:00:00Z");
 
 describe("spawnName", () => {
@@ -68,7 +67,6 @@ describe("prepareSpawn", () => {
     const { files, made } = fakeFiles();
     const prepared = await prepareSpawn(
       { folder: { kind: "root" }, message: "write docs", roles: ["writer"] },
-      by,
       context,
       new Set(["front"]),
       files,
@@ -81,7 +79,6 @@ describe("prepareSpawn", () => {
         lifetime: "persistent",
         roles: ["writer"],
         created: true,
-        by: "front",
         at: "2026-12-14T10:00:00.000Z",
       },
       message: "write docs",
@@ -93,7 +90,6 @@ describe("prepareSpawn", () => {
     const { files } = fakeFiles(["/work/spawns/spawn-1"]);
     const prepared = await prepareSpawn(
       { folder: { kind: "root" }, lifetime: "transient" },
-      by,
       context,
       new Set(),
       files,
@@ -106,7 +102,6 @@ describe("prepareSpawn", () => {
     const { files, made } = fakeFiles(["/elsewhere"]);
     const same = await prepareSpawn(
       { folder: { kind: "same" }, name: "helper" },
-      by,
       context,
       new Set(["front"]),
       files,
@@ -115,7 +110,6 @@ describe("prepareSpawn", () => {
     expect(same.record).toMatchObject({ name: "helper", cwd: "/work/front", created: false });
     const given = await prepareSpawn(
       { folder: { kind: "path", path: "/elsewhere" } },
-      by,
       context,
       new Set(),
       files,
@@ -123,17 +117,10 @@ describe("prepareSpawn", () => {
     );
     expect(given.record).toMatchObject({ name: "spawn-1", cwd: "/elsewhere", created: false });
     await expect(
-      prepareSpawn(
-        { folder: { kind: "path", path: "/nowhere" } },
-        by,
-        context,
-        new Set(),
-        files,
-        now,
-      ),
+      prepareSpawn({ folder: { kind: "path", path: "/nowhere" } }, context, new Set(), files, now),
     ).rejects.toThrow(/\/nowhere is not a folder here/);
     await expect(
-      prepareSpawn({ folder: { kind: "same" }, name: "front" }, by, context, new Set(), files, now),
+      prepareSpawn({ folder: { kind: "same" }, name: "front" }, context, new Set(), files, now),
     ).rejects.toThrow(/taken/);
     expect(made).toEqual([]);
   });
@@ -145,7 +132,6 @@ describe("revival", () => {
     cwd: "/work/spawns/s",
     lifetime,
     created,
-    by: "front",
     at: "",
   });
 
@@ -168,21 +154,20 @@ describe("spawnRecordsOf", () => {
   it("keeps the well-formed records", () => {
     expect(
       spawnRecordsOf([
-        { name: "a", cwd: "/w/a", lifetime: "persistent", created: true, by: "f", at: "t" },
+        { name: "a", cwd: "/w/a", lifetime: "persistent", created: true, at: "t" },
         { name: "Bad", cwd: "/w/b", lifetime: "persistent" },
         { name: "c", cwd: "relative", lifetime: "persistent" },
         { name: "d", cwd: "/w/d", lifetime: "transient", roles: ["x"] },
         "junk",
       ]),
     ).toEqual([
-      { name: "a", cwd: "/w/a", lifetime: "persistent", created: true, by: "f", at: "t" },
+      { name: "a", cwd: "/w/a", lifetime: "persistent", created: true, at: "t" },
       {
         name: "d",
         cwd: "/w/d",
         lifetime: "transient",
         roles: ["x"],
         created: false,
-        by: "?",
         at: "",
       },
     ]);
