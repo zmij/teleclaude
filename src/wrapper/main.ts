@@ -10,6 +10,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { launcherPath, stableNodePath } from "../shared/cli-launcher.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
   DEFAULT_WRAPPER_STALL,
@@ -32,6 +33,7 @@ import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./c
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import { relay } from "./relay.js";
+import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
   type FolderState,
@@ -785,6 +787,8 @@ async function main(): Promise<number> {
       return gitCredential(parsed.credential, credentialDeps());
     case "github-token":
       return githubToken(parsed.credential, credentialDeps());
+    case "service":
+      return service(parsed.service, serviceDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -816,6 +820,78 @@ async function main(): Promise<number> {
       });
     }
   }
+}
+
+/** The system as `teleclaude service` sees it: files under home, systemctl or launchctl. */
+function serviceDeps(): ServiceDeps {
+  const home = homedir();
+  const readText = async (file: string): Promise<string | undefined> => {
+    try {
+      return await readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  const nodePath = () => stableNodePath(process.execPath, process.env.PATH);
+  return {
+    platform: process.platform,
+    home,
+    uid: process.getuid?.() ?? 0,
+    user: userInfo().username,
+    cwd: process.cwd(),
+    pathList: process.env.PATH,
+    readFile: readText,
+    writeFile: async (file, text) => {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text, { mode: 0o644 });
+    },
+    makeDir: async (dir) => {
+      await mkdir(dir, { recursive: true });
+    },
+    removeFile: (file) => rm(file),
+    listDir: async (dir) => {
+      try {
+        return await readdir(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return [];
+        }
+        throw error;
+      }
+    },
+    run: (program, args) =>
+      new Promise((resolve) => {
+        execFile(program, args, { timeout: 60_000 }, (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
+          resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
+        });
+      }),
+    sleep: (ms) => delay(ms),
+    teleclaudeCommand: async () =>
+      teleclaudeCommandOf({
+        home,
+        script: fileURLToPath(import.meta.url),
+        nodePath: await nodePath(),
+        launcherText: await readText(launcherPath(home)),
+      }),
+    claudePath: async () => {
+      const local = path.join(home, ".local", "bin", "claude");
+      return (
+        findOnPath("claude", process.env.PATH, isExecutable) ??
+        (isExecutable(local) ? local : undefined)
+      );
+    },
+    nodeDir: async () => path.dirname(await nodePath()),
+    loadConfig: (file) => {
+      const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
+      return config?.dir === undefined ? {} : { dir: config.dir };
+    },
+    out: (text) => process.stdout.write(text),
+    err: (line) => process.stderr.write(`${line}\n`),
+  };
 }
 
 /** The system as git-credential and github-token see it: the bot's sidecar, reached as ctl does. */

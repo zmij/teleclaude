@@ -1,0 +1,450 @@
+import { describe, expect, it } from "vitest";
+import { LAUNCHER_MARKER } from "../shared/cli-launcher.js";
+import { parseArgs } from "./args.js";
+import {
+  launchdPlist,
+  type RunResult,
+  SERVICE_MARKER,
+  type ServiceArgs,
+  type ServiceDeps,
+  type ServiceSpec,
+  service,
+  serviceNameOf,
+  servicePath,
+  systemdUnit,
+  systemdWord,
+  teleclaudeCommandOf,
+  validServiceName,
+} from "./service.js";
+
+const HOME = "/home/alice";
+
+const spec: ServiceSpec = {
+  name: "myproject",
+  description: "teleclaude: myproject (headless wrapper)",
+  workingDir: "/home/alice/src/my project",
+  command: [
+    "/home/alice/.local/bin/teleclaude",
+    "run",
+    "--config",
+    "/home/alice/src/my project/.teleclaude.yaml",
+  ],
+  env: [["PATH", "/home/alice/.local/bin:/usr/bin:/bin"]],
+  restart: "always",
+};
+
+describe("service names", () => {
+  it("takes plain names and refuses the rest", () => {
+    expect(validServiceName("tcld-frontdesk.v2")).toBe(true);
+    expect(validServiceName("-x")).toBe(false);
+    expect(validServiceName("a/b")).toBe(false);
+    expect(validServiceName("a b")).toBe(false);
+    expect(validServiceName("")).toBe(false);
+  });
+
+  it("makes one of a folder's name", () => {
+    expect(serviceNameOf("/home/alice/src/my project")).toBe("my-project");
+    expect(serviceNameOf("/home/alice/.hidden")).toBe("hidden");
+    expect(serviceNameOf("/")).toBe("session");
+  });
+});
+
+describe("the systemd unit", () => {
+  it("runs the command in the folder with PATH, restarting on failure", () => {
+    const unit = systemdUnit(spec);
+    expect(unit).toContain(SERVICE_MARKER);
+    expect(unit).toContain("WorkingDirectory=/home/alice/src/my project\n");
+    expect(unit).toContain('Environment="PATH=/home/alice/.local/bin:/usr/bin:/bin"\n');
+    expect(unit).toContain(
+      'ExecStart=/home/alice/.local/bin/teleclaude run --config "/home/alice/src/my project/.teleclaude.yaml"\n',
+    );
+    expect(unit).toContain("Restart=on-failure\n");
+    expect(unit).toContain("WantedBy=default.target\n");
+  });
+
+  it("escapes systemd's specifiers, variables and quotes", () => {
+    expect(systemdWord("plain/path.yaml")).toBe("plain/path.yaml");
+    expect(systemdWord("100%")).toBe('"100%%"');
+    expect(systemdWord("$HOME")).toBe('"$$HOME"');
+    expect(systemdWord('say "hi"')).toBe('"say \\"hi\\""');
+    expect(systemdUnit({ ...spec, env: [["PATH", "/a%b"]] })).toContain('Environment="PATH=/a%%b"');
+  });
+
+  it("refuses line breaks", () => {
+    expect(() =>
+      systemdUnit({ ...spec, command: ["/bin/x", "a\nExecStartPre=/bin/evil"] }),
+    ).toThrow(/line breaks/);
+  });
+});
+
+describe("the launchd plist", () => {
+  it("has the shape tested on macOS", () => {
+    const plist = launchdPlist({
+      ...spec,
+      logs: { out: "/Users/alice/Library/Logs/o.log", err: "/Users/alice/Library/Logs/e.log" },
+    });
+    expect(plist).toContain("<string>com.teleclaude.myproject</string>");
+    expect(plist).toContain("<string>/home/alice/src/my project/.teleclaude.yaml</string>");
+    expect(plist).toContain("<key>KeepAlive</key>\n  <true/>");
+    expect(plist).toContain("<key>RunAtLoad</key>\n  <true/>");
+    expect(plist).toContain("<integer>15</integer>");
+    expect(plist).toContain("<key>PATH</key>");
+    expect(plist).toContain(
+      "<key>StandardErrorPath</key>\n  <string>/Users/alice/Library/Logs/e.log</string>",
+    );
+    expect(plist).toContain(SERVICE_MARKER);
+    // An XML comment can't hold "--".
+    expect(/<!--([\s\S]*?)-->/.exec(plist)?.[1]).not.toContain("--");
+  });
+
+  it("escapes XML and restarts remote control only on failure", () => {
+    const plist = launchdPlist({ ...spec, command: ["/bin/x", "a<b&c"], restart: "on-failure" });
+    expect(plist).toContain("<string>a&lt;b&amp;c</string>");
+    expect(plist).toContain("<key>SuccessfulExit</key>\n    <false/>");
+  });
+});
+
+describe("the service's PATH", () => {
+  it("drops plugin folders, adds node and ~/.local/bin, and keeps the system's", () => {
+    const value = servicePath(
+      `/home/alice/.claude/plugins/cache/teleclaude/teleclaude/0.1.202/bin:/usr/bin:/home/alice/bin:/usr/bin`,
+      HOME,
+      "/home/alice/.local/share/fnm/aliases/default/bin",
+      "linux",
+    );
+    expect(value).toBe(
+      "/home/alice/.local/share/fnm/aliases/default/bin:/home/alice/.local/bin:/usr/bin:/home/alice/bin:/usr/local/bin:/bin",
+    );
+    expect(servicePath(undefined, "/Users/a", "/opt/homebrew/bin", "darwin")).toBe(
+      "/opt/homebrew/bin:/Users/a/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    );
+  });
+});
+
+describe("how the service starts teleclaude", () => {
+  it("prefers the install-cli launcher", () => {
+    expect(
+      teleclaudeCommandOf({
+        home: HOME,
+        script:
+          "/home/alice/.claude/plugins/cache/teleclaude/teleclaude/0.1.202/dist/teleclaude.mjs",
+        nodePath: "/usr/bin/node",
+        launcherText: `#!/bin/sh\n${LAUNCHER_MARKER}\n`,
+      }),
+    ).toEqual({ ok: true, argv: ["/home/alice/.local/bin/teleclaude"] });
+  });
+
+  it("never points into the plugin's versioned folder", () => {
+    const result = teleclaudeCommandOf({
+      home: HOME,
+      script: "/home/alice/.claude/plugins/cache/teleclaude/teleclaude/0.1.202/dist/teleclaude.mjs",
+      nodePath: "/usr/bin/node",
+      launcherText: "#!/bin/sh\necho someone else's\n",
+    });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.message).toMatch(/install-cli/);
+  });
+
+  it("runs a checkout's build with node", () => {
+    expect(
+      teleclaudeCommandOf({
+        home: HOME,
+        script: "/home/alice/src/teleclaude/dist/teleclaude.mjs",
+        nodePath: "/usr/bin/node",
+        launcherText: undefined,
+      }),
+    ).toEqual({
+      ok: true,
+      argv: ["/usr/bin/node", "/home/alice/src/teleclaude/dist/teleclaude.mjs"],
+    });
+  });
+});
+
+describe("parsing", () => {
+  it("reads install's options and claude's arguments", () => {
+    expect(
+      parseArgs([
+        "service",
+        "install",
+        "--config=cfg/.teleclaude.yaml",
+        "--name",
+        "front",
+        "--dry-run",
+        "--",
+        "--permission-mode",
+        "auto",
+      ]),
+    ).toEqual({
+      kind: "service",
+      service: {
+        action: "install",
+        config: "cfg/.teleclaude.yaml",
+        name: "front",
+        remoteControl: false,
+        dryRun: true,
+        extraArgs: ["--permission-mode", "auto"],
+      },
+    });
+  });
+
+  it("needs a name for status, restart and uninstall, and keeps install's options to install", () => {
+    expect(parseArgs(["service", "status"]).kind).toBe("error");
+    expect(parseArgs(["service", "restart", "x", "--config=y"]).kind).toBe("error");
+    expect(parseArgs(["service", "list", "x"]).kind).toBe("error");
+    expect(parseArgs(["service", "frobnicate"]).kind).toBe("error");
+    expect(parseArgs(["service", "uninstall", "x"])).toMatchObject({
+      kind: "service",
+      service: { action: "uninstall", name: "x" },
+    });
+  });
+});
+
+/** A fake system: files in a map, commands recorded, answers by command line. */
+function fakeSystem(
+  platform: NodeJS.Platform,
+  options: {
+    files?: Record<string, string>;
+    answers?: (line: string) => RunResult | undefined;
+    config?: { dir?: string };
+  } = {},
+) {
+  const home = platform === "darwin" ? "/Users/alice" : HOME;
+  const files = new Map(Object.entries(options.files ?? {}));
+  const ran: string[] = [];
+  let out = "";
+  const errors: string[] = [];
+  const deps: ServiceDeps = {
+    platform,
+    home,
+    uid: 501,
+    user: "alice",
+    cwd: `${home}/src/proj`,
+    pathList: "/usr/bin:/bin",
+    readFile: async (file) => files.get(file),
+    writeFile: async (file, text) => {
+      files.set(file, text);
+    },
+    makeDir: async () => {},
+    removeFile: async (file) => {
+      files.delete(file);
+    },
+    listDir: async (dir) =>
+      [...files.keys()]
+        .filter((file) => file.startsWith(`${dir}/`))
+        .map((file) => file.slice(dir.length + 1)),
+    run: async (program, args) => {
+      const line = [program, ...args].join(" ");
+      ran.push(line);
+      return options.answers?.(line) ?? { code: 0, stdout: "", stderr: "" };
+    },
+    sleep: async () => {},
+    teleclaudeCommand: async () => ({ ok: true, argv: [`${home}/.local/bin/teleclaude`] }),
+    claudePath: async () => `${home}/.local/bin/claude`,
+    nodeDir: async () => "/usr/bin",
+    loadConfig: (file) => {
+      if (file.endsWith("missing.yaml")) {
+        throw new Error(`--config: there is no ${file}`);
+      }
+      return options.config ?? {};
+    },
+    out: (text) => {
+      out += text;
+    },
+    err: (line) => errors.push(line),
+  };
+  return { deps, files, ran, output: () => out, errors };
+}
+
+const install = (more: Partial<ServiceArgs> = {}): ServiceArgs => ({
+  action: "install",
+  config: "frontdesk/.teleclaude.yaml",
+  remoteControl: false,
+  dryRun: false,
+  extraArgs: [],
+  ...more,
+});
+
+describe("install on Linux", () => {
+  it("writes the unit, enables and (re)starts it, and hints at linger", async () => {
+    const system = fakeSystem("linux", {
+      answers: (line) =>
+        line.startsWith("loginctl") ? { code: 0, stdout: "no\n", stderr: "" } : undefined,
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    const file = `${HOME}/.config/systemd/user/teleclaude-frontdesk.service`;
+    const unit = system.files.get(file) as string;
+    expect(unit).toContain(`WorkingDirectory=${HOME}/src/proj/frontdesk`);
+    expect(unit).toContain(
+      `ExecStart=${HOME}/.local/bin/teleclaude run --config ${HOME}/src/proj/frontdesk/.teleclaude.yaml`,
+    );
+    expect(system.ran).toEqual([
+      "systemctl --user daemon-reload",
+      "systemctl --user enable teleclaude-frontdesk.service",
+      "systemctl --user restart teleclaude-frontdesk.service",
+      "loginctl show-user alice -p Linger --value",
+    ]);
+    expect(system.output()).toContain("sudo loginctl enable-linger alice");
+    expect(system.output()).toContain(`files: ${file}`);
+  });
+
+  it("uses the config's dir, --bot and claude's arguments", async () => {
+    const system = fakeSystem("linux", { config: { dir: "/srv/work" } });
+    await service(
+      install({ bot: "my_bot", extraArgs: ["--permission-mode", "auto"] }),
+      system.deps,
+    );
+    const unit = [...system.files.values()][0] as string;
+    expect(unit).toContain("WorkingDirectory=/srv/work\n");
+    expect(unit).toContain("--bot my_bot -- --permission-mode auto\n");
+  });
+
+  it("changes nothing with --dry-run", async () => {
+    const system = fakeSystem("linux");
+    expect(await service(install({ dryRun: true }), system.deps)).toBe(0);
+    expect(system.files.size).toBe(0);
+    expect(system.ran).toEqual([]);
+    expect(system.output()).toContain("would write");
+    expect(system.output()).toContain(
+      "would run: systemctl --user enable teleclaude-frontdesk.service",
+    );
+  });
+
+  it("leaves a unit it didn't write alone, and refuses a bad name or config", async () => {
+    const file = `${HOME}/.config/systemd/user/teleclaude-frontdesk.service`;
+    const foreign = fakeSystem("linux", { files: { [file]: "[Service]\n" } });
+    expect(await service(install(), foreign.deps)).toBe(1);
+    expect(foreign.files.get(file)).toBe("[Service]\n");
+
+    const badName = fakeSystem("linux");
+    expect(await service(install({ name: "../x" }), badName.deps)).toBe(2);
+    expect(badName.files.size).toBe(0);
+
+    const missing = fakeSystem("linux");
+    expect(await service(install({ config: "missing.yaml" }), missing.deps)).toBe(2);
+    expect(missing.errors.join("\n")).toMatch(/there is no/);
+  });
+
+  it("runs claude remote-control with --remote-control", async () => {
+    const system = fakeSystem("linux");
+    const { config: _config, ...withoutConfig } = install({
+      remoteControl: true,
+      bot: "my_bot",
+      extraArgs: ["--spawn", "worktree"],
+    });
+    await service(withoutConfig, system.deps);
+    const unit = system.files.get(`${HOME}/.config/systemd/user/teleclaude-proj.service`) as string;
+    expect(unit).toContain(
+      `ExecStart=${HOME}/.local/bin/claude remote-control --name proj --spawn worktree`,
+    );
+    expect(unit).toContain('Environment="TELECLAUDE_BOT=my_bot"');
+    expect(unit).toContain(`WorkingDirectory=${HOME}/src/proj\n`);
+  });
+});
+
+describe("install on macOS", () => {
+  const plist = "/Users/alice/Library/LaunchAgents/com.teleclaude.frontdesk.plist";
+
+  it("writes the plist and bootstraps it", async () => {
+    const system = fakeSystem("darwin", {
+      answers: (line) =>
+        line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(system.files.get(plist)).toContain("<string>com.teleclaude.frontdesk</string>");
+    expect(system.files.get(plist)).toContain(
+      "<string>/Users/alice/Library/Logs/teleclaude-frontdesk.err.log</string>",
+    );
+    expect(system.ran).toEqual([
+      "launchctl print gui/501/com.teleclaude.frontdesk",
+      `launchctl bootstrap gui/501 ${plist}`,
+      "launchctl kickstart gui/501/com.teleclaude.frontdesk",
+    ]);
+  });
+
+  it("unloads a loaded agent first, and retries bootstrap while launchd lets go", async () => {
+    let bootstraps = 0;
+    const system = fakeSystem("darwin", {
+      files: { [plist]: `<!-- ${SERVICE_MARKER} -->` },
+      answers: (line) => {
+        if (line.startsWith("launchctl bootstrap")) {
+          bootstraps += 1;
+          return bootstraps < 3 ? { code: 5, stdout: "", stderr: "Input/output error" } : undefined;
+        }
+        return undefined;
+      },
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(system.ran.filter((line) => line.startsWith("launchctl bootout"))).toHaveLength(1);
+    expect(bootstraps).toBe(3);
+    expect(system.errors).toEqual([]);
+  });
+});
+
+describe("list, status, restart and uninstall", () => {
+  const unitFile = `${HOME}/.config/systemd/user/teleclaude-front.service`;
+  const ours = `# ${SERVICE_MARKER}\n[Service]\n`;
+
+  it("lists only the services written here", async () => {
+    const system = fakeSystem("linux", {
+      files: {
+        [unitFile]: ours,
+        [`${HOME}/.config/systemd/user/teleclaude-other.service`]: "[Service]\n",
+        [`${HOME}/.config/systemd/user/claude-x.service`]: ours,
+      },
+      answers: (line) =>
+        line.includes("is-active") ? { code: 0, stdout: "active\n", stderr: "" } : undefined,
+    });
+    expect(await service({ ...install(), action: "list" }, system.deps)).toBe(0);
+    expect(system.output()).toBe("front: active\n");
+  });
+
+  it("restarts gracefully", async () => {
+    const linux = fakeSystem("linux", { files: { [unitFile]: ours } });
+    await service({ ...install(), action: "restart", name: "front" }, linux.deps);
+    expect(linux.ran).toEqual(["systemctl --user restart teleclaude-front.service"]);
+
+    const mac = fakeSystem("darwin", {
+      files: { "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist": ours },
+    });
+    await service({ ...install(), action: "restart", name: "front" }, mac.deps);
+    expect(mac.ran).toEqual(["launchctl kickstart -k gui/501/com.teleclaude.front"]);
+  });
+
+  it("uninstalls only its own file", async () => {
+    const system = fakeSystem("linux", { files: { [unitFile]: ours } });
+    expect(await service({ ...install(), action: "uninstall", name: "front" }, system.deps)).toBe(
+      0,
+    );
+    expect(system.files.has(unitFile)).toBe(false);
+    expect(system.ran).toEqual([
+      "systemctl --user disable --now teleclaude-front.service",
+      "systemctl --user daemon-reload",
+    ]);
+
+    const foreign = fakeSystem("linux", { files: { [unitFile]: "[Service]\n" } });
+    expect(await service({ ...install(), action: "uninstall", name: "front" }, foreign.deps)).toBe(
+      1,
+    );
+    expect(foreign.files.has(unitFile)).toBe(true);
+    expect(foreign.ran).toEqual([]);
+  });
+
+  it("tells where the logs are", async () => {
+    const system = fakeSystem("darwin", {
+      files: { "/Users/alice/Library/LaunchAgents/com.teleclaude.front.plist": ours },
+      answers: (line) =>
+        line.startsWith("launchctl print")
+          ? { code: 0, stdout: "\tstate = running\n\tpid = 42\n\truns = 3\n", stderr: "" }
+          : undefined,
+    });
+    expect(await service({ ...install(), action: "status", name: "front" }, system.deps)).toBe(0);
+    expect(system.output()).toContain("front: running (pid 42)");
+    expect(system.output()).toContain("runs: 3");
+    expect(system.output()).toContain("/Users/alice/Library/Logs/teleclaude-front.err.log");
+  });
+
+  it("refuses other platforms", async () => {
+    const system = fakeSystem("win32");
+    expect(await service(install(), system.deps)).toBe(1);
+  });
+});
