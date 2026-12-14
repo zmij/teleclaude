@@ -2732,7 +2732,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
         event: {
           source: "github",
           repo: "o/r",
-          kind: "pull_request",
+          kind: "pr",
           action: "opened",
           number: 7,
           title: "Fix it",
@@ -2750,7 +2750,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
         {
           kind: "event",
           source: "github",
-          summary: "o/r pull_request #7 opened (open): Fix it [bug]",
+          summary: "o/r pr #7 opened (open): Fix it [bug]",
           url: "https://github.com/o/r/pull/7",
         },
       ]);

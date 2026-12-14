@@ -174,7 +174,13 @@ telegram:
           deny: [WebFetch, "Bash(git push:*)"] # never called
       reviewer:
         dispatch: pick
-        pick: { route: deterministic } # dispatch: pick only: where the holder is chosen: deterministic (a program you write; not built yet) or triage (a model: instructions, and model, as a triage route; not built yet); until they are built, pick routes as first-available
+        pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
+          route: deterministic
+          handler: { type: code, dir: ~/bots/pick-reviewer, run: pick.mjs } # as a code command's (docs/commands.md#choosing-a-roles-holder)
+          limits: { timeout: 5s } # optional: timeout (default 10s) and storage-bytes
+      triager:
+        dispatch: pick
+        pick: { route: triage, instructions: "Bugs go to the session holding coder.", model: haiku }
       front-desk: # built in, always defined; dispatch (default one-active), offline, instructions (built-in ones unless set) and tools may be tuned
         dispatch: one-active
 ```
@@ -184,10 +190,12 @@ route's `role:` ([target sessions](#target-sessions)), and its `dispatch` picks 
 gets the work. `offline` says what happens when no holder is attached: `hold` keeps it for the
 role until one attaches, `front-desk` gives it to the front desk, marked; unset, the bot's
 `offline:` applies. A `pick` role says where its holder is chosen with `pick: { route: ... }`:
-`deterministic` (the sidecar, by its own rule, which is `first-available` so far) or `triage` (a
-model with `instructions` and an optional `model`, as a triage route; not built yet). Without
-`pick:`, or with `triage` for now, you are told when the sidecar starts and it routes as
-`first-available`. A route names a session or a role, never both. The details are in
+`deterministic` (a program you write, a `handler:` run as a
+[code command's](commands.md#choosing-a-roles-holder) is) or `triage` (a model with
+`instructions` and an optional `model`, as a triage route, run in an available session's plugin).
+Without `pick:`, or with `deterministic` and no `handler:`, you are told when the sidecar starts,
+and it routes as `first-available`; a chooser that fails tells you once and routes the same way.
+A route names a session or a role, never both. The details are in
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
 holding it, and they and you are told when they attach; a route naming a role this section does
 not define makes the bot's config invalid.

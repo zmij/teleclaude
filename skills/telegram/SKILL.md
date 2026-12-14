@@ -298,7 +298,7 @@ the owner's own; files follow the same rule.
 - What a route names with `session:` (a watched tag or topic, a command, a GitHub watch, a widget
   type, an app route, `dms:` for other people's DMs) comes to the session of that name; what it
   names with `role:` comes to the sessions holding that role, as the role's dispatch picks (one of
-  them, each in turn, or all), and says so: `as_role` on the message or event (also the front
+  them, each in turn, all, or the one its chooser picks), and says so: `as_role` on the message or event (also the front
   desk's catch-all when roles matter on the bot, and work kept for the role); handle it as that
   role's work, by its instructions under `As the <role> role (as_role="<role>")`. Work of a role
   you don't hold (as its stand-in, or handed over) brings that role's instructions the first

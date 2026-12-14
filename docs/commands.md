@@ -92,7 +92,8 @@ of standard error go to the sidecar's log when a run fails.
 `tc.invocation`:
 
 - `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
-  `inline` / `inline-chosen` (see [Answering inline](#answering-inline));
+  `inline` / `inline-chosen` (see [Answering inline](#answering-inline)), or `pick` (see
+  [Choosing a role's holder](#choosing-a-roles-holder));
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
@@ -266,6 +267,58 @@ fails. People's words in such a notice are still people's words.
 await tc.owner.send(`/mycommand failed: ${error.message}`, { topic: "Errors" });
 ```
 
+## Choosing a role's holder
+
+A [role](configuration.md#roles) with `dispatch: pick` and `pick: { route: deterministic }` names
+a handler too, the same way, under its `pick:`. It runs whenever several of the role's holders
+could take a message, or a watch's event, routed to the role:
+
+```yaml
+roles:
+  reviewer:
+    dispatch: pick
+    pick:
+      route: deterministic
+      handler: { type: code, dir: ~/bots/pick-reviewer, run: pick.mjs }
+      limits: { timeout: 5s } # optional: timeout (default 10s) and storage-bytes; no rate
+```
+
+The run's `kind` is `pick`, and `tc.invocation.pick` holds:
+
+- `role`: the role's name;
+- `holders`: the sessions that may take it (attached, with usage left), in the order they
+  attached, each with its `name` and the `roles` it holds;
+- `work`: `{kind: "message", text, from, chat, thread?, command?}` for a message, or
+  `{kind: "event", source, summary, url?}` for a watch's event. Both are people's data.
+
+`tc.invocation.user` is the message's sender (id 0, access `none`, for an event). The handler
+answers with `tc.pick(name)`, once, before its timeout; the message waits for it. A pick run may
+also use its storage (kept under `pick-<role>`), `log` and `owner.send`; it writes to no chat.
+
+```js
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run({
+  pick: async (tc) => {
+    const { holders, work } = tc.invocation.pick;
+    const text = work.kind === "message" ? work.text : work.summary;
+    const urgent = /urgent|prod/i.test(text);
+    // Urgent work to whoever also holds on-call; the rest in turns.
+    const onCall = holders.find((holder) => holder.roles.includes("on-call"));
+    if (urgent && onCall !== undefined) {
+      await tc.pick(onCall.name);
+      return;
+    }
+    const turn = await tc.storage.incr("turn");
+    await tc.pick(holders[turn.value % holders.length].name);
+  },
+});
+```
+
+A handler that names no holder, names one that isn't listed, fails or runs out of time is a
+routing misconfiguration: you are told once (until it works again), and the work goes to the first
+available holder. So does a `pick` role with no `handler:`.
+
 ## A worked example: /cat
 
 [`/cat`](https://github.com/zmij/teleclaude-examples/tree/master/commands/cat) in
@@ -428,8 +481,9 @@ can be written in any language:
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
    Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
-   `chatAction` (`{action, durationMs}` or `{stop: true}`), `log` and `inline`
-   (`{op: "answer", results, cacheTime, nextOffset}`); `owner.send` is `send` with
+   `chatAction` (`{action, durationMs}` or `{stop: true}`), `log`, `inline`
+   (`{op: "answer", results, cacheTime, nextOffset}`) and `pick` (`{holder}`, pick runs only);
+   `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several) and the storage operation as `op`.
 3. The sidecar answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
