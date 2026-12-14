@@ -22,6 +22,7 @@ import {
   type CommandAnswer,
   type CommandRequestEvent,
   parseCommandAnswer,
+  type RolePickEvent,
 } from "./code-commands.js";
 import {
   type CommandConfig,
@@ -513,6 +514,7 @@ export type SessionEvent =
   /** A request to an app's model route (#156), for the attached session; data. */
   | AppRequestEvent
   | CommandRequestEvent
+  | RolePickEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -907,6 +909,18 @@ type RequestKind =
       sessionId: string;
       answer: { request: string } & CommandAnswer;
       by?: string;
+    }
+  /**
+   * The plugin's answer to a `role-pick` event: the holder its model chose (a
+   * holder's name), or why it could not choose.
+   */
+  | {
+      id: number;
+      type: "role-pick-answer";
+      sessionId: string;
+      request: string;
+      holder?: string;
+      error?: string;
     }
   | {
       id: number;
@@ -1733,6 +1747,8 @@ export type ErrorCode =
   /** A stickers request was refused or Telegram refused it. */
   | "stickers-failed"
   | "command-failed"
+  /** A role-pick answer to a request that is not waiting for it (unknown, answered, too late). */
+  | "pick-unknown"
   /** Keeping messages or managing pins failed, or this sidecar keeps no store. */
   | "retention-failed"
   /** The session's runtime settings could not be recorded. */
@@ -3425,6 +3441,34 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       } catch (error) {
         throw new ProtocolError((error as Error).message);
       }
+    }
+    case "role-pick-answer": {
+      const { request, holder, error } = record;
+      if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
+        throw new ProtocolError("request must be the id of a role-pick event");
+      }
+      const text = (value: unknown, what: string): string | undefined => {
+        if (value === undefined) {
+          return undefined;
+        }
+        if (typeof value !== "string" || value.trim() === "" || value.length > 1000) {
+          throw new ProtocolError(`${what} must be a non-empty text (up to 1000 characters)`);
+        }
+        return value;
+      };
+      const named = text(holder, "holder");
+      const failed = text(error, "error");
+      if ((named === undefined) === (failed === undefined)) {
+        throw new ProtocolError("give holder (the choice) or error (why there is none)");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        request,
+        ...(named !== undefined && { holder: named }),
+        ...(failed !== undefined && { error: failed }),
+      };
     }
     case "guard-decide": {
       const requestId = optionalInteger(record, "requestId");

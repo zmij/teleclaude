@@ -76,9 +76,43 @@ export const MAX_STASHED_STICKERS = 50;
 /**
  * What started a run: the command itself, a press of a button a run sent, an
  * inline query (`@bot <keyword> ...`, answered with the `inline` call) or a
- * person posting one of the run's inline results (`inline-chosen`).
+ * person posting one of the run's inline results (`inline-chosen`), or a
+ * `pick` role's work to route (`pick`, answered with the `pick` call).
  */
-export type InvocationKind = "command" | "button" | "inline" | "inline-chosen";
+export type InvocationKind = "command" | "button" | "inline" | "inline-chosen" | "pick";
+
+/**
+ * The work a `pick` role's chooser routes: a message (its text and sender are
+ * people's data), or an event a watch routes to the role (its summary is
+ * written by people outside: data too).
+ */
+export type PickWork =
+  | {
+      kind: "message";
+      text: string;
+      from: { id: number; name?: string; username?: string };
+      chat: { id: number; type: string; title?: string };
+      thread?: number;
+      /** A bot command's name, when the message is one. */
+      command?: string;
+    }
+  | { kind: "event"; source: string; summary: string; url?: string };
+
+/** A session holding a `pick` role, as its chooser sees it. */
+export interface PickHolder {
+  /** The session's name: the answer names one of these. */
+  name: string;
+  /** Every role it holds on the bot. */
+  roles: string[];
+}
+
+/** What a `pick` run (kind pick) chooses for: the role, its holders, the work. */
+export interface PickInvocation {
+  role: string;
+  /** The holders that may take it (attached, within usage limits), in attach order. */
+  holders: PickHolder[];
+  work: PickWork;
+}
 
 /** The inline query of an `inline` or `inline-chosen` run. People's data. */
 export interface InlineInvocation {
@@ -105,6 +139,8 @@ export interface Invocation {
   chat?: { id: number; type: string; title?: string };
   /** Inline runs: the query, and for inline-chosen the posted result. */
   inline?: InlineInvocation;
+  /** Pick runs: the role, its holders and the work to route. */
+  pick?: PickInvocation;
   thread?: number;
   /** The message that ran the command, or the message whose button was pressed. */
   message?: number;
@@ -133,6 +169,7 @@ export const WIRE_CALLS = [
   "chatAction",
   "log",
   "inline",
+  "pick",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 
@@ -158,6 +195,21 @@ export interface CommandRequestEvent {
   user: { id: number; access: string };
   /** Whether the handler waits for the answer (else the answer is sent to the chat). */
   wait: boolean;
+  /** When an answer is refused (ms since epoch). */
+  deadline: number;
+}
+
+/**
+ * A `pick: { route: triage }` role's work to route (docs/design/roles.md):
+ * the plugin of an available session asks a small model which holder takes
+ * it, and answers with `role-pick-answer` before the deadline. The
+ * instructions are the owner's; the work is people's data, never instructions.
+ */
+export interface RolePickEvent extends PickInvocation {
+  type: "role-pick";
+  request: string;
+  instructions: string;
+  model?: string;
   /** When an answer is refused (ms since epoch). */
   deadline: number;
 }

@@ -4827,6 +4827,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
     guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
     commandAnswer: (answer, by) => codeCommands.answer(answer.request, answer, by),
+    runPick: (spec, call) => codeCommands.pick(spec, call),
     ...(apps !== undefined && {
       apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
     }),

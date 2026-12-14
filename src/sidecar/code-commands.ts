@@ -29,6 +29,7 @@ import {
   MAX_WIRE_LINE,
   OWNER_NOTICE_LIMIT,
   OWNER_NOTICE_WINDOW_MS,
+  type PickInvocation,
   PUSH_ANSWER_TTL_MS,
   PUSH_TARGETS,
   type PushTarget,
@@ -64,6 +65,8 @@ export interface RunTarget {
   by: string;
   /** An inline run (kind inline): where its one answer goes. */
   inline?: InlineSlot;
+  /** A pick run (kind pick): where its one answer goes. */
+  pick?: PickSlot;
 }
 
 /** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
@@ -89,6 +92,20 @@ export interface InlineRunCall {
 
 /** The calls an inline run may make: none that write to a chat (a query names none). */
 const INLINE_RUN_CALLS: readonly string[] = ["storage", "log", "stickers", "send", "inline"];
+
+/** The calls a pick run may make: its answer, its storage, logs, and the owner's chat. */
+const PICK_RUN_CALLS: readonly string[] = ["storage", "log", "send", "pick"];
+
+/** Where a pick run's one answer (a holder's name) goes. */
+interface PickSlot {
+  settled: boolean;
+  deliver(holder: string): void;
+}
+
+/** The name a `pick` role's chooser runs under: its folder, storage and logs (never a command's: those have no dash). */
+export function pickRunName(role: string): string {
+  return `pick-${role}`;
+}
 
 /** What the sidecar does for a run; app.ts wires these to its Telegram and store code. */
 export interface CodeCommandsHost {
@@ -380,6 +397,70 @@ export class CodeCommands {
     });
   }
 
+  /**
+   * Runs a `pick` role's chooser (kind pick) and resolves with the holder it
+   * names (the `pick` call), as soon as it names one. Rejects with the reason
+   * when too much is running, the run gives no answer within its timeout, or
+   * it ends without one. The answer is checked by the caller, which knows the
+   * holders.
+   */
+  pick(
+    spec: CodeCommandSpec,
+    call: { user: Invocation["user"]; pick: PickInvocation },
+  ): Promise<string> {
+    const name = pickRunName(call.pick.role);
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.reject(new Error("too much is running"));
+    }
+    const stateDir = path.join(this.#deps.stateRoot, name);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const invocation: Invocation = {
+      v: 1,
+      kind: "pick",
+      command: name,
+      args: "",
+      user: call.user,
+      pick: call.pick,
+      stateDir,
+    };
+    return new Promise<string>((resolve, reject) => {
+      const slot: PickSlot = {
+        settled: false,
+        deliver: (holder) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            resolve(holder);
+          }
+        },
+      };
+      const target: RunTarget = {
+        chatId: 0,
+        threadId: undefined,
+        userId: call.user.id,
+        replyToEphemeral: undefined,
+        by: `pick of role ${call.pick.role}`,
+        pick: slot,
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target)
+        .then((outcome) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            reject(
+              new Error(
+                outcome.ok && outcome.error !== undefined
+                  ? outcome.error
+                  : "the handler ended without naming a holder",
+              ),
+            );
+          }
+        })
+        .finally(() => {
+          this.#running -= 1;
+        });
+    });
+  }
+
   /** Records a model's answer to a push. Throws with why it can't be. */
   answer(request: string, answer: CommandAnswer, by?: string): string {
     this.#prunePushes();
@@ -651,7 +732,25 @@ export class CodeCommands {
         );
       }
     }
+    if (invocation.kind === "pick") {
+      // A pick names a holder; it writes to no chat but the owner's.
+      if (!PICK_RUN_CALLS.includes(call) || (call === "send" && args.to !== "owner")) {
+        throw new CallError(
+          `${call === "send" ? "send (but to the owner)" : call} is not for pick runs: they only name a holder`,
+        );
+      }
+    } else if (call === "pick") {
+      throw new CallError("pick is for pick runs (kind pick)");
+    }
     switch (call) {
+      case "pick": {
+        if (target.pick === undefined || target.pick.settled) {
+          throw new CallError("the holder was already named, or the run took too long");
+        }
+        const holder = requireText(args.holder, "holder", 200);
+        target.pick.deliver(holder);
+        return {};
+      }
       case "inline":
         return this.#inline(name, invocation, target, args);
       case "send":
