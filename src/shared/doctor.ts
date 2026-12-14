@@ -1,7 +1,13 @@
 import { constants } from "node:fs";
 import { access, lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { type BotConfig, type Config, loadClientConfig, withRemoteFromEnv } from "./config.js";
+import {
+  type BotConfig,
+  type Config,
+  loadClientConfig,
+  warningsFor,
+  withRemoteFromEnv,
+} from "./config.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, sidecarScopeUnit } from "./scope.js";
 import {
@@ -242,11 +248,13 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
       hint: "fix that bot's section; the other bots are not affected",
     });
   }
-  if (config.warnings !== undefined && config.warnings.length > 0) {
+  // With one bot asked about, the warnings about other bots' own sections are left out.
+  const warnings = warningsFor(config, deps.only);
+  if (warnings.length > 0) {
     checks.push({
       name: "config",
       status: "warn",
-      detail: `${config.warnings.length} warning(s): ${config.warnings.join("; ")}`,
+      detail: `${warnings.length} warning(s): ${warnings.join("; ")}`,
       hint: "a moved key: move it where the warning says; an unknown key written for a newer teleclaude takes effect after updating, otherwise fix the typo or remove it",
     });
   }

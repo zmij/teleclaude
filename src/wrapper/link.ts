@@ -5,7 +5,7 @@
  * bridge; it sends the session's transcript back through the same
  * connection. The connection is made again when it drops.
  */
-import type { Reply } from "../shared/client.js";
+import { type Reply, SidecarError } from "../shared/client.js";
 import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
@@ -40,6 +40,12 @@ export const RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 export const TYPING_MS = 60_000;
 /** How long a send waits for the link to come up before it is dropped. */
 export const READY_WAIT_MS = 30_000;
+/**
+ * Waits between sends the sidecar refused because claude's session has not
+ * attached to the bot yet (it attaches a moment after the wrapper links),
+ * up to {@link READY_WAIT_MS} in all.
+ */
+export const ATTACH_RETRY_MS = [500, 1_000, 2_000, 5_000] as const;
 
 interface Wrapped {
   connection: LinkConnection;
@@ -170,28 +176,47 @@ export class SidecarLink implements TelegramOut {
     text: string,
     options: { markdown?: boolean; html?: boolean; silent?: boolean; buttons?: AskButton[][] },
   ): Promise<number[] | undefined> {
-    const wrapped = await this.#ready();
-    if (wrapped === undefined) {
-      this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
-      return undefined;
-    }
     const format = formatOf(options);
-    try {
-      const reply = await wrapped.connection.request({
-        type: "send",
-        sessionId: wrapped.sessionId,
-        text,
-        chatId: wrapped.place.chatId,
-        ...(wrapped.place.threadId !== undefined && { threadId: wrapped.place.threadId }),
-        ...(format !== undefined && { format }),
-        ...(options.silent === true && { silent: true }),
-        // Only the owner's presses count; the sidecar passes them on to this link only.
-        ...(options.buttons !== undefined && { buttons: options.buttons, who: "owner" as const }),
-      });
-      return reply.sent?.messageIds;
-    } catch (error) {
-      this.#deps.log(`sending to the owner failed: ${(error as Error).message}`);
-      return undefined;
+    // The wrapper links before claude's session has attached to the bot (after a
+    // restart, say): the sidecar refuses a send until it has, so wait for it.
+    let waited = 0;
+    for (let attempt = 0; ; attempt++) {
+      const wrapped = await this.#ready();
+      if (wrapped === undefined) {
+        this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
+        return undefined;
+      }
+      try {
+        const reply = await wrapped.connection.request({
+          type: "send",
+          sessionId: wrapped.sessionId,
+          text,
+          chatId: wrapped.place.chatId,
+          ...(wrapped.place.threadId !== undefined && { threadId: wrapped.place.threadId }),
+          ...(format !== undefined && { format }),
+          ...(options.silent === true && { silent: true }),
+          // Only the owner's presses count; the sidecar passes them on to this link only.
+          ...(options.buttons !== undefined && {
+            buttons: options.buttons,
+            who: "owner" as const,
+          }),
+        });
+        return reply.sent?.messageIds;
+      } catch (error) {
+        const wait = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1_000;
+        if (
+          error instanceof SidecarError &&
+          error.code === "not-attached" &&
+          waited + wait <= READY_WAIT_MS
+        ) {
+          waited += wait;
+          const controller = new AbortController();
+          await this.#deps.sleep(wait, controller.signal);
+          continue;
+        }
+        this.#deps.log(`sending to the owner failed: ${(error as Error).message}`);
+        return undefined;
+      }
     }
   }
 

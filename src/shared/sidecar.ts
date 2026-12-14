@@ -11,6 +11,7 @@ import {
   invalidBotError,
   loadClientConfig,
   resolveBot,
+  warningsFor,
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
@@ -44,13 +45,20 @@ export async function resolveTarget(
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
   await ensureRuntimeDir();
-  return { bot, paths: targetPaths(bot), configWarnings: configWarningsOf(config) };
+  return {
+    bot,
+    paths: targetPaths(bot),
+    configWarnings: configWarningsOf(config, bot.name),
+  };
 }
 
-/** The config's warnings, and a line for each other bot set aside as invalid. */
-export function configWarningsOf(config: Config): string[] {
+/**
+ * The config's warnings (for `botName`: all but those about another bot's own
+ * section), and a line for each other bot set aside as invalid.
+ */
+export function configWarningsOf(config: Config, botName?: string): string[] {
   return [
-    ...(config.warnings ?? []),
+    ...warningsFor(config, botName),
     ...[...(config.invalidBots ?? [])].map(
       ([name, reason]) => `bot "${name}" is set aside, its configuration is invalid: ${reason}`,
     ),

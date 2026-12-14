@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Reply } from "../shared/client.js";
+import { type Reply, SidecarError } from "../shared/client.js";
 import type { RequestBody, SessionEvent } from "../shared/protocol.js";
 import type { OwnerMessage } from "./conversion.js";
 import { type LinkConnection, SidecarLink } from "./link.js";
@@ -11,7 +11,11 @@ class FakeConnection implements LinkConnection {
   #closes: (() => void)[] = [];
   closed = false;
 
-  constructor(readonly place: { chatId: number; threadId?: number }) {}
+  constructor(
+    readonly place: { chatId: number; threadId?: number },
+    /** Sends refused as "not attached" before one goes through (the session attaching late). */
+    public refuseSends = 0,
+  ) {}
 
   async request(body: RequestBody): Promise<Reply> {
     this.requests.push(body);
@@ -19,6 +23,10 @@ class FakeConnection implements LinkConnection {
       return { wrap: this.place };
     }
     if (body.type === "send") {
+      if (this.refuseSends > 0) {
+        this.refuseSends -= 1;
+        throw new SidecarError("not-attached", "only the attached session can send");
+      }
       return { sent: { messageIds: [this.requests.length] } } as Reply;
     }
     return {};
@@ -49,7 +57,7 @@ class FakeConnection implements LinkConnection {
   }
 }
 
-function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
+function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }, refuseSends = 0) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
   const stops: number[] = [];
@@ -58,7 +66,7 @@ function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }) {
   const link = new SidecarLink(
     {
       connect: async () => {
-        const connection = new FakeConnection(place);
+        const connection = new FakeConnection(place, refuseSends);
         connections.push(connection);
         return connection;
       },
@@ -208,6 +216,27 @@ describe("SidecarLink", () => {
       sessionId: "s1",
       status: "online",
     });
+    controller.abort();
+    await running;
+  });
+
+  it("waits for the session to attach before a send goes through", async () => {
+    const { link, connections, logs, controller, running } = setup({ chatId: 7 }, 2);
+    link.setSession("s1");
+    const sent = await link.send("↻ updated", { silent: true });
+    expect(sent).toEqual([expect.any(Number)]);
+    const sends = connections[0]?.requests.filter((r) => r.type === "send") ?? [];
+    expect(sends).toHaveLength(3);
+    expect(logs.filter((line) => line.includes("sending to the owner failed"))).toEqual([]);
+    controller.abort();
+    await running;
+  });
+
+  it("gives up on a send the sidecar keeps refusing as not attached", async () => {
+    const { link, logs, controller, running } = setup({ chatId: 7 }, 1_000);
+    link.setSession("s1");
+    expect(await link.send("hello", {})).toBeUndefined();
+    expect(logs).toContainEqual(expect.stringMatching(/sending to the owner failed/));
     controller.abort();
     await running;
   });

@@ -7,16 +7,55 @@
 
 /** The warnings of the parse in progress, while {@link collectUnknownKeys} runs. */
 let sink: string[] | undefined;
+/** The warnings noted in a {@link setWarningScope}, by scope (a bot's name). */
+let scopedSink: Map<string, string[]> | undefined;
+/** The scope warnings are noted in now ({@link setWarningScope}). */
+let scope: string | undefined;
 
-/** Runs `parse` with unknown keys collected as warnings instead of thrown. */
-export function collectUnknownKeys<T>(parse: () => T): { value: T; warnings: string[] } {
+/**
+ * Runs `parse` with unknown keys collected as warnings instead of thrown.
+ * `warnings` has them all; `scoped` has those noted in a
+ * {@link setWarningScope}, by scope (a bot's own section, say).
+ */
+export function collectUnknownKeys<T>(parse: () => T): {
+  value: T;
+  warnings: string[];
+  scoped: Map<string, string[]>;
+} {
   const outer = sink;
+  const outerScoped = scopedSink;
   const warnings: string[] = [];
+  const scoped = new Map<string, string[]>();
   sink = warnings;
+  scopedSink = scoped;
   try {
-    return { value: parse(), warnings };
+    return { value: parse(), warnings, scoped };
   } finally {
     sink = outer;
+    scopedSink = outerScoped;
+  }
+}
+
+/**
+ * Sets the scope warnings are noted in from now on (a bot's own section), or
+ * none; returns the one before, to restore. Warnings noted in a scope are kept
+ * under it in {@link collectUnknownKeys}'s `scoped` too.
+ */
+export function setWarningScope(name: string | undefined): string | undefined {
+  const outer = scope;
+  scope = name;
+  return outer;
+}
+
+function note(message: string): void {
+  if (sink === undefined) {
+    return;
+  }
+  sink.push(message);
+  if (scope !== undefined && scopedSink !== undefined) {
+    const list = scopedSink.get(scope) ?? [];
+    list.push(message);
+    scopedSink.set(scope, list);
   }
 }
 
@@ -25,7 +64,7 @@ export function collectUnknownKeys<T>(parse: () => T): { value: T; warnings: str
  * while {@link collectUnknownKeys} runs; dropped outside it.
  */
 export function noteWarning(message: string): void {
-  sink?.push(message);
+  note(message);
 }
 
 /**
@@ -50,7 +89,7 @@ export function checkUnknownKeys(
       );
     }
     delete map[key];
-    sink.push(
+    note(
       `${where}: ignored unknown key "${key}"${near === undefined ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`,
     );
   }
