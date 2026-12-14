@@ -882,9 +882,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "welcome-post",
   "inline",
   "handoff",
-  // A spawned session runs in a wrapper of the asker's own user (see #spawn), but it is still
-  // a new session on the owner's bot.
-  "spawn",
 ]);
 
 export class SidecarServer {
@@ -6191,15 +6188,6 @@ export class SidecarServer {
    * for no hold. Every sender has a small sliding window, so two sessions
    * answering each other can't loop for long.
    */
-  /** Whose user a connection acts as: the sidecar's own (local) or another OS user's. */
-  #userOf(connection: ConnectionId): string {
-    const principal = this.#principalOf(connection);
-    if (principal.kind === "shared") {
-      return principal.user === this.#ownUser() ? "local" : `user:${principal.user}`;
-    }
-    return principal.kind === "local" ? "local" : `unproven:${connection}`;
-  }
-
   /**
    * Carries a spawn request to a wrapper (docs/design/spawning.md, step 1):
    * the one named, else the asker's own, else the only one there is. Waits for
@@ -6224,14 +6212,11 @@ export class SidecarServer {
     if (chosen === undefined) {
       return;
     }
-    // A wrapper runs code as its own OS user: never on another user's request.
-    if (this.#userOf(chosen.connection) !== this.#userOf(connection)) {
-      fail(`${chosen.name}'s wrapper runs as another OS user`);
-      return;
-    }
     // Trust gating goes here later (#258; the owner's decision on #266): which sessions may
-    // spawn, and where. For now any attached session of the wrapper's own user
-    // may; another OS user's passes only when trusted (OWNER_ONLY_REQUESTS).
+    // spawn, through which wrapper, and where. Nothing is gated yet: any attached session
+    // passes, other OS users' too (share.users and share.trusted are the only gates). The
+    // wrapper runs as its own user and makes folders under its own root; the sidecar
+    // writes nothing into anyone's folders.
     const self = this.#identities.get(sessionId);
     const attached = this.#attachments.attachedSession(sessionId);
     const by = {

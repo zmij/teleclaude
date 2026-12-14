@@ -165,9 +165,10 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
   sidecar picks the wrapper: the one the request names (by name or identity), else the asker's own,
   else the only one attached; with several and none named it refuses (the wizard chooses, step 2).
   It carries a `spawn` event to that wrapper's link and passes the wrapper's `spawn-answer` back,
-  or fails after 30 s. A wrapper takes requests only from sessions of its own OS user; another
-  user's session passes the shared-socket gate only when trusted. The handler marks where trust
-  gating goes ([#258](https://github.com/zmij/teleclaude/issues/258)).
+  or fails after 30 s. Nothing is gated: any attached session may ask, another OS user's too
+  (`share.users` and `share.trusted` are the only gates). The wrapper runs as its own user and
+  makes folders under its own root; the sidecar writes into no one's folders. The handler marks
+  where trust gating goes ([#258](https://github.com/zmij/teleclaude/issues/258)).
 - **The folder:** `same`, `root` (the default: `<spawn.root>/<name>`, made by the wrapper, refused
   when it is there already) or an absolute path, which must exist.
 - **The name:** the one asked for (refused when the wrapper runs a session by it), else a slug of the

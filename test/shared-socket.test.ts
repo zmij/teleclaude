@@ -249,6 +249,18 @@ describe("a shared socket", () => {
     expect(sent).toEqual([]);
   });
 
+  it("does not gate spawns: an untrusted user's session may ask (#258 adds gating later)", async () => {
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1" });
+    // Past the gate: no wrapper runs here, so the spawn itself fails.
+    expect(
+      await refusal(
+        alice.request({ type: "spawn", sessionId: "a1", spec: { folder: { kind: "root" } } }),
+      ),
+    ).toBe("spawn-failed");
+  });
+
   it("gives a trusted user's sessions the owner's rights, but not files they can't read", async () => {
     await server.close();
     await start(undefined, ["alice"]);
