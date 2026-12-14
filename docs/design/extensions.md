@@ -226,7 +226,14 @@ general design of extensions.
 - **The App's private key** is a path in the config file.
 - **Installations** are found automatically: the extension looks up where each App is installed, so
   the config names no installation ids.
-- **Identity per role** comes later. For now, all the sessions on a bot share its identity.
+- **The config:** the Apps are defined once in the private central config, under
+  `github.apps: { <name>: { app-id, key: <path>, client-id, ... } }`. A bot names the ones it uses,
+  in order, with `github.app: <name>` or a list. Today's single-App `github:` shape keeps working.
+- **Two Apps on one repository:** when several of a bot's Apps are installed on the same
+  repository, the first in the bot's list wins, unless the session asks for a specific App. A
+  session can list the Apps bound to its bot and ask for a token from a specific one.
+- **Identity per role** comes later: an App bound to a role, through the extension's own config
+  keyed by role. For now, all the sessions on a bot share its identity.
 - **Sign-in** for people (the board, the Approve button) uses the App the user chooses. The board
   app is an optional example; a user may build an app of their own instead.
 
@@ -281,9 +288,4 @@ The extension helps create an App through GitHub's
 
 ## Open questions
 
-- **Several Apps in the config.** The shape of the config that names several Apps and says which
-  bots use which, while the current `github:` shape keeps working.
-- **Two Apps on one repository.** When a bot uses two Apps that are both installed on the same
-  repository, which one its tokens come from.
-
-The decisions so far are recorded on [#256](https://github.com/zmij/teleclaude/issues/256).
+None at the moment. The decisions are recorded on [#256](https://github.com/zmij/teleclaude/issues/256).
