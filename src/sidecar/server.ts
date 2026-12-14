@@ -4103,6 +4103,7 @@ export class SidecarServer {
             name: this.#identities.get(sessionId)?.name as string,
           }),
           roles: this.rolesOf(identity).held,
+          maySendTo: (chatId) => this.#options.canSendTo(chatId),
         };
         const extensionAnswer =
           hosted === undefined

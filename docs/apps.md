@@ -480,11 +480,12 @@ apps may read:
 ```yaml
 telegram:
   my_bot:
-    github:
-      token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
-      # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
-      # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
-      repos: [zmij/teleclaude] # required: the only repositories apps may read
+    extensions:
+      github: # the bot's github: before (still read, with a warning)
+        token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
+        # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
+        # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
+        repos: [zmij/teleclaude] # required: the only repositories apps may read
 ```
 
 - Use a **fine-grained personal access token**, limited to those repositories, read-only:
@@ -602,19 +603,20 @@ stay in the sidecar, encrypted; the page only learns their login and avatar.
    - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read. Nothing else.
    - Install it on the repositories apps act on (only those).
 2. Generate a client secret and save it in a file (`chmod 600`). No private key is needed.
-3. Add `user-auth` to the bot's `github:` block in `config.yaml` and restart the sidecar:
+3. Add `user-auth` to the bot's `extensions.github` block in `config.yaml` and restart the sidecar:
 
 ```yaml
 telegram:
   my_bot:
-    github:
-      token-file: ~/.config/teleclaude/github-token # reads, as above (required)
-      repos: [zmij/teleclaude]
-      user-auth:
-        client-id: Iv23li0123456789abcd # the GitHub App's client id
-        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
-        key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
-        actions: [approve] # write actions apps may offer; default none (sign-in only)
+    extensions:
+      github:
+        token-file: ~/.config/teleclaude/github-token # reads, as above (required)
+        repos: [zmij/teleclaude]
+        user-auth:
+          client-id: Iv23li0123456789abcd # the GitHub App's client id
+          client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+          key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
+          actions: [approve] # write actions apps may offer; default none (sign-in only)
 ```
 
 The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
@@ -703,17 +705,27 @@ lose access to the bot are signed out within ten minutes.
 ### Approve buttons
 
 A Telegram message can carry an **Approve** button that approves a pull request as whoever
-presses it, with the GitHub sign-in they made in an app. A session adds it to `buttons` on
-`send` (or `edit`), as any other button:
+presses it, with the GitHub sign-in they made in an app. The GitHub extension posts it: a
+session calls `github_post_approve` with the chat (`chat_id`, optional `thread_id`), the message
+(`text`, optional `format`) and the pull request:
 
 ```json
-{ "text": "✅ Approve #12", "approve": { "repo": "zmij/teleclaude", "pr": 12, "app": "board" } }
+{
+  "chat_id": -1001234567890,
+  "text": "#12 is ready",
+  "repo": "zmij/teleclaude",
+  "pr": 12,
+  "app": "board"
+}
 ```
+
+It may post only where `send` may. Under the button goes an "Open in app" link to the app at
+that pull request (`link: false` leaves it out).
 
 - `app` names an app with a `github-user` route for `repo`. Its access decides who may press
   (whoever may open the app, in any chat the message is in), and its route's `notify` hears of
-  approvals. The bot needs `actions: [approve]` and `repo` in `github.repos`.
-- When the message goes out, the sidecar reads the pull request with the bot's token and keeps
+  approvals. The bot needs `actions: [approve]` and `repo` in `extensions.github.repos`.
+- When the message goes out, the extension reads the pull request with the bot's token and keeps
   its head commit with the button; a press approves only that commit (`stale_head` otherwise).
   Sending fails when the pull request isn't open or something above is missing.
 - **Two taps:** the first press answers "Tap Approve again within 30 seconds to approve #12 as
@@ -723,7 +735,7 @@ presses it, with the GitHub sign-in they made in an app. A session adds it to `b
   tap and every refusal (the same checks and audit row as `pulls/<n>/approve` above) come as a
   dialog they dismiss, so they can't be missed. A press never reaches the session; each is
   logged (`approve.pressed`, with the presser's id, the pull request and the outcome).
-- **Not signed in** (or the sign-in ran out): the presser alone gets a private message with a
+- **Not signed in** (or the sign-in ran out): the presser alone gets a message in that chat, which only they see, with a
   button to the app's direct link at that pull request, `t.me/<bot>?startapp=<app>__pr-<n>`
   (the app reads `pr-<n>` as its `param`); they sign in there and tap Approve again. Without a
   direct link (`apps.direct-link`) only the notice is shown.
@@ -913,7 +925,7 @@ apps:
 ```
 
 The repository must also be among the bot's [GitHub routes](#github-routes) repositories
-(`github.repos`). A `git pull` in the clone is picked up on the next reload, with your overrides
+(`extensions.github.repos`). A `git pull` in the clone is picked up on the next reload, with your overrides
 applied again.
 
 **Dependencies are yours.** An app's pages, and any packages they bundle or load, are your code:

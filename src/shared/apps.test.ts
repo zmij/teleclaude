@@ -190,29 +190,44 @@ describe("parseAppSpec", () => {
     });
   });
 
-  it("reads GitHub routes with GET only, for a well-formed repository", () => {
+  it("reads routes of an extension's types, with their methods and the extension's checks", () => {
+    const routeTypes = new Map([
+      ["read", { methods: ["GET"] as const, check: () => [] }],
+      [
+        "both",
+        {
+          methods: ["GET", "POST"] as const,
+          check: (params: Record<string, unknown>) => (params.bad ? ["bad is bad"] : []),
+        },
+      ],
+    ]);
     const spec = parseAppSpec(
-      { routes: { gh: { handler: { type: "github", repo: "Zmij/TeleClaude" } } } },
+      { routes: { r: { handler: { type: "read", repo: "X" } }, b: { handler: { type: "both" } } } },
       {},
-      options,
+      { ...options, routeTypes },
     ) as AppSpec;
-    expect(spec.routes.gh?.method).toBe("GET");
-    expect(spec.routes.gh?.handler).toEqual({ type: "github", repo: "zmij/teleclaude" });
+    expect(spec.routes.r).toMatchObject({
+      method: "GET",
+      handler: { type: "extension", routeType: "read", params: { repo: "X" } },
+    });
+    expect(spec.routes.b?.method).toBe("GET");
     const refused = parseAppSpec(
       {
         routes: {
-          post: { method: "POST", handler: { type: "github", repo: "zmij/teleclaude" } },
-          bad: { handler: { type: "github", repo: "../evil" } },
-          extra: { handler: { type: "github", repo: "zmij/teleclaude", token: "x" } },
+          post: { method: "POST", handler: { type: "read" } },
+          per: { method: "POST", handler: { type: "both" } },
+          bad: { handler: { type: "both", bad: true } },
+          typo: { handler: { type: "raed" } },
         },
       },
       {},
-      options,
+      { ...options, routeTypes },
     ) as { errors: string[] };
     const errors = refused.errors.join("\n");
-    expect(errors).toMatch(/method must be GET/);
-    expect(errors).toMatch(/routes.bad.handler.repo/);
-    expect(errors).toMatch(/token/);
+    expect(errors).toMatch(/routes.post: read routes answer GET/);
+    expect(errors).toMatch(/routes.per.method: both routes have a method per sub-path/);
+    expect(errors).toMatch(/routes.bad.handler: bad is bad/);
+    expect(errors).toMatch(/routes.typo.handler.type must be/);
   });
 
   it("parses storage namespaces with their defaults and limits", () => {

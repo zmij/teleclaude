@@ -1,0 +1,6 @@
+{
+  "routeTypes": {
+    "github": { "methods": ["GET"] },
+    "github-user": { "methods": ["GET", "POST"] }
+  }
+}

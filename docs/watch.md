@@ -68,8 +68,8 @@ With `approve-button: { app: <app id> }` on a deterministic watch, its post of a
   for looking at it, or signing in, first. Only with a direct link (`apps.direct-link`).
 
 Posts of other events, drafts and issues carry no buttons. The config is refused unless the
-watch's route is `deterministic`, the bot has `apps:`, `github.user-auth` with
-`actions: [approve]`, and the repository in `github.repos`. The app itself (and its `github-user`
+watch's route is `deterministic`, the bot has `apps:`, `extensions.github.user-auth` with
+`actions: [approve]`, and the repository in `extensions.github.repos`. The app itself (and its `github-user`
 route for the repository) is checked when a post goes out: if the button can't be made then, the
 post goes out without it (with the link, if any) and the sidecar logs
 `watch.approve_button_failed`.

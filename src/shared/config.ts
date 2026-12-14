@@ -39,7 +39,6 @@ import {
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
-import { type GithubAccessConfig, parseGithubAccess } from "./github-access.js";
 import {
   DEFAULT_GUARD_MAX_PER_MINUTE,
   GUARD_DECISIONS,
@@ -112,7 +111,7 @@ import {
   type TagWatch,
 } from "./tags.js";
 import { TOPIC_EVENTS, type TopicEventName, type TopicWatch } from "./topic-watch.js";
-import { checkUnknownKeys, collectUnknownKeys } from "./unknown-keys.js";
+import { checkUnknownKeys, collectUnknownKeys, noteWarning } from "./unknown-keys.js";
 import {
   DEFAULT_GITHUB_BUDGET_PER_HOUR,
   DEFAULT_WATCH_INTERVAL_MS,
@@ -435,11 +434,6 @@ export interface BotConfig {
    * needs; scratch apps sessions publish and permanent apps from the config.
    */
   apps?: AppsConfig;
-  /**
-   * GitHub access for apps (`github:`, private config file only): the token's
-   * source and the repositories apps may read through `github` routes (#186).
-   */
-  github?: GithubAccessConfig;
   /**
    * Extensions (`extensions:`, docs/design/extensions.md): each one named
    * there is on for the bot, with its section as written; the extension
@@ -1306,32 +1300,13 @@ function parseConfigBody(
           bot.extensions === undefined || bot.extensions === null
             ? undefined
             : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
-        let github: GithubAccessConfig | undefined;
-        if (bot.github !== undefined && bot.github !== null) {
-          try {
-            github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
-          } catch (cause) {
-            if (cause instanceof ConfigError) {
-              throw cause;
-            }
-            throw new ConfigError((cause as Error).message);
-          }
-        }
+        const githubAccess = githubAccessOf(bot.github, extensions, where);
+        // Approve buttons open an app; what they need of GitHub the extension checks.
         for (const repoWatch of watch?.github?.repos ?? []) {
-          if (repoWatch.approveButton === undefined) {
-            continue;
-          }
-          const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
-          if (apps === undefined) {
-            throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
-          }
-          if (github?.userAuth?.actions.includes("approve") !== true) {
+          if (repoWatch.approveButton !== undefined && apps === undefined) {
             throw new ConfigError(
-              `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`,
+              `${where}.watch.github.repos.${repoWatch.repo}.approve-button: Approve buttons need apps: configured for this bot`,
             );
-          }
-          if (!github.repos.includes(repoWatch.repo)) {
-            throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
           }
         }
         let inline: InlineConfig | undefined;
@@ -1556,8 +1531,10 @@ function parseConfigBody(
           ...(watch !== undefined && { watch }),
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
-          ...(github !== undefined && { github }),
-          ...(extensions !== undefined && { extensions }),
+          ...(() => {
+            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            return all === undefined ? {} : { extensions: all };
+          })(),
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
@@ -2261,6 +2238,83 @@ export const EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
  * checked here: each extension validates its own section when it loads, and
  * reports what is wrong there. `false` turns one off.
  */
+/**
+ * The GitHub extension's access (the token's source, the repositories apps may
+ * read, user-auth): `extensions.github`, or the old bot-level `github:`, still
+ * read with a warning saying where it moved. The extension parses it; here it
+ * is only found, with where it was written.
+ */
+interface GithubAccessOf {
+  value?: unknown;
+  at?: string;
+}
+
+function githubAccessOf(
+  legacy: unknown,
+  extensions: ExtensionSection[] | undefined,
+  where: string,
+): GithubAccessOf {
+  const section = extensions?.find((entry) => entry.name === "github");
+  const hasLegacy = legacy !== undefined && legacy !== null;
+  if (section !== undefined && hasLegacy) {
+    throw new ConfigError(
+      `${where}: github is set both in github: and in extensions.github; keep it in extensions.github`,
+    );
+  }
+  if (section?.baseDir !== undefined) {
+    // Like github: before it, the token's source stays in the private config file.
+    throw new ConfigError(
+      `${section.where} may not be in a settings file; keep it in the private config file`,
+    );
+  }
+  if (section !== undefined) {
+    const map = section.value;
+    if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
+      return {};
+    }
+    return { value: map, at: section.where };
+  }
+  if (hasLegacy) {
+    noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
+    return { value: legacy, at: `${where}.github` };
+  }
+  return {};
+}
+
+/**
+ * The GitHub extension is on when the bot watches GitHub (`watch.github`),
+ * takes its webhooks (`webhooks.github`) or has `extensions.github` (or the
+ * old `github:`). The watch and webhook keys stay where they are, with no
+ * migration; with the access they become its section
+ * (extensions/github/README.md#config).
+ */
+function withGithubSection(
+  extensions: ExtensionSection[] | undefined,
+  watch: WatchConfig | undefined,
+  webhooks: WebhooksConfig | undefined,
+  github: GithubAccessOf,
+  where: string,
+): ExtensionSection[] | undefined {
+  const section = extensions?.find((entry) => entry.name === "github");
+  if (
+    section === undefined &&
+    watch?.github === undefined &&
+    webhooks?.github === undefined &&
+    github.value === undefined
+  ) {
+    return extensions;
+  }
+  const value = {
+    ...(watch?.github !== undefined && { watch: watch.github }),
+    ...(webhooks?.github !== undefined && { webhook: webhooks.github }),
+    ...(github.value !== undefined && { access: github.value, accessAt: github.at }),
+  };
+  return [
+    ...(extensions ?? []).filter((entry) => entry !== section),
+    { name: "github", value, where: section?.where ?? `${where}.extensions.github` },
+  ];
+}
+
 export function parseExtensionSections(
   value: unknown,
   where: string,

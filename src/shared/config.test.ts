@@ -1330,110 +1330,66 @@ describe("commands", () => {
   });
 });
 
-describe("github", () => {
+describe("extensions.github (the GitHub access)", () => {
   const bot = (body: string) =>
-    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n${body}`;
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    extensions:\n     github:\n${body}`;
+  const sectionOf = (config: Config) =>
+    config.bots.get("a")?.extensions?.find((section) => section.name === "github");
 
-  it("takes one token source and an allowlist of repositories", () => {
+  // The extension parses it (extensions/github/config.test.ts): a mistake turns only it off.
+  it("leaves a wrong access to the extension: the bot still loads", () => {
+    const config = parseConfig(bot("      token: abc\n"));
+    expect(sectionOf(config)?.value).toEqual({
+      access: { token: "abc" },
+      accessAt: "config: telegram.a.extensions.github",
+    });
+  });
+
+  it("hands the access to the extension's section", () => {
+    const config = parseConfig(bot("      token-env: GH\n      repos: [zmij/teleclaude]\n"));
+    expect(sectionOf(config)).toMatchObject({
+      where: "config: telegram.a.extensions.github",
+      value: {
+        access: { "token-env": "GH", repos: ["zmij/teleclaude"] },
+        accessAt: "config: telegram.a.extensions.github",
+      },
+    });
+    expect(config.warnings).toBeUndefined();
+  });
+
+  it("still reads the old github:, with a warning saying where it moved", () => {
     const config = parseConfig(
-      bot(
-        "      token-file: ~/.config/teleclaude/gh-token\n      repos: [Zmij/TeleClaude, zmij/teleclaude]\n",
-      ),
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n      token-env: GH\n      repos: [zmij/teleclaude]\n`,
     );
-    expect(config.bots.get("a")?.github).toEqual({
-      token: { kind: "file", path: path.join(homedir(), ".config/teleclaude/gh-token") },
-      repos: ["zmij/teleclaude"],
+    expect(sectionOf(config)?.value).toEqual({
+      access: { "token-env": "GH", repos: ["zmij/teleclaude"] },
+      accessAt: "config: telegram.a.github",
     });
-    const command = parseConfig(
-      bot(
-        "      token-command: [/usr/local/bin/gh-token, --app]\n      token-ttl-minutes: 30\n      repos: [zmij/teleclaude]\n",
-      ),
-    );
-    expect(command.bots.get("a")?.github?.token).toEqual({
-      kind: "command",
-      argv: ["/usr/local/bin/gh-token", "--app"],
-      ttlMs: 30 * 60_000,
-    });
+    expect(config.warnings).toEqual([
+      "config: telegram.a.github has moved to config: telegram.a.extensions.github (still read; move it)",
+    ]);
   });
 
-  it.each([
-    ["no token source", "      repos: [zmij/teleclaude]\n", /needs one o|only one/],
-    [
-      "two token sources",
-      "      token-env: GH\n      token-file: /x\n      repos: [zmij/teleclaude]\n",
-      /needs one o|only one/,
-    ],
-    ["no repositories", "      token-env: GH\n", /repos/],
-    ["a bad repository", '      token-env: GH\n      repos: ["../x"]\n', /repos/],
-    [
-      "a command found on PATH",
-      "      token-command: gh-token\n      repos: [zmij/teleclaude]\n",
-      /token-command/,
-    ],
-    [
-      "a lifetime without a command",
-      "      token-env: GH\n      token-ttl-minutes: 5\n      repos: [zmij/teleclaude]\n",
-      /token-ttl-minutes/,
-    ],
-    [
-      "an unknown key",
-      "      token: abc\n      token-env: GH\n      repos: [zmij/teleclaude]\n",
-      /token/,
-    ],
-  ])("refuses %s", (_name, body, message) => {
-    expect(() => parseConfig(bot(body))).toThrow(message);
+  it("refuses github: and extensions.github both", () => {
+    const text = bot("      token-env: GH\n      repos: [zmij/teleclaude]\n").replace(
+      "    extensions:",
+      "    github:\n      token-env: GH\n      repos: [zmij/teleclaude]\n    extensions:",
+    );
+    expect(() => parseConfig(text)).toThrow(/keep it in extensions\.github/);
   });
 
-  const userAuth = (body: string) =>
-    bot(`      token-env: GH\n      repos: [zmij/teleclaude]\n      user-auth:\n${body}`);
-
-  it("takes user-auth: the GitHub App's client id, its secret's file, a key file and the actions", () => {
-    const config = parseConfig(
-      userAuth(
-        "        client-id: Iv23liFAKEFAKE00\n" +
-          "        client-secret-file: ~/.config/teleclaude/gh-app-secret\n" +
-          "        key-file: /srv/keys/gh-user-key\n" +
-          "        actions: [approve, approve]\n",
+  it("keeps the token's source out of a settings file", () => {
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: /srv/a.yaml\n`,
+        "config",
+        undefined,
+        {
+          readFile: () =>
+            "extensions:\n  github:\n    token-env: GH\n    repos: [zmij/teleclaude]\n",
+        },
       ),
-    );
-    expect(config.bots.get("a")?.github?.userAuth).toEqual({
-      clientId: "Iv23liFAKEFAKE00",
-      clientSecretFile: path.join(homedir(), ".config/teleclaude/gh-app-secret"),
-      keyFile: "/srv/keys/gh-user-key",
-      actions: ["approve"],
-    });
-    const signInOnly = parseConfig(
-      userAuth(
-        "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /b\n",
-      ),
-    );
-    expect(signInOnly.bots.get("a")?.github?.userAuth?.actions).toEqual([]);
-  });
-
-  it.each([
-    ["no client id", "        client-secret-file: /a\n        key-file: /b\n", /client-id/],
-    [
-      "no secret file",
-      "        client-id: Iv23liFAKEFAKE00\n        key-file: /b\n",
-      /client-secret-file/,
-    ],
-    [
-      "the same file twice",
-      "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /a\n",
-      /different/,
-    ],
-    [
-      "an action that doesn't exist",
-      "        client-id: Iv23liFAKEFAKE00\n        client-secret-file: /a\n        key-file: /b\n        actions: [merge]\n",
-      /merge/,
-    ],
-    [
-      "a secret in the config",
-      "        client-id: Iv23liFAKEFAKE00\n        client-secret: abc\n        client-secret-file: /a\n        key-file: /b\n",
-      /unknown client-secret/,
-    ],
-  ])("refuses user-auth with %s", (_name, body, message) => {
-    expect(() => parseConfig(userAuth(body))).toThrow(message);
+    ).toThrow(/extensions\.github may not be in a settings file/);
   });
 });
 

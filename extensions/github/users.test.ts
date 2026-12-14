@@ -4,8 +4,15 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
-import { GithubUsers, REFRESH_AHEAD_MS, SIGN_IN_TTL_MS } from "./github-users.js";
-import { MessageStore } from "./store.js";
+import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
+import { GithubUsers, REFRESH_AHEAD_MS, SIGN_IN_TTL_MS } from "./users.js";
+
+/** The extension's sign-ins database, as index.ts opens it. */
+function openStore(file: string): { githubUsers: GithubUserStore; close: () => void } {
+  const db = new DatabaseSync(file);
+  db.exec(GITHUB_USERS_SCHEMA);
+  return { githubUsers: new GithubUserStore(db), close: () => db.close() };
+}
 
 const T0 = Date.parse("2026-12-12T10:00:00Z");
 const PERSON = 42;
@@ -13,7 +20,7 @@ const SESSION = "a".repeat(64);
 const REDIRECT = "https://apps.example.test/tlc/board/_tc/github/callback";
 
 let root: string;
-let store: MessageStore;
+let store: ReturnType<typeof openStore>;
 let clock: { now: number };
 let github: FakeGithub;
 let logs: string[];
@@ -37,7 +44,7 @@ function users(): GithubUsers {
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), "gh-users-"));
   await writeFile(path.join(root, "secret"), "fake-client-secret\n", { mode: 0o600 });
-  store = MessageStore.open(path.join(root, "bot.sqlite"));
+  store = openStore(path.join(root, "bot.sqlite"));
   clock = { now: T0 };
   github = new FakeGithub(() => clock.now);
   logs = [];
@@ -105,7 +112,7 @@ describe("GitHub sign-in", () => {
     const db = new DatabaseSync(path.join(root, "bot.sqlite"), { readOnly: true });
     const dump = JSON.stringify(db.prepare("SELECT * FROM github_users").all());
     db.close();
-    store = MessageStore.open(path.join(root, "bot.sqlite"));
+    store = openStore(path.join(root, "bot.sqlite"));
     for (const token of github.liveTokens) {
       expect(dump).not.toContain(token);
       expect(logs.join("\n")).not.toContain(token);

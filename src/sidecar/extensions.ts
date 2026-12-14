@@ -1,8 +1,11 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import {
+  type AppInfo,
+  type AppPageDefinition,
+  type AppPushEvent,
   type AppRouteTypeDefinition,
   type ButtonAnswer,
   type ButtonPress,
@@ -30,6 +33,7 @@ import { type ExtensionSection, isReservedCommand } from "../shared/config.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
+import { readHandoff, removeHandoff } from "./handoff.js";
 import type { InlineKeyboard } from "./telegram.js";
 
 /**
@@ -79,8 +83,56 @@ export function bundledLoader(distDir: string): ExtensionLoader {
   };
 }
 
+/**
+ * What a bundled extension declares beside its module (extensions/<name>/
+ * extension.json, built to dist/extensions/<name>.json), read without loading
+ * it: the app route types it owns, so an app naming one still loads on a bot
+ * where the extension is off (its routes answer 503 there).
+ */
+export interface BundledManifest {
+  routeTypes?: Record<string, { methods?: ("GET" | "POST")[] }>;
+}
+
+/** The bundled extensions' manifests (dist/extensions/*.json); none when unreadable. */
+export function bundledManifests(distDir: string): ReadonlyMap<string, BundledManifest> {
+  const dir = path.join(distDir, "extensions");
+  const manifests = new Map<string, BundledManifest>();
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return manifests; // no bundled extensions
+  }
+  for (const file of files) {
+    const name = file.endsWith(".json") ? file.slice(0, -".json".length) : "";
+    if (!EXTENSION_NAME.test(name)) {
+      continue;
+    }
+    const parsed = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as BundledManifest;
+    manifests.set(name, parsed);
+  }
+  return manifests;
+}
+
+/** What the host needs of the bot's Mini Apps, when it has them. */
+export interface HostApps {
+  push: (appId: string, event: AppPushEvent) => void;
+  notify: (target: "owner" | number, text: string) => Promise<void>;
+  get: (appId: string) => AppInfo | undefined;
+  canOpen: (appId: string, userId: number) => Promise<boolean>;
+  directLink: (appId: string, param?: string) => string | undefined;
+}
+
 export interface ExtensionHostDeps {
   bot: { name: string; ownerId: number; fileKey: string };
+  /** Whether a person has access to the bot now (default: only the owner). */
+  hasAccess?: (userId: number) => boolean;
+  /**
+   * The bot's store file: handoff files of data the store's upgrades moved
+   * out for an extension sit beside it (src/sidecar/handoff.ts). Without it,
+   * extensions find none.
+   */
+  storeFile?: string;
   sections: readonly ExtensionSection[];
   load: ExtensionLoader;
   events: Logger;
@@ -90,6 +142,10 @@ export interface ExtensionHostDeps {
   telegram: {
     send: (chatId: number, text: string, options: SendOptions) => Promise<number[]>;
   };
+  /** The bot's Mini Apps, once they are there (none without `apps:`). */
+  apps?: () => HostApps | undefined;
+  /** The bundled extensions' manifests (default: none). */
+  bundled?: ReadonlyMap<string, BundledManifest>;
 }
 
 /** A tool as the sessions see it. */
@@ -132,6 +188,7 @@ export class ExtensionHost {
     { extension: string; definition: AppRouteTypeDefinition }
   >();
   readonly #sources = new Set<string>();
+  readonly #pages = new Map<string, { extension: string; definition: AppPageDefinition }>();
 
   constructor(deps: ExtensionHostDeps) {
     this.#deps = deps;
@@ -203,6 +260,11 @@ export class ExtensionHost {
         this.#routeTypes.delete(key);
       }
     }
+    for (const [key, page] of this.#pages) {
+      if (page.extension === name) {
+        this.#pages.delete(key);
+      }
+    }
   }
 
   /** Stops every extension (its timers), and closes their storage. */
@@ -234,7 +296,11 @@ export class ExtensionHost {
     };
     return {
       name,
-      bot: { name: deps.bot.name, ownerId: deps.bot.ownerId },
+      bot: {
+        name: deps.bot.name,
+        ownerId: deps.bot.ownerId,
+        hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
+      },
       config,
       log: {
         debug: (event, message, attributes) => log.debug(event, message, attributes),
@@ -246,6 +312,14 @@ export class ExtensionHost {
         return loaded.storage;
       },
       dataPath: (file) => host.dataPath(name, file),
+      handoff: {
+        read: () => (deps.storeFile === undefined ? undefined : readHandoff(deps.storeFile, name)),
+        remove: () => {
+          if (deps.storeFile !== undefined) {
+            removeHandoff(deps.storeFile, name);
+          }
+        },
+      },
       events: { source: (definition) => host.#source(name, definition) },
       endpoints: {
         register: (definition) => {
@@ -264,6 +338,31 @@ export class ExtensionHost {
           unique(this.#routeTypes, definition.type, "app route type");
           this.#routeTypes.set(definition.type, { extension: name, definition });
         },
+      },
+      apps: {
+        pages: {
+          register: (definition) => {
+            if (!/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(definition.path)) {
+              throw new Error(`${name}: ${definition.path} is not an app page's path`);
+            }
+            const key = `${name}/${definition.path}`;
+            unique(this.#pages, key, "app page");
+            this.#pages.set(key, { extension: name, definition });
+          },
+        },
+        push: (appId, event) => {
+          deps.apps?.()?.push(appId, event);
+        },
+        notify: async (target, text) => {
+          const apps = deps.apps?.();
+          if (apps === undefined) {
+            throw new Error("the bot has no Mini Apps");
+          }
+          await apps.notify(target, text);
+        },
+        get: (appId) => deps.apps?.()?.get(appId),
+        canOpen: async (appId, userId) => (await deps.apps?.()?.canOpen(appId, userId)) ?? false,
+        directLink: (appId, param) => deps.apps?.()?.directLink(appId, param),
       },
       tools: {
         register: (definition) => {
@@ -450,6 +549,39 @@ export class ExtensionHost {
     return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
   }
 
+  /**
+   * The route types app manifests may name: those registered, and those of
+   * bundled extensions that are off on this bot (their params unchecked;
+   * their routes answer 503), so an app keeps loading on any bot.
+   */
+  knownRouteTypes(): ReadonlyMap<
+    string,
+    Pick<AppRouteTypeDefinition, "methods" | "check"> & { off?: string }
+  > {
+    const known = new Map<
+      string,
+      Pick<AppRouteTypeDefinition, "methods" | "check"> & { off?: string }
+    >();
+    for (const [extension, manifest] of this.#deps.bundled ?? []) {
+      for (const [type, declared] of Object.entries(manifest.routeTypes ?? {})) {
+        known.set(type, {
+          ...(declared.methods !== undefined && { methods: declared.methods }),
+          check: () => [],
+          off: extension,
+        });
+      }
+    }
+    for (const [type, definition] of this.appRouteTypes()) {
+      known.set(type, definition);
+    }
+    return known;
+  }
+
+  /** An extension's app page (`_tc/<extension>/<path>`), if it registered one. */
+  appPage(extension: string, pagePath: string): AppPageDefinition | undefined {
+    return this.#pages.get(`${extension}/${pagePath}`)?.definition;
+  }
+
   /** The tools for the sessions, by their full names. */
   tools(): HostedTool[] {
     return [...this.#loaded.values()].flatMap((loaded) =>
@@ -563,6 +695,8 @@ export class ExtensionHost {
     data: string,
     press: Omit<ButtonPress, "data">,
     answer: (text?: string, alert?: boolean) => Promise<void>,
+    /** Sends a message only the presser sees (before the press is answered). */
+    ephemeral?: (text: string, keyboard: InlineKeyboard | undefined) => Promise<void>,
   ): Promise<boolean> {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
@@ -576,6 +710,13 @@ export class ExtensionHost {
     }
     try {
       const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      if (result?.ephemeral !== undefined && ephemeral !== undefined) {
+        const { text, buttons } = result.ephemeral;
+        await ephemeral(
+          text,
+          buttons === undefined ? undefined : extensionKeyboard(prefixed(loaded.name, buttons)),
+        );
+      }
       await answer(result?.toast, result?.alert);
     } catch (error) {
       this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {

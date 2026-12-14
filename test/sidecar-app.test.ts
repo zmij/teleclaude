@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { githubExtension } from "../extensions/github/index.js";
+import type { HttpGet } from "../extensions/github/poll.js";
+import type { ExtensionDefinition } from "../src/extension-sdk/index.js";
 import type { AppsConfig } from "../src/shared/apps.js";
 import { SidecarConnection } from "../src/shared/client.js";
 import {
@@ -50,7 +53,6 @@ import { SidecarTelemetry } from "../src/sidecar/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/sidecar/tg-poll.js";
 import type { CommandResult } from "../src/sidecar/transcriber.js";
 import type { UnrecognisedUpdate } from "../src/sidecar/unrecognised.js";
-import type { HttpGet } from "../src/sidecar/watch-github.js";
 
 const OWNER = 1001;
 const FRIEND = 1002;
@@ -8116,23 +8118,49 @@ lines.on("line", async (line) => {
       watch: BotConfig["watch"],
       startDelayMs = 0,
       watchHttp: HttpGet = http,
+      access?: Record<string, unknown>,
     ) {
       await sidecar.stop();
       // Past the first look already: the poll right after start reports what is new.
-      store.watch.setCursor("github", "a/b", {
-        since: new Date(Date.now() - 60_000).toISOString(),
-        baselineAt: Date.now() - 60_000,
-      });
+      const extDir = path.join(dir, "ext");
+      await mkdir(path.join(extDir, `${bot.fileKey}.ext`, "github"), { recursive: true });
+      const kv = new DatabaseSync(
+        path.join(extDir, `${bot.fileKey}.ext`, "github", "storage.sqlite"),
+      );
+      kv.exec("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      kv.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)").run(
+        "cursor:a/b",
+        JSON.stringify({
+          since: new Date(Date.now() - 60_000).toISOString(),
+          baselineAt: Date.now() - 60_000,
+        }),
+      );
+      kv.close();
       sidecar = await startSidecar({
-        bot: { ...bot, ...(watch !== undefined && { watch }) },
+        bot: {
+          ...bot,
+          ...(watch !== undefined && {
+            watch,
+            extensions: [
+              {
+                name: "github",
+                value: { watch: watch.github, ...(access !== undefined && { access }) },
+                where: "test",
+              },
+            ],
+          }),
+        },
         telegram,
         store,
         socketPath,
         idleTimeoutMs: 60_000,
         onIdle: () => {},
         log: () => {},
-        watchHttp,
-        watchStartDelayMs: startDelayMs,
+        extensionDataDir: extDir,
+        loadExtension: async (name) =>
+          name === "github"
+            ? (githubExtension({ http: watchHttp, startDelayMs }) as unknown as ExtensionDefinition)
+            : undefined,
       });
     }
 
@@ -8159,8 +8187,8 @@ lines.on("line", async (line) => {
       });
       expect(requests[0]).toMatch(/^https:\/\/api\.github\.com\/repos\/a\/b\/issues\?/);
       const status = await request({ type: "status", sessionId: "s1" });
-      expect(status.status?.watches?.[0]).toMatch(
-        /^github a\/b → agent, issue-opened, every 5 min; /,
+      expect(status.status?.extensions?.join("\n")).toMatch(
+        /github a\/b → agent, issue-opened, every 5 min; /,
       );
     });
 
@@ -8238,6 +8266,16 @@ lines.on("line", async (line) => {
         },
         0,
         async () => ({ status: 200, header: () => undefined, json: async () => [pull] }),
+        {
+          "token-env": "GH",
+          repos: ["a/b"],
+          "user-auth": {
+            "client-id": "Iv23liFAKEFAKE00",
+            "client-secret-file": "/nonexistent/secret",
+            "key-file": "/nonexistent/key",
+            actions: ["approve"],
+          },
+        },
       );
       // This bot has no apps, so no Approve button: the post still goes out, without buttons.
       await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
@@ -8526,7 +8564,7 @@ lines.on("line", async (line) => {
       ).rejects.toThrow(/Mini Apps, which aren't set up/);
     });
 
-    it("refuses Approve buttons when apps are not set up, before sending anything", async () => {
+    it("refuses Approve buttons in a send: the GitHub extension posts them", async () => {
       await sidecar.stop();
       sidecar = await startSidecar({
         bot,
@@ -8545,9 +8583,10 @@ lines.on("line", async (line) => {
           sessionId: "s1",
           text: "PR ready",
           chatId: OWNER,
-          buttons: [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } }]],
+          // biome-ignore lint/suspicious/noExplicitAny: a field send no longer takes
+          buttons: [[{ text: "Approve", approve: { repo: "o/r", pr: 3, app: "board" } } as any]],
         }),
-      ).rejects.toThrow(/Approve buttons need Mini Apps/);
+      ).rejects.toThrow(/posted by the GitHub extension's post_approve/);
       expect(telegram.sent.length).toBe(sent);
     });
 

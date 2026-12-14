@@ -42,7 +42,12 @@ export interface ConfigPlace {
 /** What an extension may use. */
 export interface ExtensionSdk<C = unknown> {
   readonly name: string;
-  readonly bot: { name: string; ownerId: number };
+  readonly bot: {
+    name: string;
+    ownerId: number;
+    /** Whether a person has access to the bot now (allowlists, roles); asked when needed. */
+    hasAccess: (userId: number) => boolean;
+  };
   /** Its config section, as `parseConfig` returned it. */
   readonly config: C;
   readonly log: ExtensionLog;
@@ -50,6 +55,15 @@ export interface ExtensionSdk<C = unknown> {
   readonly storage: ExtensionStorage;
   /** A file path of its own for anything bigger than key/value (a database of its own). */
   readonly dataPath: (file: string) => string;
+  /**
+   * Data the bot's store handed over when it moved out to this extension: a
+   * one-time file the store's upgrade wrote. `read` gives it (undefined when
+   * there is none); `remove` deletes it once the extension has kept the rows.
+   */
+  readonly handoff: {
+    read: () => unknown;
+    remove: () => void;
+  };
   readonly events: {
     /** Registers an event source; its events are routed like watches. */
     source: (definition: EventSourceDefinition) => EventSource;
@@ -61,6 +75,24 @@ export interface ExtensionSdk<C = unknown> {
   readonly appRoutes: {
     /** A route type Mini App manifests can name (`handler.type`). */
     register: (definition: AppRouteTypeDefinition) => void;
+  };
+  /** Mini Apps using the extension (docs/design/extensions.md#mini-apps-using-extensions). */
+  readonly apps: {
+    /** A page every app serves under `<mount>_tc/<extension>/<path>`. */
+    pages: { register: (definition: AppPageDefinition) => void };
+    /** Pushes an event to an app's live channels (its `events` stream). */
+    push: (appId: string, event: AppPushEvent) => void;
+    /**
+     * Tells the owner, or a chat the bot may post in, of something an app did
+     * (a route's `notify`). Rejects when the bot may not post there.
+     */
+    notify: (target: "owner" | number, text: string) => Promise<void>;
+    /** An app of the bot, if there is one by that id (discarded ones too, marked). */
+    get: (appId: string) => AppInfo | undefined;
+    /** Whether a person may open an app (its `access`). */
+    canOpen: (appId: string, userId: number) => Promise<boolean>;
+    /** The app's direct link (`t.me/<bot>/<name>?startapp=<param>`), when it has one. */
+    directLink: (appId: string, param?: string) => string | undefined;
   };
   readonly tools: {
     /** A tool for the sessions attached to the bot (an MCP tool in each). */
@@ -213,8 +245,41 @@ export interface AppRouteTypeDefinition {
   handle: (request: AppRouteRequest) => Promise<AppRouteAnswer>;
 }
 
+/** The app a route or page request is for. */
+export interface AppContext {
+  id: string;
+  title: string;
+  /** Its path on the listener, base path included, ending with / (e.g. /tlc/board/). */
+  mountPath: string;
+  /** Its public URL, ending with / (e.g. https://example.com/tlc/board/). */
+  url: string;
+  /** path: the app's pages share the listener's origin; sandbox: an opaque origin. */
+  isolation: "path" | "sandbox";
+}
+
+/** An app as `apps.get` describes it. */
+export interface AppInfo {
+  id: string;
+  title: string;
+  isolation: "path" | "sandbox";
+  /** Discarded: its pages and routes are gone. */
+  discarded: boolean;
+  /** Its routes of extensions' route types: the route's name, type and handler params. */
+  routes: { name: string; type: string; params: Record<string, unknown> }[];
+}
+
+/** Who asks: a Telegram user signed in to the app. */
+export interface AppPerson {
+  userId: number;
+  /**
+   * The app session's id (opaque), to tie a flow started in one request to
+   * the same session in a later one; never shown to the page.
+   */
+  session?: string;
+}
+
 export interface AppRouteRequest {
-  app: { id: string };
+  app: AppContext;
   /** The route's name and its checked params. */
   route: { name: string; params: Record<string, unknown> };
   method: string;
@@ -226,7 +291,44 @@ export interface AppRouteRequest {
   /** The request's headers, lower-case names (untrusted; e.g. if-none-match). */
   headers: Record<string, string | undefined>;
   /** Who asks: a Telegram user signed in to the app, if any. */
-  person?: { userId: number };
+  person?: AppPerson;
+}
+
+/**
+ * A page under every app's `<mount>_tc/<extension>/<path>`. With `session`
+ * it needs the app's session (the cookie or bearer, and for POST the app's
+ * own origin), as routes do; without, anyone may open it (a sign-in callback
+ * a third party redirects to), and it gets no person.
+ */
+export interface AppPageDefinition {
+  /** a-z, 0-9, - and / (e.g. callback). */
+  path: string;
+  session: boolean;
+  /** Default GET. */
+  methods?: readonly ("GET" | "POST")[];
+  /** Per person (or address), e.g. { count: 10, windowMs: 60_000 }. */
+  rate?: { count: number; windowMs: number };
+  handle: (request: AppPageRequest) => Promise<AppRouteAnswer>;
+}
+
+export interface AppPageRequest {
+  app: AppContext;
+  method: string;
+  query: URLSearchParams;
+  headers: Record<string, string | undefined>;
+  /** A POST's body as JSON (untrusted). */
+  body?: unknown;
+  /** With `session`: who asks. */
+  person?: AppPerson;
+}
+
+/** An event for an app's live channels. */
+export interface AppPushEvent {
+  /** `user`: only `audience.userId` gets it. */
+  channel: string;
+  type: string;
+  data?: unknown;
+  audience?: { userId?: number };
 }
 
 /**
@@ -258,6 +360,11 @@ export interface Caller {
   identity: string;
   name?: string;
   roles: string[];
+  /**
+   * Whether the bot may post in a chat for this session, as the core's `send`
+   * checks it: a tool posting for its caller asks first.
+   */
+  maySendTo: (chatId: number) => boolean;
 }
 
 export interface ToolResult {
@@ -300,6 +407,8 @@ export interface ButtonPress {
   data: string;
   chatId: number;
   messageId: number;
+  /** The message's forum topic, if any. */
+  threadId?: number;
   user: { id: number; username?: string };
 }
 
@@ -307,6 +416,8 @@ export interface ButtonPress {
 export interface ButtonAnswer {
   toast?: string;
   alert?: boolean;
+  /** A message only the presser sees, sent before the toast (a link to sign in, say). */
+  ephemeral?: { text: string; buttons?: ExtensionButton[][] };
 }
 
 export interface SendOptions {

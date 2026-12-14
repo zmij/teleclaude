@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 /**
- * Schema 31: what the watches (`watch:`) last saw, so a restart neither
+ * Schema 31 (kept for upgrading older stores in order; schema 50 drops what
+ * GitHub kept here, see WATCH_DROPPED_SCHEMA): what the watches (`watch:`) last saw, so a restart neither
  * floods old events nor misses what happened while the sidecar was down,
  * and the events that came while no session was attached to take them.
  *
@@ -39,21 +40,19 @@ export const WATCH_SCHEMA = `
   CREATE INDEX IF NOT EXISTS watch_queue_target ON watch_queue (source, target, id);
 `;
 
-export interface WatchCursor {
-  since?: string;
-  url?: string;
-  etag?: string;
-  baselineAt: number;
-  polledAt?: number;
-}
-
-interface CursorRow {
-  since: string | null;
-  url: string | null;
-  etag: string | null;
-  baseline_at: number;
-  polled_at: number | null;
-}
+/**
+ * Schema 50: the core keeps only the queue of events for the next session and,
+ * per source and target, how many it dropped for a full queue. What a source
+ * last saw is the source's own (the GitHub extension's storage).
+ */
+export const WATCH_DROPPED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS watch_dropped (
+    source   TEXT NOT NULL,
+    target   TEXT NOT NULL,
+    dropped  INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+`;
 
 /** A queued event, as stored. */
 export interface QueuedWatchEvent {
@@ -63,91 +62,11 @@ export interface QueuedWatchEvent {
   event: string;
 }
 
-/** Items kept per target: the most recently updated ones; older ones are forgotten. */
-export const MAX_WATCH_ITEMS = 5000;
-
 export class WatchStore {
   readonly #db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
     this.#db = db;
-  }
-
-  cursor(source: string, target: string): WatchCursor | undefined {
-    const row = this.#db
-      .prepare(
-        "SELECT since, url, etag, baseline_at, polled_at FROM watch_cursors WHERE source = ? AND target = ?",
-      )
-      .get(source, target) as CursorRow | undefined;
-    if (row === undefined) {
-      return undefined;
-    }
-    return {
-      ...(row.since !== null && { since: row.since }),
-      ...(row.url !== null && { url: row.url }),
-      ...(row.etag !== null && { etag: row.etag }),
-      baselineAt: row.baseline_at,
-      ...(row.polled_at !== null && { polledAt: row.polled_at }),
-    };
-  }
-
-  setCursor(source: string, target: string, cursor: WatchCursor): void {
-    this.#db
-      .prepare(
-        `INSERT INTO watch_cursors (source, target, since, url, etag, baseline_at, polled_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (source, target) DO UPDATE SET since = excluded.since, url = excluded.url,
-           etag = excluded.etag, baseline_at = excluded.baseline_at, polled_at = excluded.polled_at`,
-      )
-      .run(
-        source,
-        target,
-        cursor.since ?? null,
-        cursor.url ?? null,
-        cursor.etag ?? null,
-        cursor.baselineAt,
-        cursor.polledAt ?? null,
-      );
-  }
-
-  /** The states last seen of these items (absent: never seen). */
-  states(source: string, target: string, items: readonly string[]): Map<string, string> {
-    const states = new Map<string, string>();
-    const get = this.#db.prepare(
-      "SELECT state FROM watch_items WHERE source = ? AND target = ? AND item = ?",
-    );
-    for (const item of items) {
-      const row = get.get(source, target, item) as { state: string } | undefined;
-      if (row !== undefined) {
-        states.set(item, row.state);
-      }
-    }
-    return states;
-  }
-
-  /** Records items' states, then forgets the oldest beyond MAX_WATCH_ITEMS. */
-  setStates(
-    source: string,
-    target: string,
-    items: readonly { item: string; state: string; updatedAt: number }[],
-  ): void {
-    if (items.length === 0) {
-      return;
-    }
-    const put = this.#db.prepare(
-      `INSERT INTO watch_items (source, target, item, state, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (source, target, item) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
-    );
-    for (const { item, state, updatedAt } of items) {
-      put.run(source, target, item, state, updatedAt);
-    }
-    this.#db
-      .prepare(
-        `DELETE FROM watch_items WHERE source = ? AND target = ? AND item NOT IN (
-           SELECT item FROM watch_items WHERE source = ? AND target = ?
-           ORDER BY updated_at DESC LIMIT ?)`,
-      )
-      .run(source, target, source, target, MAX_WATCH_ITEMS);
   }
 
   /**
@@ -167,9 +86,8 @@ export class WatchStore {
     const dropped = Number(changes);
     if (dropped > 0) {
       this.#db
-        // A source that keeps its cursors elsewhere (an extension's) has no row yet.
         .prepare(
-          `INSERT INTO watch_cursors (source, target, baseline_at, dropped) VALUES (?, ?, 0, ?)
+          `INSERT INTO watch_dropped (source, target, dropped) VALUES (?, ?, ?)
            ON CONFLICT (source, target) DO UPDATE SET dropped = dropped + excluded.dropped`,
         )
         .run(source, target, dropped);
@@ -202,40 +120,11 @@ export class WatchStore {
       counts.set(target, { queued: n, dropped: 0 });
     }
     const dropped = this.#db
-      .prepare("SELECT target, dropped FROM watch_cursors WHERE source = ? AND dropped > 0")
+      .prepare("SELECT target, dropped FROM watch_dropped WHERE source = ? AND dropped > 0")
       .all(source) as { target: string; dropped: number }[];
     for (const { target, dropped: n } of dropped) {
       counts.set(target, { queued: counts.get(target)?.queued ?? 0, dropped: n });
     }
     return counts;
-  }
-
-  /** Forgets targets no longer watched. */
-  forgetOthers(source: string, targets: readonly string[]): void {
-    const keep = new Set(targets);
-    const rows = this.#db
-      .prepare("SELECT target FROM watch_cursors WHERE source = ?")
-      .all(source) as { target: string }[];
-    for (const { target } of rows) {
-      if (!keep.has(target)) {
-        this.#db
-          .prepare("DELETE FROM watch_cursors WHERE source = ? AND target = ?")
-          .run(source, target);
-        this.#db
-          .prepare("DELETE FROM watch_items WHERE source = ? AND target = ?")
-          .run(source, target);
-      }
-    }
-    // Queued events can outlive their cursor (a repository watched only briefly).
-    const queued = this.#db
-      .prepare("SELECT DISTINCT target FROM watch_queue WHERE source = ?")
-      .all(source) as { target: string }[];
-    for (const { target } of queued) {
-      if (!keep.has(target)) {
-        this.#db
-          .prepare("DELETE FROM watch_queue WHERE source = ? AND target = ?")
-          .run(source, target);
-      }
-    }
   }
 }

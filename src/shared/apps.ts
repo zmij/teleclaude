@@ -6,7 +6,6 @@
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
-import { GITHUB_REPO } from "./github-access.js";
 import { parseRouteRole, parseRouteSession } from "./routes.js";
 
 /** Who may open an app (apart from the owner, who always may). */
@@ -117,15 +116,6 @@ export interface AppRoute {
   handler:
     | { type: "static-json"; file: string }
     | { type: "storage"; ns: string; op: StorageOp }
-    /** Read-only GitHub REST reads for one repository, with the bot's token (#186). */
-    | { type: "github"; repo: string }
-    /**
-     * GitHub sign-in as the person (docs/design/github-user-sign-in.md): `me`,
-     * `start`, `signout` (and the bot's allowed write actions) for one
-     * repository. Each sub-path has its own method, so the route's is unused.
-     * `notify`: who hears of approvals made through it (none by default).
-     */
-    | { type: "github-user"; repo: string; notify?: GithubActionNotify }
     /**
      * A route type an extension registered (docs/design/extensions.md#app-route-types):
      * its name, and the params the extension checked.
@@ -141,9 +131,6 @@ export interface ExtensionRouteType {
   /** What is wrong with a route's handler params; none when fine. */
   check: (params: Record<string, unknown>) => string[];
 }
-
-/** Who hears of a write made through a github-user route: the owner, or a chat (its id). */
-export type GithubActionNotify = "owner" | number;
 
 /** Whether a route is answered by a model. */
 export function isModelHandler(handler: AppRoute["handler"]): handler is ModelHandler {
@@ -947,6 +934,28 @@ function parseLimits(value: unknown, model: boolean, at: string, errors: string[
  * Fills what a spec stored by an earlier version (schema 33) lacks: routes'
  * access and limits, parsed storage namespaces. Leaves a current spec as it is.
  */
+/** The handler types the core answers itself; any other is an extension's route type. */
+const CORE_HANDLER_TYPES: readonly string[] = [
+  "static-json",
+  "storage",
+  "extension",
+  ...MODEL_ROUTE_TYPES,
+];
+
+/**
+ * A stored route of a type the core no longer answers itself (GitHub's
+ * `github` and `github-user`, before they moved into the GitHub extension) is
+ * that extension's route type: its handler's other keys are its params.
+ */
+function extensionRouteOf(route: AppRoute): AppRoute {
+  const handler = route.handler as { type: string } & Record<string, unknown>;
+  if (CORE_HANDLER_TYPES.includes(handler.type) || "spec" in handler) {
+    return route;
+  }
+  const { type, ...params } = handler;
+  return { ...route, handler: { type: "extension", routeType: type, params } };
+}
+
 export function normalizeSpec(spec: AppSpec): AppSpec {
   // Earlier specs kept the manifest's storage and non-static routes as written:
   // parse them now, dropping what doesn't pass.
@@ -957,7 +966,8 @@ export function normalizeSpec(spec: AppSpec): AppSpec {
   );
   const storage = parsedStorage ? (spec.storage ?? {}) : parseStorage(rawStorage, ignored);
   const routes: Record<string, AppRoute> = {};
-  for (const [name, route] of Object.entries(spec.routes ?? {})) {
+  for (const [name, stored] of Object.entries(spec.routes ?? {})) {
+    const route = extensionRouteOf(stored);
     // Schema 34 kept model routes as written (`spec`): parse those too.
     const written = (route.handler as { spec?: unknown }).spec;
     if (route.access !== undefined && route.limits !== undefined && written === undefined) {
@@ -1068,25 +1078,13 @@ function parseRoutes(
       }
     }
     const rawHandler = route.handler as Record<string, unknown> | null | undefined;
-    const githubUser =
-      rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github-user";
-    if (githubUser && route.method !== undefined) {
-      errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
-      continue;
-    }
     const extensionType =
       rawHandler !== null && typeof rawHandler === "object" && typeof rawHandler.type === "string"
         ? routeTypes?.get(rawHandler.type)
         : undefined;
     const method =
       route.method ??
-      (extensionType !== undefined
-        ? (extensionType.methods?.[0] ?? "GET")
-        : rawHandler !== null &&
-            typeof rawHandler === "object" &&
-            (rawHandler.type === "github" || githubUser)
-          ? "GET"
-          : "POST");
+      (extensionType !== undefined ? (extensionType.methods?.[0] ?? "GET") : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -1146,61 +1144,6 @@ function parseRoutes(
         };
         break;
       }
-      case "github": {
-        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
-        if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
-        }
-        const repo = handler.repo;
-        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
-          continue;
-        }
-        if (method !== "GET") {
-          errors.push(`${at}: github routes only read, so the method must be GET`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access,
-          limits,
-          handler: { type: "github", repo: repo.toLowerCase() },
-        };
-        break;
-      }
-      case "github-user": {
-        const known = Object.keys(handler).filter(
-          (key) => !["type", "repo", "notify"].includes(key),
-        );
-        if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo, notify)`);
-        }
-        const repo = handler.repo;
-        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
-          continue;
-        }
-        const notify = handler.notify;
-        if (
-          notify !== undefined &&
-          notify !== "owner" &&
-          !(typeof notify === "number" && Number.isSafeInteger(notify) && notify !== 0)
-        ) {
-          errors.push(`${at}.handler.notify must be "owner" or a chat id`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access,
-          limits,
-          handler: {
-            type: "github-user",
-            repo: repo.toLowerCase(),
-            ...(notify !== undefined && { notify: notify as GithubActionNotify }),
-          },
-        };
-        break;
-      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -1217,6 +1160,13 @@ function parseRoutes(
         if (extensionType !== undefined) {
           const { type, ...params } = handler as Record<string, unknown>;
           const allowed = extensionType.methods ?? ["GET"];
+          // A type answering several methods answers each on its own sub-paths.
+          if (allowed.length > 1 && route.method !== undefined) {
+            errors.push(
+              `${at}.method: ${String(type)} routes have a method per sub-path; leave it out`,
+            );
+            continue;
+          }
           if (!(allowed as readonly string[]).includes(method)) {
             errors.push(`${at}: ${String(type)} routes answer ${allowed.join(" or ")}`);
             continue;
@@ -1235,7 +1185,7 @@ function parseRoutes(
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`,
+          `${at}.handler.type must be static-json, storage, triage, delegate, agent or a type an extension brings`,
         );
     }
   }

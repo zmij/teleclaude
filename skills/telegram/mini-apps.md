@@ -66,7 +66,7 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
   person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
   `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat
   id) on the handler tells someone of each approval. It answers 503 until the owner has set up
-  `github.user-auth` ([docs/apps.md](../../docs/apps.md#github-sign-in)); their tokens never reach you or the page;
+  `extensions.github.user-auth` ([docs/apps.md](../../docs/apps.md#github-sign-in)); their tokens never reach you or the page;
 - `storage`: one operation with its own rate limit or `access`, such as a vote counter;
 - `triage`: a small model answers from the route's `instructions`;
 - `delegate`: a helper agent answers;

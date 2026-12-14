@@ -4,6 +4,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { ExtensionButton } from "../extension-sdk/index.js";
 import type { AppsAction } from "../shared/apps.js";
+import { approveLabel } from "../shared/buttons.js";
 import { type Invocation, parseCodeButtonLabel } from "../shared/code-commands.js";
 import {
   type BotConfig,
@@ -76,7 +77,6 @@ import {
   pollingStopDetail,
 } from "./alerts.js";
 import { appTokenKey } from "./app-tokens.js";
-import { ApproveButtons, type ApprovePressAnswer, watchPostButtons } from "./approve-buttons.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -92,13 +92,14 @@ import {
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
 import {
+  type BundledManifest,
   bundledLoader,
+  bundledManifests,
+  EXTENSION_BUTTON_PREFIX,
   ExtensionHost,
   type ExtensionLoader,
   extensionKeyboard,
 } from "./extensions.js";
-import { GithubProxy } from "./github-proxy.js";
-import { GithubUsers } from "./github-users.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -172,8 +173,6 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
-import { type WatchApprove, WatchService } from "./watch.js";
-import { fetchGet, type HttpGet } from "./watch-github.js";
 import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
@@ -451,18 +450,14 @@ export interface SidecarDeps {
   callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Stops a bot's sidecar so it starts again with a new token (tests fake it). */
   restartBot?: (canonicalName: string) => Promise<void>;
-  /** HTTP for the watches (`watch:`); tests fake it, so nothing reaches GitHub. */
-  watchHttp?: HttpGet;
-  /** The first watch poll this long after start (tests shorten it; default 10 s). */
-  watchStartDelayMs?: number;
   /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
   loadExtension?: ExtensionLoader;
+  /** The bundled extensions' manifests (default: read from dist/extensions). */
+  bundledExtensions?: ReadonlyMap<string, BundledManifest>;
   /** Where extensions keep their storage (tests use a temp dir; default the data dir). */
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
-  /** GitHub requests of apps' github routes (tests replace it; never the real network there). */
-  githubFetch?: typeof fetch;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
   /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
@@ -624,8 +619,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // Mini Apps (apps:), created with the webhook listener they are served on.
   let apps: AppsService | undefined;
-  /** Approve buttons: their pull request's head read at send, their presses (approve-buttons.ts). */
-  const approveButtons = new ApproveButtons(() => apps);
   const commands = () =>
     mergeCommands(
       bot.commands,
@@ -790,11 +783,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (options?.buttons === undefined) {
       return send(undefined);
     }
-    // Approve buttons carry their pull request's head, read now with the bot's token.
-    const rows = await approveButtons.resolve(options.buttons);
     const { keyboard, ids } = store.createButtons(
       chatId,
-      rows,
+      options.buttons,
       options.once === true,
       Date.now(),
       options.who,
@@ -1180,7 +1171,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (request.buttons !== undefined) {
       created = store.createButtons(
         chatId,
-        await approveButtons.resolve(request.buttons),
+        request.buttons,
         false,
         Date.now(),
         request.who,
@@ -2978,58 +2969,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
    * A press of an Approve button: its answer is a toast; a presser who isn't
    * signed in also gets, privately, a link to the app at that pull request.
    */
-  const onApprovePress = async (
+  /**
+   * A press of an Approve button the core sent before GitHub moved into its
+   * extension (a stored button with an approve label): handed to that
+   * extension as its own press, which decides it. The press never reaches the
+   * session.
+   */
+  const onLegacyApprovePress = async (
     press: CallbackPress,
     message: NonNullable<CallbackPress["message"]>,
     button: StoredButton,
     answer: (text?: string, alert?: boolean) => Promise<void>,
   ): Promise<void> => {
-    const target = button.approve;
-    if (target === undefined) {
-      await answer();
+    if (button.approve === undefined || button.removed) {
+      await answer(button.removed ? BUTTON_ALREADY_ANSWERED : undefined);
       return;
     }
-    if (button.removed) {
-      await answer(BUTTON_ALREADY_ANSWERED);
-      return;
-    }
-    let result: ApprovePressAnswer;
-    try {
-      result = await approveButtons.press({
-        userId: press.from.id,
-        buttonId: button.id,
-        target,
-      });
-    } catch (error) {
-      log(`an Approve button press failed: ${(error as Error).message}`);
-      await answer("Something went wrong: try again later.", true);
-      return;
-    }
-    events.info("approve.pressed", "an Approve button was pressed", {
-      user_id: press.from.id,
-      repo: target.repo,
-      pr: target.pr,
-      outcome: result.outcome,
+    const handled = await onExtensionPress({
+      ...press,
+      message,
+      data: `${EXTENSION_BUTTON_PREFIX}github:${approveLabel(button.approve)}`,
     });
-    if (result.signInLink !== undefined) {
-      // Only the presser sees it (Bot API 10.4), sent before the press is answered.
-      const threadOfPress =
-        message.is_topic_message === true ? message.message_thread_id : undefined;
-      try {
-        await telegram.callApi("sendMessage", {
-          chat_id: message.chat.id,
-          text: `${result.toast} Then come back and tap Approve again.`,
-          ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
-          reply_markup: {
-            inline_keyboard: [[{ text: `Open #${target.pr} to sign in`, url: result.signInLink }]],
-          },
-          ephemeral_message_parameters: { callback_query_id: press.id },
-        });
-      } catch (error) {
-        log(`sending a sign-in link for an Approve button failed: ${(error as Error).message}`);
-      }
+    if (!handled) {
+      await answer();
     }
-    await answer(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
   };
 
@@ -3048,11 +3011,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (press.data === undefined || message === undefined) {
       return false;
     }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
     return extensions.onPress(
       press.data,
       {
         chatId: message.chat.id,
         messageId: message.message_id,
+        ...(threadOfPress !== undefined && { threadId: threadOfPress }),
         user: {
           id: press.from.id,
           ...(press.from.username !== undefined && { username: press.from.username }),
@@ -3063,6 +3028,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           await telegram.answerCallback(press.id, text, alert);
         } catch (error) {
           log(`answering a button press failed: ${(error as Error).message}`);
+        }
+      },
+      async (text, keyboard) => {
+        // Only the presser sees it (Bot API 10.4), sent before the press is answered.
+        try {
+          await telegram.callApi("sendMessage", {
+            chat_id: message.chat.id,
+            text,
+            ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+            ...(keyboard !== undefined && { reply_markup: keyboard }),
+            ephemeral_message_parameters: { callback_query_id: press.id },
+          });
+        } catch (error) {
+          log(`sending a message to a presser failed: ${(error as Error).message}`);
         }
       },
     );
@@ -3093,7 +3072,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (button.approve !== undefined) {
       // Decided by the app's access, not the bot's: whoever may open the app may
       // approve as themselves. The press never reaches the session.
-      await onApprovePress(press, message, button, answer);
+      await onLegacyApprovePress(press, message, button, answer);
       return;
     }
     const allowed = isAllowed(press.from.id);
@@ -3645,15 +3624,66 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
         return;
       }
-      await postWatch(chatId, threadId, text, extra as WatchApprove | undefined);
+      const messageIds = await telegram.send(chatId, text.text, {
+        threadId,
+        entities: text.entities,
+        silent: true,
+      });
+      recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
     },
     now,
   });
   // Extensions (extensions:): loaded into this sidecar when the bot's config turns them on.
   const extensions = new ExtensionHost({
     bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
+    storeFile: store.file,
     sections: bot.extensions ?? [],
     load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
+    bundled:
+      deps.bundledExtensions ?? bundledManifests(path.dirname(fileURLToPath(import.meta.url))),
+    apps: () =>
+      apps === undefined
+        ? undefined
+        : {
+            push: (appId, event) => {
+              apps?.channels.push(appId, event);
+            },
+            notify: async (target, text) => {
+              if (target === "owner") {
+                await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
+                return;
+              }
+              if (!store.canReplyTo(target, bot.ownerId)) {
+                throw new Error("the bot may not post in that chat");
+              }
+              await sendText(target, text, undefined, "sidecar", { silent: true });
+            },
+            get: (appId) => {
+              const app = apps?.get(appId);
+              return app === undefined
+                ? undefined
+                : {
+                    id: app.id,
+                    title: app.title,
+                    isolation: app.spec.isolation,
+                    discarded: app.discardedAt !== undefined,
+                    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
+                      route.handler.type === "extension"
+                        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
+                        : [],
+                    ),
+                  };
+            },
+            canOpen: async (appId, userId) => {
+              const app = apps?.get(appId);
+              return (
+                app !== undefined &&
+                (await apps?.openerAccess(app.spec.access, userId)) !== undefined
+              );
+            },
+            directLink: (appId, param) => apps?.directLink({ id: appId }, param),
+          },
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
@@ -3678,60 +3708,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return messageIds;
       },
     },
-  });
-  const postWatch = async (
-    chatId: number,
-    threadId: number | undefined,
-    text: Formatted,
-    approve: WatchApprove | undefined,
-  ): Promise<void> => {
-    {
-      const sendWith = (keyboard: InlineKeyboard | undefined) =>
-        telegram.send(chatId, text.text, {
-          threadId,
-          entities: text.entities,
-          silent: true,
-          replyMarkup: keyboard,
-        });
-      let messageIds: number[];
-      if (approve === undefined) {
-        messageIds = await sendWith(undefined);
-      } else {
-        const buttons = watchPostButtons(
-          approve,
-          apps?.directLink({ id: approve.app }, `pr-${approve.pr}`),
-        );
-        try {
-          messageIds = await withButtons(chatId, { buttons: buttons.approve }, false, sendWith);
-        } catch (error) {
-          // The Approve button couldn't be made (set-up, or GitHub): post without it.
-          events
-            .child("watch")
-            .warn(
-              "watch.approve_button_failed",
-              "a watch post went out without its Approve button",
-              { repo: approve.repo, number: approve.pr, error: (error as Error).message },
-            );
-          messageIds = await withButtons(
-            chatId,
-            buttons.linkOnly === undefined ? undefined : { buttons: buttons.linkOnly },
-            false,
-            sendWith,
-          );
-        }
-      }
-      recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
-    }
-  };
-  // Watches (watch:): GitHub's repositories, polled or by webhook, routed like tags.
-  const watch = new WatchService({
-    config: () => bot.watch,
-    store: store.watch,
-    http: deps.watchHttp ?? fetchGet(),
-    events: events.child("watch"),
-    router,
-    now,
-    ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
   });
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
@@ -3915,51 +3891,31 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
       tokenKey: appTokenKey(bot.token),
-      ...(bot.github !== undefined && {
-        github: new GithubProxy({
-          config: bot.github,
-          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
-          log: (event, text, attributes) => {
-            const log = events.child("apps");
-            if (event.endsWith(".failed")) {
-              log.warn(event, text, attributes);
-            } else {
-              log.debug(event, text, attributes);
-            }
-          },
-        }),
-      }),
-      ...(bot.github?.userAuth !== undefined && {
-        githubUsers: new GithubUsers({
-          config: bot.github.userAuth,
-          store: store.githubUsers,
-          ...(deps.githubFetch !== undefined && { fetch: deps.githubFetch }),
-          log: (level, event, text, attributes) => {
-            events.child("apps")[level](event, text, attributes);
-          },
-        }),
-      }),
       extensionRoutes: {
-        types: () => extensions.appRouteTypes(),
+        types: () => extensions.knownRouteTypes(),
         handle: async (type, request) => {
           const definition = extensions.appRouteType(type);
           if (definition === undefined) {
+            const off = extensions.knownRouteTypes().get(type)?.off;
             return {
               status: 503,
-              json: { error: { code: "unavailable", message: `${type} is off` } },
+              json: {
+                error: {
+                  code: "unavailable",
+                  message:
+                    off === undefined
+                      ? `${type} is off`
+                      : `${type} routes need the ${off} extension, which is off on this bot`,
+                },
+              },
             };
           }
           return await definition.handle(request);
         },
+        page: (extension, pagePath) => extensions.appPage(extension, pagePath),
       },
       notifyOwner: async (text) => {
         await sendText(bot.ownerId, text, undefined, "sidecar", { silent: true });
-      },
-      notifyChat: async (chatId, text) => {
-        if (!store.canReplyTo(chatId, bot.ownerId)) {
-          throw new Error("the bot may not post in that chat");
-        }
-        await sendText(chatId, text, undefined, "sidecar", { silent: true });
       },
       commandTaken: (name) =>
         Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name)
@@ -4322,7 +4278,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       : new WebhookServer({
           config: bot.webhooks,
           events: events.child("webhook"),
-          onGithub: (event, payload) => watch.handleWebhook(event, payload),
           endpoint: (sub) => extensions.endpoint(sub),
           ...(appsHttp !== undefined && {
             apps: (req, res, sub) => appsHttp.handle(req, res, sub),
@@ -4561,11 +4516,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
-      ...((bot.watch?.github !== undefined || webhooks !== undefined) && {
+      ...(webhooks !== undefined && {
         watches: [
           ...(webhooks !== undefined ? [webhooks.describe()] : []),
           ...(apps !== undefined ? [apps.describe()] : []),
-          ...watch.describe(),
         ],
       }),
       ...((bot.extensions?.length ?? 0) > 0 && {
@@ -5176,7 +5130,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   if (extensions.telegramCommands().length > 0) {
     updateMenus();
   }
-  watch.start();
   try {
     await apps?.start();
   } catch (error) {
@@ -5219,7 +5172,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       widgets.stop();
       welcome.stop();
       guard.stop();
-      watch.stop();
       await extensions.stop();
       apps?.stop();
       codeCommands.stop();
