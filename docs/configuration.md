@@ -201,7 +201,9 @@ settings file's folder there), never both; a file must be readable when the side
 is read again each time it is sent. The repository's own `CLAUDE.md` or `AGENTS.md` wins where
 they disagree. Whatever a role routes to a session (messages, events, watch events, work kept for the role and
 released later, the front desk's catch-all) says so (`as_role` on its envelope), and points at the
-heading its instructions are under.
+heading its instructions are under. A session that gets a role's work without holding the role (a
+stand-in, or work you handed over to it) gets the role's instructions with it, once, and keeps
+them; not the role's `tools:` rules, which apply only to its holders.
 When you change a session's roles, or edit an instruction file (the sidecar looks every 30
 seconds), the session gets the new instructions once its current turn ends, never in the middle
 of one. `tools:` rules use Claude Code's permission rule syntax (`Read`, `mcp__teleclaude__*`,

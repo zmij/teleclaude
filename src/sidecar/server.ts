@@ -85,6 +85,7 @@ import {
   instructionFiles,
   type RoleDefinition,
   type RolesConfig,
+  roleInstructions,
   rolesText,
   type SessionGuidance,
 } from "../shared/roles.js";
@@ -6491,11 +6492,58 @@ export class SidecarServer {
   #write(connection: ConnectionId, message: ServerMessage): void {
     if (message.type === "event") {
       this.#options.telemetry?.sessionEvent(message.event.type, true);
+      message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
     }
     const socket = this.#connections.get(connection);
     if (socket !== undefined && !socket.destroyed) {
       socket.write(encode(message));
     }
+  }
+
+  /**
+   * Adds the instructions of the roles whose work an event carries that the
+   * receiving session does not hold (#255): a stand-in's, or work the owner
+   * handed over. The role's tool rules stay its holders' own.
+   */
+  #withRoleInstructions(connection: ConnectionId, event: RoutedEvent): RoutedEvent {
+    const roles = new Set<string>();
+    if (event.asRole !== undefined) {
+      roles.add(event.asRole);
+    }
+    if (event.type === "message" && event.role !== undefined) {
+      roles.add(event.role);
+    }
+    if (event.type === "held-messages") {
+      for (const message of event.messages) {
+        if (message.role !== undefined) {
+          roles.add(message.role);
+        }
+      }
+    }
+    if (roles.size === 0) {
+      return event;
+    }
+    const sessionId =
+      this.#attachments.registration(connection)?.sessionId ??
+      [...this.#wrappers].find(([, wrapper]) => wrapper.connection === connection)?.[0];
+    if (sessionId === undefined) {
+      return event;
+    }
+    const held = this.#heldBy(sessionId);
+    const read = this.#options.readInstructions ?? ((file: string) => readFileSync(file, "utf8"));
+    const given: Record<string, string> = {};
+    for (const role of roles) {
+      if (held.includes(role)) {
+        continue;
+      }
+      const text = roleInstructions(role, this.#rolesConfig, read, (problem) =>
+        this.#log(`reading role instructions failed: ${problem}`),
+      );
+      if (text !== undefined) {
+        given[role] = text;
+      }
+    }
+    return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
   }
 
   #armIdleTimer(): void {

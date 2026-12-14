@@ -123,7 +123,7 @@ export function roleGuidanceLine(role: string): string {
   return (
     `It came to you as the ${role} role (as_role): handle it as that role's work, by the owner's ` +
     `instructions for it under "As the ${role} role" in teleclaude's instructions (none there: the ` +
-    "owner gave the role none, or this session does not hold it)."
+    "owner gave the role none). Without the role, its instructions come with its first work here."
   );
 }
 

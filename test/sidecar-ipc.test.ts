@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
 import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
+import type { RoleDefinition } from "../src/shared/roles.js";
 import {
   type DraftRequest,
   frontDeskLimitWarning,
@@ -2647,6 +2648,42 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     );
   });
 
+  it("sends a role's instructions with its work to a session not holding the role, never to a holder (#255)", async () => {
+    const withText = {
+      ...ROLES,
+      defined: new Map<string, RoleDefinition>([
+        ...ROLES.defined,
+        [
+          "held",
+          { dispatch: "first-available" as const, instructions: { text: "Mind the tests." } },
+        ],
+      ]),
+    };
+    await start(undefined, { roles: withText });
+    const { a, b } = await two();
+    // alpha stands in for a role nobody held: the work brings the role's instructions.
+    expect(await server.deliverMessage(inThread("stand in"), { role: "held" })).toBe(true);
+    await vi.waitFor(() =>
+      expect(a.events).toContainEqual(
+        expect.objectContaining({
+          type: "message",
+          text: "stand in",
+          role: "held",
+          roleInstructions: { held: "Mind the tests." },
+        }),
+      ),
+    );
+    // A holder has them in its guidance already: none come with its work.
+    await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
+    expect(await server.deliverMessage(inThread("held work"), { role: "held" })).toBe(true);
+    await vi.waitFor(() => expect(texts(b.events)).toEqual(["held work"]));
+    const work = messages(b.events).find((event) => event.text === "held work") as
+      | Record<string, unknown>
+      | undefined;
+    expect(work?.role).toBe("held");
+    expect(work?.roleInstructions).toBeUndefined();
+  });
+
   it("keeps a role's work once it had holders and none is attached, and gives it to the first that takes the role", async () => {
     await start(undefined, { roles: ROLES });
     const { b } = await two();
@@ -2702,6 +2739,8 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
             }),
             expect.objectContaining({ text: "kept two", role: "front-desk" }),
           ],
+          // alpha does not hold the front desk role: its instructions come with the work.
+          roleInstructions: { "front-desk": expect.stringContaining("front desk") },
         }),
       ),
     );

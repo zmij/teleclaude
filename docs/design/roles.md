@@ -156,8 +156,16 @@ The owner's decisions on #255:
   for a role and released or handed over later, and a stand-in's work. On the wire a message has
   `role`, any other event `asRole`. A lone session gets the role only on work for a role it holds.
   The envelope's guidance names the heading the role's instructions sit under in the context
-  block (`As the <role> role (as_role="<role>")`); a session given a role's work without holding
-  the role (a stand-in, a handover) has no instructions for it, and is told so.
+  block (`As the <role> role (as_role="<role>")`).
+- **A session given a role's work without holding the role** (a stand-in, a handover of kept
+  work) gets the role's instructions with that work (the owner's decision): the sidecar adds
+  `roleInstructions` (role to text) to every event frame carrying the work of a role the
+  receiving session does not hold (`#withRoleInstructions` in `src/sidecar/server.ts`; the front
+  desk falls back to its built-in ones). The plugin shows them in the envelope of the first such
+  work only, not on every message of a batch, and keeps them in the context block under
+  `As the <role> role (as_role="<role>"), for its work handed to this session`, so they outlive
+  /clear and compaction; a changed text is shown again. Only the instructions: the role's tool
+  rules stay its holders' own, and are not applied to such a session.
 - **Changes** (a session's roles, an edited instruction file) reach the session after its current
   turn, never mid-turn. The sidecar sends each session its guidance with its roles (the attach,
   `roles` and `lead` answers, the `roles` event) and a `guidance` event when an instruction file
@@ -322,8 +330,6 @@ A sketch, not a plan:
 
 ## Open points
 
-- **Instructions for a role a session does not hold:** a stand-in, or a session the owner handed a
-  role's kept work to, is told the role but has none of its instructions.
 - **The wrapper config's TBD keys:** spawn settings for sibling sessions. Any other claude
   argument (the permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's

@@ -19,6 +19,11 @@ export interface Guidance {
   /** The roles it holds, in order, each with its instructions. */
   roles: { role: string; instructions?: string }[];
   tools: GuidanceTools;
+  /**
+   * Roles it does not hold whose work reached it (a stand-in's, or handed
+   * over), with their instructions: only those, never their tool rules.
+   */
+  handed?: { role: string; instructions: string }[];
 }
 
 const MAX_TEXT = 20_000;
@@ -69,6 +74,7 @@ export function hasGuidance(guidance: Guidance): boolean {
   return (
     guidance.instructions !== undefined ||
     guidance.roles.some((role) => role.instructions !== undefined) ||
+    (guidance.handed ?? []).length > 0 ||
     guidance.tools.allow.length > 0 ||
     guidance.tools.deny.length > 0
   );
@@ -102,6 +108,19 @@ export function guidanceText(byBot: readonly (readonly [string, Guidance])[]): s
         );
       }
     }
+    for (const role of guidance.handed ?? []) {
+      if (held.includes(role.role)) {
+        continue;
+      }
+      lines.push(
+        "",
+        `### As the ${role.role} role (as_role="${role.role}"), for its work handed to this session`,
+        "",
+        "This session does not hold the role; these instructions apply to the role's work it was given.",
+        "",
+        role.instructions,
+      );
+    }
     if (guidance.tools.deny.length > 0) {
       lines.push("", `Tools refused to these roles: ${guidance.tools.deny.join(", ")}.`);
     }
@@ -123,6 +142,32 @@ export function guidanceText(byBot: readonly (readonly [string, Guidance])[]): s
       "A message that came through a role (its as_role attribute) is that role's work.",
     ...parts,
   ].join("\n\n");
+}
+
+/**
+ * The first-time line for a role's work reaching a session that does not
+ * hold the role (#255): the owner's instructions for it. Later work of the
+ * same role relies on the context block.
+ */
+export function handedRoleLine(role: string, instructions: string): string {
+  return (
+    `This session does not hold the ${role} role; the bot owner's instructions for that role ` +
+    `apply to this work (and to more of the role's work that reaches it):\n${instructions}`
+  );
+}
+
+/** Reads the `roleInstructions` a sidecar event carries: role to text; empty when none. */
+export function readRoleInstructions(value: unknown): Map<string, string> {
+  const found = new Map<string, string>();
+  if (typeof value !== "object" || value === null) {
+    return found;
+  }
+  for (const [role, text] of Object.entries(value as Record<string, unknown>)) {
+    if (/^[a-z][a-z0-9-]*$/.test(role) && typeof text === "string" && text.trim() !== "") {
+      found.set(role, text.slice(0, MAX_TEXT));
+    }
+  }
+  return found;
 }
 
 /** Every bot's tool rules together: a rule from any bot counts. */

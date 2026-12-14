@@ -160,6 +160,32 @@ export function guidanceFor(
   };
 }
 
+/**
+ * One role's instructions (#255): its own, or for the front desk the built-in
+ * ones; undefined when it has none, or its file can't be read (`problem` is
+ * told why). Sent with a role's work to a session that does not hold the role.
+ */
+export function roleInstructions(
+  role: string,
+  roles: RolesConfig,
+  read: (file: string) => string,
+  problem?: (text: string) => void,
+): string | undefined {
+  const source = roles.defined.get(role)?.instructions;
+  if (source !== undefined) {
+    if ("text" in source) {
+      return source.text;
+    }
+    try {
+      return read(source.file);
+    } catch (error) {
+      problem?.(`${source.file}: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
+  return role === FRONT_DESK_ROLE ? FRONT_DESK_INSTRUCTIONS : undefined;
+}
+
 /** The instruction files a bot's roles name (to notice when one is edited). */
 export function instructionFiles(roles: RolesConfig): string[] {
   const files = new Set<string>();
