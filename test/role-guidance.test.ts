@@ -7,6 +7,7 @@ import {
   mergeTools,
   readGuidance,
   readRoleInstructions,
+  roleStanding,
   ruleMatches,
   toolVerdict,
 } from "../hooks/role-guidance.js";
@@ -131,6 +132,17 @@ describe("role guidance in the plugin (#255)", () => {
     });
     expect([...found.keys()]).toEqual(["held", "front-desk", "long"]);
     expect(found.get("long")).toHaveLength(20_000);
+  });
+
+  it("tells a held role with instructions from one without, and from one not held", () => {
+    const guidance: Guidance = {
+      roles: [{ role: "dev", instructions: "Ship it." }, { role: "bare" }],
+      tools: NONE,
+    };
+    expect(roleStanding(guidance, "dev")).toBe("held");
+    expect(roleStanding(guidance, "bare")).toBe("held-bare");
+    expect(roleStanding(guidance, "reviewer")).toBe("handed");
+    expect(roleStanding(undefined, "dev")).toBe("unknown");
   });
 
   it("names the role and its instructions on the first handed work", () => {
