@@ -3,7 +3,9 @@
 Status: steps 1–2 built (roles defined, assigned and shown; the front desk is a role; routing by
 role: `role:` on routes, the dispatch strategies, per-role `offline:`, `/role lead` for every
 one-active role; stand-ins for roles never held and kept work for roles whose holders are not
-available); the wrapper config and the `pick` choosers are not built yet
+available); step 3 built (the wrapper config, but for its TBD keys: spawn settings and the
+harness's settings beyond plugins, a settings file, tools and the model); the `pick` choosers are
+not built yet
 ([#255](https://github.com/zmij/teleclaude/issues/255)). The decisions
 here are the owner's, from the comments on #255. Instructions and tool permissions per role come
 later and are only outlined. Builds on [several sessions on one bot](multi-session.md) and on
@@ -181,8 +183,8 @@ pushed to the plugin, which stores it, so its copy stays the latest.
 
 ### Wrapper config
 
-Planned. Today the wrapper has no config of its own, only `teleclaude run`'s options and the
-arguments after `--` that go to `claude`.
+Built, but for the keys marked TBD below; the user's guide is in
+[running as a service](../running-as-a-service.md#the-wrapper-config).
 
 The wrapper config is a file that lives wherever the user wants: under `~/.config/`, or committed
 to a repository of their own. Its path is passed with `--config <path>`, named like
@@ -194,9 +196,10 @@ to a repository of their own. Its path is passed with `--config <path>`, named l
 dir: ~/src/project # the session's working folder; default: the current one
 add-dirs: [~/src/shared-lib] # more folders the session may access
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (today's --claude)
-harness: # TBD: the harness's own settings: plugins, tools, more to come
-  plugins: []
-  tools: { allow: [], deny: [] }
+harness: # the harness's own settings; more to come (TBD)
+  plugins: [] # claude's --plugin-dir
+  settings: settings.json # claude's --settings
+  tools: { allow: [], deny: [] } # claude's --allowedTools, --disallowedTools
 model: # the model and its settings
   name: opus
   effort: high
@@ -208,7 +211,18 @@ teleclaude: # for starters the bots to attach to and the roles on each; more to 
 ```
 
 **Precedence:** `teleclaude run`'s options win over the wrapper config for every key, as a rule of
-thumb (the owner's decision), and a person's command wins over both for roles.
+thumb (the owner's decision), and a person's command wins over both for roles. Arguments after
+`--` count as options: `--model`, `--effort` and `--settings` there replace the config's; folders,
+plugins and tool lists add up.
+
+**Paths** starting with `~` are taken from the home folder, other relative ones from the config
+file's folder. **Checked strictly** at start: an unknown key or a value of the wrong kind stops the
+wrapper with a message naming the file and the key; a non-empty `spawn:` is refused until it is
+built.
+
+**One bot per wrapper** for now: a config naming one bot attaches to it, one naming several needs
+`--bot` to choose which; the others are not attached. Attaching one wrapped session to several bots
+is an open point.
 
 ### Peer sessions
 
@@ -253,9 +267,10 @@ A sketch, not a plan:
 - **Commands:** `/role` in the owner's private chat on the sidecar, with `/frontdesk` as its
   shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` on
   `teleclaude run`, replacing `--front-desk`.
-- **Wrapper config** (planned, `src/wrapper/`): `--config` and `.teleclaude.yaml` read into the
-  same settings `teleclaude run`'s options fill today, options applied over them; the bots and
-  roles under `teleclaude:` passed on to each attach.
+- **Wrapper config** (`src/wrapper/wrapper-config.ts`): `--config` and `.teleclaude.yaml` read
+  into the same settings `teleclaude run`'s options fill, options applied over them; the bot and
+  its roles under `teleclaude:` passed on to the attach, the harness's settings to claude as
+  arguments.
 - **Misconfiguration:** a role with `pick` and no chooser is reported to the owner when the bot
   config loads, and routed as `first-available`.
 - **Stand-ins and kept work** (answer 3): `roles_held` in the store (schema 49) is the evidence
@@ -266,5 +281,8 @@ A sketch, not a plan:
 ## Open points
 
 - **Instructions and tools per role:** later, on #255.
-- **The wrapper config's TBD keys:** the harness's settings beyond plugins and tools, and spawn
-  settings for sibling sessions.
+- **The wrapper config's TBD keys:** the harness's settings beyond plugins, a settings file and
+  tools (the permission mode, MCP servers, a system prompt, ...), and spawn settings for sibling
+  sessions.
+- **Several bots per wrapped session:** the config's `teleclaude.bots` can name several, but the
+  wrapper attaches to one.
