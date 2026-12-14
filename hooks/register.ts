@@ -1218,11 +1218,35 @@ let projectDir = "";
  */
 let sessionName = "";
 /**
- * The roles the headless wrapper started this session with (`--role`,
- * TELECLAUDE_ROLES, comma-separated; docs/design/roles.md): sent on attach
- * until a person's command sets others. Undefined: none given.
+ * The roles the headless wrapper started this session with, per bot (`--role`
+ * and the wrapper config; TELECLAUDE_ROLES, `bot=role,role;bot=role`, see
+ * {@link parseLaunchRoles}; docs/design/roles.md): sent on attach until a
+ * person's command sets others. A bot not in it: none given.
  */
-let wrapperRoles: string[] | undefined;
+let wrapperRoles = new Map<string, string[]>();
+/** The key of roles TELECLAUDE_ROLES gives without a bot (`role,role`): for every bot. */
+const ANY_BOT = "";
+
+/**
+ * Reads TELECLAUDE_ROLES: `bot=role,role` entries separated by `;`, or a bare
+ * `role,role` for every bot (as wrappers before per-bot roles wrote it).
+ * Names that are not roles are skipped; a bot left with none is left out.
+ */
+function parseLaunchRoles(given: string): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  for (const entry of given.split(";")) {
+    const at = entry.indexOf("=");
+    const bot = at < 0 ? ANY_BOT : entry.slice(0, at).trim();
+    const roles = (at < 0 ? entry : entry.slice(at + 1))
+      .split(",")
+      .map((role) => role.trim())
+      .filter((role) => ROLE_NAME.test(role));
+    if (roles.length > 0) {
+      result.set(bot, roles);
+    }
+  }
+  return result;
+}
 /** Whether the headless wrapper runs this session (TELECLAUDE_WRAPPED): it reports usage itself. */
 let wrappedSession = false;
 /** The rate-limit windows the engine measured last (#225, step 6). */
@@ -1621,11 +1645,9 @@ export const register: Register = (on, options) => {
       sessionName = "";
     }
     try {
-      const given = await $.env.get("TELECLAUDE_ROLES");
-      const roles = (given ?? "").split(",").filter((role) => ROLE_NAME.test(role));
-      wrapperRoles = roles.length === 0 ? undefined : roles;
+      wrapperRoles = parseLaunchRoles((await $.env.get("TELECLAUDE_ROLES")) ?? "");
     } catch {
-      wrapperRoles = undefined;
+      wrapperRoles = new Map();
     }
     try {
       wrappedSession = (await $.env.get("TELECLAUDE_WRAPPED")) === "1";
@@ -7728,11 +7750,12 @@ async function rememberAttachments(
  */
 async function attachRoleArgs($: EngineInterface, bot: string): Promise<string[]> {
   const saved = readAttachments((await $.state.get(ATTACHMENTS)).value).bots[bot]?.roles;
+  const launched = wrapperRoles.get(bot) ?? wrapperRoles.get(ANY_BOT);
   const args =
     saved !== undefined
       ? [`--roles=${saved.join(",")}`]
-      : wrapperRoles !== undefined
-        ? [`--roles=${wrapperRoles.join(",")}`, "--roles-from=launch"]
+      : launched !== undefined
+        ? [`--roles=${launched.join(",")}`, "--roles-from=launch"]
         : [];
   // Last told it holds the role: a sidecar that restarted since tells it if it no longer does.
   if ((await frontDeskBeliefs($))[bot] === true) {

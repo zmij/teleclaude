@@ -24,9 +24,11 @@ export const USAGE = `Usage:
 
 Options of run:
   --config <path>           the wrapper config: the session's folder, claude's settings and
-                            the bot with the session's roles (default: .teleclaude.yaml in
+                            the bots with the session's roles (default: .teleclaude.yaml in
                             this folder, when there is one); these options win over it
-  --bot <name>              the bot to attach to (default: the project's bot)
+  --bot <name>              the wrapper's own bot, whose owner's chat is the terminal; the
+                            session attaches to the config's other bots too (default: the
+                            config's first bot, else the project's bot)
   --permission-mode <mode>  claude's --permission-mode (default: claude's own)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
@@ -46,7 +48,8 @@ Options of run:
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
-  --role <role>             a role the session holds on the bot, as its config defines them
+  --role <role>             a role the session holds on the wrapper's own bot, as its
+                            config defines them; replaces the wrapper config's for that bot
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
