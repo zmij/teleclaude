@@ -23,6 +23,9 @@ export const USAGE = `Usage:
   teleclaude --help
 
 Options of run:
+  --config <path>           the wrapper config: the session's folder, claude's settings and
+                            the bot with the session's roles (default: .teleclaude.yaml in
+                            this folder, when there is one); these options win over it
   --bot <name>              the bot to attach to (default: the project's bot)
   --permission-mode <mode>  claude's --permission-mode (default: claude's own)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
@@ -64,6 +67,8 @@ export type Parsed =
   | { kind: "relay"; bot: string };
 
 export interface RunArgs {
+  /** --config: the wrapper config's path, as given. */
+  config?: string;
   bot?: string;
   permissionMode?: string;
   claude?: string;
@@ -89,6 +94,7 @@ export interface RunArgs {
 }
 
 const VALUED = new Set([
+  "--config",
   "--bot",
   "--permission-mode",
   "--claude",
@@ -168,6 +174,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
       return { kind: "error", message: `${name} needs a value` };
     }
     switch (name) {
+      case "--config":
+        run.config = value;
+        break;
       case "--bot":
         run.bot = value;
         break;

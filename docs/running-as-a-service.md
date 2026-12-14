@@ -202,6 +202,45 @@ Restart=on-failure
 Its log goes to the journal (`journalctl --user -u claude-myproject -f`): starts, exits and the
 session id, never message text; `--debug` adds the type of every event `claude` emits.
 
+#### The wrapper config
+
+A session's settings can live in a file instead of on the command line: `.teleclaude.yaml` in the
+folder the wrapper starts in, read when it is there, or any file you name with `--config <path>`
+(under `~/.config/`, or in a repository of your own):
+
+```yaml
+dir: ~/src/project # the session's working folder; default: the folder the wrapper starts in
+add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
+claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
+harness:
+  plugins: [~/src/my-plugin] # plugin folders (claude's --plugin-dir)
+  settings: claude-settings.json # a settings file (claude's --settings)
+  tools: { allow: ["Bash(git *)"], deny: [WebFetch] } # --allowedTools, --disallowedTools
+model:
+  name: opus # claude's --model
+  effort: high # claude's --effort: low, medium, high, xhigh or max
+spawn: {} # planned: settings for spawning sibling sessions; must stay empty for now
+teleclaude:
+  bots:
+    my_bot: { roles: [designer] } # the bot to attach to, and the session's roles on it
+```
+
+Every key is optional. Paths starting with `~` are taken from your home folder, other relative
+paths from the config file's folder. The file is checked when the wrapper starts: an unknown key, a
+value of the wrong kind, an unknown effort level or an invalid role stops it with a message naming
+the file and the key (exit code 2).
+
+`teleclaude run`'s options win over the config, key by key: `--bot`, `--role` (all of the config's
+roles for that bot are replaced), `--claude`, and `--model`, `--effort` and `--settings` after
+`--`. Folders, plugins and tool lists add up: claude gets the config's and the ones after `--`.
+The wrapper attaches to one bot: a config naming one bot attaches to it; one naming several needs
+`--bot` to choose (the others are not attached), and `--bot` naming a bot the config doesn't list
+gives the session no roles from it.
+
+```ini
+ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml
+```
+
 #### Your private chat as the session's terminal
 
 Under the wrapper, your private chat with the bot is the session's terminal:

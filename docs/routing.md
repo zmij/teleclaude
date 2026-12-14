@@ -358,8 +358,6 @@ Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
 - **Dispatch:** the front desk's helper picks a session for what the rules leave to the front desk.
-- **Roles in the wrapper config:** a wrapped session's roles from its config file
-  ([design](design/roles.md), [#255](https://github.com/zmij/teleclaude/issues/255)).
 - **`pick` with `route: deterministic`:** a program you write (a `handler:`, as code-handled
   [commands](commands.md) have) gets the message and the role's holders and names the holder.
 - **`pick` with `route: triage`:** the sidecar asks the plugin of any available session

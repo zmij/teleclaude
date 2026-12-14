@@ -45,6 +45,24 @@ import {
   UPGRADE_CHECK_MS,
   upgradeTarget,
 } from "./upgrade.js";
+import {
+  type EffectiveRun,
+  effectiveRun,
+  findWrapperConfig,
+  WrapperConfigError,
+} from "./wrapper-config.js";
+
+/** A file's text, or undefined when there is no such file. */
+const readIfFile = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw new WrapperConfigError(`${file}: can't be read: ${(error as Error).message}`);
+  }
+};
 
 const isExecutable = (file: string): boolean => {
   try {
@@ -290,7 +308,20 @@ function resolveShell(run: RunArgs): string | undefined {
 }
 
 async function runWrapper(run: RunArgs): Promise<number> {
-  const cwd = process.cwd();
+  let effective: EffectiveRun;
+  let configFile: string | undefined;
+  try {
+    const config = findWrapperConfig(run.config, process.cwd(), homedir(), readIfFile);
+    configFile = config?.file;
+    effective = effectiveRun(run, config, process.cwd());
+  } catch (error) {
+    if (error instanceof WrapperConfigError) {
+      process.stderr.write(`teleclaude: ${error.message}\n`);
+      return 2;
+    }
+    throw error;
+  }
+  const { cwd, bot, roles } = effective;
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -310,8 +341,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
   process.once("SIGINT", onSignal("SIGINT"));
 
   const shell = resolveShell(run);
-  const claude = resolveClaude(run.claude);
-  const target = await resolveTarget(cwd, run.bot);
+  const claude = resolveClaude(effective.claude);
+  const target = await resolveTarget(cwd, bot);
   const progress = run.progress ?? target.bot.wrapper?.progress ?? "line";
   const drafts = run.drafts ?? target.bot.wrapper?.drafts ?? true;
   const updates = run.updates ?? target.bot.wrapper?.updates ?? true;
@@ -358,8 +389,11 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const linking = link.run(linkController.signal);
   const version = readBuild().version;
   log(
-    `${version}: running ${claude} in ${cwd}${run.bot === undefined ? "" : ` for ${run.bot}`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
+    `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
   );
+  if (configFile !== undefined) {
+    log(`wrapper config: ${configFile}`);
+  }
   if (updatedFrom !== undefined && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
     void link.send(`↻ The wrapper updated itself: ${updatedFrom} → ${version}.`, { silent: true });
@@ -426,11 +460,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
     {
       claude,
       cwd,
-      ...(run.bot !== undefined && { bot: run.bot }),
+      ...(bot !== undefined && { bot }),
       name,
-      ...(run.roles.length > 0 && { roles: run.roles }),
+      ...(roles.length > 0 && { roles }),
       ...(run.permissionMode !== undefined && { permissionMode: run.permissionMode }),
       ...(shell !== undefined && { shell }),
+      configArgs: effective.configArgs,
       extraArgs: run.extraArgs,
       ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
       appendSystemPrompt: WRAPPED_PROMPT,
