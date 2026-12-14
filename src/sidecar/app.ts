@@ -76,7 +76,13 @@ import {
   pollingStopDetail,
 } from "./alerts.js";
 import { appTokenKey } from "./app-tokens.js";
-import { ApproveButtons, type ApprovePressAnswer, watchPostButtons } from "./approve-buttons.js";
+import {
+  ApproveButtons,
+  type ApprovePressAnswer,
+  type WatchApprove,
+  watchApproveOf,
+  watchPostButtons,
+} from "./approve-buttons.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { BoostService } from "./boosts.js";
@@ -172,8 +178,6 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
-import { type WatchApprove, WatchService } from "./watch.js";
-import { fetchGet, type HttpGet } from "./watch-github.js";
 import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
@@ -451,10 +455,6 @@ export interface SidecarDeps {
   callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
   /** Stops a bot's sidecar so it starts again with a new token (tests fake it). */
   restartBot?: (canonicalName: string) => Promise<void>;
-  /** HTTP for the watches (`watch:`); tests fake it, so nothing reaches GitHub. */
-  watchHttp?: HttpGet;
-  /** The first watch poll this long after start (tests shorten it; default 10 s). */
-  watchStartDelayMs?: number;
   /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
   loadExtension?: ExtensionLoader;
   /** Where extensions keep their storage (tests use a temp dir; default the data dir). */
@@ -3657,6 +3657,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
+    // The core's Approve button under GitHub's posts, until it moves into the extension.
+    postExtra: (source, item) =>
+      source === "github" ? watchApproveOf(bot.watch?.github, item) : undefined,
     telegram: {
       send: async (chatId, text, options) => {
         const formatted = formatText(text, options.format);
@@ -3723,16 +3726,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       recordSent({ chatId, threadId, messageIds, text: text.text, by: "sidecar" });
     }
   };
-  // Watches (watch:): GitHub's repositories, polled or by webhook, routed like tags.
-  const watch = new WatchService({
-    config: () => bot.watch,
-    store: store.watch,
-    http: deps.watchHttp ?? fetchGet(),
-    events: events.child("watch"),
-    router,
-    now,
-    ...(deps.watchStartDelayMs !== undefined && { startDelayMs: deps.watchStartDelayMs }),
-  });
   // Watched forum topics (watch: topics:, topic_watch): what came while no
   // session was attached waits for the next one.
   const topicQueue = new TopicQueue({
@@ -4322,7 +4315,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       : new WebhookServer({
           config: bot.webhooks,
           events: events.child("webhook"),
-          onGithub: (event, payload) => watch.handleWebhook(event, payload),
           endpoint: (sub) => extensions.endpoint(sub),
           ...(appsHttp !== undefined && {
             apps: (req, res, sub) => appsHttp.handle(req, res, sub),
@@ -4561,11 +4553,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
-      ...((bot.watch?.github !== undefined || webhooks !== undefined) && {
+      ...(webhooks !== undefined && {
         watches: [
           ...(webhooks !== undefined ? [webhooks.describe()] : []),
           ...(apps !== undefined ? [apps.describe()] : []),
-          ...watch.describe(),
         ],
       }),
       ...((bot.extensions?.length ?? 0) > 0 && {
@@ -5176,7 +5167,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   if (extensions.telegramCommands().length > 0) {
     updateMenus();
   }
-  watch.start();
   try {
     await apps?.start();
   } catch (error) {
@@ -5219,7 +5209,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       widgets.stop();
       welcome.stop();
       guard.stop();
-      watch.stop();
       await extensions.stop();
       apps?.stop();
       codeCommands.stop();

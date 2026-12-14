@@ -1,5 +1,5 @@
-import type { WatchItemEvent } from "../shared/watch.js";
-import type { WatchCursor } from "./watch-store.js";
+import type { WatchItemEvent } from "../../src/shared/watch.js";
+import type { WatchCursor } from "../../src/sidecar/watch-store.js";
 
 /**
  * The GitHub watch source: polls a public repository's issues and pull

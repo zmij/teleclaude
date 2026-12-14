@@ -1544,7 +1544,10 @@ function parseConfigBody(
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
           ...(github !== undefined && { github }),
-          ...(extensions !== undefined && { extensions }),
+          ...(() => {
+            const all = withGithubSection(extensions, watch, webhooks, where);
+            return all === undefined ? {} : { extensions: all };
+          })(),
           ...(inline !== undefined && { inline }),
           ...(share !== undefined && { share }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
@@ -2248,6 +2251,36 @@ export const EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
  * checked here: each extension validates its own section when it loads, and
  * reports what is wrong there. `false` turns one off.
  */
+/**
+ * The GitHub extension is on when the bot watches GitHub (`watch.github`) or
+ * takes its webhooks (`webhooks.github`): its keys stay where they are, with
+ * no migration, and become its section (extensions/github/README.md#config).
+ */
+function withGithubSection(
+  extensions: ExtensionSection[] | undefined,
+  watch: WatchConfig | undefined,
+  webhooks: WebhooksConfig | undefined,
+  where: string,
+): ExtensionSection[] | undefined {
+  if (
+    (watch?.github === undefined && webhooks?.github === undefined) ||
+    extensions?.some((section) => section.name === "github") === true
+  ) {
+    return extensions;
+  }
+  return [
+    ...(extensions ?? []),
+    {
+      name: "github",
+      value: {
+        ...(watch?.github !== undefined && { watch: watch.github }),
+        ...(webhooks?.github !== undefined && { webhook: webhooks.github }),
+      },
+      where,
+    },
+  ];
+}
+
 export function parseExtensionSections(
   value: unknown,
   where: string,

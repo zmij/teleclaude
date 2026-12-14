@@ -161,7 +161,6 @@ async function harness(
   const server = new WebhookServer({
     config: { host: "127.0.0.1", port: 0, basePath: "/tlc" },
     events: new Logger({ level: "info", sinks: [] }),
-    onGithub: async () => {},
     apps: (req, res, sub) => http.handle(req, res, sub),
   });
   await server.start();

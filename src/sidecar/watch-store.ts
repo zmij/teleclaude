@@ -167,8 +167,12 @@ export class WatchStore {
     const dropped = Number(changes);
     if (dropped > 0) {
       this.#db
-        .prepare("UPDATE watch_cursors SET dropped = dropped + ? WHERE source = ? AND target = ?")
-        .run(dropped, source, target);
+        // A source that keeps its cursors elsewhere (an extension's) has no row yet.
+        .prepare(
+          `INSERT INTO watch_cursors (source, target, baseline_at, dropped) VALUES (?, ?, 0, ?)
+           ON CONFLICT (source, target) DO UPDATE SET dropped = dropped + excluded.dropped`,
+        )
+        .run(source, target, dropped);
     }
     return dropped;
   }

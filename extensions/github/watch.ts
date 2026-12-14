@@ -1,56 +1,35 @@
-import type { Formatted } from "../shared/format.js";
-import type { Logger } from "../shared/telemetry/logger.js";
+import type {
+  EventSource,
+  ExtensionLog,
+  ExtensionStorage,
+  SourceEvent,
+  SourceWatch,
+} from "../../src/extension-sdk/index.js";
 import {
   describeRepoWatch,
   type GithubWatchConfig,
   githubEventName,
   isPolled,
   type RepoWatch,
-  type WatchBacklogEvent,
-  type WatchConfig,
   type WatchItemEvent,
-  type WatchSessionEvent,
-  wantsApproveButton,
-  watchValues,
-} from "../shared/watch.js";
-import { EventRouter } from "./event-router.js";
-import { GITHUB_API, type HttpGet, pollGithubRepo, webhookEvent } from "./watch-github.js";
-import type { WatchStore } from "./watch-store.js";
+} from "../../src/shared/watch.js";
+import type { WatchCursor } from "../../src/sidecar/watch-store.js";
+import { GITHUB_API, type HttpGet, pollGithubRepo, type RepoState, webhookEvent } from "./poll.js";
 
 /**
- * Watches (`watch:`): the sidecar polls sources outside Telegram and routes
- * what happens there like a tag routes a message: to the main session
- * (`agent`), a helper (`delegate`, `triage`), or a templated post
- * (`deterministic`). This is the GitHub source; the routing itself is the
- * core's (event-router.ts), which extensions' event sources share.
+ * GitHub's watch (`watch.github`): polls the watched repositories, takes the
+ * webhook deliveries of those watched `source: webhook`, and emits their
+ * issue and pull request events on the extension's `github` event source,
+ * which the core routes like a tag routes a message.
  */
 
-export interface WatchDeps {
-  config: () => WatchConfig | undefined;
-  store: WatchStore;
+export interface GithubWatchDeps {
+  config: () => GithubWatchConfig | undefined;
+  storage: ExtensionStorage;
+  /** Set once the source is registered (activate makes it after this). */
+  source: () => EventSource | undefined;
   http: HttpGet;
-  events: Logger;
-  /**
-   * The router GitHub's events go through (the app's, shared with
-   * extensions' sources). Without it the service makes one of its own from
-   * `toSession`, `post` and `staleAfterMs`.
-   */
-  router?: EventRouter;
-  /** Hands an event to the attached session; false when none is attached. */
-  toSession?: (event: WatchSessionEvent | WatchBacklogEvent) => boolean;
-  /** The bot's stale-after (0: off): queued events older than this are summarised. */
-  staleAfterMs?: () => number;
-  /**
-   * Posts a deterministic watch's text; with `approve`, under it a double-tap
-   * Approve button for that pull request (through the app's sign-in) and a
-   * link opening the app at it.
-   */
-  post?: (
-    chatId: number,
-    threadId: number | undefined,
-    text: Formatted,
-    approve?: WatchApprove,
-  ) => Promise<void>;
+  log: ExtensionLog;
   now?: () => number;
   /** The GitHub API's base URL (tests point it elsewhere; nothing reaches GitHub there). */
   api?: string;
@@ -58,17 +37,12 @@ export interface WatchDeps {
   startDelayMs?: number;
 }
 
-/** The pull request a watch's post offers to approve, and the app whose sign-in does it. */
-export interface WatchApprove {
-  repo: string;
-  pr: number;
-  app: string;
-}
-
 /** The longest wait after repeated failures. */
 export const MAX_WATCH_BACKOFF_MS = 60 * 60 * 1000;
 /** How long a missing (or private) repository is left alone before the next try. */
 export const NOT_FOUND_RETRY_MS = 60 * 60 * 1000;
+/** Items kept per repository: the most recently updated ones; older ones are forgotten. */
+export const MAX_WATCH_ITEMS = 5000;
 
 interface RepoRun {
   nextAt: number;
@@ -78,42 +52,78 @@ interface RepoRun {
   lastPolledAt?: number;
 }
 
-export class WatchService {
-  readonly #deps: WatchDeps;
+/** An item's state as kept: [state, updated at (ms)]. */
+type KeptItems = Record<string, [string, number]>;
+
+/** The event the source emits for a GitHub item event: its own fields go along as `data`. */
+export function sourceEventOf(event: WatchItemEvent): SourceEvent {
+  return {
+    target: event.repo,
+    at: event.at,
+    summary: `${event.kind === "pr" ? "pull request" : "issue"} #${event.number} ${event.action}: ${event.title}`,
+    url: event.url,
+    data: { ...event },
+  };
+}
+
+/** The GitHub item event a source event carries (undefined: not one). */
+export function itemOf(event: SourceEvent): WatchItemEvent | undefined {
+  const data = event.data;
+  return data !== undefined &&
+    typeof data.repo === "string" &&
+    typeof data.number === "number" &&
+    (data.kind === "issue" || data.kind === "pr") &&
+    typeof data.action === "string"
+    ? ({ ...data, source: "github" } as WatchItemEvent)
+    : undefined;
+}
+
+/** A repository's watch as the core routes it. */
+export function sourceWatchOf(watch: RepoWatch): SourceWatch {
+  return {
+    route: watch.route,
+    ...(watch.delegate !== undefined && { delegate: watch.delegate }),
+    ...(watch.triage !== undefined && { triage: watch.triage }),
+    ...(watch.session !== undefined && { session: watch.session }),
+    ...(watch.role !== undefined && { role: watch.role }),
+    ...(watch.chat !== undefined && { chat: watch.chat }),
+    ...(watch.topic !== undefined && { topic: watch.topic }),
+    text: watch.text,
+    ...(watch.format !== undefined && { format: watch.format }),
+  };
+}
+
+export class GithubWatch {
+  readonly #deps: GithubWatchDeps;
   readonly #now: () => number;
   readonly #runs = new Map<string, RepoRun>();
+  readonly #delivered = new Map<string, number>();
   #timer: NodeJS.Timeout | undefined;
   #pausedUntil = 0;
   #running: Promise<void> | undefined;
   #stopped = false;
-  readonly #router: EventRouter;
 
-  constructor(deps: WatchDeps) {
+  constructor(deps: GithubWatchDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
-    this.#router =
-      deps.router ??
-      new EventRouter({
-        store: deps.store,
-        events: deps.events,
-        toSession: deps.toSession ?? (() => false),
-        ...(deps.staleAfterMs !== undefined && { staleAfterMs: deps.staleAfterMs }),
-        post: async (chatId, threadId, text, extra) => {
-          await deps.post?.(chatId, threadId, text, extra as WatchApprove | undefined);
-        },
-        now: this.#now,
-      });
-    this.#router.register<RepoWatch & { target: string }, WatchItemEvent>({
-      name: "github",
-      watchFor: (target, event) => this.#watchFor(target, event),
-      values: watchValues,
-      attributes: (watch, event) => this.#attributes(watch, event),
-      extra: (watch, event) => this.#approve(watch, event),
-    });
   }
 
   get #github(): GithubWatchConfig | undefined {
-    return this.#deps.config()?.github;
+    return this.#deps.config();
+  }
+
+  /** The watch of a repository, when it takes this event. */
+  watchFor(repo: string, event: SourceEvent): RepoWatch | undefined {
+    const item = itemOf(event);
+    const watch = this.#github?.repos.find((candidate) => candidate.repo === repo);
+    if (
+      item === undefined ||
+      watch === undefined ||
+      !watch.events.includes(githubEventName(item.kind, item.action))
+    ) {
+      return undefined;
+    }
+    return watch;
   }
 
   /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
@@ -122,20 +132,23 @@ export class WatchService {
     if (github === undefined) {
       return;
     }
-    this.#deps.store.forgetOthers(
-      "github",
-      github.repos.map((watch) => watch.repo),
-    );
+    this.#forgetOthers(github.repos.map((watch) => watch.repo));
     const first = this.#now() + (this.#deps.startDelayMs ?? 10_000);
     for (const watch of github.repos.filter(isPolled)) {
       this.#runs.set(watch.repo, { nextAt: first, failures: 0 });
     }
-    this.#deps.events.info("watch.started", "watching GitHub repositories", {
+    this.#deps.log.info("watch.started", "watching GitHub repositories", {
       repos: github.repos.length,
       by_webhook: github.repos.filter((watch) => !isPolled(watch)).length,
       interval_ms: github.intervalMs,
     });
     this.#schedule();
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
   }
 
   /**
@@ -151,26 +164,16 @@ export class WatchService {
     }
     const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
     if (watch === undefined || isPolled(watch)) {
-      this.#deps.events.debug(
+      this.#deps.log.debug(
         "watch.webhook_ignored",
         "a delivery for a repository not watched by webhook",
-        {
-          repo: event.repo,
-        },
+        { repo: event.repo },
       );
       return "ignored";
     }
     this.#delivered.set(watch.repo, this.#now());
-    await this.#route(watch, event);
+    await this.#emit(event);
     return "routed";
-  }
-
-  readonly #delivered = new Map<string, number>();
-
-  stop(): void {
-    this.#stopped = true;
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
   }
 
   /** Polls every repository that is due (all of them with `force`); tests call it directly. */
@@ -203,23 +206,64 @@ export class WatchService {
     }
   }
 
+  /** A repository's cursor and item states, in the extension's storage. */
+  repoState(repo: string): RepoState {
+    const storage = this.#deps.storage;
+    const items = (): KeptItems => (storage.get(`items:${repo}`) as KeptItems | undefined) ?? {};
+    return {
+      cursor: () => storage.get(`cursor:${repo}`) as WatchCursor | undefined,
+      setCursor: (cursor) => storage.set(`cursor:${repo}`, cursor),
+      states: (wanted) => {
+        const kept = items();
+        const states = new Map<string, string>();
+        for (const item of wanted) {
+          const entry = kept[item];
+          if (entry !== undefined) {
+            states.set(item, entry[0]);
+          }
+        }
+        return states;
+      },
+      setStates: (changed) => {
+        if (changed.length === 0) {
+          return;
+        }
+        const kept = items();
+        for (const { item, state, updatedAt } of changed) {
+          kept[item] = [state, updatedAt];
+        }
+        const newest = Object.entries(kept)
+          .sort((a, b) => b[1][1] - a[1][1])
+          .slice(0, MAX_WATCH_ITEMS);
+        storage.set(`items:${repo}`, Object.fromEntries(newest));
+      },
+    };
+  }
+
+  /** Forgets the cursors and items of repositories no longer watched. */
+  #forgetOthers(repos: readonly string[]): void {
+    const keep = new Set(repos);
+    const storage = this.#deps.storage;
+    for (const prefix of ["cursor:", "items:"]) {
+      for (const key of storage.keys(prefix)) {
+        if (!keep.has(key.slice(prefix.length))) {
+          storage.delete(key);
+        }
+      }
+    }
+  }
+
   async #pollRepo(watch: RepoWatch, intervalMs: number, run: RepoRun): Promise<void> {
-    const store = this.#deps.store;
     const repo = watch.repo;
     const outcome = await pollGithubRepo(
       repo,
-      {
-        cursor: () => store.cursor("github", repo),
-        setCursor: (cursor) => store.setCursor("github", repo, cursor),
-        states: (items) => store.states("github", repo, items),
-        setStates: (items) => store.setStates("github", repo, items),
-      },
+      this.repoState(repo),
       this.#deps.http,
       this.#now(),
       this.#deps.api ?? GITHUB_API,
     );
     const now = this.#now();
-    const log = this.#deps.events;
+    const log = this.#deps.log;
     switch (outcome.kind) {
       case "ok": {
         run.failures = 0;
@@ -232,7 +276,7 @@ export class WatchService {
           });
         }
         for (const event of outcome.events) {
-          await this.#route(watch, event);
+          await this.#emit(event);
         }
         return;
       }
@@ -267,42 +311,8 @@ export class WatchService {
     }
   }
 
-  async #route(watch: RepoWatch, event: WatchItemEvent): Promise<void> {
-    await this.#router.route("github", watch.repo, event);
-  }
-
-  /** The watch an event goes through now: its repository's, if it wants the event. */
-  #watchFor(repo: string, event: WatchItemEvent): (RepoWatch & { target: string }) | undefined {
-    const watch = this.#github?.repos.find((candidate) => candidate.repo === repo);
-    if (watch === undefined || !watch.events.includes(githubEventName(event.kind, event.action))) {
-      return undefined;
-    }
-    return { ...watch, target: watch.repo };
-  }
-
-  /** Titles and logins are people's text: the log keeps ids and names of events only. */
-  #attributes(watch: RepoWatch, event: WatchItemEvent): Record<string, string | number> {
-    return {
-      repo: event.repo,
-      number: event.number,
-      event: githubEventName(event.kind, event.action),
-      route: watch.route,
-    };
-  }
-
-  /** The Approve button under a deterministic post, when the watch asks for one. */
-  #approve(watch: RepoWatch, event: WatchItemEvent): WatchApprove | undefined {
-    return watch.approveButton !== undefined && wantsApproveButton(watch, event)
-      ? { repo: event.repo, pr: event.number, app: watch.approveButton.app }
-      : undefined;
-  }
-
-  /**
-   * Hands the events queued while no session was attached to the one that
-   * attached (the router's; with a router of the app's, the app flushes it).
-   */
-  async flushQueue(): Promise<void> {
-    await this.#router.flushQueue();
+  async #emit(event: WatchItemEvent): Promise<void> {
+    await this.#deps.source()?.emit(sourceEventOf(event));
   }
 
   #schedule(): void {
@@ -319,7 +329,7 @@ export class WatchService {
       () => {
         this.pollDue()
           .catch((error: unknown) => {
-            this.#deps.events.warn("watch.poll_failed", "a watch poll failed", {
+            this.#deps.log.warn("watch.poll_failed", "a watch poll failed", {
               error: (error as Error).message,
             });
           })
@@ -338,8 +348,7 @@ export class WatchService {
       return [];
     }
     const now = this.#now();
-    const counts = this.#deps.store.queueCounts("github");
-    const lines = github.repos.map((watch) => {
+    return github.repos.map((watch) => {
       const run = this.#runs.get(watch.repo);
       const delivered = this.#delivered.get(watch.repo);
       const polled = !isPolled(watch)
@@ -349,7 +358,7 @@ export class WatchService {
         : run?.lastPolledAt !== undefined
           ? `last polled ${Math.max(0, Math.round((now - run.lastPolledAt) / 60_000))} min ago`
           : "not polled yet";
-      const count = counts.get(watch.repo);
+      const count = this.#deps.source()?.queue(watch.repo);
       const parts = [describeRepoWatch(watch, github.intervalMs), run?.note ?? polled];
       if (count !== undefined && count.queued > 0) {
         parts.push(`${count.queued} queued for the next session`);
@@ -359,6 +368,5 @@ export class WatchService {
       }
       return parts.join("; ");
     });
-    return lines;
   }
 }

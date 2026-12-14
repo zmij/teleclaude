@@ -11,6 +11,11 @@
 
 import type { GithubActionNotify } from "../shared/apps.js";
 import type { ApproveTarget, ButtonRows, ButtonSpec } from "../shared/buttons.js";
+import {
+  type GithubWatchConfig,
+  type WatchItemEvent,
+  wantsApproveButton,
+} from "../shared/watch.js";
 import type { AppRecord } from "./app-store.js";
 import type { GithubProxy } from "./github-proxy.js";
 import type { ApproveFailure, GithubUsers } from "./github-users.js";
@@ -280,6 +285,34 @@ export function watchPostButtons(
     approve: [[{ text: `✅ Approve #${target.pr}`, approve: { ...target } }], ...linkRow],
     linkOnly: linkRow.length === 0 ? undefined : linkRow,
   };
+}
+
+/** The pull request a watch's post offers to approve, and the app whose sign-in does it. */
+export interface WatchApprove {
+  repo: string;
+  pr: number;
+  app: string;
+}
+
+/**
+ * The Approve button under a deterministic post of the GitHub extension's
+ * source, when the repository's watch asks for one: the event is the
+ * source's, its GitHub fields flat in it.
+ */
+export function watchApproveOf(
+  github: GithubWatchConfig | undefined,
+  item: unknown,
+): WatchApprove | undefined {
+  const event = item as Partial<WatchItemEvent> | null;
+  if (event === null || typeof event !== "object" || typeof event.repo !== "string") {
+    return undefined;
+  }
+  const watch = github?.repos.find((repo) => repo.repo === event.repo);
+  return watch?.approveButton !== undefined &&
+    typeof event.number === "number" &&
+    wantsApproveButton(watch, event as WatchItemEvent)
+    ? { repo: event.repo, pr: event.number, app: watch.approveButton.app }
+    : undefined;
 }
 
 /** The app's `github-user` route for a repository, if it has one. */

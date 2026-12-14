@@ -87,6 +87,12 @@ export interface ExtensionHostDeps {
   /** Where each extension's storage and files live (the bot's data folder). */
   dataDir: string;
   router: EventRouter;
+  /**
+   * What goes under a deterministic post when the source brought no buttons:
+   * the core's Approve button under GitHub's posts, until it moves into the
+   * GitHub extension (docs/design/extensions.md#steps).
+   */
+  postExtra?: (source: string, item: SourceItemEvent) => unknown;
   telegram: {
     send: (chatId: number, text: string, options: SendOptions) => Promise<number[]>;
   };
@@ -398,7 +404,8 @@ export class ExtensionHost {
         target: item.target,
         route: watch.route,
       }),
-      extra: (_watch, item) => pending.get(`${item.target}\u0000${item.at}`),
+      extra: (_watch, item) =>
+        pending.get(`${item.target}\u0000${item.at}`) ?? this.#deps.postExtra?.(sourceName, item),
       parse: (value) => {
         const item = value as Partial<SourceItemEvent> | null;
         return item !== null &&
