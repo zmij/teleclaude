@@ -7622,134 +7622,6 @@ import { homedir } from "node:os";
 import path2 from "node:path";
 import { inspect } from "node:util";
 
-// src/shared/github-access.ts
-var GITHUB_USER_ACTIONS = ["approve"];
-var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
-var DEFAULT_TOKEN_TTL_MINUTES = 50;
-var KEYS = [
-  "token-env",
-  "token-file",
-  "token-command",
-  "token-ttl-minutes",
-  "repos",
-  "user-auth"
-];
-var USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
-var CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
-function parseGithubAccess(value, where, resolvePath2) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be a map`);
-  }
-  const map = value;
-  for (const key of Object.keys(map)) {
-    if (!KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (${KEYS.join(", ")})`);
-    }
-  }
-  const given = ["token-env", "token-file", "token-command"].filter(
-    (key) => map[key] !== void 0 && map[key] !== null
-  );
-  if (given.length !== 1) {
-    throw new Error(`${where} needs one of token-env, token-file or token-command`);
-  }
-  if (map["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
-    throw new Error(`${where}.token-ttl-minutes is for token-command`);
-  }
-  let token;
-  if (given[0] === "token-env") {
-    const name = map["token-env"];
-    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
-      throw new Error(`${where}.token-env must be the name of an environment variable`);
-    }
-    token = { kind: "env", name };
-  } else if (given[0] === "token-file") {
-    const file = map["token-file"];
-    if (typeof file !== "string" || file.trim() === "") {
-      throw new Error(`${where}.token-file must be the path of the token's file`);
-    }
-    token = { kind: "file", path: resolvePath2(file.trim(), `${where}.token-file`) };
-  } else {
-    const command = map["token-command"];
-    const argv = typeof command === "string" ? [command] : command;
-    if (!Array.isArray(argv) || argv.length === 0 || argv.length > 20 || argv.some((part) => typeof part !== "string" || part === "")) {
-      throw new Error(
-        `${where}.token-command must be a program, or a list of the program and its arguments`
-      );
-    }
-    const [program, ...args] = argv;
-    const ttl = map["token-ttl-minutes"] ?? DEFAULT_TOKEN_TTL_MINUTES;
-    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 1 || ttl > 1440) {
-      throw new Error(`${where}.token-ttl-minutes must be a whole number from 1 to 1440`);
-    }
-    token = {
-      kind: "command",
-      argv: [resolvePath2(program, `${where}.token-command`), ...args],
-      ttlMs: ttl * 6e4
-    };
-  }
-  const repos = map.repos;
-  if (!Array.isArray(repos) || repos.length === 0) {
-    throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
-  }
-  const list2 = [];
-  for (const repo of repos) {
-    if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-      throw new Error(`${where}.repos: ${JSON.stringify(repo)} is not owner/name`);
-    }
-    const lower = repo.toLowerCase();
-    if (!list2.includes(lower)) {
-      list2.push(lower);
-    }
-  }
-  const userAuth = map["user-auth"] === void 0 || map["user-auth"] === null ? void 0 : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath2);
-  return { token, repos: list2, ...userAuth !== void 0 && { userAuth } };
-}
-__name(parseGithubAccess, "parseGithubAccess");
-function parseUserAuth(value, where, resolvePath2) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be a map`);
-  }
-  const map = value;
-  for (const key of Object.keys(map)) {
-    if (!USER_AUTH_KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
-    }
-  }
-  const clientId = map["client-id"];
-  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
-    throw new Error(`${where}.client-id must be the GitHub App's client id`);
-  }
-  const file = /* @__PURE__ */ __name((key) => {
-    const raw = map[key];
-    if (typeof raw !== "string" || raw.trim() === "") {
-      throw new Error(`${where}.${key} must be the path of a file`);
-    }
-    return resolvePath2(raw.trim(), `${where}.${key}`);
-  }, "file");
-  const clientSecretFile = file("client-secret-file");
-  const keyFile = file("key-file");
-  if (clientSecretFile === keyFile) {
-    throw new Error(`${where}: client-secret-file and key-file must be different files`);
-  }
-  const rawActions = map.actions ?? [];
-  if (!Array.isArray(rawActions)) {
-    throw new Error(`${where}.actions must be a list of ${GITHUB_USER_ACTIONS.join(", ")}`);
-  }
-  const actions = [];
-  for (const action of rawActions) {
-    if (!GITHUB_USER_ACTIONS.includes(action)) {
-      throw new Error(
-        `${where}.actions: ${JSON.stringify(action)} is not one of ${GITHUB_USER_ACTIONS.join(", ")}`
-      );
-    }
-    if (!actions.includes(action)) {
-      actions.push(action);
-    }
-  }
-  return { clientId, clientSecretFile, keyFile, actions };
-}
-__name(parseUserAuth, "parseUserAuth");
-
 // src/shared/identity.ts
 var MAX_IDENTITY_NAME = 64;
 var TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
@@ -8048,6 +7920,7 @@ function looseRouteDefinition(spec) {
 __name(looseRouteDefinition, "looseRouteDefinition");
 
 // src/shared/apps.ts
+var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DIRECT_LINK_MAIN = "main-app";
 function isDirectLink(value) {
@@ -8248,6 +8121,12 @@ function parseRate(value) {
   return { count: Number(match[1]), windowMs };
 }
 __name(parseRate, "parseRate");
+var CORE_HANDLER_TYPES = [
+  "static-json",
+  "storage",
+  "extension",
+  ...MODEL_ROUTE_TYPES
+];
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
@@ -8641,7 +8520,7 @@ var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
 var MAX_PLACEHOLDER = 256;
 var MAX_TITLE = 256;
 var MAX_MESSAGE = 4096;
-var KEYS2 = [
+var KEYS = [
   "placeholder",
   "feedback",
   "group-users",
@@ -8665,7 +8544,7 @@ var LATER_TYPES = {
 };
 function parseInlineConfig(value, where, options = {}) {
   const map = expectMap(value, where);
-  rejectUnknown(map, KEYS2, where);
+  rejectUnknown(map, KEYS, where);
   const placeholder = map.placeholder;
   if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
     throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
@@ -9827,32 +9706,12 @@ function parseConfigBody(text2, source, managed, options) {
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
-        let github;
-        if (bot.github !== void 0 && bot.github !== null) {
-          try {
-            github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
-          } catch (cause) {
-            if (cause instanceof ConfigError) {
-              throw cause;
-            }
-            throw new ConfigError(cause.message);
-          }
-        }
+        const githubAccess = githubAccessOf(bot.github, extensions, where);
         for (const repoWatch of watch?.github?.repos ?? []) {
-          if (repoWatch.approveButton === void 0) {
-            continue;
-          }
-          const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
-          if (apps === void 0) {
-            throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
-          }
-          if (github?.userAuth?.actions.includes("approve") !== true) {
+          if (repoWatch.approveButton !== void 0 && apps === void 0) {
             throw new ConfigError(
-              `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`
+              `${where}.watch.github.repos.${repoWatch.repo}.approve-button: Approve buttons need apps: configured for this bot`
             );
-          }
-          if (!github.repos.includes(repoWatch.repo)) {
-            throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
           }
         }
         let inline2;
@@ -10017,8 +9876,10 @@ function parseConfigBody(text2, source, managed, options) {
           ...watch !== void 0 && { watch },
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
-          ...github !== void 0 && { github },
-          ...extensions !== void 0 && { extensions },
+          ...(() => {
+            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            return all === void 0 ? {} : { extensions: all };
+          })(),
           ...inline2 !== void 0 && { inline: inline2 },
           ...share2 !== void 0 && { share: share2 },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -10564,6 +10425,49 @@ function parseSidecar(value, base, where) {
 }
 __name(parseSidecar, "parseSidecar");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function githubAccessOf(legacy, extensions, where) {
+  const section = extensions?.find((entry) => entry.name === "github");
+  const hasLegacy = legacy !== void 0 && legacy !== null;
+  if (section !== void 0 && hasLegacy) {
+    throw new ConfigError(
+      `${where}: github is set both in github: and in extensions.github; keep it in extensions.github`
+    );
+  }
+  if (section?.baseDir !== void 0) {
+    throw new ConfigError(
+      `${section.where} may not be in a settings file; keep it in the private config file`
+    );
+  }
+  if (section !== void 0) {
+    const map = section.value;
+    if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
+      return {};
+    }
+    return { value: map, at: section.where };
+  }
+  if (hasLegacy) {
+    noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
+    return { value: legacy, at: `${where}.github` };
+  }
+  return {};
+}
+__name(githubAccessOf, "githubAccessOf");
+function withGithubSection(extensions, watch, webhooks, github, where) {
+  const section = extensions?.find((entry) => entry.name === "github");
+  if (section === void 0 && watch?.github === void 0 && webhooks?.github === void 0 && github.value === void 0) {
+    return extensions;
+  }
+  const value = {
+    ...watch?.github !== void 0 && { watch: watch.github },
+    ...webhooks?.github !== void 0 && { webhook: webhooks.github },
+    ...github.value !== void 0 && { access: github.value, accessAt: github.at }
+  };
+  return [
+    ...(extensions ?? []).filter((entry) => entry !== section),
+    { name: "github", value, where: section?.where ?? `${where}.extensions.github` }
+  ];
+}
+__name(withGithubSection, "withGithubSection");
 function parseExtensionSections(value, where, baseDir) {
   const map = expectMap2(value, where);
   const sections = [];

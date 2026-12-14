@@ -1365,9 +1365,9 @@ ${indent}`) + "'";
         start = start.replace(/\n+/g, `$&${indent}`);
       }
       const indentSize = indent ? "2" : "1";
-      let header2 = (startWithSpace ? indentSize : "") + chomp;
+      let header = (startWithSpace ? indentSize : "") + chomp;
       if (comment) {
-        header2 += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
+        header += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
         if (onComment)
           onComment();
       }
@@ -1382,11 +1382,11 @@ ${indent}`) + "'";
         }
         const body = foldFlowLines.foldFlowLines(`${start}${foldedValue}${end}`, indent, foldFlowLines.FOLD_BLOCK, foldOptions);
         if (!literalFallback)
-          return `>${header2}
+          return `>${header}
 ${indent}${body}`;
       }
       value = value.replace(/\n+/g, `$&${indent}`);
-      return `|${header2}
+      return `|${header}
 ${indent}${start}${value}${end}`;
     }
     __name(blockString, "blockString");
@@ -4564,10 +4564,10 @@ var require_resolve_block_scalar = __commonJS({
     var Scalar = require_Scalar();
     function resolveBlockScalar(ctx, scalar, onError) {
       const start = scalar.offset;
-      const header2 = parseBlockScalarHeader(scalar, ctx.options.strict, onError);
-      if (!header2)
+      const header = parseBlockScalarHeader(scalar, ctx.options.strict, onError);
+      if (!header)
         return { value: "", type: null, comment: "", range: [start, start, start] };
-      const type = header2.mode === ">" ? Scalar.Scalar.BLOCK_FOLDED : Scalar.Scalar.BLOCK_LITERAL;
+      const type = header.mode === ">" ? Scalar.Scalar.BLOCK_FOLDED : Scalar.Scalar.BLOCK_LITERAL;
       const lines = scalar.source ? splitLines(scalar.source) : [];
       let chompStart = lines.length;
       for (let i = lines.length - 1; i >= 0; --i) {
@@ -4578,26 +4578,26 @@ var require_resolve_block_scalar = __commonJS({
           break;
       }
       if (chompStart === 0) {
-        const value2 = header2.chomp === "+" && lines.length > 0 ? "\n".repeat(Math.max(1, lines.length - 1)) : "";
-        let end2 = start + header2.length;
+        const value2 = header.chomp === "+" && lines.length > 0 ? "\n".repeat(Math.max(1, lines.length - 1)) : "";
+        let end2 = start + header.length;
         if (scalar.source)
           end2 += scalar.source.length;
-        return { value: value2, type, comment: header2.comment, range: [start, end2, end2] };
+        return { value: value2, type, comment: header.comment, range: [start, end2, end2] };
       }
-      let trimIndent = scalar.indent + header2.indent;
-      let offset = scalar.offset + header2.length;
+      let trimIndent = scalar.indent + header.indent;
+      let offset = scalar.offset + header.length;
       let contentStart = 0;
       for (let i = 0; i < chompStart; ++i) {
         const [indent, content] = lines[i];
         if (content === "" || content === "\r") {
-          if (header2.indent === 0 && indent.length > trimIndent)
+          if (header.indent === 0 && indent.length > trimIndent)
             trimIndent = indent.length;
         } else {
           if (indent.length < trimIndent) {
             const message = "Block scalars with more-indented leading empty lines must use an explicit indentation indicator";
             onError(offset + indent.length, "MISSING_CHAR", message);
           }
-          if (header2.indent === 0)
+          if (header.indent === 0)
             trimIndent = indent.length;
           contentStart = i;
           if (trimIndent === 0 && !ctx.atRoot) {
@@ -4624,7 +4624,7 @@ var require_resolve_block_scalar = __commonJS({
         if (crlf)
           content = content.slice(0, -1);
         if (content && indent.length < trimIndent) {
-          const src = header2.indent ? "explicit indentation indicator" : "first line";
+          const src = header.indent ? "explicit indentation indicator" : "first line";
           const message = `Block scalar lines must not be less indented than their ${src}`;
           onError(offset - content.length - (crlf ? 2 : 1), "BAD_INDENT", message);
           indent = "";
@@ -4651,7 +4651,7 @@ var require_resolve_block_scalar = __commonJS({
           prevMoreIndented = false;
         }
       }
-      switch (header2.chomp) {
+      switch (header.chomp) {
         case "-":
           break;
         case "+":
@@ -4663,8 +4663,8 @@ var require_resolve_block_scalar = __commonJS({
         default:
           value += "\n";
       }
-      const end = start + header2.length + scalar.source.length;
-      return { value, type, comment: header2.comment, range: [start, end, end] };
+      const end = start + header.length + scalar.source.length;
+      return { value, type, comment: header.comment, range: [start, end, end] };
     }
     __name(resolveBlockScalar, "resolveBlockScalar");
     function parseBlockScalarHeader({ offset, props }, strict, onError) {
@@ -5528,10 +5528,10 @@ var require_cst_scalar = __commonJS({
             type = "QUOTE_DOUBLE";
             break;
           case "block-scalar": {
-            const header2 = token.props[0];
-            if (header2.type !== "block-scalar-header")
+            const header = token.props[0];
+            if (header.type !== "block-scalar-header")
               throw new Error("Invalid block scalar header");
-            type = header2.source[0] === ">" ? "BLOCK_FOLDED" : "BLOCK_LITERAL";
+            type = header.source[0] === ">" ? "BLOCK_FOLDED" : "BLOCK_LITERAL";
             break;
           }
           default:
@@ -5564,10 +5564,10 @@ var require_cst_scalar = __commonJS({
       const head = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
-        const header2 = token.props[0];
-        if (header2.type !== "block-scalar-header")
+        const header = token.props[0];
+        if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header2.source = head;
+        header.source = head;
         token.source = body;
       } else {
         const { offset } = token;
@@ -12936,7 +12936,7 @@ var require_abort_controller = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var eventTargetShim = require_event_target_shim();
-    var AbortSignal2 = class extends eventTargetShim.EventTarget {
+    var AbortSignal = class extends eventTargetShim.EventTarget {
       static {
         __name(this, "AbortSignal");
       }
@@ -12958,9 +12958,9 @@ var require_abort_controller = __commonJS({
         return aborted;
       }
     };
-    eventTargetShim.defineEventAttribute(AbortSignal2.prototype, "abort");
+    eventTargetShim.defineEventAttribute(AbortSignal.prototype, "abort");
     function createAbortSignal() {
-      const signal = Object.create(AbortSignal2.prototype);
+      const signal = Object.create(AbortSignal.prototype);
       eventTargetShim.EventTarget.call(signal);
       abortedFlags.set(signal, false);
       return signal;
@@ -12975,11 +12975,11 @@ var require_abort_controller = __commonJS({
     }
     __name(abortSignal, "abortSignal");
     var abortedFlags = /* @__PURE__ */ new WeakMap();
-    Object.defineProperties(AbortSignal2.prototype, {
+    Object.defineProperties(AbortSignal.prototype, {
       aborted: { enumerable: true }
     });
     if (typeof Symbol === "function" && typeof Symbol.toStringTag === "symbol") {
-      Object.defineProperty(AbortSignal2.prototype, Symbol.toStringTag, {
+      Object.defineProperty(AbortSignal.prototype, Symbol.toStringTag, {
         configurable: true,
         value: "AbortSignal"
       });
@@ -13027,11 +13027,11 @@ var require_abort_controller = __commonJS({
       });
     }
     exports.AbortController = AbortController;
-    exports.AbortSignal = AbortSignal2;
+    exports.AbortSignal = AbortSignal;
     exports.default = AbortController;
     module.exports = AbortController;
     module.exports.AbortController = module.exports["default"] = AbortController;
-    module.exports.AbortSignal = AbortSignal2;
+    module.exports.AbortSignal = AbortSignal;
   }
 });
 
@@ -22648,22 +22648,22 @@ var require_webhook = __commonJS({
     var platform_node_js_1 = require_platform_node();
     var frameworks_js_1 = require_frameworks();
     var debugErr = (0, platform_node_js_1.debug)("grammy:error");
-    var callbackAdapter = /* @__PURE__ */ __name((update, callback, header2, unauthorized = () => callback('"unauthorized"')) => ({
+    var callbackAdapter = /* @__PURE__ */ __name((update, callback, header, unauthorized = () => callback('"unauthorized"')) => ({
       update: Promise.resolve(update),
       respond: callback,
-      header: header2,
+      header,
       unauthorized
     }), "callbackAdapter");
     var adapters = { ...frameworks_js_1.adapters, callback: callbackAdapter };
-    function compareSecretToken(header2, token) {
+    function compareSecretToken(header, token) {
       if (token === void 0) {
         return true;
       }
-      if (header2 === void 0) {
+      if (header === void 0) {
         return false;
       }
       const encoder = new TextEncoder();
-      const headerBytes = encoder.encode(header2);
+      const headerBytes = encoder.encode(header);
       const tokenBytes = encoder.encode(token);
       if (headerBytes.length !== tokenBytes.length) {
         return false;
@@ -25000,7 +25000,7 @@ var require_jpeg_js = __commonJS({
 });
 
 // src/sidecar/main.ts
-import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync5, statSync as statSync3 } from "node:fs";
 import { rm as rm11 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -25013,134 +25013,6 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path2 from "node:path";
 import { inspect } from "node:util";
-
-// src/shared/github-access.ts
-var GITHUB_USER_ACTIONS = ["approve"];
-var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
-var DEFAULT_TOKEN_TTL_MINUTES = 50;
-var KEYS = [
-  "token-env",
-  "token-file",
-  "token-command",
-  "token-ttl-minutes",
-  "repos",
-  "user-auth"
-];
-var USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
-var CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
-function parseGithubAccess(value, where, resolvePath2) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be a map`);
-  }
-  const map = value;
-  for (const key of Object.keys(map)) {
-    if (!KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (${KEYS.join(", ")})`);
-    }
-  }
-  const given = ["token-env", "token-file", "token-command"].filter(
-    (key) => map[key] !== void 0 && map[key] !== null
-  );
-  if (given.length !== 1) {
-    throw new Error(`${where} needs one of token-env, token-file or token-command`);
-  }
-  if (map["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
-    throw new Error(`${where}.token-ttl-minutes is for token-command`);
-  }
-  let token;
-  if (given[0] === "token-env") {
-    const name = map["token-env"];
-    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
-      throw new Error(`${where}.token-env must be the name of an environment variable`);
-    }
-    token = { kind: "env", name };
-  } else if (given[0] === "token-file") {
-    const file = map["token-file"];
-    if (typeof file !== "string" || file.trim() === "") {
-      throw new Error(`${where}.token-file must be the path of the token's file`);
-    }
-    token = { kind: "file", path: resolvePath2(file.trim(), `${where}.token-file`) };
-  } else {
-    const command = map["token-command"];
-    const argv = typeof command === "string" ? [command] : command;
-    if (!Array.isArray(argv) || argv.length === 0 || argv.length > 20 || argv.some((part) => typeof part !== "string" || part === "")) {
-      throw new Error(
-        `${where}.token-command must be a program, or a list of the program and its arguments`
-      );
-    }
-    const [program, ...args] = argv;
-    const ttl = map["token-ttl-minutes"] ?? DEFAULT_TOKEN_TTL_MINUTES;
-    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 1 || ttl > 1440) {
-      throw new Error(`${where}.token-ttl-minutes must be a whole number from 1 to 1440`);
-    }
-    token = {
-      kind: "command",
-      argv: [resolvePath2(program, `${where}.token-command`), ...args],
-      ttlMs: ttl * 6e4
-    };
-  }
-  const repos = map.repos;
-  if (!Array.isArray(repos) || repos.length === 0) {
-    throw new Error(`${where}.repos must list the owner/name repositories apps may read`);
-  }
-  const list = [];
-  for (const repo of repos) {
-    if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-      throw new Error(`${where}.repos: ${JSON.stringify(repo)} is not owner/name`);
-    }
-    const lower = repo.toLowerCase();
-    if (!list.includes(lower)) {
-      list.push(lower);
-    }
-  }
-  const userAuth = map["user-auth"] === void 0 || map["user-auth"] === null ? void 0 : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath2);
-  return { token, repos: list, ...userAuth !== void 0 && { userAuth } };
-}
-__name(parseGithubAccess, "parseGithubAccess");
-function parseUserAuth(value, where, resolvePath2) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be a map`);
-  }
-  const map = value;
-  for (const key of Object.keys(map)) {
-    if (!USER_AUTH_KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
-    }
-  }
-  const clientId = map["client-id"];
-  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
-    throw new Error(`${where}.client-id must be the GitHub App's client id`);
-  }
-  const file = /* @__PURE__ */ __name((key) => {
-    const raw = map[key];
-    if (typeof raw !== "string" || raw.trim() === "") {
-      throw new Error(`${where}.${key} must be the path of a file`);
-    }
-    return resolvePath2(raw.trim(), `${where}.${key}`);
-  }, "file");
-  const clientSecretFile = file("client-secret-file");
-  const keyFile = file("key-file");
-  if (clientSecretFile === keyFile) {
-    throw new Error(`${where}: client-secret-file and key-file must be different files`);
-  }
-  const rawActions = map.actions ?? [];
-  if (!Array.isArray(rawActions)) {
-    throw new Error(`${where}.actions must be a list of ${GITHUB_USER_ACTIONS.join(", ")}`);
-  }
-  const actions = [];
-  for (const action of rawActions) {
-    if (!GITHUB_USER_ACTIONS.includes(action)) {
-      throw new Error(
-        `${where}.actions: ${JSON.stringify(action)} is not one of ${GITHUB_USER_ACTIONS.join(", ")}`
-      );
-    }
-    if (!actions.includes(action)) {
-      actions.push(action);
-    }
-  }
-  return { clientId, clientSecretFile, keyFile, actions };
-}
-__name(parseUserAuth, "parseUserAuth");
 
 // src/shared/identity.ts
 import { createHash, randomBytes } from "node:crypto";
@@ -25235,14 +25107,14 @@ function noteWarning(message) {
   sink?.push(message);
 }
 __name(noteWarning, "noteWarning");
-function checkUnknownKeys(map, known, where, fail2) {
+function checkUnknownKeys(map, known, where, fail) {
   for (const key of Object.keys(map)) {
     if (known.includes(key)) {
       continue;
     }
     const near = closest(key, known);
     if (sink === void 0) {
-      throw fail2(
+      throw fail(
         `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known.join(", ")})`
       );
     }
@@ -26089,6 +25961,21 @@ function parseLimits(value, model, at, errors) {
   return limits;
 }
 __name(parseLimits, "parseLimits");
+var CORE_HANDLER_TYPES = [
+  "static-json",
+  "storage",
+  "extension",
+  ...MODEL_ROUTE_TYPES
+];
+function extensionRouteOf(route2) {
+  const handler = route2.handler;
+  if (CORE_HANDLER_TYPES.includes(handler.type) || "spec" in handler) {
+    return route2;
+  }
+  const { type, ...params } = handler;
+  return { ...route2, handler: { type: "extension", routeType: type, params } };
+}
+__name(extensionRouteOf, "extensionRouteOf");
 function normalizeSpec(spec) {
   const ignored = [];
   const rawStorage = spec.storage ?? {};
@@ -26097,7 +25984,8 @@ function normalizeSpec(spec) {
   );
   const storage = parsedStorage ? spec.storage ?? {} : parseStorage(rawStorage, ignored);
   const routes = {};
-  for (const [name, route2] of Object.entries(spec.routes ?? {})) {
+  for (const [name, stored] of Object.entries(spec.routes ?? {})) {
+    const route2 = extensionRouteOf(stored);
     const written = route2.handler.spec;
     if (route2.access !== void 0 && route2.limits !== void 0 && written === void 0) {
       routes[name] = route2;
@@ -26197,13 +26085,8 @@ function parseRoutes(value, storage, errors, routeTypes) {
       }
     }
     const rawHandler = route2.handler;
-    const githubUser = rawHandler !== null && typeof rawHandler === "object" && rawHandler.type === "github-user";
-    if (githubUser && route2.method !== void 0) {
-      errors.push(`${at}.method: github-user routes have a method per sub-path; leave it out`);
-      continue;
-    }
     const extensionType = rawHandler !== null && typeof rawHandler === "object" && typeof rawHandler.type === "string" ? routeTypes?.get(rawHandler.type) : void 0;
-    const method = route2.method ?? (extensionType !== void 0 ? extensionType.methods?.[0] ?? "GET" : rawHandler !== null && typeof rawHandler === "object" && (rawHandler.type === "github" || githubUser) ? "GET" : "POST");
+    const method = route2.method ?? (extensionType !== void 0 ? extensionType.methods?.[0] ?? "GET" : "POST");
     if (method !== "GET" && method !== "POST") {
       errors.push(`${at}.method must be GET or POST`);
       continue;
@@ -26256,57 +26139,6 @@ function parseRoutes(value, storage, errors, routeTypes) {
         };
         break;
       }
-      case "github": {
-        const known = Object.keys(handler).filter((key) => !["type", "repo"].includes(key));
-        if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo)`);
-        }
-        const repo = handler.repo;
-        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
-          continue;
-        }
-        if (method !== "GET") {
-          errors.push(`${at}: github routes only read, so the method must be GET`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access: access2,
-          limits,
-          handler: { type: "github", repo: repo.toLowerCase() }
-        };
-        break;
-      }
-      case "github-user": {
-        const known = Object.keys(handler).filter(
-          (key) => !["type", "repo", "notify"].includes(key)
-        );
-        if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, repo, notify)`);
-        }
-        const repo = handler.repo;
-        if (typeof repo !== "string" || !GITHUB_REPO.test(repo)) {
-          errors.push(`${at}.handler.repo must be the owner/name of a GitHub repository`);
-          continue;
-        }
-        const notify = handler.notify;
-        if (notify !== void 0 && notify !== "owner" && !(typeof notify === "number" && Number.isSafeInteger(notify) && notify !== 0)) {
-          errors.push(`${at}.handler.notify must be "owner" or a chat id`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access: access2,
-          limits,
-          handler: {
-            type: "github-user",
-            repo: repo.toLowerCase(),
-            ...notify !== void 0 && { notify }
-          }
-        };
-        break;
-      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -26323,6 +26155,12 @@ function parseRoutes(value, storage, errors, routeTypes) {
         if (extensionType !== void 0) {
           const { type, ...params } = handler;
           const allowed = extensionType.methods ?? ["GET"];
+          if (allowed.length > 1 && route2.method !== void 0) {
+            errors.push(
+              `${at}.method: ${String(type)} routes have a method per sub-path; leave it out`
+            );
+            continue;
+          }
           if (!allowed.includes(method)) {
             errors.push(`${at}: ${String(type)} routes answer ${allowed.join(" or ")}`);
             continue;
@@ -26341,7 +26179,7 @@ function parseRoutes(value, storage, errors, routeTypes) {
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, github, github-user, triage, delegate or agent`
+          `${at}.handler.type must be static-json, storage, triage, delegate, agent or a type an extension brings`
         );
     }
   }
@@ -27109,17 +26947,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open7 = stack.pop();
-      if (open7 === void 0 || open7.name !== name2) {
+      const open6 = stack.pop();
+      if (open6 === void 0 || open6.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open7.type === "") {
+      if (open6.type === "") {
         continue;
       }
-      if (!(open7.name === "code" && stack.at(-1)?.name === "pre" && open7.extra.language)) {
-        out.add(open7.type, open7.start, open7.extra);
+      if (!(open6.name === "code" && stack.at(-1)?.name === "pre" && open6.extra.language)) {
+        out.add(open6.type, open6.start, open6.extra);
       } else {
-        stack.at(-1).extra.language = open7.extra.language;
+        stack.at(-1).extra.language = open6.extra.language;
       }
       continue;
     }
@@ -27142,7 +26980,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open7) => open7.type !== "");
+  const unclosed = stack.filter((open6) => open6.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -27309,7 +27147,7 @@ var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
 var MAX_PLACEHOLDER = 256;
 var MAX_TITLE = 256;
 var MAX_MESSAGE = 4096;
-var KEYS2 = [
+var KEYS = [
   "placeholder",
   "feedback",
   "group-users",
@@ -27333,7 +27171,7 @@ var LATER_TYPES = {
 };
 function parseInlineConfig(value, where, options = {}) {
   const map = expectMap(value, where);
-  rejectUnknown(map, KEYS2, where);
+  rejectUnknown(map, KEYS, where);
   const placeholder = map.placeholder;
   if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
     throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
@@ -28073,14 +27911,6 @@ var GITHUB_EVENTS = [
   "pr-reopened",
   "pr-ready-for-review"
 ];
-function githubEventName(kind, action) {
-  return action === "ready" ? "pr-ready-for-review" : `${kind}-${action}`;
-}
-__name(githubEventName, "githubEventName");
-function wantsApproveButton(watch, event) {
-  return watch.approveButton !== void 0 && event.kind === "pr" && event.state === "open" && event.draft !== true && (event.action === "opened" || event.action === "ready");
-}
-__name(wantsApproveButton, "wantsApproveButton");
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
@@ -28108,46 +27938,9 @@ var WATCH_PLACEHOLDERS = [
   "url"
 ];
 var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({author})\n{url}";
-var ICONS = {
-  "issue-opened": "\u{1F195}",
-  "issue-closed": "\u2705",
-  "issue-reopened": "\u{1F504}",
-  "pr-opened": "\u{1F500}",
-  "pr-closed": "\u{1F6AB}",
-  "pr-merged": "\u{1F7E3}",
-  "pr-reopened": "\u{1F504}",
-  "pr-ready-for-review": "\u{1F440}"
-};
-function watchValues(event) {
-  const name = githubEventName(event.kind, event.action);
-  const icon = name === "issue-closed" && event.stateReason === "not_planned" ? "\u{1F5D1}" : ICONS[name] ?? "\u2022";
-  return {
-    icon,
-    repo: event.repo,
-    number: String(event.number),
-    kind: event.kind === "pr" ? "PR" : "issue",
-    action: event.action === "ready" ? "ready for review" : event.action,
-    title: event.title,
-    author: event.author ?? "unknown",
-    state: event.state,
-    reason: event.stateReason?.replaceAll("_", " ") ?? "",
-    labels: event.labels.join(", "),
-    url: event.url
-  };
-}
-__name(watchValues, "watchValues");
-function describeRepoWatch(watch, intervalMs) {
-  const where = watch.chat === void 0 ? "" : ` in ${watch.chat}${watch.topic !== void 0 ? ` topic ${watch.topic}` : ""}`;
-  const events = watch.events.length === GITHUB_EVENTS.length ? "all events" : watch.events.join(", ");
-  const how = isPolled(watch) ? `every ${Math.round(intervalMs / 6e4)} min` : "by webhook";
-  const target = watch.session !== void 0 && watch.route !== "deterministic" ? ` (session ${watch.session})` : "";
-  return `github ${watch.repo} \u2192 ${watch.route}${target}${where}, ${events}, ${how}`;
-}
-__name(describeRepoWatch, "describeRepoWatch");
 
 // src/shared/webhooks.ts
 var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
-var GITHUB_WEBHOOK_PATH = "/webhooks/github";
 var HEALTH_PATH = "/health";
 var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
@@ -29081,32 +28874,12 @@ function parseConfigBody(text4, source, managed, options) {
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
         const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
-        let github;
-        if (bot.github !== void 0 && bot.github !== null) {
-          try {
-            github = parseGithubAccess(bot.github, `${where}.github`, normaliseDir);
-          } catch (cause) {
-            if (cause instanceof ConfigError) {
-              throw cause;
-            }
-            throw new ConfigError(cause.message);
-          }
-        }
+        const githubAccess = githubAccessOf(bot.github, extensions, where);
         for (const repoWatch of watch?.github?.repos ?? []) {
-          if (repoWatch.approveButton === void 0) {
-            continue;
-          }
-          const at = `${where}.watch.github.repos.${repoWatch.repo}.approve-button`;
-          if (apps === void 0) {
-            throw new ConfigError(`${at}: Approve buttons need apps: configured for this bot`);
-          }
-          if (github?.userAuth?.actions.includes("approve") !== true) {
+          if (repoWatch.approveButton !== void 0 && apps === void 0) {
             throw new ConfigError(
-              `${at}: Approve buttons need github.user-auth with actions: [approve] in the bot's config`
+              `${where}.watch.github.repos.${repoWatch.repo}.approve-button: Approve buttons need apps: configured for this bot`
             );
-          }
-          if (!github.repos.includes(repoWatch.repo)) {
-            throw new ConfigError(`${at}: the bot's github.repos doesn't list ${repoWatch.repo}`);
           }
         }
         let inline2;
@@ -29271,8 +29044,10 @@ function parseConfigBody(text4, source, managed, options) {
           ...watch !== void 0 && { watch },
           ...webhooks !== void 0 && { webhooks },
           ...apps !== void 0 && { apps },
-          ...github !== void 0 && { github },
-          ...extensions !== void 0 && { extensions },
+          ...(() => {
+            const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
+            return all === void 0 ? {} : { extensions: all };
+          })(),
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
@@ -29750,6 +29525,49 @@ function parseSidecar(value, base, where) {
 }
 __name(parseSidecar, "parseSidecar");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+function githubAccessOf(legacy, extensions, where) {
+  const section = extensions?.find((entry) => entry.name === "github");
+  const hasLegacy = legacy !== void 0 && legacy !== null;
+  if (section !== void 0 && hasLegacy) {
+    throw new ConfigError(
+      `${where}: github is set both in github: and in extensions.github; keep it in extensions.github`
+    );
+  }
+  if (section?.baseDir !== void 0) {
+    throw new ConfigError(
+      `${section.where} may not be in a settings file; keep it in the private config file`
+    );
+  }
+  if (section !== void 0) {
+    const map = section.value;
+    if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
+      return {};
+    }
+    return { value: map, at: section.where };
+  }
+  if (hasLegacy) {
+    noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
+    return { value: legacy, at: `${where}.github` };
+  }
+  return {};
+}
+__name(githubAccessOf, "githubAccessOf");
+function withGithubSection(extensions, watch, webhooks, github, where) {
+  const section = extensions?.find((entry) => entry.name === "github");
+  if (section === void 0 && watch?.github === void 0 && webhooks?.github === void 0 && github.value === void 0) {
+    return extensions;
+  }
+  const value = {
+    ...watch?.github !== void 0 && { watch: watch.github },
+    ...webhooks?.github !== void 0 && { webhook: webhooks.github },
+    ...github.value !== void 0 && { access: github.value, accessAt: github.at }
+  };
+  return [
+    ...(extensions ?? []).filter((entry) => entry !== section),
+    { name: "github", value, where: section?.where ?? `${where}.extensions.github` }
+  ];
+}
+__name(withGithubSection, "withGithubSection");
 function parseExtensionSections(value, where, baseDir) {
   const map = expectMap2(value, where);
   const sections = [];
@@ -32023,10 +31841,149 @@ function encodeSpanLine(span, resource, scope) {
 __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
-import { stat as stat14 } from "node:fs/promises";
+import { stat as stat13 } from "node:fs/promises";
 import path23 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/shared/buttons.ts
+var BUTTON_WHO = ["owner", "access"];
+function parseButtonWho(value, what = "who") {
+  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value;
+}
+__name(parseButtonWho, "parseButtonWho");
+var BUTTON_LIMITS = {
+  /** Buttons in one row. */
+  perRow: 8,
+  /** Buttons under one message. */
+  total: 100,
+  text: 64,
+  label: 256,
+  /** Telegram's limit for answerCallbackQuery text. */
+  toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
+  url: 2048,
+  /** Telegram's limit for copy_text. */
+  copy: 256
+};
+function parseButtons(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("buttons must be a list of rows, each a list of buttons");
+  }
+  let total = 0;
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0) {
+      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
+    }
+    if (row.length > BUTTON_LIMITS.perRow) {
+      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
+    }
+    total += row.length;
+    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
+  });
+  if (total > BUTTON_LIMITS.total) {
+    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
+  }
+  return rows;
+}
+__name(parseButtons, "parseButtons");
+function parseButton(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object with a text`);
+  }
+  const button = value;
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const unknown = Object.keys(button).filter((key) => !known.includes(key));
+  if (button.approve !== void 0) {
+    throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
+  }
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
+  if (kinds.length > 1) {
+    throw new Error(
+      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+    );
+  }
+  if (button.app !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
+      );
+    }
+    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
+      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
+    }
+    return { text: text4, app: button.app };
+  }
+  if (button.url !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
+    }
+    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
+    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
+      throw new Error(`${where}: url must start with https:// or tg://`);
+    }
+    return { text: text4, url };
+  }
+  if (button.copy !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
+      );
+    }
+    return { text: text4, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+  }
+  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
+  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
+  return {
+    text: text4,
+    ...label !== void 0 && { label },
+    ...toast !== void 0 && { toast },
+    ...reply !== void 0 && { reply },
+    ...who2 !== void 0 && { who: who2 }
+  };
+}
+__name(parseButton, "parseButton");
+function approveLabel(target) {
+  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
+}
+__name(approveLabel, "approveLabel");
+function parseApproveLabel(label) {
+  const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+    label
+  );
+  if (match === null) {
+    return void 0;
+  }
+  const [, app = "", repo = "", pr = "", sha = ""] = match;
+  return { app, repo, pr: Number(pr), sha };
+}
+__name(parseApproveLabel, "parseApproveLabel");
+var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
+function callbackOnly(button) {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
+}
+__name(callbackOnly, "callbackOnly");
+function textField(value, what, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
+  }
+  return value;
+}
+__name(textField, "textField");
+function isCallbackButton(button) {
+  return !("url" in button) && !("copy" in button) && !("app" in button);
+}
+__name(isCallbackButton, "isCallbackButton");
 
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
@@ -32606,172 +32563,6 @@ function defined(key, value) {
   return value === void 0 ? {} : { [key]: value };
 }
 __name(defined, "defined");
-
-// src/shared/buttons.ts
-var BUTTON_WHO = ["owner", "access"];
-function parseButtonWho(value, what = "who") {
-  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
-    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
-  }
-  return value;
-}
-__name(parseButtonWho, "parseButtonWho");
-var BUTTON_LIMITS = {
-  /** Buttons in one row. */
-  perRow: 8,
-  /** Buttons under one message. */
-  total: 100,
-  text: 64,
-  label: 256,
-  /** Telegram's limit for answerCallbackQuery text. */
-  toast: 200,
-  /** A private reply to a press: one message. */
-  reply: 4096,
-  url: 2048,
-  /** Telegram's limit for copy_text. */
-  copy: 256
-};
-function parseButtons(value) {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error("buttons must be a list of rows, each a list of buttons");
-  }
-  let total = 0;
-  const rows = value.map((row, r) => {
-    if (!Array.isArray(row) || row.length === 0) {
-      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
-    }
-    if (row.length > BUTTON_LIMITS.perRow) {
-      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
-    }
-    total += row.length;
-    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
-  });
-  if (total > BUTTON_LIMITS.total) {
-    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
-  }
-  return rows;
-}
-__name(parseButtons, "parseButtons");
-function parseButton(value, where) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be an object with a text`);
-  }
-  const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "approve"];
-  const unknown = Object.keys(button).filter((key) => !known.includes(key));
-  if (unknown.length > 0) {
-    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
-  }
-  const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy", "app", "approve"].filter((key) => button[key] !== void 0);
-  if (kinds.length > 1) {
-    throw new Error(
-      `${where}: a button is one of a link (url), a copy button (copy), an app button (app) or an Approve button (approve)`
-    );
-  }
-  if (button.approve !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not Approve buttons`
-      );
-    }
-    return { text: text4, approve: parseApproveTarget(button.approve, `${where} approve`) };
-  }
-  if (button.app !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
-      );
-    }
-    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
-      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
-    }
-    return { text: text4, app: button.app };
-  }
-  if (button.url !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
-    }
-    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
-    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
-      throw new Error(`${where}: url must start with https:// or tg://`);
-    }
-    return { text: text4, url };
-  }
-  if (button.copy !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
-      );
-    }
-    return { text: text4, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
-  }
-  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
-  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
-  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
-  const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
-  return {
-    text: text4,
-    ...label !== void 0 && { label },
-    ...toast !== void 0 && { toast },
-    ...reply !== void 0 && { reply },
-    ...who2 !== void 0 && { who: who2 }
-  };
-}
-__name(parseButton, "parseButton");
-var REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-function parseApproveTarget(value, where = "approve") {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be {repo, pr, app}`);
-  }
-  const target = value;
-  const unknown = Object.keys(target).filter((key) => !["repo", "pr", "app"].includes(key));
-  if (unknown.length > 0) {
-    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
-  }
-  if (typeof target.repo !== "string" || !REPO.test(target.repo) || target.repo.includes("..")) {
-    throw new Error(`${where}.repo must be owner/name`);
-  }
-  if (typeof target.pr !== "number" || !Number.isInteger(target.pr) || target.pr < 1 || target.pr > 9999999999) {
-    throw new Error(`${where}.pr must be a pull request number`);
-  }
-  if (typeof target.app !== "string" || !APP_ID2.test(target.app)) {
-    throw new Error(`${where}.app must be an app's id (3-40 of a-z, 0-9 and -)`);
-  }
-  return { repo: target.repo.toLowerCase(), pr: target.pr, app: target.app };
-}
-__name(parseApproveTarget, "parseApproveTarget");
-function approveLabel(target) {
-  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
-}
-__name(approveLabel, "approveLabel");
-function parseApproveLabel(label) {
-  const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
-    label
-  );
-  if (match === null) {
-    return void 0;
-  }
-  const [, app = "", repo = "", pr = "", sha = ""] = match;
-  return { app, repo, pr: Number(pr), sha };
-}
-__name(parseApproveLabel, "parseApproveLabel");
-var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
-function callbackOnly(button) {
-  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
-}
-__name(callbackOnly, "callbackOnly");
-function textField(value, what, max) {
-  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
-    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
-  }
-  return value;
-}
-__name(textField, "textField");
-function isCallbackButton(button) {
-  return !("url" in button) && !("copy" in button) && !("app" in button) && !("approve" in button);
-}
-__name(isCallbackButton, "isCallbackButton");
 
 // src/shared/chat-actions.ts
 var CHAT_ACTIONS = [
@@ -37169,235 +36960,14 @@ function readCapability(key, app, capability) {
 ${session}`)) ? session : void 0;
 }
 __name(readCapability, "readCapability");
-function bearerOf(header2) {
-  if (typeof header2 !== "string") {
+function bearerOf(header) {
+  if (typeof header !== "string") {
     return void 0;
   }
-  const match = /^Bearer ([A-Za-z0-9_.-]{1,512})$/.exec(header2.trim());
+  const match = /^Bearer ([A-Za-z0-9_.-]{1,512})$/.exec(header.trim());
   return match?.[1];
 }
 __name(bearerOf, "bearerOf");
-
-// src/sidecar/approve-buttons.ts
-var CONFIRM_MS = 3e4;
-var REFUSALS = {
-  not_allowed: "This bot doesn't allow approving (github.user-auth.actions).",
-  not_signed_in: "Sign in to GitHub in the app first.",
-  expired: "Your GitHub sign-in ran out: sign in again in the app.",
-  rate_limited: "Too many approvals just now: try again in a minute.",
-  not_found: "GitHub can't find that pull request (or you can't see it).",
-  closed: "That pull request isn't open any more.",
-  stale_head: "The pull request changed since this message: look at it again.",
-  own_pr: "That's your own pull request: GitHub doesn't let you approve it.",
-  no_permission: "You can't push to that repository, so your approval wouldn't count.",
-  github: "GitHub didn't take the approval: try again later."
-};
-var ApproveButtons = class {
-  static {
-    __name(this, "ApproveButtons");
-  }
-  #apps;
-  #now;
-  /** First taps waiting for the second: `<user>:<button>` → when they expire. */
-  #armed = /* @__PURE__ */ new Map();
-  constructor(apps, now = Date.now) {
-    this.#apps = apps;
-    this.#now = now;
-  }
-  /**
-   * Reads the head of each Approve button's pull request (with the bot's token)
-   * and checks the button can work: apps are set up, the bot allows
-   * approving, the app exists and has a `github-user` route for that
-   * repository. Throws an Error saying what is missing; rows without Approve
-   * buttons come back as they are.
-   */
-  async resolve(rows) {
-    if (!rows.some((row) => row.some((button) => "approve" in button))) {
-      return rows;
-    }
-    const heads = /* @__PURE__ */ new Map();
-    const out = [];
-    for (const row of rows) {
-      const resolved = [];
-      for (const button of row) {
-        if (!("approve" in button)) {
-          resolved.push(button);
-          continue;
-        }
-        const target = button.approve;
-        const key = `${target.repo}#${target.pr}`;
-        let sha = heads.get(key);
-        if (sha === void 0) {
-          sha = await this.#head(target);
-          heads.set(key, sha);
-        }
-        resolved.push({ text: button.text, approve: { ...target, sha } });
-      }
-      out.push(resolved);
-    }
-    return out;
-  }
-  async #head(target) {
-    const apps = this.#apps();
-    if (apps === void 0) {
-      throw new Error("Approve buttons need Mini Apps, which aren't set up for this bot");
-    }
-    const users = apps.githubUsers;
-    if (users === void 0 || !users.approves) {
-      throw new Error(
-        "Approve buttons need github.user-auth with actions: [approve] in the bot's config"
-      );
-    }
-    const app = apps.get(target.app);
-    if (app === void 0 || app.discardedAt !== void 0) {
-      throw new Error(`there is no app ${target.app}`);
-    }
-    if (routeFor(app, target.repo) === void 0) {
-      throw new Error(
-        `app ${target.app} has no github-user route for ${target.repo}, so nobody could sign in for it`
-      );
-    }
-    const github = apps.github;
-    if (github === void 0 || !github.allows(target.repo)) {
-      throw new Error(`the bot's github.repos doesn't list ${target.repo}`);
-    }
-    const answer2 = await github.get(
-      target.repo,
-      ["pulls", String(target.pr)],
-      new URLSearchParams()
-    );
-    if (answer2.status !== 200) {
-      throw new Error(
-        answer2.status === 304 ? "GitHub's answer for the pull request was empty" : `couldn't read ${target.repo}#${target.pr} from GitHub: ${answer2.message}`
-      );
-    }
-    let pull;
-    try {
-      pull = JSON.parse(answer2.body.toString("utf8"));
-    } catch {
-      throw new Error(`GitHub's answer for ${target.repo}#${target.pr} isn't JSON`);
-    }
-    if (pull.state !== "open") {
-      throw new Error(`${target.repo}#${target.pr} isn't open`);
-    }
-    const sha = pull.head?.sha;
-    if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
-      throw new Error(`GitHub gave no head commit for ${target.repo}#${target.pr}`);
-    }
-    return sha.toLowerCase();
-  }
-  /**
-   * A press of an Approve button (`buttonId`) by `userId`. The presser must be
-   * able to open the app; a first tap only arms the button for
-   * {@link CONFIRM_MS}; the second approves as the presser, with their own
-   * sign-in, at the head the message showed.
-   */
-  async press(input) {
-    const { userId, target } = input;
-    const apps = this.#apps();
-    const users = apps?.githubUsers;
-    if (apps === void 0 || users === void 0) {
-      return {
-        toast: "GitHub sign-in isn't set up for this bot any more.",
-        alert: true,
-        outcome: "unavailable"
-      };
-    }
-    const found = apps.get(target.app);
-    const app = found?.discardedAt === void 0 ? found : void 0;
-    const route2 = app === void 0 ? void 0 : routeFor(app, target.repo);
-    if (app === void 0 || route2 === void 0) {
-      return { toast: "The app behind this button is gone.", alert: true, outcome: "unavailable" };
-    }
-    if (await apps.openerAccess(app.spec.access, userId) === void 0) {
-      return {
-        toast: `Only people who may open ${app.title} can approve from here.`,
-        alert: true,
-        outcome: "no-access"
-      };
-    }
-    const link = users.linkOf(userId);
-    if (link === void 0 || link.state !== "active") {
-      this.#armed.delete(`${userId}:${input.buttonId}`);
-      const signInLink = apps.directLink(app, `pr-${target.pr}`);
-      return {
-        toast: link?.state === "expired" ? `Your GitHub sign-in ran out: sign in again in ${app.title}.` : `Sign in to GitHub in ${app.title} first.`,
-        alert: true,
-        outcome: "sign-in",
-        ...signInLink !== void 0 && { signInLink }
-      };
-    }
-    const key = `${userId}:${input.buttonId}`;
-    const now = this.#now();
-    this.#sweep(now);
-    const armed = this.#armed.get(key);
-    if (armed === void 0 || armed < now) {
-      this.#armed.set(key, now + CONFIRM_MS);
-      return {
-        toast: `Tap Approve again within ${CONFIRM_MS / 1e3} seconds to approve #${target.pr} as @${link.login}.`,
-        alert: true,
-        outcome: "armed"
-      };
-    }
-    this.#armed.delete(key);
-    const result = await users.approve({
-      userId,
-      app: app.id,
-      repo: target.repo,
-      number: target.pr,
-      sha: target.sha
-    });
-    if (!result.ok) {
-      const signInLink = result.reason === "expired" || result.reason === "not_signed_in" ? apps.directLink(app, `pr-${target.pr}`) : void 0;
-      return {
-        toast: REFUSALS[result.reason],
-        alert: true,
-        outcome: `refused:${result.reason}`,
-        ...signInLink !== void 0 && { signInLink }
-      };
-    }
-    if (route2.notify !== void 0) {
-      await apps.notifyGithubAction(
-        route2.notify,
-        `\u2705 ${result.login} approved ${target.repo}#${target.pr}${result.title === "" ? "" : ` "${result.title}"`} from a message button${result.url === void 0 ? "" : `
-${result.url}`}`
-      );
-    }
-    return {
-      toast: `Approved #${target.pr} as @${result.login}.`,
-      alert: false,
-      outcome: "approved"
-    };
-  }
-  #sweep(now) {
-    for (const [key, until] of this.#armed) {
-      if (until < now) {
-        this.#armed.delete(key);
-      }
-    }
-  }
-};
-function watchPostButtons(target, link) {
-  const linkRow = link === void 0 ? [] : [[{ text: "Open in app", url: link }]];
-  return {
-    approve: [[{ text: `\u2705 Approve #${target.pr}`, approve: { ...target } }], ...linkRow],
-    linkOnly: linkRow.length === 0 ? void 0 : linkRow
-  };
-}
-__name(watchPostButtons, "watchPostButtons");
-function routeFor(app, repo) {
-  if (app.spec.isolation === "sandbox") {
-    return void 0;
-  }
-  for (const route2 of Object.values(app.spec.routes)) {
-    const handler = route2.handler;
-    if (handler.type === "github-user" && handler.repo.toLowerCase() === repo) {
-      return handler;
-    }
-  }
-  return void 0;
-}
-__name(routeFor, "routeFor");
 
 // src/sidecar/apps-http.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
@@ -38908,14 +38478,6 @@ var AppsService = class {
   get config() {
     return this.#deps.config;
   }
-  /** The GitHub proxy for `github` routes, when the bot has one. */
-  get github() {
-    return this.#deps.github;
-  }
-  /** People's GitHub sign-ins for `github-user` routes, when the bot has `github.user-auth`. */
-  get githubUsers() {
-    return this.#deps.githubUsers;
-  }
   /** The route types the bot's extensions registered, and where their requests go. */
   get extensionRoutes() {
     return this.#deps.extensionRoutes;
@@ -38923,26 +38485,6 @@ var AppsService = class {
   #routeTypes() {
     const types = this.#deps.extensionRoutes?.types();
     return types === void 0 || types.size === 0 ? {} : { routeTypes: types };
-  }
-  /**
-   * Tells whoever a github-user route names (`notify`) of a write made through
-   * it. A failure is logged, never shown to the page: the write is done.
-   */
-  async notifyGithubAction(notify, text4) {
-    try {
-      if (notify === "owner") {
-        await this.#deps.notifyOwner(text4);
-      } else if (this.#deps.notifyChat !== void 0) {
-        await this.#deps.notifyChat(notify, text4);
-      } else {
-        throw new Error("no way to post to a chat");
-      }
-    } catch (cause) {
-      this.#deps.events.warn("apps.github_notify_failed", "couldn't tell of a GitHub action", {
-        target: notify === "owner" ? "owner" : String(notify),
-        error: cause.message.slice(0, 120)
-      });
-    }
   }
   get basePath() {
     return this.#deps.basePath;
@@ -39695,9 +39237,6 @@ var AppsService = class {
   async sweep() {
     const now = this.#now();
     this.#deps.store.prune(now, SESSION_IDLE_MS, SESSION_MAX_MS);
-    await this.#deps.githubUsers?.forgetWithoutAccess(
-      (userId) => this.#deps.accessOf(userId) !== "none"
-    );
     const unusedAfter = this.#unusedAfter();
     for (const app of [...this.#apps.values()]) {
       if (app.discardedAt !== void 0) {
@@ -40731,8 +40270,9 @@ var AppsHttp = class {
       await this.#auth(req, res, app, headers);
       return;
     }
-    if (rest === `${TC_SEGMENT}/github/callback`) {
-      this.#githubCallback(req, res, app);
+    const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
+    if (openPage !== void 0 && !openPage.session) {
+      await this.#extensionPage(req, res, app, openPage, void 0, headers);
       return;
     }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
@@ -40948,8 +40488,9 @@ var AppsHttp = class {
       await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
       return;
     }
-    if (sub === "github/finish") {
-      await this.#githubFinish(req, res, app, person2, headers);
+    const page2 = this.#pageAt(sub);
+    if (page2?.session === true) {
+      await this.#extensionPage(req, res, app, page2, person2, headers);
       return;
     }
     if (sub.startsWith("api/")) {
@@ -40961,7 +40502,7 @@ var AppsHttp = class {
       }
       const asked = method === "HEAD" ? "GET" : method;
       const extensionMethods = route2.handler.type === "extension" ? this.#apps.extensionRoutes?.types().get(route2.handler.routeType)?.methods : void 0;
-      if (asked !== route2.method && route2.handler.type !== "github-user" && !(extensionMethods?.includes(asked) ?? false)) {
+      if (asked !== route2.method && !(extensionMethods?.includes(asked) ?? false)) {
         json(res, 405, headers, error("bad_request", `${name} answers ${route2.method}`));
         return;
       }
@@ -40999,12 +40540,6 @@ var AppsHttp = class {
         case "storage":
           await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
           return;
-        case "github":
-          await this.#githubRoute(req, res, route2.handler.repo, restPath, headers);
-          return;
-        case "github-user":
-          await this.#githubUserRoute(req, res, app, route2.handler, restPath, person2, headers);
-          return;
         case "extension":
           await this.#extensionRoute(req, res, app, name, route2, restPath, person2, headers);
           return;
@@ -41022,277 +40557,6 @@ var AppsHttp = class {
       return;
     }
     json(res, 404, headers, error("not_found", "not found"));
-  }
-  /**
-   * A `github` route (#186): `_tc/api/<route>/<path>?<query>`, one read-only
-   * GitHub REST read of the route's repository, asked with the bot's token
-   * (which never reaches the page). Without a token: 503, so the page can
-   * fall back to asking GitHub itself.
-   */
-  async #githubRoute(req, res, repo, restPath, headers) {
-    const proxy = this.#apps.github;
-    if (proxy === void 0) {
-      json(res, 503, headers, error("unavailable", "the bot has no GitHub token configured"));
-      return;
-    }
-    const raw = req.headers["if-none-match"];
-    const answer2 = await proxy.get(
-      repo,
-      restPath.filter((part, at) => !(part === "" && at === restPath.length - 1)),
-      queryOf(req),
-      typeof raw === "string" ? raw : void 0
-    );
-    if (answer2.status === 304) {
-      res.writeHead(304, { ...headers, ...answer2.headers });
-      res.end();
-      return;
-    }
-    if (answer2.status === 200) {
-      res.writeHead(200, {
-        ...headers,
-        ...answer2.headers,
-        "content-type": "application/json; charset=utf-8",
-        "content-length": String(answer2.body.length)
-      });
-      res.end(req.method === "HEAD" ? void 0 : answer2.body);
-      return;
-    }
-    json(res, answer2.status, headers, error(answer2.code, answer2.message), answer2.headers);
-  }
-  /**
-   * A `github-user` route (docs/design/github-user-sign-in.md):
-   * `GET me` (the person's sign-in and write permission on the route's
-   * repository), `POST start` (`{ "return"?: a path inside the mount }`:
-   * GitHub's authorize URL, to navigate to), `POST signout` and
-   * `POST pulls/<n>/approve` (`{ "sha": the head the page showed }`). The
-   * person's tokens stay in the sidecar.
-   */
-  async #githubUserRoute(req, res, app, handler, restPath, person2, headers) {
-    const repo = handler.repo;
-    const users = this.#apps.githubUsers;
-    if (users === void 0) {
-      json(res, 503, headers, error("unavailable", "the bot has no GitHub sign-in configured"));
-      return;
-    }
-    if (app.spec.isolation === "sandbox") {
-      json(
-        res,
-        404,
-        headers,
-        error("not_found", "GitHub sign-in isn't available to sandboxed apps yet")
-      );
-      return;
-    }
-    if (person2.userId === void 0 || person2.hash === void 0) {
-      json(res, 403, headers, error("forbidden", "sign in to the app first"));
-      return;
-    }
-    if (!(this.#apps.github?.allows(repo) ?? false)) {
-      json(res, 403, headers, error("forbidden", "the bot doesn't allow apps that repository"));
-      return;
-    }
-    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
-    const action = restPath.join("/");
-    if (action === "me") {
-      if (method !== "GET") {
-        json(res, 405, headers, error("bad_request", "me answers GET"));
-        return;
-      }
-      json(res, 200, headers, await users.me(person2.userId, repo));
-      return;
-    }
-    if (action === "start" || action === "signout") {
-      if (method !== "POST") {
-        json(res, 405, headers, error("bad_request", `${action} answers POST`));
-        return;
-      }
-    }
-    if (action === "start") {
-      const body = await readJson(req, 4096);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      const mountPath = `${this.#apps.basePath}${app.mount}`;
-      const asked = body.value?.return;
-      const returnTo = asked === void 0 ? mountPath : returnPathOf(asked, mountPath);
-      if (returnTo === void 0) {
-        json(
-          res,
-          400,
-          headers,
-          error("bad_request", `return must be a path inside ${mountPath}, without a fragment`)
-        );
-        return;
-      }
-      const started = users.start({
-        userId: person2.userId,
-        app: app.id,
-        sessionHash: person2.hash,
-        redirectUri: `${this.#publicUrl}${app.mount}${TC_SEGMENT}/github/callback`,
-        returnTo
-      });
-      json(res, 200, headers, { url: started.url });
-      return;
-    }
-    if (action === "signout") {
-      await users.signOut(person2.userId);
-      this.#apps.channels.push(app.id, {
-        channel: "user",
-        type: "github.signed-out",
-        data: {},
-        audience: { userId: person2.userId }
-      });
-      json(res, 200, headers, { signedIn: false });
-      return;
-    }
-    const approve = /^pulls\/([1-9][0-9]{0,9})\/approve$/.exec(action);
-    if (approve !== null) {
-      if (method !== "POST") {
-        json(res, 405, headers, error("bad_request", "approve answers POST"));
-        return;
-      }
-      const body = await readJson(req, 1024);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      const sha = body.value?.sha;
-      if (typeof sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
-        json(
-          res,
-          400,
-          headers,
-          error("bad_request", "sha must be the pull request's head commit the page showed")
-        );
-        return;
-      }
-      const number = Number(approve[1]);
-      const result = await users.approve({
-        userId: person2.userId,
-        app: app.id,
-        repo,
-        number,
-        sha: sha.toLowerCase()
-      });
-      if (!result.ok) {
-        const [status, text4] = APPROVE_REFUSALS[result.reason];
-        json(
-          res,
-          status,
-          headers,
-          error(result.reason, text4),
-          result.retryAfter !== void 0 ? { "retry-after": String(result.retryAfter) } : {}
-        );
-        return;
-      }
-      if (handler.notify !== void 0) {
-        await this.#apps.notifyGithubAction(
-          handler.notify,
-          `\u2705 ${result.login} approved ${repo}#${number}${result.title === "" ? "" : ` "${result.title}"`} in ${app.spec.title}${result.url === void 0 ? "" : `
-${result.url}`}`
-        );
-      }
-      json(res, 200, headers, {
-        approved: true,
-        login: result.login,
-        ...result.url !== void 0 && { url: result.url }
-      });
-      return;
-    }
-    json(
-      res,
-      404,
-      headers,
-      error("not_found", "github-user routes answer me, start, signout and pulls/<n>/approve")
-    );
-  }
-  /**
-   * `<mount>_tc/github/callback?code=&state=`: where GitHub sends the person
-   * back. Answered without a session check by a small page that posts the
-   * code and state to `_tc/github/finish` from the app's own origin, so the
-   * app's session cookie (even a SameSite=Strict one, which a cross-site
-   * redirect wouldn't carry) goes along, and the sign-in is checked against
-   * the session that started it. The code is taken out of the address first.
-   */
-  #githubCallback(req, res, app) {
-    if (req.method !== "GET") {
-      plain(res, 405, "GET only");
-      return;
-    }
-    const mountPath = `${this.#apps.basePath}${app.mount}`;
-    const finish = `${mountPath}${TC_SEGMENT}/github/finish`;
-    const nonce = randomBytes9(16).toString("base64");
-    const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
-    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
-    res.writeHead(200, {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#origin}${finish}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff"
-    });
-    res.end(body);
-  }
-  /** `_tc/github/finish`: the callback page's POST, with the app session. */
-  async #githubFinish(req, res, app, person2, headers) {
-    const users = this.#apps.githubUsers;
-    if (req.method !== "POST") {
-      json(res, 405, headers, error("bad_request", "POST only"));
-      return;
-    }
-    if (users === void 0 || person2.userId === void 0 || person2.hash === void 0) {
-      json(res, 404, headers, error("not_found", "no GitHub sign-in here"));
-      return;
-    }
-    const wait = this.#limit(`${app.id}:github-finish`, req, person2, AUTH_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many sign-ins"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    const body = await readJson(req, 4096);
-    if (!body.ok) {
-      json(res, body.status, headers, error(body.code, body.message));
-      return;
-    }
-    const value = body.value ?? {};
-    const text4 = /* @__PURE__ */ __name((field2) => typeof field2 === "string" && /^[A-Za-z0-9._~-]{1,512}$/.test(field2) ? field2 : void 0, "text");
-    const state = text4(value.state);
-    if (state === void 0) {
-      json(res, 400, headers, { reason: "expired" });
-      return;
-    }
-    const code = text4(value.code);
-    const refused = value.error === void 0 ? void 0 : text4(value.error) ?? "error";
-    const outcome = await users.finish({
-      state,
-      ...code !== void 0 && { code },
-      ...refused !== void 0 && { error: refused },
-      userId: person2.userId,
-      app: app.id,
-      sessionHash: person2.hash
-    });
-    if (!outcome.ok) {
-      json(
-        res,
-        outcome.reason === "unavailable" || outcome.reason === "github" ? 502 : 400,
-        headers,
-        {
-          reason: outcome.reason,
-          ...outcome.returnTo !== void 0 && { return: outcome.returnTo }
-        }
-      );
-      return;
-    }
-    this.#apps.channels.push(app.id, {
-      channel: "user",
-      type: "github.signed-in",
-      data: { login: outcome.login },
-      audience: { userId: person2.userId }
-    });
-    json(res, 200, headers, { return: outcome.returnTo, login: outcome.login });
   }
   /**
    * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
@@ -41390,42 +40654,97 @@ ${result.url}`}`
     }
     try {
       const answer2 = await routes.handle(handler.routeType, {
-        app: { id: app.id },
+        app: this.#appContext(app),
         route: { name, params: handler.params },
         method: req.method === "HEAD" ? "GET" : req.method ?? "GET",
         path: restPath,
         query: queryOf(req),
-        headers: Object.fromEntries(
-          Object.entries(req.headers).map(([key, value]) => [
-            key,
-            Array.isArray(value) ? value.join(", ") : value
-          ])
-        ),
+        headers: headersOf(req),
         ...body !== void 0 && { body },
-        ...person2.userId !== void 0 && { person: { userId: person2.userId } }
+        ...this.#personOf(person2)
       });
-      if (answer2.status === 304) {
-        res.writeHead(304, { ...headers, ...answer2.headers });
-        res.end();
-        return;
-      }
-      if (answer2.body === void 0) {
-        json(res, answer2.status, headers, answer2.json ?? null, answer2.headers);
-        return;
-      }
-      const raw = typeof answer2.body === "string" ? Buffer.from(answer2.body) : answer2.body;
-      res.writeHead(answer2.status, {
-        ...headers,
-        ...answer2.headers,
-        "content-type": answer2.contentType ?? "application/octet-stream",
-        "content-length": String(raw.length)
-      });
-      res.end(req.method === "HEAD" ? void 0 : raw);
+      sendExtensionAnswer(req, res, headers, answer2);
     } catch (cause) {
       this.#apps.events.warn("apps.extension_route_failed", "an extension route failed", {
         app: app.id,
         route: name,
         type: handler.routeType,
+        error: cause instanceof Error ? cause.message : String(cause)
+      });
+      json(res, 500, headers, error("internal", "the extension failed"));
+    }
+  }
+  /** The app as an extension sees it. */
+  #appContext(app) {
+    return {
+      id: app.id,
+      title: app.spec.title,
+      mountPath: `${this.#apps.basePath}${app.mount}`,
+      url: `${this.#publicUrl}${app.mount}`,
+      isolation: app.spec.isolation
+    };
+  }
+  #personOf(person2) {
+    return person2?.userId === void 0 ? {} : {
+      person: {
+        userId: person2.userId,
+        ...person2.hash !== void 0 && { session: person2.hash }
+      }
+    };
+  }
+  /** An extension's app page at `<extension>/<path>` (after `_tc/`), if one is registered. */
+  #pageAt(sub) {
+    const slash = sub.indexOf("/");
+    if (slash <= 0) {
+      return void 0;
+    }
+    return this.#apps.extensionRoutes?.page?.(sub.slice(0, slash), sub.slice(slash + 1));
+  }
+  /** `_tc/<extension>/<path>`: an extension's page, with the app session when it asks for one. */
+  async #extensionPage(req, res, app, page2, person2, headers) {
+    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
+    const methods = page2.methods ?? ["GET"];
+    if (!methods.includes(method)) {
+      json(res, 405, headers, error("bad_request", `${methods.join(" or ")} only`));
+      return;
+    }
+    if (page2.rate !== void 0) {
+      const wait = this.#limit(
+        `${app.id}:page:${page2.path}`,
+        req,
+        person2 ?? { access: "public" },
+        page2.rate
+      );
+      if (wait !== void 0) {
+        json(res, 429, headers, error("rate_limited", "too many requests"), {
+          "retry-after": String(wait)
+        });
+        return;
+      }
+    }
+    let body;
+    if (method === "POST") {
+      const read = await readJson(req, 4096);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    try {
+      const answer2 = await page2.handle({
+        app: this.#appContext(app),
+        method,
+        query: queryOf(req),
+        headers: headersOf(req),
+        ...body !== void 0 && { body },
+        ...page2.session ? this.#personOf(person2) : {}
+      });
+      sendExtensionAnswer(req, res, headers, answer2);
+    } catch (cause) {
+      this.#apps.events.warn("apps.extension_page_failed", "an extension's app page failed", {
+        app: app.id,
+        page: page2.path,
         error: cause instanceof Error ? cause.message : String(cause)
       });
       json(res, 500, headers, error("internal", "the extension failed"));
@@ -41589,10 +40908,10 @@ ${result.url}`}`
     const query = queryOf(req);
     const asked = query.get("channels");
     const channels = asked === null || asked === "" ? void 0 : new Set(asked.split(",").filter((name) => /^_?[a-z][a-z0-9-]{0,39}$/.test(name)));
-    const header2 = req.headers["last-event-id"];
-    const lastEventId = typeof header2 === "string" ? header2 : query.get("last") ?? void 0;
+    const header = req.headers["last-event-id"];
+    const lastEventId = typeof header === "string" ? header : query.get("last") ?? void 0;
     const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
-    let open7 = true;
+    let open6 = true;
     let started = false;
     const opened = this.#apps.channels.subscribe(
       {
@@ -41604,7 +40923,7 @@ ${result.url}`}`
         key,
         ...channels !== void 0 && { channels },
         write: /* @__PURE__ */ __name((text4) => {
-          if (!open7 || res.writableEnded || res.destroyed) {
+          if (!open6 || res.writableEnded || res.destroyed) {
             return false;
           }
           if (!started) {
@@ -41620,7 +40939,7 @@ ${result.url}`}`
           return true;
         }, "write"),
         end: /* @__PURE__ */ __name(() => {
-          open7 = false;
+          open6 = false;
           if (!res.writableEnded) {
             res.end();
           }
@@ -41645,7 +40964,7 @@ ${result.url}`}`
       return;
     }
     res.on("close", () => {
-      open7 = false;
+      open6 = false;
       opened.close();
     });
   }
@@ -41787,17 +41106,6 @@ function rightAllows(right, person2) {
   return right === "access" || person2.access === "owner";
 }
 __name(rightAllows, "rightAllows");
-function returnPathOf(value, mountPath) {
-  if (typeof value !== "string" || value.length > 1024 || !value.startsWith(mountPath)) {
-    return void 0;
-  }
-  const [pathPart = "", query, ...more] = value.split("?");
-  if (more.length > 0 || !REQUEST_PATH.test(pathPart) || pathPart.split("/").some((part) => part === "." || part === "..") || query !== void 0 && !/^[A-Za-z0-9._~=&%+-]*$/.test(query)) {
-    return void 0;
-  }
-  return value;
-}
-__name(returnPathOf, "returnPathOf");
 function queryOf(req) {
   const url = req.url ?? "";
   const at = url.indexOf("?");
@@ -41840,11 +41148,11 @@ async function readJson(req, cap) {
 }
 __name(readJson, "readJson");
 function cookie(req, name) {
-  const header2 = req.headers.cookie;
-  if (header2 === void 0) {
+  const header = req.headers.cookie;
+  if (header === void 0) {
     return void 0;
   }
-  for (const part of header2.split(";")) {
+  for (const part of header.split(";")) {
     const [key, ...value] = part.trim().split("=");
     if (key === name) {
       return value.join("=");
@@ -41858,18 +41166,6 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-var APPROVE_REFUSALS = {
-  not_allowed: [403, "the bot doesn't allow apps to approve (github.user-auth.actions)"],
-  not_signed_in: [401, "sign in to GitHub first"],
-  expired: [401, "the GitHub sign-in ran out: sign in again"],
-  rate_limited: [429, "too many approvals: wait a minute"],
-  not_found: [404, "no such pull request"],
-  closed: [409, "the pull request isn't open"],
-  stale_head: [409, "the pull request changed since it was shown: reload it"],
-  own_pr: [409, "GitHub doesn't let you approve your own pull request"],
-  no_permission: [403, "you can't push to this repository"],
-  github: [502, "GitHub refused the approval or didn't answer"]
-};
 function error(code, message) {
   return { error: { code, message } };
 }
@@ -41912,6 +41208,35 @@ function escapeHtml(text4) {
   return text4.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 __name(escapeHtml, "escapeHtml");
+function headersOf(req) {
+  return Object.fromEntries(
+    Object.entries(req.headers).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? value.join(", ") : value
+    ])
+  );
+}
+__name(headersOf, "headersOf");
+function sendExtensionAnswer(req, res, headers, answer2) {
+  if (answer2.status === 304) {
+    res.writeHead(304, { ...headers, ...answer2.headers });
+    res.end();
+    return;
+  }
+  if (answer2.body === void 0) {
+    json(res, answer2.status, headers, answer2.json ?? null, answer2.headers);
+    return;
+  }
+  const raw = typeof answer2.body === "string" ? Buffer.from(answer2.body) : answer2.body;
+  res.writeHead(answer2.status, {
+    ...headers,
+    ...answer2.headers,
+    "content-type": answer2.contentType ?? "application/octet-stream",
+    "content-length": String(raw.length)
+  });
+  res.end(req.method === "HEAD" ? void 0 : raw);
+}
+__name(sendExtensionAnswer, "sendExtensionAnswer");
 
 // src/sidecar/boosts.ts
 var BoostService = class {
@@ -46054,8 +45379,8 @@ var EventRouter = class {
 };
 
 // src/sidecar/extensions.ts
-import { mkdirSync as mkdirSync3 } from "node:fs";
-import path12 from "node:path";
+import { mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import path13 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
@@ -46063,6 +45388,47 @@ import { pathToFileURL } from "node:url";
 var EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 var COMMAND_NAME3 = /^[a-z][a-z0-9_]{0,31}$/;
+
+// src/sidecar/handoff.ts
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmdirSync, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import path12 from "node:path";
+function handoffPath(storeFile, extension) {
+  const dir = path12.dirname(storeFile);
+  const base = path12.basename(storeFile, ".sqlite");
+  return path12.join(dir, `${base}.handoff`, `${extension}.json`);
+}
+__name(handoffPath, "handoffPath");
+function writeHandoff(storeFile, extension, data) {
+  const file = handoffPath(storeFile, extension);
+  mkdirSync3(path12.dirname(file), { recursive: true, mode: 448 });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync2(temporary, `${JSON.stringify(data)}
+`, { mode: 384 });
+  renameSync2(temporary, file);
+}
+__name(writeHandoff, "writeHandoff");
+function readHandoff(storeFile, extension) {
+  let text4;
+  try {
+    text4 = readFileSync3(handoffPath(storeFile, extension), "utf8");
+  } catch (error2) {
+    if (error2.code === "ENOENT") {
+      return void 0;
+    }
+    throw error2;
+  }
+  return JSON.parse(text4);
+}
+__name(readHandoff, "readHandoff");
+function removeHandoff(storeFile, extension) {
+  const file = handoffPath(storeFile, extension);
+  rmSync2(file, { force: true });
+  try {
+    rmdirSync(path12.dirname(file));
+  } catch {
+  }
+}
+__name(removeHandoff, "removeHandoff");
 
 // src/sidecar/extensions.ts
 var EXTENSION_BUTTON_PREFIX = "x:";
@@ -46072,7 +45438,7 @@ function bundledLoader(distDir) {
     if (!EXTENSION_NAME.test(name)) {
       return void 0;
     }
-    const file = path12.join(distDir, "extensions", `${name}.mjs`);
+    const file = path13.join(distDir, "extensions", `${name}.mjs`);
     let module;
     try {
       module = await import(pathToFileURL(file).href);
@@ -46090,6 +45456,26 @@ function bundledLoader(distDir) {
   };
 }
 __name(bundledLoader, "bundledLoader");
+function bundledManifests(distDir) {
+  const dir = path13.join(distDir, "extensions");
+  const manifests = /* @__PURE__ */ new Map();
+  let files;
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return manifests;
+  }
+  for (const file of files) {
+    const name = file.endsWith(".json") ? file.slice(0, -".json".length) : "";
+    if (!EXTENSION_NAME.test(name)) {
+      continue;
+    }
+    const parsed = JSON.parse(readFileSync4(path13.join(dir, file), "utf8"));
+    manifests.set(name, parsed);
+  }
+  return manifests;
+}
+__name(bundledManifests, "bundledManifests");
 var ExtensionHost = class {
   static {
     __name(this, "ExtensionHost");
@@ -46099,6 +45485,7 @@ var ExtensionHost = class {
   #endpoints = /* @__PURE__ */ new Map();
   #routeTypes = /* @__PURE__ */ new Map();
   #sources = /* @__PURE__ */ new Set();
+  #pages = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
   }
@@ -46162,6 +45549,11 @@ var ExtensionHost = class {
         this.#routeTypes.delete(key);
       }
     }
+    for (const [key, page2] of this.#pages) {
+      if (page2.extension === name) {
+        this.#pages.delete(key);
+      }
+    }
   }
   /** Stops every extension (its timers), and closes their storage. */
   async stop() {
@@ -46191,7 +45583,11 @@ var ExtensionHost = class {
     }, "unique");
     return {
       name,
-      bot: { name: deps.bot.name, ownerId: deps.bot.ownerId },
+      bot: {
+        name: deps.bot.name,
+        ownerId: deps.bot.ownerId,
+        hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess")
+      },
       config,
       log: {
         debug: /* @__PURE__ */ __name((event, message, attributes) => log2.debug(event, message, attributes), "debug"),
@@ -46203,6 +45599,14 @@ var ExtensionHost = class {
         return loaded.storage;
       },
       dataPath: /* @__PURE__ */ __name((file) => host.dataPath(name, file), "dataPath"),
+      handoff: {
+        read: /* @__PURE__ */ __name(() => deps.storeFile === void 0 ? void 0 : readHandoff(deps.storeFile, name), "read"),
+        remove: /* @__PURE__ */ __name(() => {
+          if (deps.storeFile !== void 0) {
+            removeHandoff(deps.storeFile, name);
+          }
+        }, "remove")
+      },
       events: { source: /* @__PURE__ */ __name((definition) => host.#source(name, definition), "source") },
       endpoints: {
         register: /* @__PURE__ */ __name((definition) => {
@@ -46221,6 +45625,31 @@ var ExtensionHost = class {
           unique(this.#routeTypes, definition.type, "app route type");
           this.#routeTypes.set(definition.type, { extension: name, definition });
         }, "register")
+      },
+      apps: {
+        pages: {
+          register: /* @__PURE__ */ __name((definition) => {
+            if (!/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(definition.path)) {
+              throw new Error(`${name}: ${definition.path} is not an app page's path`);
+            }
+            const key = `${name}/${definition.path}`;
+            unique(this.#pages, key, "app page");
+            this.#pages.set(key, { extension: name, definition });
+          }, "register")
+        },
+        push: /* @__PURE__ */ __name((appId, event) => {
+          deps.apps?.()?.push(appId, event);
+        }, "push"),
+        notify: /* @__PURE__ */ __name(async (target, text4) => {
+          const apps = deps.apps?.();
+          if (apps === void 0) {
+            throw new Error("the bot has no Mini Apps");
+          }
+          await apps.notify(target, text4);
+        }, "notify"),
+        get: /* @__PURE__ */ __name((appId) => deps.apps?.()?.get(appId), "get"),
+        canOpen: /* @__PURE__ */ __name(async (appId, userId) => await deps.apps?.()?.canOpen(appId, userId) ?? false, "canOpen"),
+        directLink: /* @__PURE__ */ __name((appId, param) => deps.apps?.()?.directLink(appId, param), "directLink")
       },
       tools: {
         register: /* @__PURE__ */ __name((definition) => {
@@ -46275,9 +45704,9 @@ var ExtensionHost = class {
   }
   /** An extension's file of its own, in the bot's data folder. */
   dataPath(extension, file) {
-    const dir = path12.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
-    mkdirSync3(dir, { recursive: true, mode: 448 });
-    return path12.join(dir, path12.basename(file));
+    const dir = path13.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    return path13.join(dir, path13.basename(file));
   }
   #source(extension, definition) {
     if (!EXTENSION_NAME.test(definition.name)) {
@@ -46381,6 +45810,31 @@ var ExtensionHost = class {
   appRouteTypes() {
     return new Map([...this.#routeTypes].map(([type, { definition }]) => [type, definition]));
   }
+  /**
+   * The route types app manifests may name: those registered, and those of
+   * bundled extensions that are off on this bot (their params unchecked;
+   * their routes answer 503), so an app keeps loading on any bot.
+   */
+  knownRouteTypes() {
+    const known = /* @__PURE__ */ new Map();
+    for (const [extension, manifest] of this.#deps.bundled ?? []) {
+      for (const [type, declared] of Object.entries(manifest.routeTypes ?? {})) {
+        known.set(type, {
+          ...declared.methods !== void 0 && { methods: declared.methods },
+          check: /* @__PURE__ */ __name(() => [], "check"),
+          off: extension
+        });
+      }
+    }
+    for (const [type, definition] of this.appRouteTypes()) {
+      known.set(type, definition);
+    }
+    return known;
+  }
+  /** An extension's app page (`_tc/<extension>/<path>`), if it registered one. */
+  appPage(extension, pagePath) {
+    return this.#pages.get(`${extension}/${pagePath}`)?.definition;
+  }
   /** The tools for the sessions, by their full names. */
   tools() {
     return [...this.#loaded.values()].flatMap(
@@ -46477,7 +45931,7 @@ ${loaded.skills.join("\n\n")}`);
     }
   }
   /** A press of an extension's button: handled (true), or not one of theirs. */
-  async onPress(data, press, answer2) {
+  async onPress(data, press, answer2, ephemeral) {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
     }
@@ -46490,6 +45944,13 @@ ${loaded.skills.join("\n\n")}`);
     }
     try {
       const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      if (result?.ephemeral !== void 0 && ephemeral !== void 0) {
+        const { text: text4, buttons } = result.ephemeral;
+        await ephemeral(
+          text4,
+          buttons === void 0 ? void 0 : extensionKeyboard(prefixed(loaded.name, buttons))
+        );
+      }
       await answer2(result?.toast, result?.alert);
     } catch (error2) {
       this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {
@@ -46588,1073 +46049,6 @@ var KvStorage = class {
     this.#db.close();
   }
 };
-
-// src/sidecar/github-proxy.ts
-import { execFile as execFile2 } from "node:child_process";
-import { readFile as readFile5 } from "node:fs/promises";
-var GITHUB_API = "https://api.github.com";
-var FRESH_MS = 3e4;
-var MAX_CACHED = 200;
-var MAX_BODY_BYTES = 4 * 1024 * 1024;
-var TIMEOUT_MS = 15e3;
-var REREAD_MS = 6e4;
-var PASSED_HEADERS = [
-  "etag",
-  "link",
-  "x-ratelimit-limit",
-  "x-ratelimit-remaining",
-  "x-ratelimit-reset",
-  "x-ratelimit-used",
-  "x-ratelimit-resource"
-];
-var QUERY_RULES = {
-  state: /^(open|closed|all)$/,
-  sort: /^(created|updated|comments|popularity|long-running)$/,
-  direction: /^(asc|desc)$/,
-  per_page: /^(100|[1-9][0-9]?)$/,
-  page: /^(100|[1-9][0-9]?)$/,
-  // Label names: printable text without control characters, comma-separated.
-  labels: new RegExp("^\\P{Cc}{1,200}$", "u"),
-  since: /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:\d{2}))?$/
-};
-var NUMBER = /^[1-9][0-9]{0,9}$/;
-var SHA = /^[0-9a-fA-F]{7,64}$/;
-function allowedPath(segments) {
-  const [a, b, c, ...more] = segments;
-  if (more.length > 0) {
-    return false;
-  }
-  if (a === void 0) {
-    return true;
-  }
-  switch (a) {
-    case "issues":
-      return b === void 0 || NUMBER.test(b) && (c === void 0 || c === "comments") || b === "comments" && c === void 0;
-    case "pulls":
-      return b === void 0 || NUMBER.test(b) && (c === void 0 || c === "comments" || c === "commits");
-    case "labels":
-      return b === void 0;
-    case "commits":
-      return b === void 0 || SHA.test(b) && c === void 0;
-    default:
-      return false;
-  }
-}
-__name(allowedPath, "allowedPath");
-function checkQuery(query) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const [key, value] of query) {
-    const rule = QUERY_RULES[key];
-    if (rule === void 0) {
-      return { ok: false, reason: `${key} isn't a query parameter github routes pass` };
-    }
-    if (seen.has(key)) {
-      return { ok: false, reason: `${key} is given twice` };
-    }
-    seen.add(key);
-    if (!rule.test(value)) {
-      return { ok: false, reason: `${key} has a value github routes don't pass` };
-    }
-  }
-  return { ok: true };
-}
-__name(checkQuery, "checkQuery");
-var GithubProxy = class {
-  static {
-    __name(this, "GithubProxy");
-  }
-  #deps;
-  #fetch;
-  #now;
-  #cache = /* @__PURE__ */ new Map();
-  #token;
-  #pending;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#fetch = deps.fetch ?? fetch;
-    this.#now = deps.now ?? Date.now;
-  }
-  /** Whether the bot has a token source configured. */
-  get configured() {
-    return this.#deps.config !== void 0;
-  }
-  /** Whether apps may read this repository (lower-case owner/name). */
-  allows(repo) {
-    return this.#deps.config?.repos.includes(repo.toLowerCase()) ?? false;
-  }
-  /**
-   * One read for a route: `repo` is the route's, `segments` the raw path after
-   * the route's name, `query` the page's. `ifNoneMatch` is the page's own
-   * validator, answered 304 when it still holds.
-   */
-  async get(repo, segments, query, ifNoneMatch) {
-    const config = this.#deps.config;
-    if (config === void 0) {
-      return fail(503, "unavailable", "the bot has no GitHub token configured");
-    }
-    if (!this.allows(repo)) {
-      return fail(403, "forbidden", "the bot doesn't let apps read that repository");
-    }
-    if (!allowedPath(segments)) {
-      return fail(
-        404,
-        "not_found",
-        "github routes read only the repository, issues, pulls, labels and commits"
-      );
-    }
-    const checked = checkQuery(query);
-    if (!checked.ok) {
-      return fail(400, "bad_request", checked.reason);
-    }
-    const [owner, name] = repo.toLowerCase().split("/");
-    const sorted = new URLSearchParams([...query].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-    const search = sorted.toString();
-    const url = new URL(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}${segments.map((part) => `/${part}`).join("")}`,
-      GITHUB_API
-    );
-    url.search = search;
-    if (url.origin !== GITHUB_API) {
-      return fail(404, "not_found", "not a GitHub read");
-    }
-    const key = url.pathname + url.search;
-    const cached = this.#cache.get(key);
-    const now = this.#now();
-    if (cached !== void 0 && now - cached.at < FRESH_MS) {
-      return this.#answer(cached, ifNoneMatch);
-    }
-    const token = await this.#currentToken();
-    if (token === void 0) {
-      return fail(503, "unavailable", "the bot's GitHub token couldn't be read");
-    }
-    let response;
-    try {
-      response = await this.#fetch(url, {
-        method: "GET",
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: {
-          accept: "application/vnd.github+json",
-          "x-github-api-version": "2022-11-28",
-          "user-agent": "teleclaude",
-          authorization: `Bearer ${token.reveal()}`,
-          ...cached?.etag !== void 0 && { "if-none-match": cached.etag }
-        }
-      });
-    } catch (cause) {
-      this.#log("github.proxy.failed", `GitHub didn't answer: ${cause.name}`, repo, key);
-      if (cached !== void 0) {
-        return this.#answer(cached, ifNoneMatch);
-      }
-      return fail(502, "unavailable", "GitHub didn't answer");
-    }
-    const headers = passed(response.headers);
-    if (response.status === 304 && cached !== void 0) {
-      cached.at = now;
-      Object.assign(cached.headers, rateHeaders(headers));
-      this.#log("github.proxy", "revalidated", repo, key, 304);
-      return this.#answer(cached, ifNoneMatch);
-    }
-    if (response.status === 200) {
-      const body = await readCapped(response);
-      if (body === void 0) {
-        return fail(502, "unavailable", "GitHub's answer is too big", headers);
-      }
-      const entry = {
-        status: 200,
-        body,
-        headers,
-        etag: response.headers.get("etag") ?? void 0,
-        at: now
-      };
-      this.#remember(key, entry);
-      this.#log("github.proxy", "fetched", repo, key, 200);
-      return this.#answer(entry, ifNoneMatch);
-    }
-    await response.body?.cancel().catch(() => void 0);
-    this.#log("github.proxy", "refused", repo, key, response.status);
-    const remaining = response.headers.get("x-ratelimit-remaining");
-    if (response.status === 429 || response.status === 403 && remaining === "0") {
-      const reset = Number(response.headers.get("x-ratelimit-reset"));
-      const retry = response.headers.get("retry-after") ?? (Number.isFinite(reset) && reset > 0 ? String(Math.max(1, Math.ceil(reset - now / 1e3))) : "60");
-      return fail(429, "rate_limited", "GitHub's rate limit for the bot's token is used up", {
-        ...headers,
-        "retry-after": retry
-      });
-    }
-    if (response.status === 401) {
-      this.#token = void 0;
-      return fail(502, "unavailable", "GitHub refused the bot's token", headers);
-    }
-    if (response.status === 404 || response.status === 403) {
-      return fail(404, "not_found", "GitHub has nothing there the bot's token may read", headers);
-    }
-    if (response.status === 422) {
-      return fail(400, "bad_request", "GitHub refused the query", headers);
-    }
-    return fail(502, "unavailable", `GitHub answered ${response.status}`, headers);
-  }
-  #answer(entry, ifNoneMatch) {
-    if (entry.etag !== void 0 && ifNoneMatch !== void 0 && ifNoneMatch === entry.etag) {
-      return { status: 304, headers: { ...entry.headers } };
-    }
-    return { status: 200, body: entry.body, headers: { ...entry.headers } };
-  }
-  #remember(key, entry) {
-    this.#cache.delete(key);
-    this.#cache.set(key, entry);
-    while (this.#cache.size > MAX_CACHED) {
-      const oldest = this.#cache.keys().next().value;
-      if (oldest === void 0) {
-        break;
-      }
-      this.#cache.delete(oldest);
-    }
-  }
-  async #currentToken() {
-    if (this.#token !== void 0 && this.#now() < this.#token.until) {
-      return this.#token.value;
-    }
-    this.#pending ??= this.#readToken().finally(() => {
-      this.#pending = void 0;
-    });
-    return this.#pending;
-  }
-  async #readToken() {
-    const source = this.#deps.config?.token;
-    let raw;
-    try {
-      if (source.kind === "env") {
-        raw = (this.#deps.env ?? process.env)[source.name];
-      } else if (source.kind === "file") {
-        raw = await (this.#deps.readFile ?? ((file) => readFile5(file, "utf8")))(source.path);
-      } else {
-        raw = await (this.#deps.runCommand ?? runTokenCommand)(source.argv);
-      }
-    } catch (cause) {
-      this.#deps.log?.(
-        "github.token.failed",
-        `the GitHub token couldn't be read (${source.kind}: ${cause.name})`,
-        { source: source.kind }
-      );
-      return void 0;
-    }
-    const value = raw?.trim();
-    if (value === void 0 || value === "" || /\s/.test(value)) {
-      this.#deps.log?.(
-        "github.token.failed",
-        `the GitHub token's ${source.kind} gave no usable token`,
-        { source: source.kind }
-      );
-      return void 0;
-    }
-    const secret = new Secret(value);
-    this.#token = {
-      value: secret,
-      until: this.#now() + (source.kind === "command" ? source.ttlMs : REREAD_MS)
-    };
-    return secret;
-  }
-  #log(event, text4, repo, path24, status) {
-    this.#deps.log?.(event, text4, { repo, path: path24, ...status !== void 0 && { status } });
-  }
-};
-function fail(status, code, message, headers = {}) {
-  return { status, code, message, headers: rateHeaders(headers) };
-}
-__name(fail, "fail");
-function passed(headers) {
-  const out = {};
-  for (const name of PASSED_HEADERS) {
-    const value = headers.get(name);
-    if (value !== null) {
-      out[name] = value;
-    }
-  }
-  return out;
-}
-__name(passed, "passed");
-function rateHeaders(headers) {
-  const out = {};
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.startsWith("x-ratelimit-") || name === "retry-after") {
-      out[name] = value;
-    }
-  }
-  return out;
-}
-__name(rateHeaders, "rateHeaders");
-async function readCapped(response) {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    await response.body?.cancel().catch(() => void 0);
-    return void 0;
-  }
-  const reader = response.body?.getReader();
-  if (reader === void 0) {
-    return Buffer.alloc(0);
-  }
-  const chunks = [];
-  let size = 0;
-  for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => void 0);
-      return void 0;
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
-}
-__name(readCapped, "readCapped");
-function runTokenCommand(argv) {
-  const [program, ...args] = argv;
-  return new Promise((resolve2, reject) => {
-    execFile2(
-      program,
-      args,
-      { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true },
-      (error2, stdout) => {
-        if (error2 !== null) {
-          const failure = new Error("the token command failed");
-          failure.name = error2.name === "Error" ? "CommandFailed" : error2.name;
-          reject(failure);
-          return;
-        }
-        resolve2(stdout);
-      }
-    );
-  });
-}
-__name(runTokenCommand, "runTokenCommand");
-
-// src/sidecar/github-users.ts
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash as createHash5,
-  randomBytes as randomBytes11,
-  timingSafeEqual as timingSafeEqual3
-} from "node:crypto";
-import { mkdir as mkdir3, readFile as readFile6, writeFile } from "node:fs/promises";
-import path13 from "node:path";
-var GITHUB_WEB = "https://github.com";
-var GITHUB_API2 = "https://api.github.com";
-var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
-var REFRESH_AHEAD_MS = 5 * 60 * 1e3;
-var CAN_WRITE_TTL_MS = 5 * 60 * 1e3;
-var MAX_PENDING2 = 500;
-var MAX_PENDING_PER_USER = 5;
-var TIMEOUT_MS2 = 15e3;
-var SECRET_REREAD_MS = 6e4;
-var KEY_BYTES = 32;
-var WRITE_LIMIT = { count: 10, windowMs: 6e4 };
-var GithubUsers = class {
-  static {
-    __name(this, "GithubUsers");
-  }
-  #deps;
-  #fetch;
-  #now;
-  #pending = /* @__PURE__ */ new Map();
-  /** Refreshes in flight, per person: two requests never spend the same refresh token. */
-  #refreshing = /* @__PURE__ */ new Map();
-  #canWrite = /* @__PURE__ */ new Map();
-  /** Recent writes per person (times), for WRITE_LIMIT. */
-  #writes = /* @__PURE__ */ new Map();
-  #key;
-  #secret;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#fetch = deps.fetch ?? fetch;
-    this.#now = deps.now ?? Date.now;
-  }
-  /** The write actions apps may offer (`user-auth.actions`). */
-  get actions() {
-    return this.#deps.config.actions;
-  }
-  /**
-   * Starts a sign-in for a person in an app session: the authorize URL to
-   * navigate to. The state is random, single-use, bound to the person, the
-   * app and the session, and lives 10 minutes in memory only.
-   */
-  start(input) {
-    this.#prune();
-    const mine = [...this.#pending.entries()].filter(([, entry]) => entry.userId === input.userId);
-    for (const [state2] of mine.slice(0, Math.max(0, mine.length - MAX_PENDING_PER_USER + 1))) {
-      this.#pending.delete(state2);
-    }
-    while (this.#pending.size >= MAX_PENDING2) {
-      const oldest = this.#pending.keys().next().value;
-      if (oldest === void 0) {
-        break;
-      }
-      this.#pending.delete(oldest);
-    }
-    const state = randomBytes11(32).toString("base64url");
-    const verifier = randomBytes11(32).toString("base64url");
-    this.#pending.set(state, {
-      ...input,
-      verifier,
-      expiresAt: this.#now() + SIGN_IN_TTL_MS
-    });
-    const url = new URL("/login/oauth/authorize", GITHUB_WEB);
-    url.search = new URLSearchParams({
-      client_id: this.#deps.config.clientId,
-      redirect_uri: input.redirectUri,
-      state,
-      code_challenge: createHash5("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256"
-    }).toString();
-    this.#log("info", "github.signin.started", "a GitHub sign-in started", {
-      user: input.userId,
-      app: input.app
-    });
-    return { url: url.toString() };
-  }
-  /**
-   * Finishes a sign-in from the callback: the state is taken (once) and must
-   * belong to this person, app and session; the code is redeemed with the
-   * client secret and the PKCE verifier, and the person's GitHub account read.
-   */
-  async finish(input) {
-    const pending3 = this.#take(input.state);
-    if (pending3 === void 0) {
-      return this.#failed("expired", input);
-    }
-    if (pending3.userId !== input.userId || pending3.app !== input.app || !sameText(pending3.sessionHash, input.sessionHash)) {
-      return this.#failed("mismatch", input, pending3.returnTo);
-    }
-    if (input.error !== void 0 || input.code === void 0) {
-      return this.#failed("denied", input, pending3.returnTo);
-    }
-    const secret = await this.#clientSecret();
-    const key = await this.#keyBuffer();
-    if (secret === void 0 || key === void 0) {
-      return this.#failed("unavailable", input, pending3.returnTo);
-    }
-    const tokens = await this.#exchange(
-      {
-        client_id: this.#deps.config.clientId,
-        client_secret: secret.reveal(),
-        code: input.code,
-        redirect_uri: pending3.redirectUri,
-        code_verifier: pending3.verifier
-      },
-      "code"
-    );
-    if (!tokens.ok) {
-      return this.#failed("github", input, pending3.returnTo);
-    }
-    const user = await this.#user(tokens.value.accessToken);
-    if (user === void 0) {
-      return this.#failed("github", input, pending3.returnTo);
-    }
-    const now = this.#now();
-    this.#deps.store.put({
-      userId: input.userId,
-      githubId: user.id,
-      login: user.login,
-      ...user.avatar !== void 0 && { avatar: user.avatar },
-      ...this.#sealed(key, input.userId, tokens.value),
-      state: "active",
-      createdAt: now,
-      lastUsedAt: now
-    });
-    this.#forgetCanWrite(input.userId);
-    this.#log("info", "github.signin.done", "a person signed in to GitHub", {
-      user: input.userId,
-      app: input.app,
-      login: user.login
-    });
-    return { ok: true, returnTo: pending3.returnTo, login: user.login };
-  }
-  /** The person's sign-in as an app may show it, and their write permission on `repo`. */
-  /** Whether the bot lets people approve through it (`user-auth.actions`). */
-  get approves() {
-    return this.#deps.config.actions.includes("approve");
-  }
-  /** A person's link as stored (no token): its login and state; undefined when there is none. */
-  linkOf(userId) {
-    const row = this.#deps.store.get(userId);
-    return row === void 0 ? void 0 : { login: row.login, state: row.state };
-  }
-  async me(userId, repo) {
-    const row = this.#deps.store.get(userId);
-    if (row === void 0 || row.state === "pending") {
-      return { signedIn: false };
-    }
-    const shown = { login: row.login, ...row.avatar !== void 0 && { avatar: row.avatar } };
-    if (row.state === "expired") {
-      return { signedIn: false, expired: true, ...shown };
-    }
-    const token = await this.token(userId);
-    if (token === void 0) {
-      const now = this.#deps.store.get(userId);
-      return now?.state === "expired" ? { signedIn: false, expired: true, ...shown } : { signedIn: false };
-    }
-    return { signedIn: true, ...shown, canWrite: await this.#canWriteTo(userId, repo, token) };
-  }
-  /**
-   * The person's access token, refreshed first when it is due (under a
-   * per-person lock); undefined when not signed in, expired or unreadable.
-   * Phase 2's write actions use it.
-   */
-  async token(userId) {
-    const running = this.#refreshing.get(userId);
-    if (running !== void 0) {
-      return running;
-    }
-    const row = this.#deps.store.get(userId);
-    if (row === void 0 || row.state !== "active") {
-      return void 0;
-    }
-    const key = await this.#keyBuffer();
-    if (key === void 0) {
-      return void 0;
-    }
-    const started = this.#refreshing.get(userId);
-    if (started !== void 0) {
-      return started;
-    }
-    const current = this.#deps.store.get(userId);
-    if (current === void 0 || current.state !== "active") {
-      return void 0;
-    }
-    const access2 = this.#open(key, userId, current.accessToken);
-    if (access2 === void 0) {
-      return void 0;
-    }
-    const now = this.#now();
-    if (current.accessExpiresAt === void 0 || current.accessExpiresAt - now > REFRESH_AHEAD_MS) {
-      this.#deps.store.touch(userId, now);
-      return access2;
-    }
-    const refresh = this.#refresh(key, current).finally(() => {
-      this.#refreshing.delete(userId);
-    });
-    this.#refreshing.set(userId, refresh);
-    return refresh;
-  }
-  /**
-   * Signs a person out: the link is deleted, and the grant revoked on GitHub
-   * (which ends every token of the app for them). The link goes even when
-   * GitHub can't be reached; that is logged.
-   */
-  async signOut(userId, why = "signed-out") {
-    const row = this.#deps.store.get(userId);
-    if (row === void 0) {
-      return false;
-    }
-    const key = await this.#keyBuffer();
-    const access2 = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
-    this.#deps.store.delete(userId);
-    this.#forgetCanWrite(userId);
-    const secret = await this.#clientSecret();
-    let revoked = false;
-    if (access2 !== void 0 && secret !== void 0) {
-      try {
-        const response = await this.#fetch(
-          new URL(
-            `/applications/${encodeURIComponent(this.#deps.config.clientId)}/grant`,
-            GITHUB_API2
-          ),
-          {
-            method: "DELETE",
-            redirect: "error",
-            signal: AbortSignal.timeout(TIMEOUT_MS2),
-            headers: {
-              ...apiHeaders(),
-              authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
-              "content-type": "application/json"
-            },
-            body: JSON.stringify({ access_token: access2.reveal() })
-          }
-        );
-        await response.body?.cancel().catch(() => void 0);
-        revoked = response.status === 204 || response.status === 404;
-      } catch (cause) {
-        this.#log("warn", "github.signout.unrevoked", "GitHub didn't answer the revocation", {
-          user: userId,
-          error: cause.name
-        });
-      }
-    }
-    this.#log("info", "github.signout", "a person's GitHub sign-in was removed", {
-      user: userId,
-      why,
-      revoked: revoked ? "yes" : "no"
-    });
-    return true;
-  }
-  /**
-   * Approves pull request `number` of `repo` as the person, at `sha` (the head
-   * the page showed), with their own token (section 7 of the design): the bot
-   * must allow `approve`; at most WRITE_LIMIT writes a minute per person; the
-   * pull request must be open, its head still `sha`, its author not the
-   * person, and the person must be able to push. Each attempt by a signed-in
-   * person leaves an audit row and a log line, never a token.
-   */
-  async approve(input) {
-    if (!this.#deps.config.actions.includes("approve")) {
-      return { ok: false, reason: "not_allowed" };
-    }
-    const now = this.#now();
-    const recent = (this.#writes.get(input.userId) ?? []).filter(
-      (at) => now - at < WRITE_LIMIT.windowMs
-    );
-    if (recent.length >= WRITE_LIMIT.count) {
-      this.#writes.set(input.userId, recent);
-      const oldest = recent[0] ?? now;
-      return {
-        ok: false,
-        reason: "rate_limited",
-        retryAfter: Math.max(1, Math.ceil((oldest + WRITE_LIMIT.windowMs - now) / 1e3))
-      };
-    }
-    const token = await this.token(input.userId);
-    const row = this.#deps.store.get(input.userId);
-    if (token === void 0 || row === void 0) {
-      return { ok: false, reason: row?.state === "expired" ? "expired" : "not_signed_in" };
-    }
-    recent.push(now);
-    this.#writes.set(input.userId, recent);
-    const target = `pull/${input.number}@${input.sha}`;
-    const done = /* @__PURE__ */ __name((outcome, extra = {}) => {
-      this.#deps.store.recordAction({
-        at: this.#now(),
-        userId: input.userId,
-        login: row.login,
-        app: input.app,
-        repo: input.repo,
-        action: "approve",
-        target,
-        outcome
-      });
-      this.#log(
-        "info",
-        "github.action",
-        outcome === "approved" ? "a person approved a pull request" : "an approval was refused",
-        {
-          user: input.userId,
-          login: row.login,
-          app: input.app,
-          repo: input.repo,
-          pull: input.number,
-          outcome
-        }
-      );
-      return outcome === "approved" ? {
-        ok: true,
-        login: row.login,
-        title: extra.title ?? "",
-        ...extra.url !== void 0 && { url: extra.url }
-      } : { ok: false, reason: outcome };
-    }, "done");
-    const [owner = "", name = ""] = input.repo.toLowerCase().split("/");
-    const pullPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${input.number}`;
-    let pull;
-    try {
-      const response = await this.#fetch(new URL(pullPath, GITHUB_API2), {
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
-        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
-      });
-      if (response.status === 404) {
-        await response.body?.cancel().catch(() => void 0);
-        return done("not_found");
-      }
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => void 0);
-        return done("github");
-      }
-      pull = await response.json();
-    } catch {
-      return done("github");
-    }
-    const title2 = typeof pull.title === "string" ? pull.title.slice(0, 200) : "";
-    const url = typeof pull.html_url === "string" && pull.html_url.startsWith("https://github.com/") ? pull.html_url : void 0;
-    if (pull.state !== "open") {
-      return done("closed");
-    }
-    if (typeof pull.head?.sha !== "string" || pull.head.sha.toLowerCase() !== input.sha) {
-      return done("stale_head");
-    }
-    if (pull.user?.id === row.githubId) {
-      return done("own_pr");
-    }
-    if (!await this.#canWriteTo(input.userId, input.repo, token)) {
-      return done("no_permission");
-    }
-    try {
-      const response = await this.#fetch(new URL(`${pullPath}/reviews`, GITHUB_API2), {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
-        headers: {
-          ...apiHeaders(),
-          authorization: `Bearer ${token.reveal()}`,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({ event: "APPROVE", commit_id: input.sha })
-      });
-      await response.body?.cancel().catch(() => void 0);
-      if (response.status !== 200) {
-        this.#log("warn", "github.action.refused", "GitHub refused the approval", {
-          user: input.userId,
-          pull: input.number,
-          status: response.status
-        });
-        return done("github");
-      }
-    } catch (cause) {
-      this.#log("warn", "github.action.refused", "GitHub didn't answer the approval", {
-        user: input.userId,
-        pull: input.number,
-        error: cause.name
-      });
-      return done("github");
-    }
-    return done("approved", { title: title2, ...url !== void 0 && { url } });
-  }
-  /** Signs out everyone who no longer has access to the bot. */
-  async forgetWithoutAccess(hasAccess) {
-    for (const userId of this.#deps.store.userIds()) {
-      if (!hasAccess(userId)) {
-        await this.signOut(userId, "lost-access");
-      }
-    }
-  }
-  async #refresh(key, row) {
-    const now = this.#now();
-    const refresh = row.refreshToken === void 0 ? void 0 : this.#open(key, row.userId, row.refreshToken);
-    if (refresh === void 0 || row.refreshExpiresAt !== void 0 && row.refreshExpiresAt <= now) {
-      this.#expire(row.userId, "the refresh token ran out");
-      return void 0;
-    }
-    const secret = await this.#clientSecret();
-    if (secret === void 0) {
-      return void 0;
-    }
-    const tokens = await this.#exchange(
-      {
-        client_id: this.#deps.config.clientId,
-        client_secret: secret.reveal(),
-        grant_type: "refresh_token",
-        refresh_token: refresh.reveal()
-      },
-      "refresh"
-    );
-    if (!tokens.ok) {
-      if (tokens.refused) {
-        this.#expire(row.userId, "GitHub refused the refresh token");
-      }
-      return void 0;
-    }
-    this.#deps.store.put({
-      ...row,
-      ...this.#sealed(key, row.userId, {
-        ...tokens.value,
-        // GitHub always returns a new refresh token; keep the old one only if it didn't.
-        ...tokens.value.refreshToken === void 0 && { refreshToken: refresh }
-      }),
-      lastUsedAt: now
-    });
-    this.#log("info", "github.token.refreshed", "a person's GitHub token was refreshed", {
-      user: row.userId
-    });
-    return tokens.value.accessToken;
-  }
-  #expire(userId, text4) {
-    this.#deps.store.setState(userId, "expired");
-    this.#forgetCanWrite(userId);
-    this.#log("info", "github.signin.expired", text4, { user: userId });
-  }
-  async #canWriteTo(userId, repo, token) {
-    const cacheKey = `${userId}:${repo.toLowerCase()}`;
-    const now = this.#now();
-    const cached = this.#canWrite.get(cacheKey);
-    if (cached !== void 0 && now - cached.at < CAN_WRITE_TTL_MS) {
-      return cached.value;
-    }
-    const [owner = "", name = ""] = repo.toLowerCase().split("/");
-    try {
-      const response = await this.#fetch(
-        new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API2),
-        {
-          redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS2),
-          headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
-        }
-      );
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => void 0);
-        const value2 = false;
-        this.#canWrite.set(cacheKey, { value: value2, at: now });
-        return value2;
-      }
-      const body = await response.json();
-      const value = body.permissions?.push === true;
-      this.#canWrite.set(cacheKey, { value, at: now });
-      return value;
-    } catch {
-      return false;
-    }
-  }
-  #forgetCanWrite(userId) {
-    for (const key of [...this.#canWrite.keys()]) {
-      if (key.startsWith(`${userId}:`)) {
-        this.#canWrite.delete(key);
-      }
-    }
-  }
-  /** GitHub's token endpoint: a code or a refresh token for a pair of tokens. */
-  async #exchange(form, kind) {
-    let response;
-    try {
-      response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
-        headers: {
-          accept: "application/json",
-          "content-type": "application/x-www-form-urlencoded",
-          "user-agent": "teleclaude"
-        },
-        body: new URLSearchParams(form).toString()
-      });
-    } catch (cause) {
-      this.#log("warn", "github.token.failed", `GitHub didn't answer the ${kind} exchange`, {
-        error: cause.name
-      });
-      return { ok: false, refused: false };
-    }
-    let body;
-    try {
-      body = await response.json();
-    } catch {
-      body = void 0;
-    }
-    const now = this.#now();
-    const access2 = body?.access_token;
-    if (response.status !== 200 || typeof access2 !== "string" || access2 === "" || /\s/.test(access2)) {
-      const code = typeof body?.error === "string" ? body.error : `status ${response.status}`;
-      this.#log("warn", "github.token.refused", `GitHub refused the ${kind} exchange`, {
-        error: code.slice(0, 64)
-      });
-      return {
-        ok: false,
-        refused: response.status === 200 && typeof body?.error === "string"
-      };
-    }
-    const seconds = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value * 1e3 : void 0, "seconds");
-    const accessIn = seconds(body?.expires_in);
-    const refreshIn = seconds(body?.refresh_token_expires_in);
-    const refresh = body?.refresh_token;
-    return {
-      ok: true,
-      value: {
-        accessToken: new Secret(access2),
-        ...accessIn !== void 0 && { accessExpiresAt: now + accessIn },
-        ...typeof refresh === "string" && refresh !== "" && { refreshToken: new Secret(refresh) },
-        ...refreshIn !== void 0 && { refreshExpiresAt: now + refreshIn }
-      }
-    };
-  }
-  async #user(token) {
-    try {
-      const response = await this.#fetch(new URL("/user", GITHUB_API2), {
-        redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS2),
-        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
-      });
-      if (response.status !== 200) {
-        await response.body?.cancel().catch(() => void 0);
-        this.#log("warn", "github.user.failed", "GitHub didn't tell who signed in", {
-          status: response.status
-        });
-        return void 0;
-      }
-      const body = await response.json();
-      if (typeof body.id !== "number" || typeof body.login !== "string" || !/^[A-Za-z0-9-]{1,39}$/.test(body.login)) {
-        return void 0;
-      }
-      const avatar = typeof body.avatar_url === "string" && body.avatar_url.startsWith("https://") ? body.avatar_url : void 0;
-      return { id: body.id, login: body.login, ...avatar !== void 0 && { avatar } };
-    } catch (cause) {
-      this.#log("warn", "github.user.failed", "GitHub didn't answer", {
-        error: cause.name
-      });
-      return void 0;
-    }
-  }
-  #take(state) {
-    this.#prune();
-    const pending3 = this.#pending.get(state);
-    this.#pending.delete(state);
-    return pending3;
-  }
-  #prune() {
-    const now = this.#now();
-    for (const [state, entry] of this.#pending) {
-      if (entry.expiresAt <= now) {
-        this.#pending.delete(state);
-      }
-    }
-  }
-  #failed(reason, input, returnTo) {
-    this.#log("info", "github.signin.failed", `a GitHub sign-in didn't complete: ${reason}`, {
-      user: input.userId,
-      app: input.app,
-      reason
-    });
-    return { ok: false, reason, ...returnTo !== void 0 && { returnTo } };
-  }
-  /** Encrypts a token pair for the store. */
-  #sealed(key, userId, tokens) {
-    return {
-      accessToken: seal(key, userId, tokens.accessToken),
-      ...tokens.accessExpiresAt !== void 0 && { accessExpiresAt: tokens.accessExpiresAt },
-      ...tokens.refreshToken !== void 0 && {
-        refreshToken: seal(key, userId, tokens.refreshToken)
-      },
-      ...tokens.refreshExpiresAt !== void 0 && { refreshExpiresAt: tokens.refreshExpiresAt }
-    };
-  }
-  /** Decrypts a stored token; a link that doesn't open (another key) is dropped. */
-  #open(key, userId, sealed) {
-    const opened = open3(key, userId, sealed);
-    if (opened === void 0) {
-      this.#deps.store.delete(userId);
-      this.#forgetCanWrite(userId);
-      this.#log(
-        "warn",
-        "github.signin.unreadable",
-        "a stored GitHub sign-in couldn't be decrypted; dropped",
-        {
-          user: userId
-        }
-      );
-    }
-    return opened;
-  }
-  async #clientSecret() {
-    const now = this.#now();
-    if (this.#secret !== void 0 && now - this.#secret.at < SECRET_REREAD_MS) {
-      return this.#secret.value;
-    }
-    try {
-      const raw = (await (this.#deps.readFile ?? readFile6)(this.#deps.config.clientSecretFile)).toString("utf8").trim();
-      if (raw === "" || /\s/.test(raw)) {
-        throw Object.assign(new Error("empty"), { name: "Empty" });
-      }
-      this.#secret = { value: new Secret(raw), at: now };
-      return this.#secret.value;
-    } catch (cause) {
-      this.#log("warn", "github.secret.failed", "the GitHub App's client secret couldn't be read", {
-        error: cause.name
-      });
-      return void 0;
-    }
-  }
-  /** The encryption key, read once; created (mode 600) when the file doesn't exist. */
-  #keyBuffer() {
-    this.#key ??= this.#loadKey().then((key) => {
-      if (key === void 0) {
-        this.#key = void 0;
-      }
-      return key;
-    });
-    return this.#key;
-  }
-  async #loadKey() {
-    const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile6;
-    try {
-      const key2 = await read(file);
-      if (key2.length !== KEY_BYTES) {
-        this.#log("warn", "github.key.failed", `the key file must hold ${KEY_BYTES} bytes`, {});
-        return void 0;
-      }
-      return key2;
-    } catch (cause) {
-      if (cause.code !== "ENOENT") {
-        this.#log("warn", "github.key.failed", "the key file couldn't be read", {
-          error: cause.name
-        });
-        return void 0;
-      }
-    }
-    const key = randomBytes11(KEY_BYTES);
-    try {
-      await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
-    } catch (cause) {
-      this.#log("warn", "github.key.failed", "the key file couldn't be created", {
-        error: cause.name
-      });
-      return void 0;
-    }
-    if (this.#deps.store.userIds().length > 0) {
-      this.#deps.store.clear();
-      this.#log("warn", "github.key.created", "a new key: stored GitHub sign-ins were dropped", {});
-    } else {
-      this.#log("info", "github.key.created", "created the key for GitHub sign-ins", {});
-    }
-    return key;
-  }
-  #log(level, event, text4, attributes) {
-    this.#deps.log?.(level, event, text4, attributes);
-  }
-};
-function apiHeaders() {
-  return {
-    accept: "application/vnd.github+json",
-    "x-github-api-version": "2022-11-28",
-    "user-agent": "teleclaude"
-  };
-}
-__name(apiHeaders, "apiHeaders");
-function sameText(a, b) {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual3(left, right);
-}
-__name(sameText, "sameText");
-function seal(key, userId, value) {
-  const nonce = randomBytes11(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce);
-  cipher.setAAD(Buffer.from(`github-user:${userId}`));
-  const data = Buffer.concat([cipher.update(value.reveal(), "utf8"), cipher.final()]);
-  return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64url");
-}
-__name(seal, "seal");
-function open3(key, userId, sealed) {
-  try {
-    const raw = Buffer.from(sealed, "base64url");
-    if (raw.length < 29) {
-      return void 0;
-    }
-    const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
-    decipher.setAAD(Buffer.from(`github-user:${userId}`));
-    decipher.setAuthTag(raw.subarray(12, 28));
-    const text4 = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString(
-      "utf8"
-    );
-    return new Secret(text4);
-  } catch {
-    return void 0;
-  }
-}
-__name(open3, "open");
-async function createKeyFile(file, key) {
-  await mkdir3(path13.dirname(file), { recursive: true, mode: 448 });
-  await writeFile(file, key, { mode: 384, flag: "wx" });
-}
-__name(createKeyFile, "createKeyFile");
 
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
@@ -48181,7 +46575,7 @@ __name(groupText, "groupText");
 // src/sidecar/inline.ts
 var STRANGER_CACHE_SECONDS = 300;
 var STICKER_SET_TTL_MS = 5 * 6e4;
-var MAX_CACHED2 = 2e3;
+var MAX_CACHED = 2e3;
 var FAILED_CACHE_SECONDS = 5;
 var EMPTY = "(empty)";
 var MENU = "(menu)";
@@ -48282,7 +46676,7 @@ var InlineService = class {
       context ?? { from: { id: userId, isBot } }
     );
     if (computed.cache && computed.answer.cacheTime > 0) {
-      if (this.#cache.size >= MAX_CACHED2) {
+      if (this.#cache.size >= MAX_CACHED) {
         this.#evict(now);
       }
       this.#cache.set(key, {
@@ -48432,11 +46826,11 @@ var InlineService = class {
           input_message_content: { message_text: `\u{1F4F1} ${app.title}` },
           reply_markup: { inline_keyboard: [[{ text: "Open", url: app.link }]] }
         })) : [];
-        const open7 = handler.offer !== "share" && apps.launches;
+        const open6 = handler.offer !== "share" && apps.launches;
         return {
           results,
           cacheTime,
-          ...open7 && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }
+          ...open6 && { button: { text: "Open apps", web_app: { url: apps.launcherUrl() } } }
         };
       }
       case "stickers": {
@@ -48554,7 +46948,7 @@ var InlineService = class {
       }
     }
     for (const key of this.#cache.keys()) {
-      if (this.#cache.size < MAX_CACHED2) {
+      if (this.#cache.size < MAX_CACHED) {
         break;
       }
       this.#cache.delete(key);
@@ -48777,8 +47171,8 @@ var KeptBoard = class {
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes12 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir4, open as open4, readFile as readFile7, rename as rename3, rm as rm5 } from "node:fs/promises";
+import { randomBytes as randomBytes11 } from "node:crypto";
+import { chmod as chmod2, mkdir as mkdir3, open as open3, readFile as readFile5, rename as rename3, rm as rm5 } from "node:fs/promises";
 import path14 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
@@ -48792,7 +47186,7 @@ __name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text4;
   try {
-    text4 = await readFile7(file, "utf8");
+    text4 = await readFile5(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -48816,9 +47210,9 @@ async function readMaps(file) {
 __name(readMaps, "readMaps");
 async function writePrivate(file, text4) {
   const dir = path14.dirname(file);
-  await mkdir4(dir, { recursive: true, mode: 448 });
-  const temp = path14.join(dir, `.${path14.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
-  const handle2 = await open4(temp, "wx", 384);
+  await mkdir3(dir, { recursive: true, mode: 448 });
+  const temp = path14.join(dir, `.${path14.basename(file)}.${randomBytes11(6).toString("hex")}.tmp`);
+  const handle2 = await open3(temp, "wx", 384);
   try {
     await handle2.writeFile(text4, "utf8");
     await handle2.sync();
@@ -49276,8 +47670,8 @@ var MembershipLearner = class {
     if (this.#inFlight.has(chatId)) {
       return void 0;
     }
-    const retryAt2 = this.#retryAt.get(chatId);
-    if (retryAt2 !== void 0 && this.#now() < retryAt2) {
+    const retryAt = this.#retryAt.get(chatId);
+    if (retryAt !== void 0 && this.#now() < retryAt) {
       return void 0;
     }
     const lookup = this.#learn(chatId).finally(() => this.#inFlight.delete(chatId));
@@ -49445,7 +47839,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes13 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -49552,7 +47946,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes13(6).toString("base64url");
+    const nonce = randomBytes12(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -50794,7 +49188,7 @@ var Attachments = class {
 };
 
 // src/sidecar/peer-paths.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { constants as constants2 } from "node:fs";
 import { access, lstat as lstat5, readdir as readdir3, realpath, stat as stat5 } from "node:fs/promises";
 import path16 from "node:path";
@@ -50923,7 +49317,7 @@ async function folderProblem(dir, who2) {
   return visit(real);
 }
 __name(folderProblem, "folderProblem");
-var run2 = promisify2(execFile3);
+var run2 = promisify2(execFile2);
 async function groupsOf(user) {
   const { stdout } = await run2("id", ["-G", "--", user]);
   return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isInteger(gid) && gid >= 0);
@@ -51152,8 +49546,8 @@ function widgetTargetSetting(settings, type) {
 __name(widgetTargetSetting, "widgetTargetSetting");
 
 // src/sidecar/transfers.ts
-import { randomBytes as randomBytes14 } from "node:crypto";
-import { appendFile, mkdir as mkdir5, mkdtemp, open as open5, rm as rm6, stat as stat6 } from "node:fs/promises";
+import { randomBytes as randomBytes13 } from "node:crypto";
+import { appendFile, mkdir as mkdir4, mkdtemp, open as open4, rm as rm6, stat as stat6 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path17 from "node:path";
 var TRANSFER_TTL_MS = 10 * 60 * 1e3;
@@ -51171,7 +49565,7 @@ var Transfers = class {
   /** The private folder, made on first use. */
   dir() {
     this.#dir ??= mkdtemp(path17.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
-      await mkdir5(dir, { recursive: true, mode: 448 });
+      await mkdir4(dir, { recursive: true, mode: 448 });
       return dir;
     });
     return this.#dir;
@@ -51185,7 +49579,7 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes14(16).toString("hex");
+      id = randomBytes13(16).toString("hex");
       const extension = path17.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path17.join(await this.dir(), `${id}${safe}`), true);
@@ -51213,7 +49607,7 @@ var Transfers = class {
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes14(16).toString("hex");
+    const id = randomBytes13(16).toString("hex");
     const { size } = await stat6(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm6(file, { force: true });
@@ -51234,7 +49628,7 @@ var Transfers = class {
     }
     const length = Math.min(TRANSFER_CHUNK_BYTES, transfer.size - offset);
     const buffer = Buffer.alloc(length);
-    const handle2 = await open5(transfer.file, "r");
+    const handle2 = await open4(transfer.file, "r");
     try {
       await handle2.read(buffer, 0, length, offset);
     } finally {
@@ -54137,7 +52531,8 @@ var SidecarServer = class {
           ...this.#identities.get(sessionId)?.name !== void 0 && {
             name: this.#identities.get(sessionId)?.name
           },
-          roles: this.rolesOf(identity).held
+          roles: this.rolesOf(identity).held,
+          maySendTo: /* @__PURE__ */ __name((chatId) => this.#options.canSendTo(chatId), "maySendTo")
         };
         const extensionAnswer = hosted === void 0 ? { text: "this bot has no extensions", error: true } : request.type === "extension-call" ? await hosted.call(request.tool, request.input, caller) : { text: await hosted.command(request.extension, request.line, caller) };
         this.#write(connection, { type: "response", id, ok: true, extensionAnswer });
@@ -55718,7 +54113,7 @@ var SidecarServer = class {
       this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
       return;
     }
-    const fail2 = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "session-send-failed", message), "fail");
+    const fail = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "session-send-failed", message), "fail");
     const attached = this.#attachments.attachedAll().map((session) => {
       const known = this.#identities.get(session.sessionId);
       return {
@@ -55736,24 +54131,24 @@ var SidecarServer = class {
       (identity2) => this.#identityName(identity2)
     );
     if (found.kind === "unknown") {
-      fail2(
+      fail(
         `no session ${JSON.stringify(request.to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`
       );
       return;
     }
     if (found.kind === "ambiguous") {
-      fail2(
+      fail(
         `more than one session is called ${JSON.stringify(request.to)}; name it by identity: ${describeCandidates(found.candidates)}`
       );
       return;
     }
     const self = this.#identities.get(sessionId);
     if (found.kind === "attached" && found.target.sessionId === sessionId || found.target.identity !== void 0 && found.target.identity === self?.id) {
-      fail2("that is this session itself");
+      fail("that is this session itself");
       return;
     }
     if (found.kind === "away" && request.hold === false) {
-      fail2(`${found.target.name} is away, and the message was not to be held`);
+      fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
     const wait = this.#peerWindow.admit(self?.id ?? sessionId, Date.now());
@@ -55790,17 +54185,17 @@ var SidecarServer = class {
         return;
       }
       if (found.target.identity === void 0) {
-        fail2(`${found.target.name} is no longer attached`);
+        fail(`${found.target.name} is no longer attached`);
         return;
       }
     }
     const identity = found.target.identity;
     if (identity === void 0) {
-      fail2(`${found.target.name} is no longer attached`);
+      fail(`${found.target.name} is no longer attached`);
       return;
     }
     if (request.hold === false) {
-      fail2(`${found.target.name} is away, and the message was not to be held`);
+      fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
@@ -56739,8 +55134,8 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash6, randomBytes as randomBytes15 } from "node:crypto";
-import { lstat as lstat6, mkdtemp as mkdtemp2, readFile as readFile8, rm as rm8, stat as stat8, writeFile as writeFile2 } from "node:fs/promises";
+import { createHash as createHash5, randomBytes as randomBytes14 } from "node:crypto";
+import { lstat as lstat6, mkdtemp as mkdtemp2, readFile as readFile6, rm as rm8, stat as stat8, writeFile } from "node:fs/promises";
 import { tmpdir as tmpdir3 } from "node:os";
 import path19 from "node:path";
 
@@ -56798,32 +55193,32 @@ function sniff(bytes2) {
   return void 0;
 }
 __name(sniff, "sniff");
-function decodeProblem(header2, size) {
+function decodeProblem(header, size) {
   if (size > MAX_INPUT_BYTES) {
     return "the picture is larger than 20 MB";
   }
-  if (header2 === void 0) {
+  if (header === void 0) {
     return "not a PNG or JPEG picture";
   }
-  if (header2.format === "webp" || header2.format === "gif") {
-    return `${header2.format.toUpperCase()} pictures can't be converted here: use a PNG or JPEG`;
+  if (header.format === "webp" || header.format === "gif") {
+    return `${header.format.toUpperCase()} pictures can't be converted here: use a PNG or JPEG`;
   }
-  if (header2.width < 1 || header2.height < 1) {
+  if (header.width < 1 || header.height < 1) {
     return "the picture has no pixels";
   }
-  if (header2.width > MAX_SIDE || header2.height > MAX_SIDE || header2.width * header2.height > MAX_PIXELS) {
-    return `the picture is ${header2.width}\xD7${header2.height}; at most ${MAX_SIDE} on a side and 16 megapixels`;
+  if (header.width > MAX_SIDE || header.height > MAX_SIDE || header.width * header.height > MAX_PIXELS) {
+    return `the picture is ${header.width}\xD7${header.height}; at most ${MAX_SIDE} on a side and 16 megapixels`;
   }
   return void 0;
 }
 __name(decodeProblem, "decodeProblem");
 function decode(bytes2) {
-  const header2 = sniff(bytes2);
-  const problem = decodeProblem(header2, bytes2.byteLength);
-  if (problem !== void 0 || header2 === void 0) {
+  const header = sniff(bytes2);
+  const problem = decodeProblem(header, bytes2.byteLength);
+  if (problem !== void 0 || header === void 0) {
     throw new Error(problem ?? "not a picture");
   }
-  if (header2.format === "jpeg") {
+  if (header.format === "jpeg") {
     const image = import_jpeg_js.default.decode(bytes2, {
       useTArray: true,
       formatAsRGBA: true,
@@ -57024,14 +55419,14 @@ function encodePng(image) {
     }
     raw[y * (stride + 1)] = bestFilter;
   }
-  const header2 = Buffer.alloc(13);
-  header2.writeUInt32BE(width, 0);
-  header2.writeUInt32BE(height, 4);
-  header2[8] = 8;
-  header2[9] = 6;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header2),
+    chunk("IHDR", header),
     chunk("IDAT", deflateSync2(raw, { level: 9 })),
     chunk("IEND", Buffer.alloc(0))
   ]);
@@ -57375,7 +55770,7 @@ function posterize(image, bits) {
 __name(posterize, "posterize");
 
 // src/sidecar/video-sticker.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { stat as stat7 } from "node:fs/promises";
 var MAX_VIDEO_STICKER_BYTES = 256 * 1024;
 var MAX_VIDEO_STICKER_SECONDS = 3;
@@ -57423,7 +55818,7 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       "good",
       output
     ];
-    execFile4(
+    execFile3(
       binary,
       args,
       { timeout: 12e4, maxBuffer: 1024 * 1024 },
@@ -57661,7 +56056,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes15(9).toString("base64url");
+      const id = randomBytes14(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -57678,7 +56073,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes15(9).toString("base64url");
+      const id = randomBytes14(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -57779,7 +56174,7 @@ var StickerService = class {
       let extension;
       if (video !== void 0) {
         const webm = await this.#video(bytes2, video, temp);
-        data = await readFile8(webm);
+        data = await readFile6(webm);
         extension = "webm";
       } else {
         const png = makeStickerPng(bytes2, cleanup);
@@ -57788,12 +56183,12 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash6("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const name = `sticker-${createHash5("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path19.join(dir, name);
       if ((await lstat6(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
-      await writeFile2(destination, data, { mode: 420 });
+      await writeFile(destination, data, { mode: 420 });
       return {
         path: destination,
         format: extension === "webm" ? "video" : "static",
@@ -57806,7 +56201,7 @@ var StickerService = class {
   async #video(bytes2, format, temp) {
     const input = path19.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
     const output = path19.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
-    await writeFile2(input, bytes2);
+    await writeFile(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
   }
@@ -57844,7 +56239,7 @@ var StickerService = class {
     const file = path19.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
-      await writeFile2(`${file}.webm`, bytes2);
+      await writeFile(`${file}.webm`, bytes2);
       return { localFile: `${file}.webm`, format: "video" };
     }
     if (video !== void 0) {
@@ -57854,18 +56249,18 @@ var StickerService = class {
       notes.push(`encoded a ${video.toUpperCase()} as a WebM video sticker`);
       return { localFile: await this.#video(bytes2, video, temp), format: "video" };
     }
-    const header2 = sniff(bytes2);
-    const fits = header2 !== void 0 && (header2.format === "png" || header2.format === "webp") && (use === "sticker" ? Math.max(header2.width, header2.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : header2.width === THUMBNAIL_SIDE && header2.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
+    const header = sniff(bytes2);
+    const fits = header !== void 0 && (header.format === "png" || header.format === "webp") && (use === "sticker" ? Math.max(header.width, header.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : header.width === THUMBNAIL_SIDE && header.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
     if (fits) {
-      const name = `${file}.${header2.format}`;
-      await writeFile2(name, bytes2);
+      const name = `${file}.${header.format}`;
+      await writeFile(name, bytes2);
       return { localFile: name, format: "static" };
     }
     const converted = use === "sticker" ? makeStickerPng(bytes2) : makeThumbnailPng(bytes2);
     notes.push(
-      `converted a ${header2?.width ?? "?"}\xD7${header2?.height ?? "?"} ${header2?.format ?? "picture"} to a ${converted.width}\xD7${converted.height} PNG`
+      `converted a ${header?.width ?? "?"}\xD7${header?.height ?? "?"} ${header?.format ?? "picture"} to a ${converted.width}\xD7${converted.height} PNG`
     );
-    await writeFile2(`${file}.png`, converted.data);
+    await writeFile(`${file}.png`, converted.data);
     return { localFile: `${file}.png`, format: "static" };
   }
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
@@ -57881,7 +56276,7 @@ var StickerService = class {
       if (info2.size > MAX_INPUT_BYTES) {
         throw new Error(`${source.path} is larger than 20 MB`);
       }
-      return readFile8(source.path);
+      return readFile6(source.path);
     }
     const media = this.#media(source);
     if (media.kind !== "photo" && media.kind !== "document" && media.kind !== "sticker") {
@@ -57892,7 +56287,7 @@ var StickerService = class {
     }
     const file = path19.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
-    return readFile8(file);
+    return readFile6(file);
   }
   #media(source) {
     const chatId = source.chatId ?? this.#o.defaultChat();
@@ -57977,8 +56372,8 @@ function makeStickerPng(bytes2, cleanup = {}) {
 }
 __name(makeStickerPng, "makeStickerPng");
 function makeThumbnailPng(bytes2) {
-  const header2 = sniff(bytes2);
-  const problem = decodeProblem(header2, bytes2.length);
+  const header = sniff(bytes2);
+  const problem = decodeProblem(header, bytes2.length);
   if (problem !== void 0) {
     throw new Error(problem);
   }
@@ -58013,7 +56408,7 @@ function encodeUnder(image, limit) {
 __name(encodeUnder, "encodeUnder");
 
 // src/sidecar/store.ts
-import { chmodSync as chmodSync2, closeSync, lstatSync as lstatSync2, mkdirSync as mkdirSync4, openSync } from "node:fs";
+import { chmodSync as chmodSync2, closeSync, existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync as mkdirSync5, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import path20 from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
@@ -59675,6 +58070,531 @@ function stashFromRow(row) {
 }
 __name(stashFromRow, "stashFromRow");
 
+// src/sidecar/store-baseline.ts
+var BASELINE_VERSION = 50;
+var BASELINE_SCHEMA = `
+CREATE TABLE messages (
+    id              INTEGER PRIMARY KEY,
+    received_at     INTEGER NOT NULL,  -- when the sidecar got it, ms since epoch
+    sent_at         INTEGER NOT NULL,  -- Telegram's message date, ms since epoch
+    chat_id         INTEGER NOT NULL,
+    chat_type       TEXT    NOT NULL,
+    chat_title      TEXT,
+    message_id      INTEGER NOT NULL,
+    sender_id       INTEGER,
+    sender_username TEXT,
+    sender_name     TEXT,
+    text            TEXT,
+    action          TEXT    NOT NULL,  -- forward | tagged | stale | collect | respond | command | refuse | ignore | sent
+    reason          TEXT,              -- why it was ignored
+    thread_id       INTEGER,           -- schema 2: topic or thread, when in one
+    forward_from    TEXT,              -- schema 2: who a forwarded message came from
+    reply_to        INTEGER            -- schema 2: message_id it replies to
+  , read_at INTEGER, sent_by TEXT, bot_reaction TEXT, bot_reaction_auto INTEGER, reply_to_option TEXT, ephemeral_id INTEGER, receiver_id INTEGER, edited_at INTEGER, deleted_at INTEGER, keep_until INTEGER, keep_reason TEXT, pinned_at INTEGER, pinned_by INTEGER, pinned_by_username TEXT, pin_source TEXT, tags TEXT);
+
+CREATE TABLE access (
+    user_id    INTEGER PRIMARY KEY,
+    name       TEXT,
+    username   TEXT,
+    dm         INTEGER NOT NULL DEFAULT 0,  -- private messages reach the session
+    grp        INTEGER NOT NULL DEFAULT 0,  -- group mentions reach the session
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+
+CREATE TABLE polls (
+    id            TEXT    PRIMARY KEY,   -- Telegram's poll id
+    chat_id       INTEGER NOT NULL,
+    thread_id     INTEGER,
+    message_id    INTEGER NOT NULL,
+    question      TEXT    NOT NULL,
+    type          TEXT    NOT NULL,      -- regular | quiz
+    anonymous     INTEGER NOT NULL,
+    multiple      INTEGER NOT NULL,
+    correct       TEXT,                  -- JSON: quiz's correct option indexes
+    options       TEXT    NOT NULL,      -- JSON: PollOptionState[]
+    total_voters  INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,      -- ms since epoch
+    closes_at     INTEGER,
+    min_answers   INTEGER,
+    notify_votes  INTEGER NOT NULL,
+    closed_at     INTEGER,
+    closed_by     TEXT                   -- timer | min-answers | session | telegram
+  );
+
+CREATE TABLE poll_votes (
+    id             INTEGER PRIMARY KEY,
+    poll_id        TEXT    NOT NULL,
+    voter_id       INTEGER NOT NULL,     -- user id, or the chat id of a voter voting as a chat
+    voter_name     TEXT,
+    voter_username TEXT,
+    allowed        INTEGER NOT NULL,     -- whether the voter had access when voting
+    option_ids     TEXT    NOT NULL,     -- JSON: chosen option indexes; [] is a retraction
+    at             INTEGER NOT NULL
+  );
+
+CREATE TABLE media (
+    message_row    INTEGER PRIMARY KEY,  -- messages.id
+    kind           TEXT    NOT NULL,     -- photo | document | video | audio | voice | animation | sticker | video_note
+    file_id        TEXT    NOT NULL,
+    file_unique_id TEXT    NOT NULL,
+    mime           TEXT,
+    size           INTEGER,
+    file_name      TEXT,                 -- as reported by the sender: display only
+    width          INTEGER,
+    height         INTEGER,
+    duration       INTEGER,
+    emoji          TEXT
+  , transcript TEXT, transcript_status TEXT, transcribed_at INTEGER);
+
+CREATE TABLE reactions (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER,            -- absent for anonymous reactions
+    user_name   TEXT,
+    username    TEXT,
+    actor       TEXT,               -- the chat an anonymous reaction was made on behalf of
+    old         TEXT    NOT NULL,   -- JSON list of reactions before the change
+    new         TEXT    NOT NULL,   -- and after
+    at          INTEGER NOT NULL    -- ms since epoch
+  );
+
+CREATE TABLE reaction_counts (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    counts      TEXT    NOT NULL,   -- JSON [{reaction, count}]
+    at          INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+
+CREATE TABLE reaction_subscriptions (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,   -- 0: every message in the chat
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  );
+
+CREATE TABLE custom_emoji (
+    id           TEXT    PRIMARY KEY,
+    emoji        TEXT,
+    set_name     TEXT,
+    format       TEXT    NOT NULL,  -- static | animated | video
+    looked_up_at INTEGER NOT NULL
+  );
+
+CREATE TABLE topics (
+    chat_id              INTEGER NOT NULL,
+    thread_id            INTEGER NOT NULL,
+    name                 TEXT,
+    icon_color           INTEGER,
+    icon_custom_emoji_id TEXT,
+    closed               INTEGER NOT NULL DEFAULT 0,
+    hidden               INTEGER NOT NULL DEFAULT 0,
+    created_at           INTEGER,
+    updated_at           INTEGER NOT NULL,
+    last_activity        INTEGER,
+    PRIMARY KEY (chat_id, thread_id)
+  );
+
+CREATE TABLE buttons (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER,            -- set once sent: the Telegram id, or the ephemeral id
+    ephemeral   INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL,   -- row * 100 + column
+    kind        TEXT    NOT NULL,   -- callback | url | copy | app | approve
+    text        TEXT    NOT NULL,
+    label       TEXT,               -- callback buttons: what the session gets back
+    toast       TEXT,
+    once        INTEGER NOT NULL DEFAULT 0,
+    removed_at  INTEGER,            -- the buttons were taken off the message
+    created_at  INTEGER NOT NULL
+  , private_reply TEXT, who TEXT);
+
+CREATE TABLE button_presses (
+    id          INTEGER PRIMARY KEY,
+    button_id   INTEGER NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    allowed     INTEGER NOT NULL,
+    at          INTEGER NOT NULL
+  , refused TEXT);
+
+CREATE TABLE bot_membership (
+    chat_id     INTEGER PRIMARY KEY,
+    chat_type   TEXT    NOT NULL,
+    title       TEXT,
+    status      TEXT    NOT NULL,      -- creator | administrator | member | restricted | left | kicked
+    rights      TEXT,                  -- JSON: the can_* rights it holds, when an administrator
+    by_id       INTEGER,               -- who changed it
+    updated_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE member_events (
+    id          INTEGER PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    kind        TEXT    NOT NULL,      -- change | join-request
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    old_status  TEXT,
+    status      TEXT,
+    by_id       INTEGER,
+    detail      TEXT,                  -- join requests: the invite link used
+    at          INTEGER NOT NULL
+    -- source TEXT (JSON JoinSource, how a join happened) is added by the 27 \u2192 28 step
+  , source TEXT);
+
+CREATE TABLE member_watches (
+    chat_id     INTEGER PRIMARY KEY,
+    created_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE admin_actions (
+    id            INTEGER PRIMARY KEY,
+    chat_id       INTEGER,
+    kind          TEXT    NOT NULL,
+    action        TEXT    NOT NULL,    -- JSON: the validated action
+    summary       TEXT    NOT NULL,
+    requested_by  TEXT    NOT NULL,    -- the session's label
+    status        TEXT    NOT NULL,    -- pending | done | cancelled | expired | failed | refused
+    detail        TEXT,
+    confirm_chat  INTEGER,             -- the owner's message asking for confirmation
+    confirm_msg   INTEGER,
+    created_at    INTEGER NOT NULL,
+    finished_at   INTEGER
+  );
+
+CREATE TABLE message_edits (
+    id          INTEGER PRIMARY KEY,
+    message_row INTEGER NOT NULL,   -- the bot's message (messages.id)
+    at          INTEGER NOT NULL,
+    by          TEXT    NOT NULL,
+    old_text    TEXT,
+    new_text    TEXT
+  );
+
+CREATE TABLE widgets (
+    id           INTEGER PRIMARY KEY,
+    chat_id      INTEGER NOT NULL,
+    thread_id    INTEGER,
+    message_id   INTEGER NOT NULL,
+    layout_path  TEXT    NOT NULL,
+    html         TEXT    NOT NULL,
+    width        INTEGER,
+    height       INTEGER,
+    caption      TEXT,
+    public_data  TEXT    NOT NULL DEFAULT '',
+    chat_data    TEXT    NOT NULL DEFAULT '',
+    inert_data   TEXT,                 -- what the widget shows with nobody driving it (public_data)
+    inert        INTEGER NOT NULL DEFAULT 0,
+    sent_at      INTEGER NOT NULL,     -- when its current message was sent (deleting: 48 h)
+    subscribed   INTEGER NOT NULL DEFAULT 1,
+    created_by   TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    last_query_at INTEGER,
+    removed_at   INTEGER
+  , widget_type TEXT NOT NULL DEFAULT 'widget', interactive INTEGER NOT NULL DEFAULT 1, owner TEXT);
+
+CREATE TABLE sessions (
+    session_id  TEXT    PRIMARY KEY,
+    label       TEXT    NOT NULL,
+    attached_at INTEGER NOT NULL,
+    ended       TEXT,                 -- NULL while attached; disconnected, taken-over, dropped
+    ended_at    INTEGER
+  , identity TEXT);
+
+CREATE TABLE peers (
+    bot_id     INTEGER PRIMARY KEY,
+    name       TEXT,
+    username   TEXT,
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+
+CREATE TABLE managed_bots (
+    bot_id     INTEGER PRIMARY KEY,
+    username   TEXT,
+    name       TEXT,
+    created_by INTEGER,
+    created_at INTEGER NOT NULL,            -- ms since epoch
+    updated_at INTEGER NOT NULL             -- ms since epoch
+  );
+
+CREATE TABLE access_requests (
+    user_id          INTEGER PRIMARY KEY,
+    name             TEXT,
+    username         TEXT,
+    status           TEXT NOT NULL,         -- pending | denied
+    count            INTEGER NOT NULL,
+    first_at         INTEGER NOT NULL,      -- ms since epoch
+    last_at          INTEGER NOT NULL,      -- ms since epoch
+    last_chat_id     INTEGER NOT NULL,
+    last_chat_type   TEXT NOT NULL,
+    last_chat_title  TEXT,
+    last_thread_id   INTEGER,
+    last_message_id  INTEGER,
+    owner_message_id INTEGER,
+    decided_at       INTEGER                -- ms since epoch, when denied
+  );
+
+CREATE TABLE welcomes (
+    chat_id   INTEGER NOT NULL,
+    user_id   INTEGER NOT NULL,
+    count     INTEGER NOT NULL,
+    first_at  INTEGER NOT NULL,      -- ms since epoch
+    last_at   INTEGER NOT NULL,      -- ms since epoch
+    PRIMARY KEY (chat_id, user_id)
+  );
+
+CREATE TABLE welcome_messages (
+    chat_id    INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    delete_at  INTEGER NOT NULL,     -- ms since epoch
+    PRIMARY KEY (chat_id, message_id)
+  );
+
+CREATE TABLE usage_daily (
+    day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
+    session_id    TEXT    NOT NULL,
+    session_label TEXT    NOT NULL,
+    model         TEXT    NOT NULL,
+    route         TEXT    NOT NULL,     -- agent, triage, delegate
+    input         INTEGER NOT NULL DEFAULT 0,
+    output        INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    messages      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model, route)
+  );
+
+CREATE TABLE moved_messages (
+    chat_id     INTEGER NOT NULL,
+    old_id      INTEGER NOT NULL,
+    new_id      INTEGER NOT NULL,
+    thread_id   INTEGER NOT NULL,          -- the topic it was moved to
+    tag         TEXT NOT NULL,
+    moved_at    INTEGER NOT NULL,          -- ms since epoch
+    PRIMARY KEY (chat_id, old_id)
+  );
+
+CREATE TABLE boosts (
+    chat_id     INTEGER NOT NULL,
+    boost_id    TEXT NOT NULL,
+    user_id     INTEGER,             -- absent for unclaimed giveaways
+    username    TEXT,
+    source      TEXT NOT NULL,       -- premium, gift_code, giveaway (or unknown)
+    added_at    INTEGER,             -- ms since epoch
+    expires_at  INTEGER,             -- ms since epoch
+    removed_at  INTEGER,             -- ms since epoch
+    PRIMARY KEY (chat_id, boost_id)
+  );
+
+CREATE TABLE join_requests (
+    chat_id          INTEGER NOT NULL,
+    user_id          INTEGER NOT NULL,
+    username         TEXT,
+    name             TEXT,
+    chat_title       TEXT,
+    requested_at     INTEGER NOT NULL,  -- ms since epoch
+    query            INTEGER NOT NULL DEFAULT 0, -- 1: a guard query (the group made the bot its guard)
+    decision         TEXT,              -- approve, decline, queue; absent while undecided
+    decided_by       TEXT,              -- settings, triage, fallback, default, owner
+    reason           TEXT,
+    decided_at       INTEGER,           -- ms since epoch
+    status           TEXT NOT NULL,     -- pending, approved, declined, queued, closed
+    owner_message_id INTEGER,
+    PRIMARY KEY (chat_id, user_id)
+  );
+
+CREATE TABLE watch_queue (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    source     TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    event      TEXT NOT NULL,       -- the event as JSON
+    queued_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE dm_topics (
+    chat_id     INTEGER NOT NULL,
+    role        TEXT    NOT NULL,   -- general | status | topic:<name> | session:<identity>
+    thread_id   INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, role)
+  );
+
+CREATE TABLE apps (
+    id            TEXT    PRIMARY KEY,
+    kind          TEXT    NOT NULL,     -- scratch | config
+    mount         TEXT    NOT NULL,
+    title         TEXT    NOT NULL,
+    version       INTEGER NOT NULL,
+    spec          TEXT    NOT NULL,     -- JSON AppSpec as validated
+    files         TEXT    NOT NULL,     -- JSON {path: {size, sha256}} of the current version
+    digest        TEXT    NOT NULL,     -- of the current version's files and spec
+    source_dir    TEXT    NOT NULL,
+    command       TEXT,                 -- a scratch app's bot command, and its description
+    command_description TEXT,
+    created_by    TEXT,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    last_used_at  INTEGER,
+    warned_at     INTEGER,              -- the owner was told it will be discarded unused
+    discarded_at  INTEGER,
+    discard_reason TEXT
+  );
+
+CREATE TABLE app_sessions (
+    token_hash  TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    user_id     INTEGER NOT NULL,
+    param       TEXT,
+    created_at  INTEGER NOT NULL,
+    last_at     INTEGER NOT NULL,
+    via         TEXT                  -- 'telegram': started from a Mini App launch (initData)
+  );
+
+CREATE TABLE app_tickets (
+    ticket_hash TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    user_id     INTEGER NOT NULL,
+    mount       TEXT    NOT NULL,
+    param       TEXT,
+    expires_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE app_storage (
+    app         TEXT    NOT NULL,
+    ns          TEXT    NOT NULL,
+    scope_key   TEXT    NOT NULL,
+    key         TEXT    NOT NULL,
+    value       TEXT    NOT NULL,
+    bytes       INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, ns, scope_key, key)
+  );
+
+CREATE TABLE sticker_sets (
+    name        TEXT PRIMARY KEY,   -- the full name, <name>_by_<bot>
+    title       TEXT NOT NULL,
+    owner_id    INTEGER NOT NULL,   -- the user Telegram ties the set to
+    created_at  INTEGER NOT NULL    -- ms since epoch
+  );
+
+CREATE TABLE app_channels (
+    app         TEXT    NOT NULL,
+    channel     TEXT    NOT NULL,
+    access      TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (app, channel)
+  );
+
+CREATE TABLE app_direct_links (
+    name        TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE sticker_stash (
+    id          TEXT PRIMARY KEY,   -- opaque, random
+    command     TEXT NOT NULL,      -- the code command that stashed it
+    file_id     TEXT NOT NULL,      -- Telegram's file id of the sticker (or photo)
+    format      TEXT NOT NULL,      -- static or video (stickers), or photo
+    created_at  INTEGER NOT NULL    -- ms since epoch
+  );
+
+CREATE TABLE session_identities (
+    id           TEXT    PRIMARY KEY,  -- UUIDv7
+    name         TEXT    NOT NULL,
+    project      TEXT,
+    host         TEXT,
+    os_user      TEXT,
+    role         TEXT,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
+    front_desk_at INTEGER,            -- the owner's latest /frontdesk chose it (schema 46)
+    roles        TEXT,                -- JSON array of the roles set for it; NULL: none (schema 47)
+    roles_by_command INTEGER          -- 1: set by a person's command, not at launch (schema 47)
+  );
+
+CREATE TABLE identity_settings (
+    identity   TEXT    PRIMARY KEY,   -- session_identities.id
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the sidecar
+    updated_at INTEGER NOT NULL
+  );
+
+CREATE TABLE made_by (
+    key      TEXT    PRIMARY KEY,  -- 'chat:message' or 'poll:<id>'
+    identity TEXT    NOT NULL,     -- session_identities.id
+    made_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE held_messages (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT    NOT NULL,     -- session_identities.id
+    message  TEXT    NOT NULL,     -- the message event, JSON
+    held_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE role_leads (
+    role       TEXT    PRIMARY KEY,
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    chosen_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE roles_held (
+    role      TEXT    PRIMARY KEY,
+    first_at  INTEGER NOT NULL
+  );
+
+CREATE TABLE watch_dropped (
+    source   TEXT NOT NULL,
+    target   TEXT NOT NULL,
+    dropped  INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+
+CREATE INDEX messages_by_chat ON messages (chat_id, action);
+
+CREATE INDEX poll_votes_by_poll ON poll_votes (poll_id, id);
+
+CREATE INDEX reactions_by_message ON reactions (chat_id, message_id);
+
+CREATE INDEX buttons_by_message ON buttons (chat_id, message_id);
+
+CREATE INDEX presses_by_message ON button_presses (chat_id, message_id);
+
+CREATE INDEX member_events_by_chat ON member_events (chat_id, at);
+
+CREATE INDEX edits_by_message ON message_edits (message_row);
+
+CREATE INDEX widgets_by_message ON widgets (chat_id, message_id);
+
+CREATE INDEX sessions_by_attached ON sessions (attached_at);
+
+CREATE INDEX welcome_messages_due ON welcome_messages (delete_at);
+
+CREATE INDEX moved_messages_new ON moved_messages (chat_id, new_id);
+
+CREATE INDEX boosts_by_chat ON boosts (chat_id, expires_at);
+
+CREATE INDEX watch_queue_target ON watch_queue (source, target, id);
+
+CREATE INDEX app_sessions_by_app ON app_sessions (app);
+
+CREATE INDEX sticker_stash_command ON sticker_stash (command, created_at);
+
+CREATE INDEX made_by_made_at ON made_by (made_at);
+
+CREATE INDEX made_by_identity ON made_by (identity);
+
+CREATE INDEX held_messages_identity ON held_messages (identity, id);
+`;
+
 // src/sidecar/watch-store.ts
 var WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS watch_cursors (
@@ -59706,7 +58626,14 @@ var WATCH_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS watch_queue_target ON watch_queue (source, target, id);
 `;
-var MAX_WATCH_ITEMS = 5e3;
+var WATCH_DROPPED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS watch_dropped (
+    source   TEXT NOT NULL,
+    target   TEXT NOT NULL,
+    dropped  INTEGER NOT NULL,
+    PRIMARY KEY (source, target)
+  );
+`;
 var WatchStore = class {
   static {
     __name(this, "WatchStore");
@@ -59714,69 +58641,6 @@ var WatchStore = class {
   #db;
   constructor(db) {
     this.#db = db;
-  }
-  cursor(source, target) {
-    const row = this.#db.prepare(
-      "SELECT since, url, etag, baseline_at, polled_at FROM watch_cursors WHERE source = ? AND target = ?"
-    ).get(source, target);
-    if (row === void 0) {
-      return void 0;
-    }
-    return {
-      ...row.since !== null && { since: row.since },
-      ...row.url !== null && { url: row.url },
-      ...row.etag !== null && { etag: row.etag },
-      baselineAt: row.baseline_at,
-      ...row.polled_at !== null && { polledAt: row.polled_at }
-    };
-  }
-  setCursor(source, target, cursor) {
-    this.#db.prepare(
-      `INSERT INTO watch_cursors (source, target, since, url, etag, baseline_at, polled_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (source, target) DO UPDATE SET since = excluded.since, url = excluded.url,
-           etag = excluded.etag, baseline_at = excluded.baseline_at, polled_at = excluded.polled_at`
-    ).run(
-      source,
-      target,
-      cursor.since ?? null,
-      cursor.url ?? null,
-      cursor.etag ?? null,
-      cursor.baselineAt,
-      cursor.polledAt ?? null
-    );
-  }
-  /** The states last seen of these items (absent: never seen). */
-  states(source, target, items) {
-    const states = /* @__PURE__ */ new Map();
-    const get = this.#db.prepare(
-      "SELECT state FROM watch_items WHERE source = ? AND target = ? AND item = ?"
-    );
-    for (const item of items) {
-      const row = get.get(source, target, item);
-      if (row !== void 0) {
-        states.set(item, row.state);
-      }
-    }
-    return states;
-  }
-  /** Records items' states, then forgets the oldest beyond MAX_WATCH_ITEMS. */
-  setStates(source, target, items) {
-    if (items.length === 0) {
-      return;
-    }
-    const put = this.#db.prepare(
-      `INSERT INTO watch_items (source, target, item, state, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (source, target, item) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`
-    );
-    for (const { item, state, updatedAt } of items) {
-      put.run(source, target, item, state, updatedAt);
-    }
-    this.#db.prepare(
-      `DELETE FROM watch_items WHERE source = ? AND target = ? AND item NOT IN (
-           SELECT item FROM watch_items WHERE source = ? AND target = ?
-           ORDER BY updated_at DESC LIMIT ?)`
-    ).run(source, target, source, target, MAX_WATCH_ITEMS);
   }
   /**
    * Queues an event for the next session, then drops the oldest beyond `cap`
@@ -59791,7 +58655,7 @@ var WatchStore = class {
     const dropped = Number(changes);
     if (dropped > 0) {
       this.#db.prepare(
-        `INSERT INTO watch_cursors (source, target, baseline_at, dropped) VALUES (?, ?, 0, ?)
+        `INSERT INTO watch_dropped (source, target, dropped) VALUES (?, ?, ?)
            ON CONFLICT (source, target) DO UPDATE SET dropped = dropped + excluded.dropped`
       ).run(source, target, dropped);
     }
@@ -59815,150 +58679,13 @@ var WatchStore = class {
     for (const { target, n } of queued) {
       counts.set(target, { queued: n, dropped: 0 });
     }
-    const dropped = this.#db.prepare("SELECT target, dropped FROM watch_cursors WHERE source = ? AND dropped > 0").all(source);
+    const dropped = this.#db.prepare("SELECT target, dropped FROM watch_dropped WHERE source = ? AND dropped > 0").all(source);
     for (const { target, dropped: n } of dropped) {
       counts.set(target, { queued: counts.get(target)?.queued ?? 0, dropped: n });
     }
     return counts;
   }
-  /** Forgets targets no longer watched. */
-  forgetOthers(source, targets) {
-    const keep = new Set(targets);
-    const rows = this.#db.prepare("SELECT target FROM watch_cursors WHERE source = ?").all(source);
-    for (const { target } of rows) {
-      if (!keep.has(target)) {
-        this.#db.prepare("DELETE FROM watch_cursors WHERE source = ? AND target = ?").run(source, target);
-        this.#db.prepare("DELETE FROM watch_items WHERE source = ? AND target = ?").run(source, target);
-      }
-    }
-    const queued = this.#db.prepare("SELECT DISTINCT target FROM watch_queue WHERE source = ?").all(source);
-    for (const { target } of queued) {
-      if (!keep.has(target)) {
-        this.#db.prepare("DELETE FROM watch_queue WHERE source = ? AND target = ?").run(source, target);
-      }
-    }
-  }
 };
-
-// src/sidecar/github-user-store.ts
-var GITHUB_USERS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS github_users (
-    user_id            INTEGER PRIMARY KEY,  -- Telegram user id
-    github_id          INTEGER NOT NULL,
-    login              TEXT    NOT NULL,
-    avatar             TEXT,
-    access_token       TEXT    NOT NULL,     -- encrypted (AES-256-GCM, base64url)
-    access_expires_at  INTEGER,              -- ms; NULL: the token doesn't expire
-    refresh_token      TEXT,                 -- encrypted; NULL without expiring tokens
-    refresh_expires_at INTEGER,
-    state              TEXT    NOT NULL,     -- active | pending | expired
-    created_at         INTEGER NOT NULL,
-    last_used_at       INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS github_actions (
-    id         INTEGER PRIMARY KEY,
-    at         INTEGER NOT NULL,
-    user_id    INTEGER NOT NULL,
-    login      TEXT    NOT NULL,
-    app        TEXT    NOT NULL,
-    repo       TEXT    NOT NULL,
-    action     TEXT    NOT NULL,             -- approve
-    target     TEXT    NOT NULL,             -- e.g. pull/12@<sha>
-    outcome    TEXT    NOT NULL
-  );
-`;
-var GithubUserStore = class {
-  static {
-    __name(this, "GithubUserStore");
-  }
-  #db;
-  constructor(db) {
-    this.#db = db;
-  }
-  get(userId) {
-    const raw = this.#db.prepare("SELECT * FROM github_users WHERE user_id = ?").get(userId);
-    return raw === void 0 ? void 0 : rowOf(raw);
-  }
-  /** Every linked Telegram user id. */
-  userIds() {
-    return this.#db.prepare("SELECT user_id FROM github_users ORDER BY user_id").all().map((row) => row.user_id);
-  }
-  put(row) {
-    this.#db.prepare(
-      `INSERT INTO github_users (user_id, github_id, login, avatar, access_token, access_expires_at,
-           refresh_token, refresh_expires_at, state, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (user_id) DO UPDATE SET github_id = excluded.github_id, login = excluded.login,
-           avatar = excluded.avatar, access_token = excluded.access_token,
-           access_expires_at = excluded.access_expires_at, refresh_token = excluded.refresh_token,
-           refresh_expires_at = excluded.refresh_expires_at, state = excluded.state,
-           last_used_at = excluded.last_used_at`
-    ).run(
-      row.userId,
-      row.githubId,
-      row.login,
-      row.avatar ?? null,
-      row.accessToken,
-      row.accessExpiresAt ?? null,
-      row.refreshToken ?? null,
-      row.refreshExpiresAt ?? null,
-      row.state,
-      row.createdAt,
-      row.lastUsedAt
-    );
-  }
-  setState(userId, state) {
-    this.#db.prepare("UPDATE github_users SET state = ? WHERE user_id = ?").run(state, userId);
-  }
-  touch(userId, at) {
-    this.#db.prepare("UPDATE github_users SET last_used_at = ? WHERE user_id = ?").run(at, userId);
-  }
-  delete(userId) {
-    this.#db.prepare("DELETE FROM github_users WHERE user_id = ?").run(userId);
-  }
-  /** An audit row for a write an app asked for in a person's name: no token, no text. */
-  recordAction(row) {
-    this.#db.prepare(
-      `INSERT INTO github_actions (at, user_id, login, app, repo, action, target, outcome)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(row.at, row.userId, row.login, row.app, row.repo, row.action, row.target, row.outcome);
-  }
-  /** The latest audit rows, newest first. */
-  recentActions(limit = 50) {
-    return this.#db.prepare(
-      "SELECT at, user_id, login, app, repo, action, target, outcome FROM github_actions ORDER BY id DESC LIMIT ?"
-    ).all(limit).map((raw) => ({
-      at: raw.at,
-      userId: raw.user_id,
-      login: raw.login,
-      app: raw.app,
-      repo: raw.repo,
-      action: raw.action,
-      target: raw.target,
-      outcome: raw.outcome
-    }));
-  }
-  /** Drops every link (their tokens can't be read any more: a lost or changed key). */
-  clear() {
-    this.#db.exec("DELETE FROM github_users");
-  }
-};
-function rowOf(raw) {
-  return {
-    userId: raw.user_id,
-    githubId: raw.github_id,
-    login: raw.login,
-    ...raw.avatar !== null && { avatar: raw.avatar },
-    accessToken: raw.access_token,
-    ...raw.access_expires_at !== null && { accessExpiresAt: raw.access_expires_at },
-    ...raw.refresh_token !== null && { refreshToken: raw.refresh_token },
-    ...raw.refresh_expires_at !== null && { refreshExpiresAt: raw.refresh_expires_at },
-    state: raw.state === "pending" || raw.state === "expired" ? raw.state : "active",
-    createdAt: raw.created_at,
-    lastUsedAt: raw.last_used_at
-  };
-}
-__name(rowOf, "rowOf");
 
 // src/sidecar/usage-store.ts
 var USAGE_SCHEMA = `
@@ -60331,7 +59058,33 @@ function storePath(bot, dir = dataDir()) {
   return path20.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 49;
+var SCHEMA_VERSION = BASELINE_VERSION;
+var LEGACY_GITHUB_USERS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS github_users (
+    user_id            INTEGER PRIMARY KEY,
+    github_id          INTEGER NOT NULL,
+    login              TEXT    NOT NULL,
+    avatar             TEXT,
+    access_token       TEXT    NOT NULL,
+    access_expires_at  INTEGER,
+    refresh_token      TEXT,
+    refresh_expires_at INTEGER,
+    state              TEXT    NOT NULL,
+    created_at         INTEGER NOT NULL,
+    last_used_at       INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS github_actions (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    login      TEXT    NOT NULL,
+    app        TEXT    NOT NULL,
+    repo       TEXT    NOT NULL,
+    action     TEXT    NOT NULL,
+    target     TEXT    NOT NULL,
+    outcome    TEXT    NOT NULL
+  );
+`;
 var KEEP_FOREVER = Number.MAX_SAFE_INTEGER;
 var MEDIA_SCHEMA = `
   -- schema 4: the media a message carries (at most one per message; albums
@@ -60618,6 +59371,8 @@ var MessageStore = class _MessageStore {
     __name(this, "MessageStore");
   }
   #db;
+  /** The store's file: handoff files for extensions sit beside it (src/sidecar/handoff.ts). */
+  file;
   /** Polls the bot sent and their votes. */
   polls;
   admin;
@@ -60641,13 +59396,12 @@ var MessageStore = class _MessageStore {
   /** The sticker sets the bot created. */
   stickers;
   stickerStash;
-  /** People's GitHub sign-ins (tokens encrypted) and the actions taken in their name. */
-  githubUsers;
   #insert;
   #insertMedia;
   #forwardedInChat;
   #grants;
-  constructor(db) {
+  constructor(db, file) {
+    this.file = file;
     this.#db = db;
     this.polls = new PollStore(db);
     this.admin = new AdminStore(db);
@@ -60662,7 +59416,6 @@ var MessageStore = class _MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
-    this.githubUsers = new GithubUserStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -60685,7 +59438,7 @@ var MessageStore = class _MessageStore {
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
     const dir = path20.dirname(file);
-    mkdirSync4(dir, { recursive: true, mode: 448 });
+    mkdirSync5(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
       throw new Error(`${dir} is not a directory`);
@@ -60702,142 +59455,13 @@ var MessageStore = class _MessageStore {
       db.close();
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
-    db.exec(SCHEMA);
-    if (version === 1) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
-        ALTER TABLE messages ADD COLUMN forward_from TEXT;
-        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
-      `);
+    if (version === 0) {
+      db.exec(BASELINE_SCHEMA);
+    } else if (version < BASELINE_VERSION) {
+      upgradeToBaseline(db, version, file);
     }
-    db.exec(POLL_SCHEMA);
-    db.exec(MEDIA_SCHEMA);
-    const columns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!columns.some((column) => column.name === "read_at")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN read_at INTEGER;
-        UPDATE messages SET read_at = received_at WHERE action = 'collect';
-      `);
-    }
-    if (!columns.some((column) => column.name === "sent_by")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN sent_by TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
-      `);
-    }
-    db.exec(REACTIONS_SCHEMA);
-    db.exec(CUSTOM_EMOJI_SCHEMA);
-    const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
-    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
-      db.exec(`
-        ALTER TABLE media ADD COLUMN transcript TEXT;
-        ALTER TABLE media ADD COLUMN transcript_status TEXT;
-        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
-      `);
-    }
-    const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
-      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
-    }
-    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
-        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
-      `);
-    }
-    db.exec(TOPICS_SCHEMA);
-    if (version > 0 && version < 11) {
-      db.exec(`
-        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
-        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
-        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
-      `);
-    }
-    db.exec(BUTTONS_SCHEMA);
-    db.exec(ADMIN_SCHEMA);
-    const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!sentColumns.some((column) => column.name === "edited_at")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
-        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
-      `);
-    }
-    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
-    if (!buttonColumns.some((column) => column.name === "private_reply")) {
-      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
-    }
-    db.exec(EDITS_SCHEMA);
-    db.exec(WIDGETS_SCHEMA);
-    const keepColumns = db.prepare("PRAGMA table_info(messages)").all();
-    if (!keepColumns.some((column) => column.name === "keep_until")) {
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN keep_until INTEGER;
-        ALTER TABLE messages ADD COLUMN keep_reason TEXT;
-        ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
-        ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
-        ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
-        ALTER TABLE messages ADD COLUMN pin_source TEXT;
-      `);
-    }
-    upgradeWidgets(db);
-    db.exec(SESSIONS_SCHEMA);
-    upgradeTags(db);
-    if (version < 42) {
-      db.exec(SESSION_SETTINGS_SCHEMA);
-    }
-    db.exec(PEERS_SCHEMA);
-    db.exec(MANAGED_BOTS_SCHEMA);
-    db.exec(ACCESS_REQUESTS_SCHEMA);
-    db.exec(WELCOME_SCHEMA);
-    db.exec(USAGE_SCHEMA);
-    db.exec(MOVED_SCHEMA);
-    if (version > 0 && version < 26) {
-      upgradeSessionSettings(db);
-    }
-    db.exec(BOOST_SCHEMA);
-    const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all();
-    if (!memberEventColumns.some((column) => column.name === "source")) {
-      db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
-    }
-    db.exec(GUARD_SCHEMA);
-    const whoColumns = db.prepare("PRAGMA table_info(buttons)").all();
-    if (!whoColumns.some((column) => column.name === "who")) {
-      db.exec(`
-        ALTER TABLE buttons ADD COLUMN who TEXT;
-        ALTER TABLE button_presses ADD COLUMN refused TEXT;
-      `);
-    }
-    db.exec(WATCH_SCHEMA);
-    db.exec(DM_TOPICS_SCHEMA);
-    db.exec(APPS_SCHEMA);
-    db.exec(APP_STORAGE_SCHEMA);
-    db.exec(STICKER_SETS_SCHEMA);
-    db.exec(APP_CHANNELS_SCHEMA);
-    const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all();
-    if (!appSessionColumns.some((column) => column.name === "via")) {
-      db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
-    }
-    db.exec(APP_DIRECT_LINKS_SCHEMA);
-    db.exec(GITHUB_USERS_SCHEMA);
-    db.exec(STICKER_STASH_SCHEMA);
-    if (version > 0 && version < 41) {
-      db.exec("DELETE FROM sticker_stash");
-    }
-    db.exec(SESSION_IDENTITIES_SCHEMA);
-    db.exec(IDENTITY_SETTINGS_SCHEMA);
-    if (version < 42) {
-      upgradeToIdentities(db, (at) => uuidv7(at));
-    }
-    db.exec(MADE_BY_SCHEMA);
-    db.exec(HELD_MESSAGES_SCHEMA);
-    upgradeIdentityNames(db);
-    upgradeFrontDeskChoice(db);
-    upgradeRoles(db);
-    db.exec(ROLE_LEADS_SCHEMA);
-    db.exec(ROLES_HELD_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    return new _MessageStore(db);
+    return new _MessageStore(db, file);
   }
   /**
    * Records a received message and what was done with it, with its hashtags
@@ -61143,9 +59767,6 @@ var MessageStore = class _MessageStore {
   createButtons(chatId, rows, once, at = Date.now(), who2 = "access", appButton) {
     const targets = /* @__PURE__ */ new Map();
     for (const button of rows.flat()) {
-      if ("approve" in button && button.approve.sha === void 0) {
-        throw new Error("an Approve button's pull request head wasn't read");
-      }
       if ("app" in button && !targets.has(button.app)) {
         if (appButton === void 0) {
           throw new Error("app buttons need Mini Apps, which aren't set up for this bot");
@@ -61161,8 +59782,8 @@ var MessageStore = class _MessageStore {
     const ids = [];
     const keyboard = rows.map(
       (row, r) => row.map((button, c) => {
-        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "app" in button ? "app" : "approve" in button ? "approve" : "callback";
-        const label = isCallbackButton(button) ? button.label ?? button.text : "app" in button ? button.app : "approve" in button ? approveLabel(button.approve) : null;
+        const kind = "url" in button ? "url" : "copy" in button ? "copy" : "app" in button ? "app" : "callback";
+        const label = isCallbackButton(button) ? button.label ?? button.text : "app" in button ? button.app : null;
         const toast = isCallbackButton(button) ? button.toast ?? null : null;
         const reply = isCallbackButton(button) ? button.reply ?? null : null;
         const buttonWho = isCallbackButton(button) ? button.who ?? who2 : "access";
@@ -62323,6 +60944,178 @@ var MessageStore = class _MessageStore {
     this.#db.close();
   }
 };
+var GITHUB_DROP = `
+  ${WATCH_DROPPED_SCHEMA}
+  INSERT OR IGNORE INTO watch_dropped (source, target, dropped)
+    SELECT source, target, dropped FROM watch_cursors WHERE dropped > 0;
+  DROP TABLE IF EXISTS watch_cursors;
+  DROP TABLE IF EXISTS watch_items;
+  DROP TABLE IF EXISTS github_users;
+  DROP TABLE IF EXISTS github_actions;
+`;
+function handOffGithub(db, file) {
+  if (existsSync3(handoffPath(file, "github"))) {
+    return;
+  }
+  const rows = /* @__PURE__ */ __name((sql) => db.prepare(sql).all(), "rows");
+  const data = {
+    version: 1,
+    users: rows("SELECT * FROM github_users ORDER BY user_id"),
+    actions: rows("SELECT * FROM github_actions ORDER BY id"),
+    cursors: rows(
+      "SELECT target, since, url, etag, baseline_at, polled_at FROM watch_cursors WHERE source = 'github' ORDER BY target"
+    ),
+    items: rows(
+      "SELECT target, item, state, updated_at FROM watch_items WHERE source = 'github' ORDER BY target, item"
+    )
+  };
+  if (data.users.length + data.actions.length + data.cursors.length + data.items.length === 0) {
+    return;
+  }
+  writeHandoff(file, "github", data);
+}
+__name(handOffGithub, "handOffGithub");
+function upgradeToBaseline(db, version, file) {
+  db.exec(SCHEMA);
+  if (version === 1) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+      ALTER TABLE messages ADD COLUMN forward_from TEXT;
+      ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+    `);
+  }
+  db.exec(POLL_SCHEMA);
+  db.exec(MEDIA_SCHEMA);
+  const columns = db.prepare("PRAGMA table_info(messages)").all();
+  if (!columns.some((column) => column.name === "read_at")) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN read_at INTEGER;
+      UPDATE messages SET read_at = received_at WHERE action = 'collect';
+    `);
+  }
+  if (!columns.some((column) => column.name === "sent_by")) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN sent_by TEXT;
+      ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
+      ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
+    `);
+  }
+  db.exec(REACTIONS_SCHEMA);
+  db.exec(CUSTOM_EMOJI_SCHEMA);
+  const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
+  if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+    db.exec(`
+      ALTER TABLE media ADD COLUMN transcript TEXT;
+      ALTER TABLE media ADD COLUMN transcript_status TEXT;
+      ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
+    `);
+  }
+  const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
+  if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+    db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
+  }
+  if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
+      ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
+    `);
+  }
+  db.exec(TOPICS_SCHEMA);
+  if (version > 0 && version < 11) {
+    db.exec(`
+      INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
+      SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
+      WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
+    `);
+  }
+  db.exec(BUTTONS_SCHEMA);
+  db.exec(ADMIN_SCHEMA);
+  const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
+  if (!sentColumns.some((column) => column.name === "edited_at")) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+      ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+    `);
+  }
+  const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
+  if (!buttonColumns.some((column) => column.name === "private_reply")) {
+    db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
+  }
+  db.exec(EDITS_SCHEMA);
+  db.exec(WIDGETS_SCHEMA);
+  const keepColumns = db.prepare("PRAGMA table_info(messages)").all();
+  if (!keepColumns.some((column) => column.name === "keep_until")) {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN keep_until INTEGER;
+      ALTER TABLE messages ADD COLUMN keep_reason TEXT;
+      ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
+      ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
+      ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
+      ALTER TABLE messages ADD COLUMN pin_source TEXT;
+    `);
+  }
+  upgradeWidgets(db);
+  db.exec(SESSIONS_SCHEMA);
+  upgradeTags(db);
+  if (version < 42) {
+    db.exec(SESSION_SETTINGS_SCHEMA);
+  }
+  db.exec(PEERS_SCHEMA);
+  db.exec(MANAGED_BOTS_SCHEMA);
+  db.exec(ACCESS_REQUESTS_SCHEMA);
+  db.exec(WELCOME_SCHEMA);
+  db.exec(USAGE_SCHEMA);
+  db.exec(MOVED_SCHEMA);
+  if (version > 0 && version < 26) {
+    upgradeSessionSettings(db);
+  }
+  db.exec(BOOST_SCHEMA);
+  const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all();
+  if (!memberEventColumns.some((column) => column.name === "source")) {
+    db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
+  }
+  db.exec(GUARD_SCHEMA);
+  const whoColumns = db.prepare("PRAGMA table_info(buttons)").all();
+  if (!whoColumns.some((column) => column.name === "who")) {
+    db.exec(`
+      ALTER TABLE buttons ADD COLUMN who TEXT;
+      ALTER TABLE button_presses ADD COLUMN refused TEXT;
+    `);
+  }
+  db.exec(WATCH_SCHEMA);
+  db.exec(DM_TOPICS_SCHEMA);
+  db.exec(APPS_SCHEMA);
+  db.exec(APP_STORAGE_SCHEMA);
+  db.exec(STICKER_SETS_SCHEMA);
+  db.exec(APP_CHANNELS_SCHEMA);
+  const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all();
+  if (!appSessionColumns.some((column) => column.name === "via")) {
+    db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
+  }
+  db.exec(APP_DIRECT_LINKS_SCHEMA);
+  db.exec(LEGACY_GITHUB_USERS_SCHEMA);
+  db.exec(STICKER_STASH_SCHEMA);
+  if (version > 0 && version < 41) {
+    db.exec("DELETE FROM sticker_stash");
+  }
+  db.exec(SESSION_IDENTITIES_SCHEMA);
+  db.exec(IDENTITY_SETTINGS_SCHEMA);
+  if (version < 42) {
+    upgradeToIdentities(db, (at) => uuidv7(at));
+  }
+  db.exec(MADE_BY_SCHEMA);
+  db.exec(HELD_MESSAGES_SCHEMA);
+  upgradeIdentityNames(db);
+  upgradeFrontDeskChoice(db);
+  upgradeRoles(db);
+  db.exec(ROLE_LEADS_SCHEMA);
+  db.exec(ROLES_HELD_SCHEMA);
+  if (version > 0 && version < 50) {
+    handOffGithub(db, file);
+  }
+  db.exec(GITHUB_DROP);
+}
+__name(upgradeToBaseline, "upgradeToBaseline");
 
 // src/sidecar/strangers.ts
 var HOUR_MS = 60 * 60 * 1e3;
@@ -62817,20 +61610,20 @@ var TopicQueue = class {
 };
 
 // src/sidecar/transcriber.ts
-import { execFile as execFile6 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { mkdtemp as mkdtemp3, rm as rm10 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path22 from "node:path";
 
 // src/shared/transcription-env.ts
-import { execFile as execFile5 } from "node:child_process";
-import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir6, readdir as readdir4, readFile as readFile10, realpath as realpath2, rm as rm9, stat as stat10, writeFile as writeFile3 } from "node:fs/promises";
+import { execFile as execFile4 } from "node:child_process";
+import { existsSync as existsSync4 } from "node:fs";
+import { mkdir as mkdir5, readdir as readdir4, readFile as readFile8, realpath as realpath2, rm as rm9, stat as stat10, writeFile as writeFile2 } from "node:fs/promises";
 import path21 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/sidecar/lock.ts
-import { open as open6, readFile as readFile9, stat as stat9, unlink } from "node:fs/promises";
+import { open as open5, readFile as readFile7, stat as stat9, unlink } from "node:fs/promises";
 import { connect as connect2 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -62911,7 +61704,7 @@ __name(socketIsServing, "socketIsServing");
 async function tryCreate(lockPath, pid) {
   let handle2;
   try {
-    handle2 = await open6(lockPath, "wx", 384);
+    handle2 = await open5(lockPath, "wx", 384);
   } catch (error2) {
     if (error2.code === "EEXIST") {
       return false;
@@ -62950,7 +61743,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text4 = await readFile9(file, "utf8").catch(() => "");
+  const text4 = await readFile7(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -62965,7 +61758,7 @@ var MARKER = ".teleclaude-whisper";
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
 var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2) => {
-  execFile5(
+  execFile4(
     program,
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
@@ -63006,7 +61799,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile10(path21.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile8(path21.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -63035,7 +61828,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir6(path21.dirname(dir), { recursive: true });
+  await mkdir5(path21.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -63134,7 +61927,7 @@ function transcriberScript(from = import.meta.url) {
     path21.resolve(here, "..", "scripts", "transcribe.py"),
     path21.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
-  return candidates2.find((file) => existsSync3(file)) ?? candidates2[0];
+  return candidates2.find((file) => existsSync4(file)) ?? candidates2[0];
 }
 __name(transcriberScript, "transcriberScript");
 async function hasNvidiaGpu(run3 = runProgram) {
@@ -63143,7 +61936,7 @@ async function hasNvidiaGpu(run3 = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile3(path21.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile2(path21.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -63154,7 +61947,7 @@ __name(lastLines, "lastLines");
 
 // src/sidecar/transcriber.ts
 var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promise((resolve2) => {
-  execFile6(
+  execFile5(
     program,
     [...args],
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
@@ -63443,562 +62236,21 @@ function keyOf(chatId, threadId) {
 }
 __name(keyOf, "keyOf");
 
-// src/sidecar/watch-github.ts
-var GITHUB_API3 = "https://api.github.com";
-var HTTP_TIMEOUT_MS = 3e4;
-function fetchGet(timeoutMs = HTTP_TIMEOUT_MS) {
-  return async (url, headers) => {
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
-    return {
-      status: response.status,
-      header: /* @__PURE__ */ __name((name) => response.headers.get(name) ?? void 0, "header"),
-      json: /* @__PURE__ */ __name(() => response.json(), "json")
-    };
-  };
-}
-__name(fetchGet, "fetchGet");
-var MAX_TITLE2 = 300;
-function isoTime(value) {
-  if (typeof value !== "string") {
-    return void 0;
-  }
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : void 0;
-}
-__name(isoTime, "isoTime");
-function parseGithubItem(value) {
-  if (value === null || typeof value !== "object") {
-    return void 0;
-  }
-  const raw = value;
-  const number = raw.number;
-  const createdAt = isoTime(raw.created_at);
-  const updatedAt = isoTime(raw.updated_at);
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || createdAt === void 0 || updatedAt === void 0 || raw.state !== "open" && raw.state !== "closed" || typeof raw.html_url !== "string" || !raw.html_url.startsWith("https://github.com/")) {
-    return void 0;
-  }
-  const pull = raw.pull_request !== null && typeof raw.pull_request === "object" ? raw.pull_request : void 0;
-  const mergedAt = pull !== void 0 ? isoTime(pull.merged_at) : void 0;
-  const user = raw.user !== null && typeof raw.user === "object" ? raw.user : void 0;
-  const labels = Array.isArray(raw.labels) ? raw.labels.map(
-    (label) => label !== null && typeof label === "object" ? label.name : label
-  ).filter((name) => typeof name === "string").slice(0, 20) : [];
-  const closedAt = isoTime(raw.closed_at);
-  const state = raw.state === "open" ? "open" : mergedAt !== void 0 ? "merged" : "closed";
-  return {
-    number,
-    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE2) : "",
-    ...typeof user?.login === "string" && { author: user.login },
-    state,
-    ...typeof raw.state_reason === "string" && { stateReason: raw.state_reason },
-    kind: pull !== void 0 ? "pr" : "issue",
-    labels,
-    url: raw.html_url,
-    createdAt,
-    updatedAt,
-    updated: raw.updated_at,
-    ...closedAt !== void 0 && { closedAt },
-    ...mergedAt !== void 0 && { mergedAt },
-    ...pull !== void 0 && raw.draft === true && { draft: true }
-  };
-}
-__name(parseGithubItem, "parseGithubItem");
-function stateKey(item) {
-  return item.state === "open" && item.draft === true ? "draft" : item.state;
-}
-__name(stateKey, "stateKey");
-var HEADERS = {
-  accept: "application/vnd.github+json",
-  "x-github-api-version": "2022-11-28",
-  // GitHub refuses requests without a User-Agent; a generic one, nothing about the user.
-  "user-agent": "teleclaude"
-};
-async function pollGithubRepo(repo, state, http, now, api = GITHUB_API3) {
-  const cursor = state.cursor();
-  const base = `${api}/repos/${repo}/issues?state=all&sort=updated&per_page=100`;
-  const url = cursor?.since === void 0 ? `${base}&direction=desc` : `${base}&direction=asc&since=${encodeURIComponent(cursor.since)}`;
-  const headers = { ...HEADERS };
-  if (cursor?.etag !== void 0 && cursor.url === url) {
-    headers["if-none-match"] = cursor.etag;
-  }
-  let response;
-  try {
-    response = await http(url, headers);
-  } catch (error2) {
-    return { kind: "error", message: error2.message };
-  }
-  if (response.status === 304 && cursor !== void 0) {
-    state.setCursor({ ...cursor, polledAt: now });
-    return { kind: "ok", events: [], notModified: true };
-  }
-  if (response.status === 403 || response.status === 429) {
-    const limited = retryAt(response, now);
-    if (limited !== void 0) {
-      return { kind: "limited", retryAt: limited };
-    }
-    return { kind: "error", message: `GitHub answered ${response.status}` };
-  }
-  if (response.status === 404 || response.status === 410 || response.status === 451) {
-    return { kind: "not-found" };
-  }
-  if (response.status !== 200) {
-    return { kind: "error", message: `GitHub answered ${response.status}` };
-  }
-  let body;
-  try {
-    body = await response.json();
-  } catch (error2) {
-    return {
-      kind: "error",
-      message: `GitHub sent an unreadable answer: ${error2.message}`
-    };
-  }
-  if (!Array.isArray(body)) {
-    return { kind: "error", message: "GitHub sent something other than a list of issues" };
-  }
-  const items = body.map(parseGithubItem).filter((item) => item !== void 0);
-  const etag = response.header("etag");
-  if (cursor?.since === void 0) {
-    const date = Date.parse(response.header("date") ?? "");
-    const serverNow = Number.isFinite(date) ? date : now;
-    const since = new Date(serverNow).toISOString().replace(/\.\d{3}Z$/, "Z");
-    state.setStates(
-      items.map((item) => ({
-        item: String(item.number),
-        state: stateKey(item),
-        updatedAt: item.updatedAt
-      }))
-    );
-    state.setCursor({ since, baselineAt: cursor?.baselineAt ?? serverNow, polledAt: now });
-    return { kind: "ok", events: [], baseline: true };
-  }
-  const previous = state.states(items.map((item) => String(item.number)));
-  const sinceMs = isoTime(cursor.since) ?? cursor.baselineAt;
-  const events = [];
-  let latest = cursor.since;
-  let latestMs = sinceMs;
-  for (const item of items) {
-    events.push(
-      ...changesOf(repo, item, previous.get(String(item.number)), cursor.baselineAt, sinceMs)
-    );
-    if (item.updatedAt > latestMs) {
-      latestMs = item.updatedAt;
-      latest = item.updated;
-    }
-  }
-  state.setStates(
-    items.map((item) => ({
-      item: String(item.number),
-      state: stateKey(item),
-      updatedAt: item.updatedAt
-    }))
-  );
-  state.setCursor({
-    since: latest,
-    // The ETag answers this URL; the next poll asks again with the same cursor only when nothing moved.
-    ...etag !== void 0 && latest === cursor.since && { url, etag },
-    baselineAt: cursor.baselineAt,
-    polledAt: now
-  });
-  return { kind: "ok", events };
-}
-__name(pollGithubRepo, "pollGithubRepo");
-function changesOf(repo, item, before, baselineAt, sinceMs) {
-  const event = /* @__PURE__ */ __name((action, at) => ({
-    source: "github",
-    repo,
-    kind: item.kind,
-    action,
-    number: item.number,
-    title: item.title,
-    ...item.author !== void 0 && { author: item.author },
-    state: item.state,
-    ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
-    ...item.draft === true && { draft: true },
-    labels: item.labels,
-    url: item.url,
-    at
-  }), "event");
-  const ended = /* @__PURE__ */ __name(() => item.state === "merged" ? event("merged", item.mergedAt ?? item.updatedAt) : event("closed", item.closedAt ?? item.updatedAt), "ended");
-  if (before === void 0) {
-    if (item.createdAt >= baselineAt) {
-      return item.state === "open" ? [event("opened", item.createdAt)] : [event("opened", item.createdAt), ended()];
-    }
-    const endedAt = item.mergedAt ?? item.closedAt;
-    return item.state !== "open" && endedAt !== void 0 && endedAt >= sinceMs ? [ended()] : [];
-  }
-  const now = stateKey(item);
-  if (before === now) {
-    return [];
-  }
-  if (item.state === "open") {
-    if (before === "draft") {
-      return [event("ready", item.updatedAt)];
-    }
-    return before === "open" ? [] : [event("reopened", item.updatedAt)];
-  }
-  return [ended()];
-}
-__name(changesOf, "changesOf");
-function retryAt(response, now) {
-  const after = Number(response.header("retry-after"));
-  if (Number.isFinite(after) && after > 0) {
-    return now + after * 1e3;
-  }
-  if (response.header("x-ratelimit-remaining") === "0") {
-    const reset = Number(response.header("x-ratelimit-reset"));
-    return Number.isFinite(reset) && reset > 0 ? Math.max(now, reset * 1e3 + 1e3) : now + 36e5;
-  }
-  return void 0;
-}
-__name(retryAt, "retryAt");
-var GITHUB_WEBHOOK_EVENTS = ["issues", "pull_request"];
-var WEBHOOK_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-function webhookEvent(name, payload) {
-  if (payload === null || typeof payload !== "object") {
-    return void 0;
-  }
-  const body = payload;
-  const action = name === "pull_request" && body.action === "ready_for_review" ? "ready" : body.action;
-  if (action !== "opened" && action !== "closed" && action !== "reopened" && action !== "ready") {
-    return void 0;
-  }
-  const repository = body.repository !== null && typeof body.repository === "object" ? body.repository : void 0;
-  const fullName = repository?.full_name;
-  if (typeof fullName !== "string" || !WEBHOOK_REPO.test(fullName)) {
-    return void 0;
-  }
-  let raw;
-  if (name === "issues") {
-    const issue = body.issue;
-    if (issue === null || typeof issue !== "object" || "pull_request" in issue) {
-      return void 0;
-    }
-    raw = issue;
-  } else if (name === "pull_request") {
-    const pull = body.pull_request;
-    if (pull === null || typeof pull !== "object") {
-      return void 0;
-    }
-    const merged = pull.merged_at;
-    raw = { ...pull, pull_request: { merged_at: merged ?? null } };
-  } else {
-    return void 0;
-  }
-  const item = parseGithubItem(raw);
-  if (item === void 0) {
-    return void 0;
-  }
-  const happened = action === "closed" && item.state === "merged" ? "merged" : action;
-  const at = happened === "opened" ? item.createdAt : happened === "merged" ? item.mergedAt ?? item.updatedAt : happened === "closed" ? item.closedAt ?? item.updatedAt : item.updatedAt;
-  return {
-    source: "github",
-    repo: fullName.toLowerCase(),
-    kind: item.kind,
-    action: happened,
-    number: item.number,
-    title: item.title,
-    ...item.author !== void 0 && { author: item.author },
-    state: item.state,
-    ...item.state === "closed" && item.stateReason !== void 0 && { stateReason: item.stateReason },
-    ...item.draft === true && { draft: true },
-    labels: item.labels,
-    url: item.url,
-    at
-  };
-}
-__name(webhookEvent, "webhookEvent");
-
-// src/sidecar/watch.ts
-var MAX_WATCH_BACKOFF_MS = 60 * 60 * 1e3;
-var NOT_FOUND_RETRY_MS = 60 * 60 * 1e3;
-var WatchService = class {
-  static {
-    __name(this, "WatchService");
-  }
-  #deps;
-  #now;
-  #runs = /* @__PURE__ */ new Map();
-  #timer;
-  #pausedUntil = 0;
-  #running;
-  #stopped = false;
-  #router;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#now = deps.now ?? Date.now;
-    this.#router = deps.router ?? new EventRouter({
-      store: deps.store,
-      events: deps.events,
-      toSession: deps.toSession ?? (() => false),
-      ...deps.staleAfterMs !== void 0 && { staleAfterMs: deps.staleAfterMs },
-      post: /* @__PURE__ */ __name(async (chatId, threadId, text4, extra) => {
-        await deps.post?.(chatId, threadId, text4, extra);
-      }, "post"),
-      now: this.#now
-    });
-    this.#router.register({
-      name: "github",
-      watchFor: /* @__PURE__ */ __name((target, event) => this.#watchFor(target, event), "watchFor"),
-      values: watchValues,
-      attributes: /* @__PURE__ */ __name((watch, event) => this.#attributes(watch, event), "attributes"),
-      extra: /* @__PURE__ */ __name((watch, event) => this.#approve(watch, event), "extra")
-    });
-  }
-  get #github() {
-    return this.#deps.config()?.github;
-  }
-  /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */
-  start() {
-    const github = this.#github;
-    if (github === void 0) {
-      return;
-    }
-    this.#deps.store.forgetOthers(
-      "github",
-      github.repos.map((watch) => watch.repo)
-    );
-    const first = this.#now() + (this.#deps.startDelayMs ?? 1e4);
-    for (const watch of github.repos.filter(isPolled)) {
-      this.#runs.set(watch.repo, { nextAt: first, failures: 0 });
-    }
-    this.#deps.events.info("watch.started", "watching GitHub repositories", {
-      repos: github.repos.length,
-      by_webhook: github.repos.filter((watch) => !isPolled(watch)).length,
-      interval_ms: github.intervalMs
-    });
-    this.#schedule();
-  }
-  /**
-   * A verified GitHub webhook delivery (its X-GitHub-Event and parsed body):
-   * routed when it is an issue or pull request event for a repository this
-   * bot watches with `source: webhook`, ignored otherwise (a polled
-   * repository's events come from its polls, so none arrives twice).
-   */
-  async handleWebhook(name, payload) {
-    const event = webhookEvent(name, payload);
-    if (event === void 0) {
-      return "ignored";
-    }
-    const watch = this.#github?.repos.find((repo) => repo.repo === event.repo);
-    if (watch === void 0 || isPolled(watch)) {
-      this.#deps.events.debug(
-        "watch.webhook_ignored",
-        "a delivery for a repository not watched by webhook",
-        {
-          repo: event.repo
-        }
-      );
-      return "ignored";
-    }
-    this.#delivered.set(watch.repo, this.#now());
-    await this.#route(watch, event);
-    return "routed";
-  }
-  #delivered = /* @__PURE__ */ new Map();
-  stop() {
-    this.#stopped = true;
-    clearTimeout(this.#timer);
-    this.#timer = void 0;
-  }
-  /** Polls every repository that is due (all of them with `force`); tests call it directly. */
-  async pollDue(force = false) {
-    if (this.#running !== void 0) {
-      return this.#running;
-    }
-    this.#running = this.#pollDue(force).finally(() => {
-      this.#running = void 0;
-    });
-    return this.#running;
-  }
-  async #pollDue(force) {
-    const github = this.#github;
-    if (github === void 0) {
-      return;
-    }
-    for (const watch of github.repos.filter(isPolled)) {
-      const now = this.#now();
-      if (now < this.#pausedUntil) {
-        return;
-      }
-      const run3 = this.#runs.get(watch.repo) ?? { nextAt: now, failures: 0 };
-      this.#runs.set(watch.repo, run3);
-      if (!force && run3.nextAt > now) {
-        continue;
-      }
-      await this.#pollRepo(watch, github.intervalMs, run3);
-    }
-  }
-  async #pollRepo(watch, intervalMs, run3) {
-    const store = this.#deps.store;
-    const repo = watch.repo;
-    const outcome = await pollGithubRepo(
-      repo,
-      {
-        cursor: /* @__PURE__ */ __name(() => store.cursor("github", repo), "cursor"),
-        setCursor: /* @__PURE__ */ __name((cursor) => store.setCursor("github", repo, cursor), "setCursor"),
-        states: /* @__PURE__ */ __name((items) => store.states("github", repo, items), "states"),
-        setStates: /* @__PURE__ */ __name((items) => store.setStates("github", repo, items), "setStates")
-      },
-      this.#deps.http,
-      this.#now(),
-      this.#deps.api ?? GITHUB_API3
-    );
-    const now = this.#now();
-    const log2 = this.#deps.events;
-    switch (outcome.kind) {
-      case "ok": {
-        run3.failures = 0;
-        run3.lastPolledAt = now;
-        run3.nextAt = now + intervalMs;
-        delete run3.note;
-        if (outcome.baseline === true) {
-          log2.info("watch.baseline", "first look at a repository: earlier changes are not news", {
-            repo
-          });
-        }
-        for (const event of outcome.events) {
-          await this.#route(watch, event);
-        }
-        return;
-      }
-      case "limited":
-        this.#pausedUntil = outcome.retryAt;
-        run3.nextAt = outcome.retryAt;
-        run3.note = `rate-limited by GitHub until ${new Date(outcome.retryAt).toISOString()}`;
-        log2.warn("watch.rate_limited", "GitHub refused for the rate limit; polls wait", {
-          repo,
-          retry_at: outcome.retryAt
-        });
-        return;
-      case "not-found":
-        run3.failures += 1;
-        run3.nextAt = now + Math.max(intervalMs, NOT_FOUND_RETRY_MS);
-        run3.note = "not found (only public repositories can be watched without a token)";
-        log2.warn("watch.not_found", "a watched repository is missing or private", { repo });
-        return;
-      case "error": {
-        run3.failures += 1;
-        const wait = Math.min(intervalMs * 2 ** run3.failures, MAX_WATCH_BACKOFF_MS);
-        run3.nextAt = now + wait;
-        run3.note = `failing: ${outcome.message}`;
-        log2.warn("watch.poll_failed", "polling a repository failed; trying again later", {
-          repo,
-          error: outcome.message,
-          retry_in_ms: wait
-        });
-        return;
-      }
-    }
-  }
-  async #route(watch, event) {
-    await this.#router.route("github", watch.repo, event);
-  }
-  /** The watch an event goes through now: its repository's, if it wants the event. */
-  #watchFor(repo, event) {
-    const watch = this.#github?.repos.find((candidate) => candidate.repo === repo);
-    if (watch === void 0 || !watch.events.includes(githubEventName(event.kind, event.action))) {
-      return void 0;
-    }
-    return { ...watch, target: watch.repo };
-  }
-  /** Titles and logins are people's text: the log keeps ids and names of events only. */
-  #attributes(watch, event) {
-    return {
-      repo: event.repo,
-      number: event.number,
-      event: githubEventName(event.kind, event.action),
-      route: watch.route
-    };
-  }
-  /** The Approve button under a deterministic post, when the watch asks for one. */
-  #approve(watch, event) {
-    return watch.approveButton !== void 0 && wantsApproveButton(watch, event) ? { repo: event.repo, pr: event.number, app: watch.approveButton.app } : void 0;
-  }
-  /**
-   * Hands the events queued while no session was attached to the one that
-   * attached (the router's; with a router of the app's, the app flushes it).
-   */
-  async flushQueue() {
-    await this.#router.flushQueue();
-  }
-  #schedule() {
-    if (this.#stopped) {
-      return;
-    }
-    clearTimeout(this.#timer);
-    const due = Math.min(...[...this.#runs.values()].map((run3) => run3.nextAt));
-    if (!Number.isFinite(due)) {
-      return;
-    }
-    const at = Math.max(due, this.#pausedUntil);
-    this.#timer = setTimeout(
-      () => {
-        this.pollDue().catch((error2) => {
-          this.#deps.events.warn("watch.poll_failed", "a watch poll failed", {
-            error: error2.message
-          });
-        }).finally(() => this.#schedule());
-      },
-      // Every poll sets the next at least an interval (1 min) ahead, so this never spins.
-      Math.max(0, at - this.#now())
-    );
-    this.#timer.unref?.();
-  }
-  /** The watches, one line each, with how each is doing (for status). */
-  describe() {
-    const github = this.#github;
-    if (github === void 0) {
-      return [];
-    }
-    const now = this.#now();
-    const counts = this.#deps.store.queueCounts("github");
-    const lines = github.repos.map((watch) => {
-      const run3 = this.#runs.get(watch.repo);
-      const delivered = this.#delivered.get(watch.repo);
-      const polled = !isPolled(watch) ? delivered !== void 0 ? `last delivery ${Math.max(0, Math.round((now - delivered) / 6e4))} min ago` : "no delivery yet" : run3?.lastPolledAt !== void 0 ? `last polled ${Math.max(0, Math.round((now - run3.lastPolledAt) / 6e4))} min ago` : "not polled yet";
-      const count = counts.get(watch.repo);
-      const parts = [describeRepoWatch(watch, github.intervalMs), run3?.note ?? polled];
-      if (count !== void 0 && count.queued > 0) {
-        parts.push(`${count.queued} queued for the next session`);
-      }
-      if (count !== void 0 && count.dropped > 0) {
-        parts.push(`${count.dropped} dropped (queue full)`);
-      }
-      return parts.join("; ");
-    });
-    return lines;
-  }
-};
-
 // src/sidecar/webhook-server.ts
-import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { readFile as readFile11, stat as stat12 } from "node:fs/promises";
 import { createServer as createServer2 } from "node:http";
-var REMEMBERED_DELIVERIES = 1e3;
 var WebhookServer = class {
   static {
     __name(this, "WebhookServer");
   }
   #deps;
-  #now;
-  #seen = /* @__PURE__ */ new Set();
   #server;
   #listening = false;
   #error;
-  #refused = 0;
-  #lastDeliveryAt;
-  #warnedNoSecret = false;
-  #secret;
-  /** Why the configured secret can't be used, for status. */
-  #secretError;
   constructor(deps) {
     this.#deps = deps;
-    this.#now = deps.now ?? Date.now;
   }
   /** Starts listening; never rejects (a failure is logged and shown in status). */
   async start() {
-    await this.#loadSecret();
     const { host, port } = this.#deps.config;
     const server = createServer2((req, res) => {
       this.#handle(req, res).catch((error2) => {
@@ -64034,43 +62286,6 @@ var WebhookServer = class {
       });
     });
   }
-  /**
-   * The secret: inline, or read from `secret-file`, which must be a file only
-   * its owner can read. Its contents never reach a log or status.
-   */
-  async #loadSecret() {
-    const github = this.#deps.config.github;
-    if (github === void 0) {
-      return;
-    }
-    if (github.secret !== void 0) {
-      this.#secret = github.secret;
-      return;
-    }
-    const file = github.secretFile;
-    try {
-      const info2 = await stat12(file);
-      if (!info2.isFile()) {
-        throw new Error("it is not a file");
-      }
-      if ((info2.mode & 63) !== 0) {
-        throw new Error("group or others can read it; chmod 600 it");
-      }
-      const value = (await readFile11(file, "utf8")).trim();
-      if (value.length < 16) {
-        throw new Error("it holds no secret of at least 16 characters");
-      }
-      this.#secret = new Secret(value);
-    } catch (error2) {
-      const reason = error2.code === "ENOENT" ? "it does not exist" : error2.message;
-      this.#secretError = `secret-file ${file} refused: ${reason}`;
-      this.#deps.events.warn(
-        "webhook.secret_refused",
-        "the webhook secret file can't be used: GitHub deliveries are refused",
-        { file, reason }
-      );
-    }
-  }
   /** The bound port (tests listen on port 0). */
   get port() {
     const address = this.#server?.address();
@@ -64093,21 +62308,7 @@ var WebhookServer = class {
     if (!this.#listening) {
       return `webhooks: not listening on ${where}${this.#error !== void 0 ? ` (${this.#error})` : ""}`;
     }
-    const parts = [`webhooks: listening on ${where}`];
-    if (this.#secretError !== void 0) {
-      parts.push(`${this.#secretError}, deliveries refused`);
-    } else if (this.#secret === void 0) {
-      parts.push("no GitHub secret, deliveries refused");
-    } else if (this.#lastDeliveryAt !== void 0) {
-      const minutes2 = Math.max(0, Math.round((this.#now() - this.#lastDeliveryAt) / 6e4));
-      parts.push(`last GitHub delivery ${minutes2} min ago`);
-    } else {
-      parts.push("no GitHub delivery yet");
-    }
-    if (this.#refused > 0) {
-      parts.push(`${this.#refused} refused (bad signature)`);
-    }
-    return parts.join("; ");
+    return `webhooks: listening on ${where}`;
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
@@ -64116,91 +62317,17 @@ var WebhookServer = class {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
-    if (path24 !== `${base}${GITHUB_WEBHOOK_PATH}`) {
-      const apps = this.#deps.apps;
-      const sub = path24.slice(base.length);
-      const endpoint = path24.startsWith(base) ? this.#deps.endpoint?.(sub) : void 0;
-      if (endpoint !== void 0) {
-        await this.#endpoint(req, res, endpoint, sub);
-        return;
-      }
-      if (apps !== void 0 && path24.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
-        return;
-      }
-      answer(res, 404, "not found");
+    const apps = this.#deps.apps;
+    const sub = path24.slice(base.length);
+    const endpoint = path24.startsWith(base) ? this.#deps.endpoint?.(sub) : void 0;
+    if (endpoint !== void 0) {
+      await this.#endpoint(req, res, endpoint, sub);
       return;
     }
-    if (req.method !== "POST") {
-      answer(res, 405, "POST only");
+    if (apps !== void 0 && path24.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps(req, res, sub)) {
       return;
     }
-    const log2 = this.#deps.events;
-    const secret = this.#secret;
-    if (secret === void 0) {
-      if (!this.#warnedNoSecret) {
-        this.#warnedNoSecret = true;
-        log2.warn(
-          "webhook.no_secret",
-          "a GitHub delivery came, but there is no usable webhook secret: refused"
-        );
-      }
-      answer(res, 403, "not configured");
-      return;
-    }
-    const type = req.headers["content-type"] ?? "";
-    if (!/^application\/json\b/i.test(type)) {
-      answer(res, 415, "application/json only");
-      return;
-    }
-    const declared = Number(req.headers["content-length"]);
-    if (Number.isFinite(declared) && declared > MAX_WEBHOOK_BODY_BYTES) {
-      answer(res, 413, "too large");
-      req.resume();
-      return;
-    }
-    const body = await readBody(req, MAX_WEBHOOK_BODY_BYTES);
-    if (body === void 0) {
-      answer(res, 413, "too large");
-      return;
-    }
-    if (!signatureMatches(secret.reveal(), body, header(req, "x-hub-signature-256"))) {
-      this.#refused += 1;
-      log2.warn("webhook.bad_signature", "a GitHub delivery's signature does not match: refused", {
-        refused: this.#refused
-      });
-      answer(res, 401, "bad signature");
-      return;
-    }
-    const event = header(req, "x-github-event") ?? "";
-    const delivery = header(req, "x-github-delivery");
-    if (delivery !== void 0 && this.#seen.has(delivery)) {
-      answer(res, 200, "already delivered");
-      return;
-    }
-    if (delivery !== void 0) {
-      this.#remember(delivery);
-    }
-    this.#lastDeliveryAt = this.#now();
-    if (event === "ping") {
-      log2.info("webhook.ping", "GitHub pinged the webhook");
-      answer(res, 200, "pong");
-      return;
-    }
-    if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
-      log2.debug("webhook.ignored", "a GitHub event no watch takes", { event });
-      answer(res, 204, "");
-      return;
-    }
-    let payload;
-    try {
-      payload = JSON.parse(body.toString("utf8"));
-    } catch {
-      answer(res, 400, "unreadable JSON");
-      return;
-    }
-    answer(res, 202, "accepted");
-    log2.info("webhook.received", "a GitHub delivery came", { event });
-    await this.#deps.onGithub(event, payload);
+    answer(res, 404, "not found");
   }
   /**
    * An extension's endpoint: its methods and body cap are checked here, the
@@ -64246,21 +62373,7 @@ var WebhookServer = class {
     res.end(result.body);
     await result.after?.();
   }
-  #remember(delivery) {
-    this.#seen.add(delivery);
-    if (this.#seen.size > REMEMBERED_DELIVERIES) {
-      const oldest = this.#seen.values().next().value;
-      if (oldest !== void 0) {
-        this.#seen.delete(oldest);
-      }
-    }
-  }
 };
-function header(req, name) {
-  const value = req.headers[name];
-  return typeof value === "string" ? value : void 0;
-}
-__name(header, "header");
 function answer(res, status, text4) {
   res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
   res.end(text4 === "" ? void 0 : `${text4}
@@ -64283,18 +62396,9 @@ async function readBody(req, cap) {
   return over ? void 0 : Buffer.concat(chunks);
 }
 __name(readBody, "readBody");
-function signatureMatches(secret, body, signature) {
-  if (signature === void 0 || !signature.startsWith("sha256=")) {
-    return false;
-  }
-  const given = Buffer.from(signature.slice("sha256=".length), "hex");
-  const expected = createHmac3("sha256", secret).update(body).digest();
-  return given.length === expected.length && timingSafeEqual4(given, expected);
-}
-__name(signatureMatches, "signatureMatches");
 
 // src/sidecar/widgets.ts
-import { readFile as readFile12, stat as stat13 } from "node:fs/promises";
+import { readFile as readFile9, stat as stat12 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -64880,7 +62984,7 @@ var WidgetService = class {
 async function readLayout(path24) {
   let info2;
   try {
-    info2 = await stat13(path24);
+    info2 = await stat12(path24);
   } catch (error2) {
     throw new WidgetError(`cannot read the layout ${path24}: ${error2.message}`);
   }
@@ -64892,7 +62996,7 @@ async function readLayout(path24) {
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile12(path24);
+  const bytes2 = await readFile9(path24);
   const text4 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text4;
 }
@@ -65144,7 +63248,6 @@ async function startSidecar(deps) {
     stash: { store: store.stickerStash, via: /* @__PURE__ */ __name(() => bot.inline?.stickerStash ?? "owner", "via") }
   });
   let apps;
-  const approveButtons = new ApproveButtons(() => apps);
   const commands = /* @__PURE__ */ __name(() => mergeCommands(
     bot.commands,
     server.attachedCommands,
@@ -65253,10 +63356,9 @@ async function startSidecar(deps) {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
-    const rows = await approveButtons.resolve(options.buttons);
     const { keyboard, ids } = store.createButtons(
       chatId,
-      rows,
+      options.buttons,
       options.once === true,
       Date.now(),
       options.who,
@@ -65543,7 +63645,7 @@ async function startSidecar(deps) {
     if (request.buttons !== void 0) {
       created = store.createButtons(
         chatId,
-        await approveButtons.resolve(request.buttons),
+        request.buttons,
         false,
         Date.now(),
         request.who,
@@ -65679,7 +63781,7 @@ async function startSidecar(deps) {
     }
     let key;
     try {
-      const info2 = await stat14(photo);
+      const info2 = await stat13(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -66373,7 +64475,7 @@ async function startSidecar(deps) {
     events.info("tag.matched", "a message carries a watched hashtag", {
       chat_id: message.chat.id,
       message_id: message.message_id,
-      tags: tagged.matched.map((watch2) => watch2.tag),
+      tags: tagged.matched.map((watch) => watch.tag),
       target,
       ...retention !== void 0 && { kept_by: retention.tag }
     });
@@ -66531,12 +64633,12 @@ async function startSidecar(deps) {
   const moveWarned = /* @__PURE__ */ new Set();
   const tagMovesIn = /* @__PURE__ */ __name((chatId) => {
     const moving = tagWatches().filter(
-      (watch2) => watch2.actions !== void 0 && (watch2.chats === void 0 || watch2.chats.includes(chatId))
+      (watch) => watch.actions !== void 0 && (watch.chats === void 0 || watch.chats.includes(chatId))
     );
     if (moving.length === 0) {
       return void 0;
     }
-    const tags = moving.map((watch2) => `#${watch2.tag} \u2192 topic ${watch2.actions?.moveToTopic}`);
+    const tags = moving.map((watch) => `#${watch.tag} \u2192 topic ${watch.actions?.moveToTopic}`);
     return canDeleteIn(chatId) ? `active (${tags.join(", ")})` : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
   }, "tagMovesIn");
   const canDeleteIn = /* @__PURE__ */ __name((chatId) => {
@@ -66552,11 +64654,11 @@ async function startSidecar(deps) {
     if (tags.length === 0) {
       return message;
     }
-    const watch2 = byPriority(tagWatches()).find(
+    const watch = byPriority(tagWatches()).find(
       (candidate) => candidate.actions !== void 0 && tags.includes(candidate.tag) && (candidate.chats === void 0 || candidate.chats.includes(chat.id))
     );
-    const actions = watch2?.actions;
-    if (watch2 === void 0 || actions === void 0) {
+    const actions = watch?.actions;
+    if (watch === void 0 || actions === void 0) {
       return message;
     }
     const target = actions.moveToTopic;
@@ -66568,7 +64670,7 @@ async function startSidecar(deps) {
       if (!moveWarned.has(chat.id)) {
         moveWarned.add(chat.id);
         log2(
-          `tags: not moving #${watch2.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`
+          `tags: not moving #${watch.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`
         );
       }
       return message;
@@ -66589,7 +64691,7 @@ async function startSidecar(deps) {
       newId = result.message_id;
     } catch (error2) {
       log2(
-        `tags: moving #${watch2.tag} message ${message.message_id} in chat ${chat.id} failed: ${error2.message}`
+        `tags: moving #${watch.tag} message ${message.message_id} in chat ${chat.id} failed: ${error2.message}`
       );
       return message;
     }
@@ -66597,21 +64699,21 @@ async function startSidecar(deps) {
       await telegram.callApi("deleteMessage", { chat_id: chat.id, message_id: message.message_id });
     } catch (error2) {
       log2(
-        `tags: forwarded #${watch2.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${error2.message}`
+        `tags: forwarded #${watch.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${error2.message}`
       );
     }
-    store.recordMove(chat.id, message.message_id, newId, target, watch2.tag);
+    store.recordMove(chat.id, message.message_id, newId, target, watch.tag);
     events.info("tag.moved", "moved a tagged message into its topic", {
       chat_id: chat.id,
       message_id: message.message_id,
       moved_to: newId,
       thread_id: target,
-      tag: watch2.tag
+      tag: watch.tag
     });
     if (actions.movedNote !== "none") {
       const topic = store.topicName(chat.id, target) ?? "its topic";
       const link = topicLink(chat.id, target, identity.username);
-      const text4 = `Your #${watch2.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
+      const text4 = `Your #${watch.tag} message was moved to ${topic}${link !== void 0 ? `: ${link}/${newId}` : "."}`;
       const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : void 0;
       try {
         const ids = await telegram.send(chat.id, text4, {
@@ -66628,7 +64730,7 @@ async function startSidecar(deps) {
         });
       } catch (error2) {
         log2(
-          `tags: telling ${from.id} about the moved #${watch2.tag} message failed: ${error2.message}`
+          `tags: telling ${from.id} about the moved #${watch.tag} message failed: ${error2.message}`
         );
       }
     }
@@ -66904,63 +65006,33 @@ async function startSidecar(deps) {
       });
     }
   }, "onReaction");
-  const onApprovePress = /* @__PURE__ */ __name(async (press, message, button, answer2) => {
-    const target = button.approve;
-    if (target === void 0) {
-      await answer2();
+  const onLegacyApprovePress = /* @__PURE__ */ __name(async (press, message, button, answer2) => {
+    if (button.approve === void 0 || button.removed) {
+      await answer2(button.removed ? BUTTON_ALREADY_ANSWERED : void 0);
       return;
     }
-    if (button.removed) {
-      await answer2(BUTTON_ALREADY_ANSWERED);
-      return;
-    }
-    let result;
-    try {
-      result = await approveButtons.press({
-        userId: press.from.id,
-        buttonId: button.id,
-        target
-      });
-    } catch (error2) {
-      log2(`an Approve button press failed: ${error2.message}`);
-      await answer2("Something went wrong: try again later.", true);
-      return;
-    }
-    events.info("approve.pressed", "an Approve button was pressed", {
-      user_id: press.from.id,
-      repo: target.repo,
-      pr: target.pr,
-      outcome: result.outcome
+    const handled = await onExtensionPress({
+      ...press,
+      message,
+      data: `${EXTENSION_BUTTON_PREFIX}github:${approveLabel(button.approve)}`
     });
-    if (result.signInLink !== void 0) {
-      const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
-      try {
-        await telegram.callApi("sendMessage", {
-          chat_id: message.chat.id,
-          text: `${result.toast} Then come back and tap Approve again.`,
-          ...threadOfPress !== void 0 && { message_thread_id: threadOfPress },
-          reply_markup: {
-            inline_keyboard: [[{ text: `Open #${target.pr} to sign in`, url: result.signInLink }]]
-          },
-          ephemeral_message_parameters: { callback_query_id: press.id }
-        });
-      } catch (error2) {
-        log2(`sending a sign-in link for an Approve button failed: ${error2.message}`);
-      }
+    if (!handled) {
+      await answer2();
     }
-    await answer2(result.toast, result.alert);
     store.recordPress(button, pressUser(press.from), true);
-  }, "onApprovePress");
+  }, "onLegacyApprovePress");
   const onExtensionPress = /* @__PURE__ */ __name(async (press) => {
     const message = press.message;
     if (press.data === void 0 || message === void 0) {
       return false;
     }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : void 0;
     return extensions.onPress(
       press.data,
       {
         chatId: message.chat.id,
         messageId: message.message_id,
+        ...threadOfPress !== void 0 && { threadId: threadOfPress },
         user: {
           id: press.from.id,
           ...press.from.username !== void 0 && { username: press.from.username }
@@ -66971,6 +65043,19 @@ async function startSidecar(deps) {
           await telegram.answerCallback(press.id, text4, alert);
         } catch (error2) {
           log2(`answering a button press failed: ${error2.message}`);
+        }
+      },
+      async (text4, keyboard) => {
+        try {
+          await telegram.callApi("sendMessage", {
+            chat_id: message.chat.id,
+            text: text4,
+            ...threadOfPress !== void 0 && { message_thread_id: threadOfPress },
+            ...keyboard !== void 0 && { reply_markup: keyboard },
+            ephemeral_message_parameters: { callback_query_id: press.id }
+          });
+        } catch (error2) {
+          log2(`sending a message to a presser failed: ${error2.message}`);
         }
       }
     );
@@ -66992,7 +65077,7 @@ async function startSidecar(deps) {
       return;
     }
     if (button.approve !== void 0) {
-      await onApprovePress(press, message, button, answer2);
+      await onLegacyApprovePress(press, message, button, answer2);
       return;
     }
     const allowed = isAllowed(press.from.id);
@@ -67492,23 +65577,63 @@ async function startSidecar(deps) {
     }, "toSession"),
     post: /* @__PURE__ */ __name(async (chatId, threadId, text4, extra) => {
       if (Array.isArray(extra)) {
-        const messageIds = await telegram.send(chatId, text4.text, {
+        const messageIds2 = await telegram.send(chatId, text4.text, {
           threadId,
           entities: text4.entities,
           silent: true,
           replyMarkup: extensionKeyboard(extra)
         });
-        recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
+        recordSent({ chatId, threadId, messageIds: messageIds2, text: text4.text, by: "sidecar" });
         return;
       }
-      await postWatch(chatId, threadId, text4, extra);
+      const messageIds = await telegram.send(chatId, text4.text, {
+        threadId,
+        entities: text4.entities,
+        silent: true
+      });
+      recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
     }, "post"),
     now
   });
   const extensions = new ExtensionHost({
     bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),
+    storeFile: store.file,
     sections: bot.extensions ?? [],
     load: deps.loadExtension ?? bundledLoader(path23.dirname(fileURLToPath3(import.meta.url))),
+    bundled: deps.bundledExtensions ?? bundledManifests(path23.dirname(fileURLToPath3(import.meta.url))),
+    apps: /* @__PURE__ */ __name(() => apps === void 0 ? void 0 : {
+      push: /* @__PURE__ */ __name((appId, event) => {
+        apps?.channels.push(appId, event);
+      }, "push"),
+      notify: /* @__PURE__ */ __name(async (target, text4) => {
+        if (target === "owner") {
+          await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
+          return;
+        }
+        if (!store.canReplyTo(target, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        await sendText(target, text4, void 0, "sidecar", { silent: true });
+      }, "notify"),
+      get: /* @__PURE__ */ __name((appId) => {
+        const app = apps?.get(appId);
+        return app === void 0 ? void 0 : {
+          id: app.id,
+          title: app.title,
+          isolation: app.spec.isolation,
+          discarded: app.discardedAt !== void 0,
+          routes: Object.entries(app.spec.routes).flatMap(
+            ([name, route2]) => route2.handler.type === "extension" ? [{ name, type: route2.handler.routeType, params: route2.handler.params }] : []
+          )
+        };
+      }, "get"),
+      canOpen: /* @__PURE__ */ __name(async (appId, userId) => {
+        const app = apps?.get(appId);
+        return app !== void 0 && await apps?.openerAccess(app.spec.access, userId) !== void 0;
+      }, "canOpen"),
+      directLink: /* @__PURE__ */ __name((appId, param) => apps?.directLink({ id: appId }, param), "directLink")
+    }, "apps"),
     events: events.child("extensions"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
@@ -67534,50 +65659,6 @@ async function startSidecar(deps) {
       }, "send")
     }
   });
-  const postWatch = /* @__PURE__ */ __name(async (chatId, threadId, text4, approve) => {
-    {
-      const sendWith = /* @__PURE__ */ __name((keyboard) => telegram.send(chatId, text4.text, {
-        threadId,
-        entities: text4.entities,
-        silent: true,
-        replyMarkup: keyboard
-      }), "sendWith");
-      let messageIds;
-      if (approve === void 0) {
-        messageIds = await sendWith(void 0);
-      } else {
-        const buttons = watchPostButtons(
-          approve,
-          apps?.directLink({ id: approve.app }, `pr-${approve.pr}`)
-        );
-        try {
-          messageIds = await withButtons2(chatId, { buttons: buttons.approve }, false, sendWith);
-        } catch (error2) {
-          events.child("watch").warn(
-            "watch.approve_button_failed",
-            "a watch post went out without its Approve button",
-            { repo: approve.repo, number: approve.pr, error: error2.message }
-          );
-          messageIds = await withButtons2(
-            chatId,
-            buttons.linkOnly === void 0 ? void 0 : { buttons: buttons.linkOnly },
-            false,
-            sendWith
-          );
-        }
-      }
-      recordSent({ chatId, threadId, messageIds, text: text4.text, by: "sidecar" });
-    }
-  }, "postWatch");
-  const watch = new WatchService({
-    config: /* @__PURE__ */ __name(() => bot.watch, "config"),
-    store: store.watch,
-    http: deps.watchHttp ?? fetchGet(),
-    events: events.child("watch"),
-    router,
-    now,
-    ...deps.watchStartDelayMs !== void 0 && { startDelayMs: deps.watchStartDelayMs }
-  });
   const topicQueue = new TopicQueue({
     store: store.watch,
     events: events.child("topic_watch"),
@@ -67595,7 +65676,7 @@ async function startSidecar(deps) {
   });
   const onTopicService = /* @__PURE__ */ __name((message, threadId) => {
     const chatId = message.chat.id;
-    const watch2 = findTopicWatch(server.topicWatches, chatId, threadId);
+    const watch = findTopicWatch(server.topicWatches, chatId, threadId);
     const event = message.forum_topic_closed !== void 0 ? "topic-closed" : message.forum_topic_reopened !== void 0 ? "topic-reopened" : message.forum_topic_edited?.name !== void 0 ? "topic-renamed" : void 0;
     if (event === void 0) {
       return;
@@ -67610,7 +65691,7 @@ async function startSidecar(deps) {
         reason: "closed"
       });
     }
-    if (watch2 === void 0 || !watch2.events.includes(event)) {
+    if (watch === void 0 || !watch.events.includes(event)) {
       return;
     }
     const by = message.from;
@@ -67632,7 +65713,7 @@ async function startSidecar(deps) {
       event,
       ...by !== void 0 && { by: { id: by.id, ...name !== void 0 && { name } } },
       at: message.date * 1e3,
-      ...routeNames(watch2)
+      ...routeNames(watch)
     };
     events.info("topic_watch.event", "a watched topic changed", {
       chat_id: chatId,
@@ -67724,52 +65805,29 @@ async function startSidecar(deps) {
       }, "setMenuButton"),
       checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
       tokenKey: appTokenKey(bot.token),
-      ...bot.github !== void 0 && {
-        github: new GithubProxy({
-          config: bot.github,
-          ...deps.githubFetch !== void 0 && { fetch: deps.githubFetch },
-          log: /* @__PURE__ */ __name((event, text4, attributes) => {
-            const log3 = events.child("apps");
-            if (event.endsWith(".failed")) {
-              log3.warn(event, text4, attributes);
-            } else {
-              log3.debug(event, text4, attributes);
-            }
-          }, "log")
-        })
-      },
-      ...bot.github?.userAuth !== void 0 && {
-        githubUsers: new GithubUsers({
-          config: bot.github.userAuth,
-          store: store.githubUsers,
-          ...deps.githubFetch !== void 0 && { fetch: deps.githubFetch },
-          log: /* @__PURE__ */ __name((level, event, text4, attributes) => {
-            events.child("apps")[level](event, text4, attributes);
-          }, "log")
-        })
-      },
       extensionRoutes: {
-        types: /* @__PURE__ */ __name(() => extensions.appRouteTypes(), "types"),
+        types: /* @__PURE__ */ __name(() => extensions.knownRouteTypes(), "types"),
         handle: /* @__PURE__ */ __name(async (type, request) => {
           const definition = extensions.appRouteType(type);
           if (definition === void 0) {
+            const off = extensions.knownRouteTypes().get(type)?.off;
             return {
               status: 503,
-              json: { error: { code: "unavailable", message: `${type} is off` } }
+              json: {
+                error: {
+                  code: "unavailable",
+                  message: off === void 0 ? `${type} is off` : `${type} routes need the ${off} extension, which is off on this bot`
+                }
+              }
             };
           }
           return await definition.handle(request);
-        }, "handle")
+        }, "handle"),
+        page: /* @__PURE__ */ __name((extension, pagePath) => extensions.appPage(extension, pagePath), "page")
       },
       notifyOwner: /* @__PURE__ */ __name(async (text4) => {
         await sendText(bot.ownerId, text4, void 0, "sidecar", { silent: true });
       }, "notifyOwner"),
-      notifyChat: /* @__PURE__ */ __name(async (chatId, text4) => {
-        if (!store.canReplyTo(chatId, bot.ownerId)) {
-          throw new Error("the bot may not post in that chat");
-        }
-        await sendText(chatId, text4, void 0, "sidecar", { silent: true });
-      }, "notifyChat"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
       notifySession: /* @__PURE__ */ __name((event) => {
@@ -67806,19 +65864,19 @@ async function startSidecar(deps) {
       launcherUrl: /* @__PURE__ */ __name(() => apps.launcherUrl(), "launcherUrl"),
       openable: /* @__PURE__ */ __name(async (userId) => {
         const service = apps;
-        const open7 = [];
+        const open6 = [];
         for (const app of service.live()) {
           if (await service.openerAccess(app.spec.access, userId) === void 0) {
             continue;
           }
           const link = service.directLink(app);
-          open7.push({
+          open6.push({
             id: app.id,
             title: app.title,
             ...link !== void 0 && { link }
           });
         }
-        return open7;
+        return open6;
       }, "openable")
     }, "apps"),
     stickerSet: /* @__PURE__ */ __name(async (pack) => {
@@ -68099,7 +66157,6 @@ async function startSidecar(deps) {
   const webhooks = bot.webhooks === void 0 ? void 0 : new WebhookServer({
     config: bot.webhooks,
     events: events.child("webhook"),
-    onGithub: /* @__PURE__ */ __name((event, payload) => watch.handleWebhook(event, payload), "onGithub"),
     endpoint: /* @__PURE__ */ __name((sub) => extensions.endpoint(sub), "endpoint"),
     ...appsHttp !== void 0 && {
       apps: /* @__PURE__ */ __name((req, res, sub) => appsHttp.handle(req, res, sub), "apps")
@@ -68316,11 +66373,10 @@ async function startSidecar(deps) {
       ...permissions.pending > 0 && { pendingPermissions: permissions.pending },
       ...bot.permissionRelay && { permissionRelay: true },
       ...deps.scope !== void 0 && { scope: deps.scope },
-      ...(bot.watch?.github !== void 0 || webhooks !== void 0) && {
+      ...webhooks !== void 0 && {
         watches: [
           ...webhooks !== void 0 ? [webhooks.describe()] : [],
-          ...apps !== void 0 ? [apps.describe()] : [],
-          ...watch.describe()
+          ...apps !== void 0 ? [apps.describe()] : []
         ]
       },
       ...(bot.extensions?.length ?? 0) > 0 && {
@@ -68892,7 +66948,6 @@ async function startSidecar(deps) {
   if (extensions.telegramCommands().length > 0) {
     updateMenus();
   }
-  watch.start();
   try {
     await apps?.start();
   } catch (error2) {
@@ -68932,7 +66987,6 @@ async function startSidecar(deps) {
       widgets.stop();
       welcome.stop();
       guard.stop();
-      watch.stop();
       await extensions.stop();
       apps?.stop();
       codeCommands.stop();
@@ -68979,7 +67033,7 @@ var log = logger.line;
 function pluginVersion() {
   try {
     const manifest = fileURLToPath4(new URL("../.claude-plugin/plugin.json", import.meta.url));
-    const version = JSON.parse(readFileSync3(manifest, "utf8")).version;
+    const version = JSON.parse(readFileSync5(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
     return "unknown";
@@ -69111,7 +67165,7 @@ async function main() {
     });
     let scope2;
     try {
-      scope2 = ownScope(readFileSync3("/proc/self/cgroup", "utf8"));
+      scope2 = ownScope(readFileSync5("/proc/self/cgroup", "utf8"));
     } catch {
       scope2 = void 0;
     }
