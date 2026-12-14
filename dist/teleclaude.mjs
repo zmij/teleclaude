@@ -12884,6 +12884,73 @@ function buildIn(root, manifest) {
 }
 __name(buildIn, "buildIn");
 
+// src/wrapper/harness-args.ts
+var OWNED_FLAGS = /* @__PURE__ */ new Map([
+  ["-p", "the wrapper runs claude headless (-p) itself"],
+  ["--print", "the wrapper runs claude headless (-p) itself"],
+  ["--input-format", "the wrapper talks to claude in stream-json"],
+  ["--output-format", "the wrapper reads claude's stream-json"],
+  ["--verbose", "the wrapper needs claude's every event"],
+  ["--include-partial-messages", "the wrapper sets it for the live draft"],
+  ["--permission-prompt-tool", "the wrapper answers claude's permission prompts"],
+  ["--append-system-prompt", "the wrapper tells the session it is wrapped"],
+  ["-r", "the wrapper resumes the session itself"],
+  ["--resume", "the wrapper resumes the session itself"],
+  ["-c", "the wrapper resumes the session itself"],
+  ["--continue", "the wrapper resumes the session itself"],
+  ["--session-id", "the wrapper keeps the session's id itself"]
+]);
+function flagName(arg) {
+  if (!arg.startsWith("-") || arg === "-" || /^-\d/.test(arg)) {
+    return void 0;
+  }
+  const eq = arg.indexOf("=");
+  return eq === -1 ? arg : arg.slice(0, eq);
+}
+__name(flagName, "flagName");
+function ownedFlag(args) {
+  for (const arg of args) {
+    const name = flagName(arg);
+    const reason = name === void 0 ? void 0 : OWNED_FLAGS.get(name);
+    if (name !== void 0 && reason !== void 0) {
+      return { flag: name, reason };
+    }
+  }
+  return void 0;
+}
+__name(ownedFlag, "ownedFlag");
+function flagGroups(args) {
+  const groups = [];
+  for (const arg of args) {
+    const last = groups.at(-1);
+    if (flagName(arg) !== void 0 || last === void 0) {
+      groups.push([arg]);
+    } else {
+      last.push(arg);
+    }
+  }
+  return groups;
+}
+__name(flagGroups, "flagGroups");
+function flagNames(args) {
+  const names = /* @__PURE__ */ new Set();
+  for (const arg of args) {
+    const name = flagName(arg);
+    if (name !== void 0) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+__name(flagNames, "flagNames");
+function withoutFlags(args, drop) {
+  return flagGroups(args).filter((group) => {
+    const name = flagName(group[0]);
+    return name === void 0 || !drop.has(name);
+  }).flat();
+}
+__name(withoutFlags, "withoutFlags");
+
 // src/wrapper/args.ts
 var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
@@ -12906,12 +12973,12 @@ var USAGE = `Usage:
 
 Options of run:
   --config <path>           the wrapper config: the session's folder, claude's settings and
-                            the bots with the session's roles (default: .teleclaude.yaml in
-                            this folder, when there is one); these options win over it
+                            arguments, and the bots with the session's roles (default:
+                            .teleclaude.yaml in this folder, when there is one); these
+                            options win over it
   --bot <name>              the wrapper's own bot, whose owner's chat is the terminal; the
                             session attaches to the config's other bots too (default: the
                             config's first bot, else the project's bot)
-  --permission-mode <mode>  claude's --permission-mode (default: claude's own)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
   --keep-shell              keep this process's SHELL instead
@@ -12940,11 +13007,14 @@ The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
 come back, and /stop (or Stop under the draft) interrupts the current turn.
 
-Arguments after -- go to claude as they are.`;
+Arguments after -- go to claude as they are, e.g. teleclaude run -- --permission-mode auto.
+They and the wrapper config's are claude's only arguments: a flag given after -- replaces
+the same flag of the config's harness.args, and the flags the wrapper sets itself (-p,
+--input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
+refused.`;
 var VALUED = /* @__PURE__ */ new Set([
   "--config",
   "--bot",
-  "--permission-mode",
   "--claude",
   "--shell",
   "--stop-timeout",
@@ -12980,6 +13050,13 @@ function parseArgs(argv) {
     const arg = rest[index];
     if (arg === "--") {
       run3.extraArgs = rest.slice(index + 1);
+      const owned = ownedFlag(run3.extraArgs);
+      if (owned !== void 0) {
+        return {
+          kind: "error",
+          message: `${owned.flag} can't go to claude after --: ${owned.reason}`
+        };
+      }
       break;
     }
     if (arg === "--help" || arg === "-h") {
@@ -13026,9 +13103,6 @@ function parseArgs(argv) {
         break;
       case "--bot":
         run3.bot = value;
-        break;
-      case "--permission-mode":
-        run3.permissionMode = value;
         break;
       case "--claude":
         run3.claude = value;
@@ -16379,7 +16453,6 @@ function claudeArgs(options, resume) {
     "--verbose",
     ...options.partialMessages === true ? ["--include-partial-messages"] : [],
     ...options.promptOnStdio === true ? ["--permission-prompt-tool", "stdio"] : [],
-    ...options.permissionMode !== void 0 ? ["--permission-mode", options.permissionMode] : [],
     ...resume !== void 0 ? ["--resume", resume] : [],
     ...options.appendSystemPrompt !== void 0 ? ["--append-system-prompt", options.appendSystemPrompt] : [],
     ...options.extraArgs ?? []
@@ -16652,6 +16725,7 @@ function parseWrapperConfig(text2, file, home) {
     plugins: [],
     allowTools: [],
     denyTools: [],
+    args: [],
     bots: /* @__PURE__ */ new Map()
   };
   if (raw === null || raw === void 0) {
@@ -16674,7 +16748,7 @@ function parseWrapperConfig(text2, file, home) {
   }
   if (top.harness !== void 0) {
     const harness = mapping(top.harness, "harness", fail);
-    known(harness, ["plugins", "settings", "tools"], "harness.", fail);
+    known(harness, ["plugins", "settings", "tools", "args"], "harness.", fail);
     if (harness.plugins !== void 0) {
       config.plugins = list(harness.plugins, "harness.plugins", fail).map(
         (value, index) => place(value, `harness.plugins[${index}]`)
@@ -16682,6 +16756,15 @@ function parseWrapperConfig(text2, file, home) {
     }
     if (harness.settings !== void 0) {
       config.settings = typeof harness.settings === "string" ? place(harness.settings, "harness.settings") : typeof harness.settings === "object" && harness.settings !== null && !Array.isArray(harness.settings) ? harness.settings : fail("harness.settings must be a path or a mapping of settings");
+    }
+    if (harness.args !== void 0) {
+      config.args = list(harness.args, "harness.args", fail).map(
+        (value, index) => typeof value === "number" || typeof value === "boolean" ? String(value) : text_(value, `harness.args[${index}]`, fail)
+      );
+      const owned = ownedFlag(config.args);
+      if (owned !== void 0) {
+        fail(`harness.args: ${owned.flag} can't go to claude here: ${owned.reason}`);
+      }
     }
     if (harness.tools !== void 0) {
       const tools = mapping(harness.tools, "harness.tools", fail);
@@ -16773,7 +16856,7 @@ function effectiveRun(run3, config, launchDir) {
   const roles = run3.roles.length > 0 ? run3.roles : configured?.roles ?? [];
   const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run3.claude ?? config?.claude;
-  const given = new Set(run3.extraArgs.map((arg) => arg.split("=")[0]));
+  const given = flagNames(run3.extraArgs);
   const configArgs = [];
   if (config !== void 0) {
     for (const dir of config.addDirs) {
@@ -16800,6 +16883,7 @@ function effectiveRun(run3, config, launchDir) {
     if (config.effort !== void 0 && !given.has("--effort")) {
       configArgs.push("--effort", config.effort);
     }
+    configArgs.push(...withoutFlags(config.args, given));
   }
   return {
     cwd,
@@ -17213,7 +17297,6 @@ async function runWrapper(run3) {
         [target.bot.name, roles],
         ...others.map((other) => [other.bot, other.roles])
       ]),
-      ...run3.permissionMode !== void 0 && { permissionMode: run3.permissionMode },
       ...shell !== void 0 && { shell },
       configArgs: effective.configArgs,
       extraArgs: run3.extraArgs,

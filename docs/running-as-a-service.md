@@ -174,7 +174,7 @@ The plugin ships `teleclaude`, an executable that runs Claude Code headless, wit
 no `screen`. In the project folder:
 
 ```sh
-teleclaude run --bot my_bot --permission-mode acceptEdits
+teleclaude run --bot my_bot -- --permission-mode acceptEdits
 ```
 
 It runs `claude -p` with JSON on stdin and stdout and the teleclaude tools allowed, attaches a new
@@ -183,8 +183,13 @@ session to the bot (`/teleclaude connect`), and remembers the session in
 back-off (5 s, doubling to 5 min), and attaches the resumed session again. SIGTERM or Ctrl-C lets the
 current turn finish (`--stop-timeout`, 60 s by default) and then stops. It sets `SHELL` to bash when
 bash is installed (`--shell` or `--keep-shell` change that), because zsh's word splitting often
-makes the agent run a command twice. Arguments after `--` go to `claude`; `teleclaude --help` lists
-the rest.
+makes the agent run a command twice. `teleclaude --help` lists the rest.
+
+claude's own arguments come from two places only: the [wrapper config](#the-wrapper-config) and
+what follows `--`, such as `teleclaude run -- --permission-mode auto`. The flags the wrapper sets
+itself are refused there with an error: `-p`, `--input-format`, `--output-format`, `--verbose`,
+`--include-partial-messages`, `--permission-prompt-tool`, `--append-system-prompt`, `--resume`,
+`--continue` and `--session-id`.
 
 Claude Code sessions have `teleclaude` on `PATH` already. For your shell and for services, run
 `/teleclaude install-cli` once in a session: it writes a small launcher to
@@ -195,7 +200,7 @@ unless you ask.
 As a systemd unit, the wrapper replaces the `screen` line and restarts `claude` itself:
 
 ```ini
-ExecStart=%h/.local/bin/teleclaude run --bot my_bot --permission-mode acceptEdits
+ExecStart=%h/.local/bin/teleclaude run --bot my_bot -- --permission-mode acceptEdits
 Restart=on-failure
 ```
 
@@ -216,6 +221,7 @@ harness:
   plugins: [~/src/my-plugin] # plugin folders (claude's --plugin-dir)
   settings: claude-settings.json # claude's --settings: a settings file, or the settings inline
   tools: { allow: ["Bash(git *)"], deny: [WebFetch] } # --allowedTools, --disallowedTools
+  args: [--permission-mode, auto] # any other claude arguments, as they are
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
@@ -243,7 +249,9 @@ the file and the key (exit code 2).
 
 `teleclaude run`'s options win over the config, key by key: `--bot`, `--role`, `--claude`, and
 `--model`, `--effort` and `--settings` after `--`. Folders, plugins and tool lists add up: claude
-gets the config's and the ones after `--`.
+gets the config's and the ones after `--`. A flag after `--` replaces the same flag in
+`harness.args` (`teleclaude run -- --permission-mode plan` beats the example's `auto`). The flags
+the wrapper sets itself are refused in `harness.args` as they are after `--`.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
 wrapper's own: `--bot` picks it, else it is the first listed (without bots in the config, the
