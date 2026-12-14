@@ -739,6 +739,14 @@ type RequestKind =
    * Only the session's wrapper.
    */
   | { id: number; type: "wrap-status"; sessionId: string; status: WrapStatus }
+  /**
+   * Whether the wrapped session has attached to the bot (`attached` in the
+   * reply). Claude's session attaches through the plugin's bridge, which can
+   * fail where the wrapper's own link worked (no node on a service's PATH):
+   * with `notify`, the sidecar then tells the owner in the session's topic.
+   * Only the session's wrapper.
+   */
+  | { id: number; type: "wrap-check"; sessionId: string; notify?: boolean }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /**
@@ -2175,6 +2183,8 @@ export type Response =
       stickers?: StickersOutcome;
       commandAnswer?: { summary: string };
       wrap?: WrapResult;
+      /** `wrap-check`: whether the wrapped session has attached to the bot. */
+      attached?: boolean;
       /** An auth-challenge's nonce. */
       challenge?: { nonce: string };
       /** Who an auth-prove showed the connection to be. */
@@ -2224,6 +2234,8 @@ export interface WrapResult {
   chatId: number;
   /** The session's topic in it, when the chat has topics. */
   threadId?: number;
+  /** Whether the session has attached to the bot yet (older sidecars leave it out). */
+  attached?: boolean;
 }
 
 /**
@@ -2644,6 +2656,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
       };
+    }
+    case "wrap-check": {
+      const { notify } = record;
+      if (notify !== undefined && typeof notify !== "boolean") {
+        throw new ProtocolError("notify must be a boolean");
+      }
+      return { id, type, sessionId, ...(notify === true && { notify }) };
     }
     case "wrap-status": {
       const status = record.status;

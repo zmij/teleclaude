@@ -12,6 +12,7 @@ import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
+import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
 /** The file read when `--config` is not given, in the launch folder. */
 export const DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
@@ -293,8 +294,10 @@ export function effectiveRun(
         typeof config.settings === "string" ? config.settings : JSON.stringify(config.settings),
       );
     }
-    if (config.allowTools.length > 0) {
-      configArgs.push("--allowedTools", ...config.allowTools);
+    // The wrapper always allows teleclaude's own tools (claudeArgs); naming them again is noise.
+    const allowTools = config.allowTools.filter((tool) => tool !== TELECLAUDE_TOOLS);
+    if (allowTools.length > 0) {
+      configArgs.push("--allowedTools", ...allowTools);
     }
     if (config.denyTools.length > 0) {
       configArgs.push("--disallowedTools", ...config.denyTools);

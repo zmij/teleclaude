@@ -194,6 +194,21 @@ describe("effectiveRun", () => {
     });
   });
 
+  it("doesn't allow teleclaude's tools a second time: the wrapper always allows them", () => {
+    const only = effectiveRun(
+      run(),
+      parse("harness: { tools: { allow: [mcp__teleclaude__*] } }"),
+      "/launch",
+    );
+    expect(only.configArgs).not.toContain("--allowedTools");
+    const more = effectiveRun(
+      run(),
+      parse("harness: { tools: { allow: [mcp__teleclaude__*, Read] } }"),
+      "/launch",
+    );
+    expect(more.configArgs).toEqual(["--allowedTools", "Read"]);
+  });
+
   it("lets the command line win, key by key", () => {
     const effective = effectiveRun(
       run(

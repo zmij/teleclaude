@@ -4870,8 +4870,32 @@ export class SidecarServer {
           wrap: {
             chatId: this.#options.ownerChatId,
             ...(threadId !== undefined && { threadId }),
+            attached: this.#attachments.canSend(sessionId),
           },
         });
+        return;
+      }
+      case "wrap-check": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper checks it");
+          return;
+        }
+        const attached = this.#attachments.canSend(sessionId);
+        if (!attached && request.notify === true) {
+          this.#log(`wrapped session ${sessionId} has not attached to the bot`);
+          try {
+            await this.#options.messenger.send(
+              this.#options.ownerChatId,
+              `${wrapper.name} runs, but its session has not attached to the bot: the plugin's bridge did not come up. Check the session's log; under a service, node must be on its PATH.`,
+              wrapper.threadId,
+              "sidecar",
+            );
+          } catch (error) {
+            this.#log(`telling the owner about ${sessionId}: ${(error as Error).message}`);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true, attached });
         return;
       }
       case "wrap-status": {

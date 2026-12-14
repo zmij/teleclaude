@@ -718,7 +718,7 @@ describe("sidecar IPC with several sessions", () => {
       const a = await session("a");
       await ctl({ type: "attach", sessionId: "a" });
       const wrapped = await wrapper("a");
-      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT });
+      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT, attached: true });
 
       await server.deliverMessage(incoming("from the owner"));
       allowedChats.add(GROUP_CHAT);
@@ -750,7 +750,7 @@ describe("sidecar IPC with several sessions", () => {
       const a = await session("a");
       await ctl({ type: "attach", sessionId: "a" });
       const wrapped = await wrapper("a");
-      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT, threadId: 77 });
+      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT, threadId: 77, attached: true });
 
       const inTopic = (threadId: number): IncomingMessage => ({
         ...incoming(`thread ${threadId}`),
@@ -952,6 +952,35 @@ describe("sidecar IPC with several sessions", () => {
       // Once only.
       expect(server.draftStopped(OWNER_CHAT, 3)).toBe(false);
       expect(a.events).toEqual([{ type: "attached" }]);
+    });
+
+    it("tells its wrapper whether the session attached, and the owner when asked", async () => {
+      const b = await session("b");
+      const wrapped = await wrapper("b");
+      expect(wrapped.reply.wrap).toEqual({ chatId: OWNER_CHAT, attached: false });
+      const quiet = await wrapped.connection.request({ type: "wrap-check", sessionId: "b" });
+      expect(quiet.attached).toBe(false);
+      expect(owner.sent).toEqual([]);
+      const told = await wrapped.connection.request({
+        type: "wrap-check",
+        sessionId: "b",
+        notify: true,
+      });
+      expect(told.attached).toBe(false);
+      expect(owner.sent).toEqual([expect.stringMatching(/has not attached to the bot/)]);
+      // Only the wrapper asks.
+      await expect(b.bridge.request({ type: "wrap-check", sessionId: "b" })).rejects.toMatchObject({
+        code: "not-attached",
+      });
+      await ctl({ type: "attach", sessionId: "b" });
+      const later = await wrapped.connection.request({
+        type: "wrap-check",
+        sessionId: "b",
+        notify: true,
+      });
+      expect(later.attached).toBe(true);
+      // Attached now: no second notice.
+      expect(owner.sent.filter((text) => text.includes("has not attached"))).toHaveLength(1);
     });
 
     it("routes presses under its questions to it, and only the owner's", async () => {

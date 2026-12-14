@@ -128,7 +128,7 @@ import {
   parseButtonWho,
 } from "../shared/buttons.js";
 import { CHAT_ACTION_MAX_MS, CHAT_ACTIONS, isChatAction } from "../shared/chat-actions.js";
-import { installLauncher, removeLauncher } from "../shared/cli-launcher.js";
+import { installLauncher, removeLauncher, stableNodePath } from "../shared/cli-launcher.js";
 import { type Reply, type SidecarConnection, SidecarError } from "../shared/client.js";
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
@@ -1442,7 +1442,7 @@ async function main(): Promise<number> {
         ? await removeLauncher({ home: homedir() })
         : await installLauncher({
             home: homedir(),
-            nodePath: process.execPath,
+            nodePath: await stableNodePath(process.execPath, process.env.PATH),
             pathList: process.env.PATH,
           });
     print({ ...result, action });

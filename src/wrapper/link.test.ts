@@ -10,9 +10,18 @@ class FakeConnection implements LinkConnection {
   #events: ((event: SessionEvent) => void)[] = [];
   #closes: (() => void)[] = [];
   closed = false;
+  /** What `wrap-check` answers: whether the session attached during the grace. */
+  get attachedByCheck(): boolean {
+    return this.place.attachedLater === true;
+  }
 
   constructor(
-    readonly place: { chatId: number; threadId?: number },
+    readonly place: {
+      chatId: number;
+      threadId?: number;
+      attached?: boolean;
+      attachedLater?: boolean;
+    },
     /** Sends refused as "not attached" before one goes through (the session attaching late). */
     public refuseSends = 0,
   ) {}
@@ -21,6 +30,9 @@ class FakeConnection implements LinkConnection {
     this.requests.push(body);
     if (body.type === "wrap") {
       return { wrap: this.place };
+    }
+    if (body.type === "wrap-check") {
+      return { attached: this.attachedByCheck };
     }
     if (body.type === "send") {
       if (this.refuseSends > 0) {
@@ -57,7 +69,12 @@ class FakeConnection implements LinkConnection {
   }
 }
 
-function setup(place: { chatId: number; threadId?: number } = { chatId: 7 }, refuseSends = 0) {
+function setup(
+  place: { chatId: number; threadId?: number; attached?: boolean; attachedLater?: boolean } = {
+    chatId: 7,
+  },
+  refuseSends = 0,
+) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
   const stops: number[] = [];
@@ -230,6 +247,52 @@ describe("SidecarLink", () => {
     expect(logs.filter((line) => line.includes("sending to the owner failed"))).toEqual([]);
     controller.abort();
     await running;
+  });
+
+  it("says when claude's session never attached after linking, once, and asks the sidecar to tell the owner", async () => {
+    const { link, connections, logs, controller, running } = setup({ chatId: 7, attached: false });
+    link.setSession("s1");
+    await vi.waitFor(() =>
+      expect(connections[0]?.requests.some((r) => r.type === "wrap-check")).toBe(true),
+    );
+    expect(connections[0]?.requests.find((r) => r.type === "wrap-check")).toEqual({
+      type: "wrap-check",
+      sessionId: "s1",
+      notify: true,
+    });
+    await vi.waitFor(() =>
+      expect(logs).toContainEqual(expect.stringMatching(/has not attached to the bot/)),
+    );
+    // A reconnect of the same session doesn't tell again.
+    connections[0]?.close();
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(connections[1]?.requests.some((r) => r.type === "wrap-check")).toBe(false);
+    controller.abort();
+    await running;
+  });
+
+  it("stays quiet when the session attaches during the grace, or had already", async () => {
+    const late = setup({ chatId: 7, attached: false, attachedLater: true });
+    const connection = () => late.connections[0];
+    late.link.setSession("s1");
+    await vi.waitFor(() => expect(late.link.linked).toBe(true));
+    await vi.waitFor(() =>
+      expect(connection()?.requests.some((r) => r.type === "wrap-check")).toBe(true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(late.logs.filter((line) => line.includes("has not attached"))).toEqual([]);
+    late.controller.abort();
+    await late.running;
+
+    const early = setup({ chatId: 7, attached: true });
+    early.link.setSession("s1");
+    await vi.waitFor(() => expect(early.link.linked).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(early.connections[0]?.requests.some((r) => r.type === "wrap-check")).toBe(false);
+    early.controller.abort();
+    await early.running;
   });
 
   it("gives up on a send the sidecar keeps refusing as not attached", async () => {

@@ -113,6 +113,7 @@ export interface Reply {
   stickers?: StickersOutcome;
   commandAnswer?: { summary: string };
   wrap?: WrapResult;
+  attached?: boolean;
   challenge?: { nonce: string };
   principal?: SharedPrincipal;
   transfer?: { id: string; size: number };
@@ -278,6 +279,7 @@ export class SidecarConnection {
         ...(message.stickers !== undefined && { stickers: message.stickers }),
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
         ...(message.wrap !== undefined && { wrap: message.wrap }),
+        ...(message.attached !== undefined && { attached: message.attached }),
         ...(message.challenge !== undefined && { challenge: message.challenge }),
         ...(message.principal !== undefined && { principal: message.principal }),
         ...(message.transfer !== undefined && { transfer: message.transfer }),

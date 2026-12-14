@@ -4,7 +4,16 @@
  * replace those): each run asks Claude Code's list of installed plugins where
  * teleclaude is now, and runs that version's dist/teleclaude.mjs.
  */
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  constants,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 
 /** The line that marks a file as ours: only such a file is replaced or removed. */
@@ -57,6 +66,46 @@ export function launcherScript(nodePath: string): string {
     'exec "$node" "$root/dist/teleclaude.mjs" "$@"',
     "",
   ].join("\n");
+}
+
+/**
+ * The path to write into the launcher for the running node. `process.execPath`
+ * is the resolved file, which for a package manager's node is a versioned
+ * folder (Homebrew's /opt/homebrew/Cellar/node/25.2.0/bin/node) that an
+ * upgrade removes. A `node` on PATH that resolves to the same file (Homebrew's
+ * /opt/homebrew/bin/node link) follows upgrades, so it wins; without one the
+ * given path stays.
+ */
+export async function stableNodePath(
+  execPath: string,
+  pathList: string | undefined,
+  resolve: (file: string) => Promise<string> = realpath,
+  executable: (file: string) => Promise<void> = (file) => access(file, constants.X_OK),
+): Promise<string> {
+  let target: string;
+  try {
+    target = await resolve(execPath);
+  } catch {
+    return execPath;
+  }
+  for (const dir of (pathList ?? "").split(":")) {
+    if (dir === "" || !path.isAbsolute(dir)) {
+      continue;
+    }
+    const candidate = path.join(dir, "node");
+    if (candidate === target) {
+      continue;
+    }
+    try {
+      await executable(candidate);
+      if ((await resolve(candidate)) === target) {
+        return candidate;
+      }
+    } catch {
+      // not there or not runnable: look further
+    }
+  }
+  return execPath;
 }
 
 function shellQuote(value: string): string {
