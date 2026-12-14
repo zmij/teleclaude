@@ -338,6 +338,29 @@ changes, and two buttons (yours only):
 Kept messages also go by themselves, together, to the first holder that is available again.
 They are kept in the bot's store, so a restart keeps them.
 
+## Fan-out: `@all`
+
+In your private chat (General or any topic), a message that starts with `@all` goes to several
+sessions at once ([design](design/fan-out.md)):
+
+| Prefix         | Recipients                                               |
+| -------------- | -------------------------------------------------------- |
+| `@all`         | every attached session                                   |
+| `@all:<role>`  | the role's holders                                       |
+| `@all:generic` | the sessions with no role                                |
+| `@all:<a>,<b>` | the holders of any of the roles named, each session once |
+
+- Only yours, and only in your private chat: from anyone else, or in a group, `@all` is ordinary
+  text. It counts only as the first word.
+- The sessions get the text without the prefix, with who else got it, who was skipped and the
+  fan-out's id. One role named: they get it as that role (`as_role`).
+- Sessions that are away or out of their usage limits are **skipped**, not held: a fan-out is
+  about now. A role the bot doesn't define fans out to nobody.
+- You get one quiet line, as a reply to your message: `Sent to 3: coder, design, poc. Skipped:
+  review (away), qa (out of usage until 14:00).`
+- **Answers** go where you wrote the `@all` (the chat and topic), unless your text asks for them
+  elsewhere. They are ordinary messages from the bot, never fanned out again.
+
 ## Examples
 
 A front desk, a design session and a coder:
@@ -367,9 +390,9 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
-- **`@all`, multicast and response policies:** `@all` (or `@all:<role>`) fans a message out to
-  every matching session; `session_send` to `role:<name>`; a role's `response:` (`each` or
-  `collect`) for its `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
+- **Fan-out, beyond your private chat:** `@all` in groups (the group watch), attribution of the
+  answers, `session_send` to `role:<name>`, and a role's `response:` (`each` or `collect`) for its
+  `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

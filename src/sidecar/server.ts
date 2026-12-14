@@ -44,6 +44,7 @@ import {
   type ErrorCode,
   type ExtensionAnswer,
   type ExtensionsResult,
+  type FanOutDelivery,
   type FormattingOption,
   type HealthReport,
   type HistoryMessage,
@@ -141,6 +142,16 @@ import {
   type FrontDeskPicker,
   type Registration,
 } from "./attachment.js";
+import {
+  type FanOutCandidate,
+  type FanOutPrefix,
+  FanOuts,
+  fanOutRecipients,
+  newFanOutId,
+  parseFanOut,
+  recipientsLine,
+  skipText,
+} from "./fan-out.js";
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
@@ -196,6 +207,11 @@ export interface RetentionHandlers {
   pinnedChats(): number[];
 }
 
+/** The message a send replies to (the sidecar's own replies, such as a fan-out's recipients line). */
+export interface ReplyOption {
+  replyTo?: number;
+}
+
 /**
  * Sends Telegram messages: on behalf of the attached session, or the
  * sidecar's own notices. Returns the sent message ids.
@@ -206,7 +222,7 @@ export interface Messenger {
     text: string,
     threadId: number | undefined,
     from: "session" | "sidecar",
-    extras?: ButtonsOption & DeliveryOption,
+    extras?: ButtonsOption & DeliveryOption & ReplyOption,
   ): Promise<number[]>;
   /**
    * A session's ephemeral send in a group: ephemeral when Telegram allows it,
@@ -301,6 +317,8 @@ export interface IncomingMessage {
   meantFor?: MeantFor;
   /** The role it was dispatched through (#255). */
   role?: string;
+  /** Set on a copy of the owner's `@all` (docs/design/fan-out.md). */
+  fanOut?: FanOutDelivery;
 }
 
 /** Requests a bot in setup mode still answers: bookkeeping and read-only views. */
@@ -969,6 +987,8 @@ export class SidecarServer {
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
   readonly #roles = new Map<string, string[]>();
+  /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
+  readonly #fanOuts = new FanOuts();
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -1214,6 +1234,10 @@ export class SidecarServer {
    */
   async deliverMessage(message: IncomingMessage, route: RouteNames = {}): Promise<boolean> {
     const notOwner = this.#notOwner(message.chat, message.from.id);
+    const fanOut = notOwner ? undefined : this.#fanOutPrefix(message);
+    if (fanOut !== undefined) {
+      return this.#fanOut(message, fanOut);
+    }
     const wrapper = notOwner ? undefined : this.#topicWrapper(message);
     if (wrapper !== undefined) {
       this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
@@ -1257,6 +1281,126 @@ export class SidecarServer {
         await this.#pickedRoute(first, pickWorkOfMessage(message), user),
       ),
     );
+  }
+
+  /**
+   * The `@all` prefix of the owner's message in their private chat (General
+   * or any topic), if it has one. From anyone else, in any other chat, as a
+   * command, ephemeral or from a peer bot, `@all` is ordinary text.
+   */
+  #fanOutPrefix(message: IncomingMessage): FanOutPrefix | undefined {
+    const owner = this.#options.ownerChatId;
+    if (
+      message.chat.id !== owner ||
+      message.from.id !== owner ||
+      message.from.peer === true ||
+      message.command !== undefined ||
+      message.ephemeral !== undefined ||
+      message.fanOut !== undefined
+    ) {
+      return undefined;
+    }
+    return parseFanOut(message.text);
+  }
+
+  /**
+   * Fans the owner's `@all` out (docs/design/fan-out.md): a copy to every
+   * matching session that is attached and has usage budget left, each told
+   * who else got it, who was skipped and the fan-out id its answers name;
+   * the owner gets one quiet line saying who got it. Away and out-of-usage
+   * sessions are skipped, never held: a fan-out is about now.
+   */
+  async #fanOut(message: IncomingMessage, prefix: FanOutPrefix): Promise<boolean> {
+    const defined = [...this.#rolesConfig.defined.keys()];
+    const candidates: FanOutCandidate[] = [];
+    const live = new Set<string>();
+    for (const session of this.#attachments.attachedAll()) {
+      const identity = this.#identities.get(session.sessionId);
+      if (identity !== undefined) {
+        live.add(identity.id);
+      }
+      const limit = this.#limitOf(session.sessionId);
+      candidates.push({
+        sessionId: session.sessionId,
+        name: this.#sessionName(session.sessionId, session),
+        roles: this.#heldBy(session.sessionId),
+        attached: true,
+        headroom: limit === undefined,
+        ...(limit !== undefined && { until: limit.until }),
+      });
+    }
+    if (prefix.target.kind === "all") {
+      // Sessions with their own topic that are away: named as skipped. Their
+      // roles are not known while they are away, so only a bare @all names them.
+      for (const [identity, topic] of this.#ownTopics) {
+        if (!live.has(identity)) {
+          candidates.push({
+            sessionId: `identity:${identity}`,
+            name: this.#identityName(identity) ?? topic.name,
+            roles: [],
+            attached: false,
+            headroom: true,
+          });
+        }
+      }
+    }
+    const empty = prefix.text.trim() === "" && message.media === undefined;
+    const result = empty
+      ? { recipients: [], skipped: [], unknownRoles: [] }
+      : fanOutRecipients(prefix.target, candidates, defined);
+    const line = recipientsLine(result, defined, empty);
+    const threadId = message.chat.threadId;
+    if (result.recipients.length > 0) {
+      const id = newFanOutId();
+      this.#fanOuts.add({
+        id,
+        chatId: message.chat.id,
+        ...(threadId !== undefined && { threadId }),
+        ...(message.messageId !== undefined && { messageId: message.messageId }),
+        recipients: new Set(result.recipients.map((recipient) => recipient.sessionId)),
+      });
+      const delivery: FanOutDelivery = {
+        id,
+        label: prefix.label,
+        recipients: result.recipients.map((recipient) => recipient.name),
+        skipped: result.skipped.map(skipText),
+      };
+      // One held role named: the copy works as that role.
+      const named =
+        prefix.target.kind === "roles" &&
+        prefix.target.roles.length === 1 &&
+        prefix.target.roles[0] !== GENERIC_ROLE
+          ? prefix.target.roles[0]
+          : undefined;
+      for (const recipient of result.recipients) {
+        const session = this.#attachments.bySession(recipient.sessionId);
+        if (session === undefined) {
+          continue;
+        }
+        this.#write(session.connection, {
+          type: "event",
+          event: {
+            type: "message",
+            ...message,
+            text: prefix.text,
+            fanOut: delivery,
+            ...(named !== undefined && recipient.roles.includes(named) && { role: named }),
+          },
+        });
+      }
+      this.#log(`fan-out ${id} (${prefix.label}): ${result.recipients.length} recipient(s)`);
+    } else {
+      this.#log(`fan-out (${prefix.label}): no recipient`);
+    }
+    try {
+      await this.#options.messenger.send(message.chat.id, line, threadId, "sidecar", {
+        silent: true,
+        ...(message.messageId !== undefined && { replyTo: message.messageId }),
+      });
+    } catch (error) {
+      this.#log(`sending a fan-out's recipients line failed: ${(error as Error).message}`);
+    }
+    return result.recipients.length > 0;
   }
 
   /** Delivers, holds or keeps a message as its routing decision says. */
@@ -5821,7 +5965,33 @@ export class SidecarServer {
           this.#respond(connection, id, "not-attached", "only the attached session can send");
           return;
         }
-        const chatId = request.chatId ?? this.#options.ownerChatId;
+        // An answer to a fan-out goes where the owner's @all came from
+        // (docs/design/fan-out.md); it is a plain send, never fanned out again.
+        const fanOut = request.fanOut === undefined ? undefined : this.#fanOuts.get(request.fanOut);
+        if (request.fanOut !== undefined) {
+          if (fanOut === undefined) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `no fan-out ${request.fanOut} is known (they are kept for a day, and not across a restart); send to the chat itself`,
+            );
+            return;
+          }
+          if (!fanOut.recipients.has(sessionId)) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `fan-out ${request.fanOut} was not sent to this session`,
+            );
+            return;
+          }
+        }
+        const toOrigin =
+          fanOut !== undefined &&
+          (request.chatId === undefined || request.chatId === fanOut.chatId);
+        const chatId = toOrigin ? fanOut.chatId : (request.chatId ?? this.#options.ownerChatId);
         if (!this.#options.canSendTo(chatId)) {
           this.#respond(
             connection,
@@ -5832,7 +6002,9 @@ export class SidecarServer {
           return;
         }
         this.#answeredIn(sessionId, chatId);
-        const threadId = this.#ownThread(sessionId, chatId, request);
+        const threadId = toOrigin
+          ? (request.threadId ?? fanOut.threadId)
+          : this.#ownThread(sessionId, chatId, request);
         let sent: SendOutcome;
         try {
           const messenger = this.#options.messenger;

@@ -24,6 +24,7 @@ describe("parseRequest", () => {
     { id: 9, type: "delegation", sessionId: "s", mode: "delegate+triage", model: "haiku" },
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
+    { id: 81, type: "send", sessionId: "s", text: "an answer", fanOut: "fo-0123456789ab" },
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
     {
@@ -218,6 +219,11 @@ describe("parseRequest", () => {
       "an unknown delegation mode",
       { id: 1, type: "delegation", sessionId: "s", mode: "yes" },
       /mode must be one of/,
+    ],
+    [
+      "a malformed fan-out id",
+      { id: 1, type: "send", sessionId: "s", text: "x", fanOut: "fo-../x" },
+      /fanOut must be a fan-out id/,
     ],
     [
       "a non-integer chatId",

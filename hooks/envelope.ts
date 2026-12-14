@@ -264,6 +264,16 @@ export interface EnvelopeMessage {
   meantFor?: EnvelopeMeantFor;
   /** The role it was dispatched to this session through (#255). */
   role?: string;
+  /** Set on a copy of the owner's `@all` (docs/design/fan-out.md). */
+  fanOut?: EnvelopeFanOut;
+}
+
+/** A fan-out copy: its id, the prefix, who got it and who was skipped. */
+export interface EnvelopeFanOut {
+  id: string;
+  label: string;
+  recipients: string[];
+  skipped: string[];
 }
 
 export interface EnvelopeButtonPress {
@@ -349,6 +359,7 @@ export function messageEvent(
     forwarded: forwarded ? "true" : undefined,
     meant_for: message.meantFor?.reason,
     as_role: message.role,
+    fan_out: message.fanOut?.id,
   };
   const guidance: string[] = [DATA_ONLY];
   if (forwarded) {
@@ -422,6 +433,15 @@ export function messageEvent(
   if (message.role !== undefined) {
     guidance.push(roleGuidanceLine(message.role));
   }
+  if (message.fanOut !== undefined) {
+    guidance.push(
+      "Your owner sent this to several sessions at once (an @all); the fan_out payload names " +
+        "who got it and who was skipped. Answer for yourself, not for the " +
+        `others, with ${tools.send} and fan_out set to the fan_out attribute: it posts where the ` +
+        "@all came from. If the text asks for answers elsewhere, send there instead. Answers " +
+        "go to that chat only, never to the other sessions.",
+    );
+  }
   if (message.ephemeral !== undefined) {
     guidance.push(
       "Ephemeral: only the sender and the bot see it. Your answer goes back ephemerally by default; " +
@@ -462,6 +482,14 @@ export function messageEvent(
     sent_min_ago: message.age === undefined ? undefined : Math.round(message.age / 60),
     meant_for: message.meantFor?.role === undefined ? message.meantFor?.session : undefined,
     meant_for_role: message.meantFor?.role,
+    fan_out:
+      message.fanOut === undefined
+        ? undefined
+        : dropUndefined({
+            target: message.fanOut.label,
+            recipients: message.fanOut.recipients,
+            skipped: message.fanOut.skipped.length > 0 ? message.fanOut.skipped : undefined,
+          }),
     watched_topic:
       message.tag?.topic === undefined
         ? undefined

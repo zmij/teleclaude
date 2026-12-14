@@ -317,6 +317,23 @@ export interface MessagePayload {
   meantFor?: MeantFor;
   /** The role it was dispatched through (#255): a route's `role:`, or the front desk's catch-all. */
   role?: string;
+  /** Set when it is a copy of the owner's `@all` (docs/design/fan-out.md). */
+  fanOut?: FanOutDelivery;
+}
+
+/**
+ * A fan-out copy (docs/design/fan-out.md): the owner's `@all` message, sent to
+ * every matching session. Answers name `id` on `send` and go back to where it
+ * came from; they never fan out again.
+ */
+export interface FanOutDelivery {
+  id: string;
+  /** The prefix as the owner wrote it: `@all`, `@all:coder,design`. */
+  label: string;
+  /** The sessions that received it, this one included. */
+  recipients: string[];
+  /** The matching sessions that did not, with why: `review (away)`. */
+  skipped: string[];
 }
 
 /**
@@ -952,6 +969,11 @@ type RequestKind =
       threadId?: number;
       /** Tell the session about reactions to the sent message(s). */
       notifyReactions?: boolean;
+      /**
+       * Answers this fan-out (docs/design/fan-out.md): goes to the chat and
+       * topic the owner's `@all` came from unless `chatId` says otherwise.
+       */
+      fanOut?: string;
     } & EphemeralTarget &
       ButtonsOption &
       FormattingOption &
@@ -3148,6 +3170,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...formattingOption(record),
         ...deliveryOption(record),
         ...viaOption(record),
+        ...fanOutOption(record),
       };
     }
     case "forward": {
@@ -3647,6 +3670,20 @@ export const MAX_DRAFT_ID = 2 ** 31 - 1;
 
 /** The most messages one forward request may carry (Telegram's forwardMessages limit). */
 export const MAX_FORWARD = 100;
+
+/** A fan-out's id, as the sidecar makes them (`fo-` and 12 hex digits). */
+export const FAN_OUT_ID = /^fo-[0-9a-f]{12}$/;
+
+function fanOutOption(record: Record<string, unknown>): { fanOut?: string } {
+  const fanOut = record.fanOut;
+  if (fanOut === undefined) {
+    return {};
+  }
+  if (typeof fanOut !== "string" || !FAN_OUT_ID.test(fanOut)) {
+    throw new ProtocolError("fanOut must be a fan-out id such as fo-0123456789ab");
+  }
+  return { fanOut };
+}
 
 function viaOption(record: Record<string, unknown>): Pick<DeliveryOption, "via"> {
   const via = record.via;

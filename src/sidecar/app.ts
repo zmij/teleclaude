@@ -140,6 +140,7 @@ import {
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
+  type ReplyOption,
   type SessionTopics,
   type ShareDeps,
   SidecarServer,
@@ -813,7 +814,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     text: string,
     threadId: number | undefined,
     by: string,
-    extras?: ButtonsOption & DeliveryOption,
+    extras?: ButtonsOption & DeliveryOption & ReplyOption,
   ): Promise<number[]> => {
     threadId = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
@@ -821,6 +822,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         threadId,
         replyMarkup: keyboard,
         silent: extras?.silent,
+        replyTo: extras?.replyTo,
       }),
     );
     recordSent({ chatId, threadId, messageIds, text, by });

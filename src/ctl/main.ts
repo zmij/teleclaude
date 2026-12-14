@@ -36,7 +36,7 @@
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once] [--who owner|access]] [--format plain|markdown|html]
 //       [--link-preview false|true|<JSON {url,above,large}>] [--pin] [--silent]
-//       [--via <helper, e.g. "triage for #question">]  < text
+//       [--via <helper, e.g. "triage for #question">] [--fan-out <id: answers the owner's @all>]  < text
 //   node ctl.mjs edit --session <id> [--bot <name>] [--chat <id>]
 //       < {"messageId":42 | "ephemeralId":7, "text"|"caption":"…", "format":"markdown",
 //          "buttons":[[…]], "who":"owner" | "removeButtons":true, "linkPreview":false}
@@ -252,6 +252,7 @@ const options = {
   pin: { type: "boolean" },
   ephemeral: { type: "string" },
   via: { type: "string" },
+  "fan-out": { type: "string" },
   target: { type: "string" },
   // access: whose access; send: whose button presses count.
   who: { type: "string" },
@@ -914,6 +915,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...formatOptions(),
         ...(values.silent === true && { silent: true }),
         ...(values.via !== undefined && { via: values.via }),
+        ...(values["fan-out"] !== undefined && { fanOut: values["fan-out"] }),
       };
     }
     case "session-send": {

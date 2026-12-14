@@ -245,6 +245,16 @@ interface MessagePayload {
   meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
   /** The role it was dispatched to this session through (#255). */
   role?: string;
+  /** Set on a copy of the owner's `@all`: answer with send `fan_out` (docs/design/fan-out.md). */
+  fanOut?: FanOutDelivery;
+}
+
+/** A fan-out copy: its id, what the prefix named, who got it and who was skipped. */
+interface FanOutDelivery {
+  id: string;
+  label: string;
+  recipients: string[];
+  skipped: string[];
 }
 
 type SessionEvent =
@@ -1874,6 +1884,12 @@ export const register: Register = (on, options) => {
             thread_id: {
               type: "integer",
               description: "Thread or forum topic in that chat, if any.",
+            },
+            fan_out: {
+              type: "string",
+              description:
+                "Answers the owner's @all: the fan_out attribute of the message. Without chat_id it " +
+                "goes to the chat and topic the @all came from.",
             },
             notify_reactions: {
               type: "boolean",
@@ -4567,6 +4583,7 @@ export const register: Register = (on, options) => {
       bot?: unknown;
       chat_id?: unknown;
       thread_id?: unknown;
+      fan_out?: unknown;
       notify_reactions?: unknown;
       to_user_id?: unknown;
       public?: unknown;
@@ -4582,7 +4599,15 @@ export const register: Register = (on, options) => {
     if (text.trim() === "") {
       return { deny: "text must not be empty" };
     }
+    const fanOut =
+      typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
+    if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
+      return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
+    }
     const args = ["send", ...formatArgs(input.format, input.link_preview)];
+    if (fanOut !== undefined) {
+      args.push(`--fan-out=${fanOut}`);
+    }
     if (input.pin === true) {
       args.push("--pin");
     }
@@ -4609,6 +4634,11 @@ export const register: Register = (on, options) => {
         args.push(`--thread=${input.thread_id}`);
       }
       toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
+    } else if (fanOut !== undefined) {
+      // The sidecar sends it where the @all came from.
+      if (bot === undefined && lastChat !== undefined) {
+        bot = lastChat.bot;
+      }
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
@@ -5037,6 +5067,11 @@ export const register: Register = (on, options) => {
         args.push(`--thread=${input.thread_id}`);
       }
       toLatest = isLatestChat(bot, input.chat_id, input.thread_id);
+    } else if (fanOut !== undefined) {
+      // The sidecar sends it where the @all came from.
+      if (bot === undefined && lastChat !== undefined) {
+        bot = lastChat.bot;
+      }
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
@@ -6921,6 +6956,7 @@ function incomingOf(bot: string, event: MessagePayload): IncomingMessage {
     ...(event.dm !== undefined && { dm: event.dm }),
     ...(event.meantFor !== undefined && { meantFor: event.meantFor }),
     ...(event.role !== undefined && { role: event.role }),
+    ...(event.fanOut !== undefined && { fanOut: event.fanOut }),
   };
 }
 
@@ -7141,6 +7177,7 @@ function messageEventOf(message: IncomingMessage) {
     ...(message.tag !== undefined && { tag: message.tag }),
     ...(message.meantFor !== undefined && { meantFor: message.meantFor }),
     ...(message.role !== undefined && { role: message.role }),
+    ...(message.fanOut !== undefined && { fanOut: message.fanOut }),
   };
 }
 
@@ -10718,6 +10755,8 @@ interface IncomingMessage {
   meantFor?: { session: string; role?: string; reason: "not-owner" | "offline" | "handoff" };
   /** The role it was dispatched to this session through (#255). */
   role?: string;
+  /** Set on a copy of the owner's `@all`: answer with send `fan_out` (docs/design/fan-out.md). */
+  fanOut?: FanOutDelivery;
 }
 
 /**

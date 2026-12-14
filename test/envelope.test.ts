@@ -33,6 +33,39 @@ function parts(envelope: string) {
   return { attributes, comment, payload: JSON.parse(json) as Record<string, unknown>, json };
 }
 
+describe("a fan-out copy of the owner's @all (docs/design/fan-out.md)", () => {
+  it("carries the fan-out id, who got it and who was skipped, and how to answer", () => {
+    const { attributes, comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "status, please",
+          chat: { id: 1001, type: "private", threadId: 7 },
+          from: { id: 1001, access: "owner" },
+          messageId: 42,
+          fanOut: {
+            id: "fo-0123456789ab",
+            label: "@all:coder",
+            recipients: ["alpha", "beta"],
+            skipped: ["gamma (away)"],
+          },
+          role: "coder",
+        },
+        TOOLS,
+      ),
+    );
+    expect(attributes).toContain(' fan_out="fo-0123456789ab"');
+    expect(attributes).toContain(' as_role="coder"');
+    expect(comment).toMatch(/several sessions at once/);
+    expect(comment).toMatch(/mcp__teleclaude__send and fan_out/);
+    expect(payload.fan_out).toEqual({
+      target: "@all:coder",
+      recipients: ["alpha", "beta"],
+      skipped: ["gamma (away)"],
+    });
+  });
+});
+
 describe("the front desk's note on what was meant for another session (#225)", () => {
   it("marks the reason in an attribute and keeps the session's name in the payload", () => {
     const { attributes, comment, payload } = parts(
