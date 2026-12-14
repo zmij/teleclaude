@@ -73,6 +73,7 @@ import {
   StickerSetStore,
   StickerStashStore,
 } from "./sticker-store.js";
+import { BASELINE_SCHEMA, BASELINE_VERSION } from "./store-baseline.js";
 import { WATCH_DROPPED_SCHEMA, WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
 /** The id of the message a message really replies to, for the store: none for an ephemeral target or a forum topic's first message. */
@@ -104,7 +105,8 @@ export function storePath(bot: string, dir = dataDir()): string {
   return path.join(dir, `${bot}.sqlite`);
 }
 
-const SCHEMA_VERSION = 50;
+/** The newest schema: the baseline, or the last step after it. */
+const SCHEMA_VERSION = BASELINE_VERSION;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -790,181 +792,13 @@ export class MessageStore {
       db.close();
       throw new Error(`${file} was written by a newer teleclaude (schema ${version})`);
     }
-    // Upgrades run in order, from any older version: SCHEMA creates a new
-    // store's tables as of schema 2 (and touches nothing that exists), then
-    // each later schema's step runs; all of them are safe to repeat.
-    db.exec(SCHEMA);
-    if (version === 1) {
-      // 1 → 2: the columns history needs; earlier rows keep them empty.
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN thread_id INTEGER;
-        ALTER TABLE messages ADD COLUMN forward_from TEXT;
-        ALTER TABLE messages ADD COLUMN reply_to INTEGER;
-      `);
+    if (version === 0) {
+      // A new store: the baseline, then the steps after it.
+      db.exec(BASELINE_SCHEMA);
+    } else if (version < BASELINE_VERSION) {
+      upgradeToBaseline(db, version, file);
     }
-    db.exec(POLL_SCHEMA); // 2 → 3: polls and their votes
-    db.exec(MEDIA_SCHEMA); // 3 → 4: media of messages
-    const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
-    if (!columns.some((column) => column.name === "read_at")) {
-      // 4 → 5: forwarded messages are unread until history returns them.
-      // Messages stored before this are taken as read.
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN read_at INTEGER;
-        UPDATE messages SET read_at = received_at WHERE action = 'collect';
-      `);
-    }
-    if (!columns.some((column) => column.name === "sent_by")) {
-      // 5 → 6: the bot's own messages (action 'sent', who sent them), the
-      // bot's reaction on each message, and people's reactions.
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN sent_by TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
-        ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
-      `);
-    }
-    db.exec(REACTIONS_SCHEMA);
-    db.exec(CUSTOM_EMOJI_SCHEMA); // 6 → 7: custom emoji descriptions
-    const mediaColumns = db.prepare("PRAGMA table_info(media)").all() as { name: string }[];
-    if (!mediaColumns.some((column) => column.name === "transcript_status")) {
-      // 7 → 8: transcripts of voice and video notes, kept so a note is
-      // transcribed once. transcript holds the text, or the error when failed.
-      db.exec(`
-        ALTER TABLE media ADD COLUMN transcript TEXT;
-        ALTER TABLE media ADD COLUMN transcript_status TEXT;
-        ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
-      `);
-    }
-    const messageColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
-    if (!messageColumns.some((column) => column.name === "reply_to_option")) {
-      // 8 → 9: the poll option a message replies to (its persistent id).
-      db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
-    }
-    if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
-      // 9 → 10: ephemeral messages (Bot API 10.2) have message_id 0, so they
-      // are told apart by their ephemeral id; receiver_id is who sees them
-      // besides the sender (the bot for incoming ones, the user for the bot's).
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
-        ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
-      `);
-    }
-    db.exec(TOPICS_SCHEMA);
-    if (version > 0 && version < 11) {
-      // 10 → 11: topics seen so far, unnamed until a service message names them.
-      db.exec(`
-        INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
-        SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
-        WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
-      `);
-    }
-    db.exec(BUTTONS_SCHEMA); // 11 → 12: buttons and presses
-    db.exec(ADMIN_SCHEMA); // 12 → 13: bot membership, member events, admin actions
-    const sentColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
-    if (!sentColumns.some((column) => column.name === "edited_at")) {
-      // 13 → 14: the bot's own messages can be edited and deleted; the store
-      // keeps every earlier text, and a private reply per button.
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
-        ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
-      `);
-    }
-    const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
-    if (!buttonColumns.some((column) => column.name === "private_reply")) {
-      db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
-    }
-    db.exec(EDITS_SCHEMA);
-    db.exec(WIDGETS_SCHEMA); // 14 → 15: widgets sessions sent
-    const keepColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
-    if (!keepColumns.some((column) => column.name === "keep_until")) {
-      // 15 → 16: per-message retention and pins. keep_until (ms; KEEP_FOREVER
-      // for ever) keeps a message past the bot's retention; keep_reason says
-      // what set it (keep, reaction, later tag:<name>). Pinned messages have
-      // their own retention, counted from pinned_at.
-      db.exec(`
-        ALTER TABLE messages ADD COLUMN keep_until INTEGER;
-        ALTER TABLE messages ADD COLUMN keep_reason TEXT;
-        ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
-        ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
-        ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
-        ALTER TABLE messages ADD COLUMN pin_source TEXT;
-      `);
-    }
-    upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
-    db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
-    upgradeTags(db); // 18 → 19: the hashtags of each message
-    if (version < 42) {
-      // 19 → 20: the attached session's runtime settings (moved to identity_settings in 42)
-      db.exec(SESSION_SETTINGS_SCHEMA);
-    }
-    db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
-    db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
-    db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
-    db.exec(WELCOME_SCHEMA); // 23 → 24: welcomes and welcome messages to delete
-    db.exec(USAGE_SCHEMA); // 24 → 25: daily token roll-ups (metering)
-    db.exec(MOVED_SCHEMA); // 25 → 26: messages a tag's action moved into a topic
-    if (version > 0 && version < 26) {
-      // 25 → 26: sessions' stored settings take the shared route names (agent, delegate, triage).
-      upgradeSessionSettings(db);
-    }
-    db.exec(BOOST_SCHEMA); // 26 → 27: group boosts
-    const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all() as {
-      name: string;
-    }[];
-    if (!memberEventColumns.some((column) => column.name === "source")) {
-      // 27 → 28: how each join happened (JSON JoinSource); older joins have none.
-      db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
-    }
-    db.exec(GUARD_SCHEMA); // 28 → 29: join requests the guard answered
-    const whoColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
-    if (!whoColumns.some((column) => column.name === "who")) {
-      // 29 → 30: whose presses of a button count (NULL: anyone with access;
-      // 'owner': only the owner), and presses refused for that reason.
-      db.exec(`
-        ALTER TABLE buttons ADD COLUMN who TEXT;
-        ALTER TABLE button_presses ADD COLUMN refused TEXT;
-      `);
-    }
-    db.exec(WATCH_SCHEMA); // 30 → 31: what the watches last saw
-    db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
-    db.exec(APPS_SCHEMA); // 32 → 33: Mini Apps, their sessions and entry-link tickets
-    db.exec(APP_STORAGE_SCHEMA); // 33 → 34: Mini Apps' storage
-    db.exec(STICKER_SETS_SCHEMA); // 34 → 35: the sticker sets the bot created
-    db.exec(APP_CHANNELS_SCHEMA); // 35 → 36: Mini Apps' named event channels
-    const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all() as {
-      name: string;
-    }[];
-    if (!appSessionColumns.some((column) => column.name === "via")) {
-      // 36 → 37: how an app session started ('telegram': a Mini App launch).
-      db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
-    }
-    db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
-    db.exec(LEGACY_GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
-    db.exec(STICKER_STASH_SCHEMA); // 39 → 40: stickers code commands stashed for inline answers
-    if (version > 0 && version < 41) {
-      // 40 → 41: stashed stickers got uploadStickerFile ids by default, which
-      // inline answers refuse (STICKER_DOCUMENT_INVALID); forget them all, so
-      // commands stash them again through the stash chat.
-      db.exec("DELETE FROM sticker_stash");
-    }
-    // 41 → 42: session identities; settings move from harness session ids to identities.
-    db.exec(SESSION_IDENTITIES_SCHEMA);
-    db.exec(IDENTITY_SETTINGS_SCHEMA);
-    if (version < 42) {
-      upgradeToIdentities(db, (at) => uuidv7(at));
-    }
-    db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for creator and reply routing
-    db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
-    upgradeIdentityNames(db); // 44 → 45: identities named on purpose
-    upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart
-    upgradeRoles(db); // 46 → 47: roles kept with identities
-    db.exec(ROLE_LEADS_SCHEMA); // 47 → 48: the owner's lead choice per one-active role
-    db.exec(ROLES_HELD_SCHEMA); // 48 → 49: the roles some session ever held
-    // 49 → 50: GitHub moves into its extension: its rows go to a handoff file
-    // the extension imports, then its tables go.
-    if (version > 0 && version < 50) {
-      handOffGithub(db, file);
-    }
-    db.exec(GITHUB_DROP);
+    // Steps after the baseline go here, each run once: `if (version < N) { ... }`.
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -3111,4 +2945,187 @@ function handOffGithub(db: DatabaseSync, file: string): void {
     return;
   }
   writeHandoff(file, "github", data);
+}
+
+/**
+ * Upgrades a store older than the baseline (store-baseline.ts) to it, through
+ * the steps each schema added, in order. They stay until they are pruned,
+ * once the stores in use are past the baseline; never add to them: a new
+ * step goes after the baseline, in MessageStore.open.
+ */
+function upgradeToBaseline(db: DatabaseSync, version: number, file: string): void {
+  // SCHEMA has the tables as of schema 2 (and touches nothing that exists),
+  // then each later schema's step runs; all of them are safe to repeat.
+  db.exec(SCHEMA);
+  if (version === 1) {
+    // 1 → 2: the columns history needs; earlier rows keep them empty.
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN thread_id INTEGER;
+      ALTER TABLE messages ADD COLUMN forward_from TEXT;
+      ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+    `);
+  }
+  db.exec(POLL_SCHEMA); // 2 → 3: polls and their votes
+  db.exec(MEDIA_SCHEMA); // 3 → 4: media of messages
+  const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "read_at")) {
+    // 4 → 5: forwarded messages are unread until history returns them.
+    // Messages stored before this are taken as read.
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN read_at INTEGER;
+      UPDATE messages SET read_at = received_at WHERE action = 'collect';
+    `);
+  }
+  if (!columns.some((column) => column.name === "sent_by")) {
+    // 5 → 6: the bot's own messages (action 'sent', who sent them), the
+    // bot's reaction on each message, and people's reactions.
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN sent_by TEXT;
+      ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
+      ALTER TABLE messages ADD COLUMN bot_reaction_auto INTEGER;
+    `);
+  }
+  db.exec(REACTIONS_SCHEMA);
+  db.exec(CUSTOM_EMOJI_SCHEMA); // 6 → 7: custom emoji descriptions
+  const mediaColumns = db.prepare("PRAGMA table_info(media)").all() as { name: string }[];
+  if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+    // 7 → 8: transcripts of voice and video notes, kept so a note is
+    // transcribed once. transcript holds the text, or the error when failed.
+    db.exec(`
+      ALTER TABLE media ADD COLUMN transcript TEXT;
+      ALTER TABLE media ADD COLUMN transcript_status TEXT;
+      ALTER TABLE media ADD COLUMN transcribed_at INTEGER;
+    `);
+  }
+  const messageColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+    // 8 → 9: the poll option a message replies to (its persistent id).
+    db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
+  }
+  if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+    // 9 → 10: ephemeral messages (Bot API 10.2) have message_id 0, so they
+    // are told apart by their ephemeral id; receiver_id is who sees them
+    // besides the sender (the bot for incoming ones, the user for the bot's).
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
+      ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
+    `);
+  }
+  db.exec(TOPICS_SCHEMA);
+  if (version > 0 && version < 11) {
+    // 10 → 11: topics seen so far, unnamed until a service message names them.
+    db.exec(`
+      INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at, last_activity)
+      SELECT chat_id, thread_id, max(received_at), max(sent_at) FROM messages
+      WHERE thread_id IS NOT NULL GROUP BY chat_id, thread_id;
+    `);
+  }
+  db.exec(BUTTONS_SCHEMA); // 11 → 12: buttons and presses
+  db.exec(ADMIN_SCHEMA); // 12 → 13: bot membership, member events, admin actions
+  const sentColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (!sentColumns.some((column) => column.name === "edited_at")) {
+    // 13 → 14: the bot's own messages can be edited and deleted; the store
+    // keeps every earlier text, and a private reply per button.
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+      ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
+    `);
+  }
+  const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
+  if (!buttonColumns.some((column) => column.name === "private_reply")) {
+    db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
+  }
+  db.exec(EDITS_SCHEMA);
+  db.exec(WIDGETS_SCHEMA); // 14 → 15: widgets sessions sent
+  const keepColumns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (!keepColumns.some((column) => column.name === "keep_until")) {
+    // 15 → 16: per-message retention and pins. keep_until (ms; KEEP_FOREVER
+    // for ever) keeps a message past the bot's retention; keep_reason says
+    // what set it (keep, reaction, later tag:<name>). Pinned messages have
+    // their own retention, counted from pinned_at.
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN keep_until INTEGER;
+      ALTER TABLE messages ADD COLUMN keep_reason TEXT;
+      ALTER TABLE messages ADD COLUMN pinned_at INTEGER;
+      ALTER TABLE messages ADD COLUMN pinned_by INTEGER;
+      ALTER TABLE messages ADD COLUMN pinned_by_username TEXT;
+      ALTER TABLE messages ADD COLUMN pin_source TEXT;
+    `);
+  }
+  upgradeWidgets(db); // 16 → 17: widget types, interactive, owners
+  db.exec(SESSIONS_SCHEMA); // 17 → 18: attached sessions and how each attachment ended
+  upgradeTags(db); // 18 → 19: the hashtags of each message
+  if (version < 42) {
+    // 19 → 20: the attached session's runtime settings (moved to identity_settings in 42)
+    db.exec(SESSION_SETTINGS_SCHEMA);
+  }
+  db.exec(PEERS_SCHEMA); // 20 → 21: peer bots
+  db.exec(MANAGED_BOTS_SCHEMA); // 21 → 22: bots this bot manages
+  db.exec(ACCESS_REQUESTS_SCHEMA); // 22 → 23: access requests from people without access
+  db.exec(WELCOME_SCHEMA); // 23 → 24: welcomes and welcome messages to delete
+  db.exec(USAGE_SCHEMA); // 24 → 25: daily token roll-ups (metering)
+  db.exec(MOVED_SCHEMA); // 25 → 26: messages a tag's action moved into a topic
+  if (version > 0 && version < 26) {
+    // 25 → 26: sessions' stored settings take the shared route names (agent, delegate, triage).
+    upgradeSessionSettings(db);
+  }
+  db.exec(BOOST_SCHEMA); // 26 → 27: group boosts
+  const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all() as {
+    name: string;
+  }[];
+  if (!memberEventColumns.some((column) => column.name === "source")) {
+    // 27 → 28: how each join happened (JSON JoinSource); older joins have none.
+    db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
+  }
+  db.exec(GUARD_SCHEMA); // 28 → 29: join requests the guard answered
+  const whoColumns = db.prepare("PRAGMA table_info(buttons)").all() as { name: string }[];
+  if (!whoColumns.some((column) => column.name === "who")) {
+    // 29 → 30: whose presses of a button count (NULL: anyone with access;
+    // 'owner': only the owner), and presses refused for that reason.
+    db.exec(`
+      ALTER TABLE buttons ADD COLUMN who TEXT;
+      ALTER TABLE button_presses ADD COLUMN refused TEXT;
+    `);
+  }
+  db.exec(WATCH_SCHEMA); // 30 → 31: what the watches last saw
+  db.exec(DM_TOPICS_SCHEMA); // 31 → 32: standing topics of private chats
+  db.exec(APPS_SCHEMA); // 32 → 33: Mini Apps, their sessions and entry-link tickets
+  db.exec(APP_STORAGE_SCHEMA); // 33 → 34: Mini Apps' storage
+  db.exec(STICKER_SETS_SCHEMA); // 34 → 35: the sticker sets the bot created
+  db.exec(APP_CHANNELS_SCHEMA); // 35 → 36: Mini Apps' named event channels
+  const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all() as {
+    name: string;
+  }[];
+  if (!appSessionColumns.some((column) => column.name === "via")) {
+    // 36 → 37: how an app session started ('telegram': a Mini App launch).
+    db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
+  }
+  db.exec(APP_DIRECT_LINKS_SCHEMA); // 37 → 38: the bot's /newapp direct links
+  db.exec(LEGACY_GITHUB_USERS_SCHEMA); // 38 → 39: people's GitHub sign-ins and the actions taken in their name
+  db.exec(STICKER_STASH_SCHEMA); // 39 → 40: stickers code commands stashed for inline answers
+  if (version > 0 && version < 41) {
+    // 40 → 41: stashed stickers got uploadStickerFile ids by default, which
+    // inline answers refuse (STICKER_DOCUMENT_INVALID); forget them all, so
+    // commands stash them again through the stash chat.
+    db.exec("DELETE FROM sticker_stash");
+  }
+  // 41 → 42: session identities; settings move from harness session ids to identities.
+  db.exec(SESSION_IDENTITIES_SCHEMA);
+  db.exec(IDENTITY_SETTINGS_SCHEMA);
+  if (version < 42) {
+    upgradeToIdentities(db, (at) => uuidv7(at));
+  }
+  db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for creator and reply routing
+  db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
+  upgradeIdentityNames(db); // 44 → 45: identities named on purpose
+  upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart
+  upgradeRoles(db); // 46 → 47: roles kept with identities
+  db.exec(ROLE_LEADS_SCHEMA); // 47 → 48: the owner's lead choice per one-active role
+  db.exec(ROLES_HELD_SCHEMA); // 48 → 49: the roles some session ever held
+  // 49 → 50: GitHub moves into its extension: its rows go to a handoff file
+  // the extension imports, then its tables go.
+  if (version > 0 && version < 50) {
+    handOffGithub(db, file);
+  }
+  db.exec(GITHUB_DROP);
 }
