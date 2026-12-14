@@ -26,7 +26,7 @@ service. Everything that knows a particular service lives in a plugin.
 
 - **A very powerful Mini App.** A plugin is code plus a manifest, like an app. Unlike an app, it
   isn't a web page, and it reaches more of the sidecar: event sources, endpoints, session tools,
-  commands on both sides, a hook into spawning sessions,
+  skills and commands for sessions, Telegram commands, a hook into spawning sessions,
   its config section, and its health and status (the [SDK surface](#the-sdk-surface)).
 - **Loaded into the sidecar process.** The sidecar imports the plugin's module when it starts.
   There is no separate plugin process: no sidecar to a sidecar. A plugin runs with the sidecar's
@@ -85,6 +85,14 @@ and the sidecar hands it to the plugin's handler.
 Any session attached to the bot may call them. The only gates are the ones every request already
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate
 trust model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
+
+### Skills
+
+A plugin can add **skills** to the sessions attached to a bot that has it on. They teach a session
+how to use the plugin's tools and commands. The GitHub plugin, for example, brings a skill for
+working with issues, pull requests and minted tokens. A session gets them when it attaches, next
+to teleclaude's own `telegram` skill. How the session's teleclaude plugin hands them to the
+engine is an [open question](#open-questions).
 
 ### Commands
 
@@ -189,6 +197,9 @@ shared by all bots' polls, stay as they are.
 - **Tools after start.** The teleclaude plugin in Claude Code registers its tools when the session
   starts. A plugin's tools are known only once the session attaches to a bot. This needs a check
   that the engine accepts tools registered later, or another way to expose them.
+- **Skills after start.** The same holds for a plugin's skills: they are known only once the
+  session attaches. Can the session's teleclaude plugin hand skills to the engine then, or does
+  it need another way, such as writing them where the engine looks?
 - **Turning a plugin on.** What turns a plugin on in a bot config: its own section being present
   (GitHub's `github:` or `watch.github`), or a list of plugins?
 - **Handing over a minted token.** In step 3, the token could go to the session as a tool result,
