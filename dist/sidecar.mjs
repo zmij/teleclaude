@@ -13553,11 +13553,11 @@ var require_url_state_machine = __commonJS({
         return input;
       }
       const numbers = [];
-      for (const part of parts) {
-        if (part === "") {
+      for (const part2 of parts) {
+        if (part2 === "") {
           return input;
         }
-        const n = parseIPv4Number(part);
+        const n = parseIPv4Number(part2);
         if (n === failure) {
           return input;
         }
@@ -25652,7 +25652,7 @@ function checkFilePath(file) {
 __name(checkFilePath, "checkFilePath");
 function matchesPattern(pattern, file) {
   const regex = new RegExp(
-    `^${pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`
+    `^${pattern.split("*").map((part2) => part2.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`
   );
   return regex.test(file);
 }
@@ -27722,7 +27722,7 @@ import { promisify } from "node:util";
 var run = promisify(execFile);
 var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
 function globMatches(pattern, value, flags = "") {
-  const source = pattern.split("*").map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&")).join(".*");
+  const source = pattern.split("*").map((part2) => part2.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&")).join(".*");
   return new RegExp(`^${source}$`, flags).test(value);
 }
 __name(globMatches, "globMatches");
@@ -33893,10 +33893,12 @@ function parseRequestKind(record2) {
         throw new ProtocolError("wasFront must be a boolean");
       }
       const identity = record2.identity === void 0 ? void 0 : parseIdentityClaim(record2.identity);
+      const model = record2.model === void 0 ? void 0 : parseModelName(record2.model);
       return {
         id,
         type,
         sessionId,
+        ...model !== void 0 && { model },
         ...ifUnattached === true && { ifUnattached },
         ...resume === true && { resume },
         ...takeover === true && { takeover },
@@ -33906,6 +33908,8 @@ function parseRequestKind(record2) {
         ...identity !== void 0 && { identity }
       };
     }
+    case "session-model":
+      return { id, type, sessionId, model: parseModelName(record2.model) };
     case "rename": {
       const name = record2.name;
       if (typeof name !== "string") {
@@ -34978,6 +34982,18 @@ function optionalInteger2(record2, name) {
   return value;
 }
 __name(optionalInteger2, "optionalInteger");
+var MAX_MODEL_NAME = 128;
+function parseModelName(value) {
+  if (typeof value !== "string") {
+    throw new ProtocolError("model must be a string");
+  }
+  const model = value.trim();
+  if (model === "" || model.length > MAX_MODEL_NAME || /[\r\n]/.test(model)) {
+    throw new ProtocolError(`model must be one line of 1-${MAX_MODEL_NAME} characters`);
+  }
+  return model;
+}
+__name(parseModelName, "parseModelName");
 var IDENTITY_TEXT = 512;
 function parseIdentityClaim(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -36267,7 +36283,7 @@ function joinSourceOf(update, ownerId) {
     return void 0;
   }
   const from = update.from;
-  const name = [from.first_name, from.last_name].filter((part) => part !== void 0 && part !== "").join(" ");
+  const name = [from.first_name, from.last_name].filter((part2) => part2 !== void 0 && part2 !== "").join(" ");
   const person2 = {
     id: from.id,
     ...from.username !== void 0 && { username: from.username },
@@ -36622,7 +36638,7 @@ var WelcomeService = class {
   }
 };
 function welcomeValues(joiner, group, source) {
-  const name = [joiner.firstName, joiner.lastName].filter((part) => part !== void 0 && part !== "").join(" ") || (joiner.username !== void 0 ? `@${joiner.username}` : `user ${joiner.id}`);
+  const name = [joiner.firstName, joiner.lastName].filter((part2) => part2 !== void 0 && part2 !== "").join(" ") || (joiner.username !== void 0 ? `@${joiner.username}` : `user ${joiner.id}`);
   return {
     name,
     first_name: joiner.firstName ?? name,
@@ -40390,7 +40406,7 @@ var AppsHttp = class {
       await this.#global(req, res, sub.slice(TC_SEGMENT.length + 2));
       return true;
     }
-    if (!REQUEST_PATH.test(sub) || sub.split("/").some((part) => part === "." || part === "..")) {
+    if (!REQUEST_PATH.test(sub) || sub.split("/").some((part2) => part2 === "." || part2 === "..")) {
       plain(res, 400, "bad path");
       return true;
     }
@@ -41579,8 +41595,8 @@ function cookie(req, name) {
   if (header === void 0) {
     return void 0;
   }
-  for (const part of header.split(";")) {
-    const [key, ...value] = part.trim().split("=");
+  for (const part2 of header.split(";")) {
+    const [key, ...value] = part2.trim().split("=");
     if (key === name) {
       return value.join("=");
     }
@@ -41664,6 +41680,43 @@ function sendExtensionAnswer(req, res, headers, answer2) {
   res.end(req.method === "HEAD" ? void 0 : raw);
 }
 __name(sendExtensionAnswer, "sendExtensionAnswer");
+
+// src/sidecar/attribution.ts
+var MAX_PART = 64;
+function part(text4) {
+  const flat = text4.replace(/\s+/g, " ").trim();
+  return flat.length > MAX_PART ? `${flat.slice(0, MAX_PART - 1)}\u2026` : flat;
+}
+__name(part, "part");
+function attributionLine(session, model, reply) {
+  const name = part(session);
+  const named3 = model === void 0 || part(model) === "" ? name : `${name} \xB7 ${part(model)}`;
+  return reply ? `${named3} reply` : named3;
+}
+__name(attributionLine, "attributionLine");
+function withAttribution(formatted, line) {
+  if (line === void 0 || line === "") {
+    return formatted;
+  }
+  const head = `${line}
+`;
+  const shift = head.length;
+  const italic = { type: "italic", offset: 0, length: line.length };
+  return {
+    ...formatted,
+    text: formatted.text === "" ? line : `${head}${formatted.text}`,
+    entities: [
+      italic,
+      ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
+    ]
+  };
+}
+__name(withAttribution, "withAttribution");
+function withAttributionPlain(text4, line) {
+  return line === void 0 || line === "" ? text4 : text4 === "" ? line : `${line}
+${text4}`;
+}
+__name(withAttributionPlain, "withAttributionPlain");
 
 // src/sidecar/boosts.ts
 var BoostService = class {
@@ -41797,7 +41850,7 @@ var BoostService = class {
   }
 };
 function boostValues(user, group, count) {
-  const name = [user.first_name, user.last_name].filter((part) => part !== void 0 && part !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
+  const name = [user.first_name, user.last_name].filter((part2) => part2 !== void 0 && part2 !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
   return {
     name,
     first_name: user.first_name ?? name,
@@ -44451,7 +44504,7 @@ var MissingThreadError = class extends Error {
   }
 };
 function displayName(user) {
-  const name = [user.first_name, user.last_name].filter((part) => typeof part === "string" && part !== "").join(" ");
+  const name = [user.first_name, user.last_name].filter((part2) => typeof part2 === "string" && part2 !== "").join(" ");
   return name === "" ? void 0 : name;
 }
 __name(displayName, "displayName");
@@ -44828,7 +44881,7 @@ var Telegram = class {
     const ids = [];
     let first = true;
     const parts = splitFormatted({ text: text4, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
-    for (const [index, { text: part, entities }] of parts.entries()) {
+    for (const [index, { text: part2, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
       const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
         reply_parameters: {
@@ -44849,7 +44902,7 @@ var Telegram = class {
         ...options.silent === true && { disable_notification: true }
       };
       try {
-        const sent = await this.#api.sendMessage(chatId, part, {
+        const sent = await this.#api.sendMessage(chatId, part2, {
           ...thread !== void 0 && { message_thread_id: thread },
           ...extra
         });
@@ -44863,7 +44916,7 @@ var Telegram = class {
         }
         this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
         thread = void 0;
-        ids.push(sentId(await this.#api.sendMessage(chatId, part, extra), target));
+        ids.push(sentId(await this.#api.sendMessage(chatId, part2, extra), target));
       }
     }
     return ids;
@@ -50419,6 +50472,15 @@ var SidecarServer = class {
   #commands = /* @__PURE__ */ new Map();
   /** The identity each attached harness session is attached under (#225), by harness session id. */
   #identities = /* @__PURE__ */ new Map();
+  /** Each session's model as its plugin last reported it, for attribution (docs/design/fan-out.md). */
+  #models = /* @__PURE__ */ new Map();
+  /**
+   * Where each session was handed a message it has not posted in since
+   * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
+   */
+  #deliveredTo = /* @__PURE__ */ new Map();
+  /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
+  #attributed = /* @__PURE__ */ new Map();
   /**
    * The identities of sessions whose attachment just ended: kept until the
    * notices about it are made (the front-desk move names the old front desk
@@ -52484,6 +52546,94 @@ var SidecarServer = class {
    * The thread a session's message to the owner's chat goes to when it names
    * none (#225, step 3): its own topic, when it has one.
    */
+  /**
+   * The attribution line a session's post starts with, if it gets one
+   * (docs/design/fan-out.md, "Attribution"):
+   *
+   * - in the owner's private chat, every post outside the session's own
+   *   topic (General, another session's topic, Status); none in its own
+   *   topic, nor while it has no topic there (one session: no topics);
+   * - in groups, only answers to the owner's `@all`;
+   * - never in other people's private chats, nor ephemeral posts.
+   *
+   * `reply` for a post that answers a message: a fan-out answer, or one
+   * where the session was handed a message since it last posted there.
+   */
+  #attributionFor(sessionId, chatId, threadId, post) {
+    const answered = this.#takeDelivered(sessionId, chatId, threadId);
+    if (post.ephemeral) {
+      return void 0;
+    }
+    if (chatId === this.#options.ownerChatId) {
+      const identity = this.#identities.get(sessionId)?.id;
+      const own = identity === void 0 ? void 0 : this.#options.sessionTopics?.known(identity);
+      if (own === void 0 || threadId === own) {
+        return void 0;
+      }
+    } else if (!(chatId < 0 && post.answersFanOut)) {
+      return void 0;
+    }
+    return attributionLine(
+      this.#sessionName(sessionId),
+      this.#models.get(sessionId),
+      post.answersFanOut || answered
+    );
+  }
+  /** Notes where a message was handed to a session (see #deliveredTo). */
+  #noteDelivered(connection, event) {
+    const messages = event.type === "message" ? [event] : event.type === "held-messages" ? event.messages : [];
+    if (messages.length === 0) {
+      return;
+    }
+    const sessionId = this.#attachments.registration(connection)?.sessionId ?? this.#wrapperSession(connection);
+    if (sessionId === void 0) {
+      return;
+    }
+    let places = this.#deliveredTo.get(sessionId);
+    if (places === void 0) {
+      places = /* @__PURE__ */ new Set();
+      this.#deliveredTo.set(sessionId, places);
+    }
+    for (const message of messages) {
+      places.add(placeKey(message.chat.id, message.chat.threadId));
+    }
+    while (places.size > MAX_DELIVERED_PLACES) {
+      const oldest = places.values().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      places.delete(oldest);
+    }
+  }
+  /** Whether the session was handed a message in a place since it last posted there; forgets it. */
+  #takeDelivered(sessionId, chatId, threadId) {
+    return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId, threadId)) ?? false;
+  }
+  /** The session whose wrapper a connection is, if it is one. */
+  #wrapperSession(connection) {
+    for (const [sessionId, wrapper] of this.#wrappers) {
+      if (wrapper.connection === connection) {
+        return sessionId;
+      }
+    }
+    return void 0;
+  }
+  /** Remembers the attribution of sent posts, so an edit keeps it. */
+  #noteAttributed(chatId, messageIds, attribution) {
+    if (attribution === void 0) {
+      return;
+    }
+    for (const messageId of messageIds) {
+      this.#attributed.set(createdKey(chatId, messageId), attribution);
+    }
+    while (this.#attributed.size > MAX_ATTRIBUTED) {
+      const oldest = this.#attributed.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#attributed.delete(oldest);
+    }
+  }
   #ownThread(sessionId, chatId, request) {
     if (request.threadId !== void 0 || request.toUserId !== void 0) {
       return request.threadId;
@@ -53647,6 +53797,9 @@ var SidecarServer = class {
         return;
       }
       case "attach": {
+        if (request.model !== void 0) {
+          this.#models.set(sessionId, request.model);
+        }
         const resume = request.resume === true;
         const already = this.#attachments.canSend(sessionId);
         const known = this.#knownIdentity(sessionId, request.identity?.id);
@@ -53895,6 +54048,15 @@ var SidecarServer = class {
         }
         const { ok: _ok, ...handoff } = result;
         this.#write(connection, { type: "response", id, ok: true, handoff });
+        return;
+      }
+      case "session-model": {
+        if (!this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+          return;
+        }
+        this.#models.set(sessionId, request.model);
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "rename": {
@@ -54636,12 +54798,18 @@ var SidecarServer = class {
               ...file.kind !== void 0 && { kind: file.kind }
             }
           );
+          const attribution = this.#attributionFor(sessionId, chatId, threadId, {
+            answersFanOut: false,
+            ephemeral: request.toUserId !== void 0
+          });
           const sent = await media.send({
             ...request,
             files,
             chatId,
-            ...threadId !== void 0 && { threadId }
+            ...threadId !== void 0 && { threadId },
+            ...attribution !== void 0 && { attribution }
           });
+          this.#noteAttributed(chatId, sent.messageIds, attribution);
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
@@ -54988,9 +55156,14 @@ var SidecarServer = class {
         this.#answeredIn(sessionId, chatId);
         const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId, request);
         let sent;
+        let attribution;
         try {
           const messenger = this.#options.messenger;
           const replyTo = toOrigin && request.toUserId === void 0 ? fanOut.messageId : void 0;
+          attribution = this.#attributionFor(sessionId, chatId, threadId, {
+            answersFanOut: toOrigin,
+            ephemeral: request.toUserId !== void 0
+          });
           const extras = {
             ...buttonsOf2(request),
             ...request.silent === true && { silent: true },
@@ -55006,7 +55179,8 @@ var SidecarServer = class {
                 ...extras,
                 ...request.format !== void 0 && { format: request.format },
                 ...request.linkPreview !== void 0 && { linkPreview: request.linkPreview },
-                ...request.pin === true && { pin: true }
+                ...request.pin === true && { pin: true },
+                ...attribution !== void 0 && { attribution }
               },
               request.toUserId === void 0 ? void 0 : { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral }
             );
@@ -55021,13 +55195,20 @@ var SidecarServer = class {
             );
           } else {
             sent = {
-              messageIds: await messenger.send(chatId, request.text, threadId, "session", extras)
+              messageIds: await messenger.send(
+                chatId,
+                withAttributionPlain(request.text, attribution),
+                threadId,
+                "session",
+                extras
+              )
             };
           }
         } catch (error2) {
           this.#respond(connection, id, "send-failed", error2);
           return;
         }
+        this.#noteAttributed(chatId, sent.messageIds, attribution);
         if (request.notifyReactions === true) {
           for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
@@ -55187,7 +55368,11 @@ var SidecarServer = class {
           return;
         }
         try {
-          const outcome = request.type === "edit" ? await own.edit(chatId, request) : await own.delete(chatId, request);
+          const attribution = request.type === "edit" && request.messageId !== void 0 ? this.#attributed.get(createdKey(chatId, request.messageId)) : void 0;
+          const outcome = request.type === "edit" ? await own.edit(chatId, {
+            ...request,
+            ...attribution !== void 0 && { attribution }
+          }) : await own.delete(chatId, request);
           this.#write(connection, { type: "response", id, ok: true, own: outcome });
         } catch (error2) {
           this.#respond(connection, id, "send-failed", error2);
@@ -55961,6 +56146,7 @@ var SidecarServer = class {
   }
   #write(connection, message) {
     if (message.type === "event") {
+      this.#noteDelivered(connection, message.event);
       this.#options.telemetry?.sessionEvent(message.event.type, true);
       message = { ...message, event: this.#withRoleInstructions(connection, message.event) };
     }
@@ -56122,6 +56308,12 @@ function withDefaultChat(action, chatId) {
   }
 }
 __name(withDefaultChat, "withDefaultChat");
+var MAX_DELIVERED_PLACES = 64;
+var MAX_ATTRIBUTED = 2e3;
+function placeKey(chatId, threadId) {
+  return `${chatId}:${threadId ?? ""}`;
+}
+__name(placeKey, "placeKey");
 var SHORT_LIVED_EVENTS = /* @__PURE__ */ new Set([
   "widget-query",
   "guard-request",
@@ -64975,7 +65167,8 @@ async function startSidecar(deps) {
     }
   }, "withEntities");
   const sendStyled = /* @__PURE__ */ __name(async (chatId, text4, threadId, by, extras, target) => {
-    const styled = formatFor(text4, extras?.format);
+    const plain3 = formatFor(text4, extras?.format);
+    const styled = { ...plain3, formatted: withAttribution(plain3.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons2(
@@ -65117,7 +65310,8 @@ async function startSidecar(deps) {
       ephemeral_message_id: own.ephemeralId
     } : { chat_id: chatId, message_id: own.messageId };
     const source = request.text ?? request.caption;
-    const styled = source === void 0 ? void 0 : formatFor(source, request.format);
+    const formatted = source === void 0 ? void 0 : formatFor(source, request.format);
+    const styled = formatted === void 0 ? void 0 : { ...formatted, formatted: withAttribution(formatted.formatted, request.attribution) };
     let formatFallback = styled?.fallback;
     if (request.text !== void 0 && (styled?.formatted.text.length ?? 0) > 4096) {
       throw new Error("the new text is longer than one Telegram message (4096 characters)");
@@ -67528,7 +67722,7 @@ async function startSidecar(deps) {
     now
   });
   const inlineUser = /* @__PURE__ */ __name((from) => {
-    const name = [from.firstName, from.lastName].filter((part) => part !== void 0).join(" ");
+    const name = [from.firstName, from.lastName].filter((part2) => part2 !== void 0).join(" ");
     return {
       id: from.id,
       ...name !== "" && { name },
@@ -68371,7 +68565,14 @@ async function startSidecar(deps) {
     media: {
       download: /* @__PURE__ */ __name((request) => downloadMedia(store, telegram, request), "download"),
       send: /* @__PURE__ */ __name(async (original) => {
-        const captioned = original.caption === void 0 ? void 0 : formatFor(original.caption, original.format);
+        const source = original.caption === void 0 ? void 0 : formatFor(original.caption, original.format);
+        const captioned = original.attribution === void 0 || original.files.some((file) => file.kind === "sticker") ? source : {
+          ...source,
+          formatted: withAttribution(
+            source?.formatted ?? { text: "", entities: [] },
+            original.attribution
+          )
+        };
         let formatFallback = captioned?.fallback;
         const request = captioned === void 0 ? original : { ...original, caption: captioned.formatted.text };
         const entities = captioned?.formatted.entities ?? [];

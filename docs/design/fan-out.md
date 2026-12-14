@@ -228,6 +228,14 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    a teleclaude event on their bridge, like interactive ones.
 2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
    private chat posts outside a session's own topic, and on group answers to the owner's `@all`.
+   _Built:_ the plugin sends the model (`$.session.model()`) with `attach` and, when it changed,
+   with `session-model` at the start of a turn; `#attributionFor` in `src/sidecar/server.ts`
+   decides the line, `src/sidecar/attribution.ts` puts it in front of the post's parsed text as
+   an italic entity (so every format comes out the same, with nothing to escape), on texts, media
+   captions (not stickers) and edits of an attributed post. `reply` marks an `@all` answer, or a
+   post where the session was handed a message since it last posted there. While a session has
+   no own topic (the owner's chat has no session topics) its posts there get none. Group answers
+   come with the group `@all` (step 5): until then the owner's `@all` is only in their chat.
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
    `@all:<role>` and multicast to a role.

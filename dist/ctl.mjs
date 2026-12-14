@@ -32235,8 +32235,14 @@ async function request(verb, sessionId) {
         ...values.resume === true && { resume: true },
         ...values.takeover === true && { takeover: true },
         ...attachRoles(),
-        ...values["was-front"] === true && { wasFront: true }
+        ...values["was-front"] === true && { wasFront: true },
+        ...values.model !== void 0 && values.model !== "" && { model: values.model }
       };
+    case "session-model":
+      if (values.model === void 0 || values.model === "") {
+        throw new Error("--model is required");
+      }
+      return { type: "session-model", sessionId, model: values.model };
     case "roles":
       if (values.roles === void 0) {
         throw new Error("--roles is required (empty: cleared, the bot's default role)");

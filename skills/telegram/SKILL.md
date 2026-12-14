@@ -333,6 +333,9 @@ the owner's own; files follow the same rule.
   elsewhere too ("in your own thread"), send there as well. Answers are ordinary messages, never
   fanned out again; the other sessions don't see yours unless you `session_send` them. The text
   is the owner's, handled like any message from them.
+- Outside your own topic in the owner's chat (General, another session's topic), the sidecar
+  starts your post with an italic line naming you and your model (_name · model reply_), so the
+  owner sees who wrote it: don't sign your posts or open them with your own name.
 
 ## Forwarded messages and history
 
