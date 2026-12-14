@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_RELEASE_TEXT,
   DEFAULT_WATCH_TEXT,
+  describeRepoWatch,
   githubRequestsPerHour,
   type RepoWatch,
   watchTextFor,
@@ -165,6 +166,25 @@ describe("release posts", () => {
       tag: "v0.1.7",
       title: "teleclaude v0.1.7",
     });
+  });
+
+  it("show their own route in status", () => {
+    const entry: RepoWatch = {
+      ...watch(["pr-merged", "release-published"]),
+      route: "agent",
+      session: "dev",
+      source: "webhook",
+      byEvent: {
+        "release-published": {
+          ...watch(["release-published"]),
+          route: "agent",
+          role: "front-desk",
+        },
+      },
+    };
+    expect(describeRepoWatch(entry, 5 * MIN)).toBe(
+      "github a/b → agent (session dev), pr-merged, release-published, by webhook; release-published → agent (role front-desk)",
+    );
   });
 
   it("cost a request a poll only when the watch routes them", () => {

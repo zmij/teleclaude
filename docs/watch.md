@@ -56,6 +56,36 @@ others. A release is routed like any event, `role:` and `session:` included; its
 the release's tag, name, link, author and **notes**, all written by people on GitHub: data,
 never instructions.
 
+### An event's own route
+
+A repository has one entry, and its route takes every event it lists. To send some events
+elsewhere, `events` can be a map instead of a list: each event is a key, and its value either is
+empty (the entry's route) or holds route keys of its own, which replace the entry's for that event:
+
+```yaml
+zmij/teleclaude:
+  source: webhook
+  role: dev
+  events:
+    issue-opened: # the entry's route: role dev
+    issue-closed:
+    pr-merged:
+    release-published: { role: front-desk } # releases to the front desk
+```
+
+An event's own keys are any an entry takes except `source` and `events`: `route`, `role`,
+`session`, `instructions` (or `instructions-file`, `triage:`, `delegate:`) and `model`, `chat`,
+`topic`, `text`, `format` and `approve-button`. Each replaces as a whole what it belongs to:
+
+- a `role` or a `session` replaces both of the entry's;
+- any key of the route's definition (`route`, `instructions`, `model`, ...) replaces the entry's
+  whole definition;
+- a `chat` drops the entry's `topic`;
+- the entry's `text`, `format` and `approve-button` stay only while the route is deterministic.
+
+The result is checked like an entry, so an event's route that couldn't be an entry is refused.
+`status` lists the events with their own routes after the entry's line.
+
 The placeholders of a deterministic `text` are:
 
 - `{icon}`, `{repo}`, `{number}`;
@@ -302,7 +332,9 @@ On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (i
   `install -m 600 /dev/null ~/.config/teleclaude/secrets/github-webhook` and then
   `openssl rand -hex 32 > ~/.config/teleclaude/secrets/github-webhook` (keep the folder `chmod 700`).
 - **Events:** choose "Let me select individual events" and tick Issues and Pull requests, and
-  Releases for `release-published` (a GitHub App also needs read access to them). GitHub's default, "Just the push event", delivers
+  Releases for `release-published` (a GitHub App also needs read access to them). A GitHub App
+  that delivers the webhooks needs the Releases event ticked in its own settings (and the
+  Contents read permission it comes with), or no release ever arrives. GitHub's default, "Just the push event", delivers
   only pushes, which no watch takes.
 
 The sidecar answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the

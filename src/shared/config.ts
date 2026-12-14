@@ -1346,7 +1346,10 @@ function parseConfigBody(
             : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         const githubAccess = githubAccessOf(bot.github, extensions, where);
         // Approve buttons open an app; what they need of GitHub the extension checks.
-        for (const repoWatch of watch?.github?.repos ?? []) {
+        for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
+          entry,
+          ...Object.values(entry.byEvent ?? {}),
+        ])) {
           if (repoWatch.approveButton !== undefined && apps === undefined) {
             throw new ConfigError(
               `${where}.watch.github.repos.${repoWatch.repo}.approve-button: Approve buttons need apps: configured for this bot`,
@@ -3600,12 +3603,20 @@ function parseRepoWatch(
     }),
   );
   let events: GithubEventName[] = [...DEFAULT_GITHUB_EVENTS];
+  let byEvent: Partial<Record<GithubEventName, RepoWatch>> | undefined;
+  const isEventMap =
+    map.events !== null && typeof map.events === "object" && !Array.isArray(map.events);
   if (map.events !== undefined) {
-    if (!Array.isArray(map.events) || map.events.length === 0) {
-      throw new ConfigError(`${where}.events must list events: ${GITHUB_EVENTS.join(", ")}`);
+    const listed = isEventMap
+      ? Object.keys(map.events as Record<string, unknown>)
+      : (map.events as unknown[]);
+    if ((!Array.isArray(map.events) && !isEventMap) || listed.length === 0) {
+      throw new ConfigError(
+        `${where}.events must list events (or map them to their own routes): ${GITHUB_EVENTS.join(", ")}`,
+      );
     }
     events = [];
-    for (const event of map.events) {
+    for (const event of listed) {
       if (!(GITHUB_EVENTS as readonly unknown[]).includes(event)) {
         throw new ConfigError(
           `${where}.events: unknown event ${String(event)}; known: ${GITHUB_EVENTS.join(", ")}`,
@@ -3614,6 +3625,23 @@ function parseRepoWatch(
       if (!events.includes(event as GithubEventName)) {
         events.push(event as GithubEventName);
       }
+    }
+  }
+  if (isEventMap) {
+    for (const [event, value] of Object.entries(map.events as Record<string, unknown>)) {
+      const at = `${where}.events.${event}`;
+      const own = value === null ? {} : expectMap(value, at);
+      if (Object.keys(own).length === 0) {
+        continue;
+      }
+      rejectUnknownKeys(own, EVENT_ROUTE_KEYS, at);
+      byEvent ??= {};
+      byEvent[event as GithubEventName] = parseRepoWatch(
+        repo,
+        { ...eventRouteBase(map, own), ...own, events: [event] },
+        at,
+        baseDir,
+      );
     }
   }
   const chat = map.chat;
@@ -3682,7 +3710,54 @@ function parseRepoWatch(
     text: text.trim(),
     ...(format !== undefined && { format }),
     ...(approveButton !== undefined && { approveButton }),
+    ...(byEvent !== undefined && { byEvent }),
   };
+}
+
+/** What an event's own route (`events: { <event>: {…} }`) may set: an entry's keys but `source` and `events`. */
+const EVENT_ROUTE_KEYS = REPO_WATCH_KEYS.filter((key) => key !== "source" && key !== "events");
+/** The keys that define a route's handling; an event that sets one sets them all. */
+const ROUTE_DEFINITION_KEYS = [
+  "route",
+  "delegate",
+  "triage",
+  "instructions",
+  "instructions-file",
+  "model",
+];
+
+/**
+ * The entry's keys an event's own route starts from: everything but `events`,
+ * less what the event's keys replace as a whole. An event naming a `role` or
+ * a `session` drops both of the entry's; one defining its route (`route`,
+ * `instructions`, `triage:`, ...) drops the entry's definition; a `chat`
+ * drops the entry's `topic`; and the entry's post (`text`, `format`,
+ * `approve-button`) stays only while the route is still deterministic.
+ */
+function eventRouteBase(
+  entry: Record<string, unknown>,
+  own: Record<string, unknown>,
+): Record<string, unknown> {
+  const base: Record<string, unknown> = { ...entry };
+  delete base.events;
+  const drop = (keys: readonly string[]) => {
+    for (const key of keys) {
+      delete base[key];
+    }
+  };
+  if ("role" in own || "session" in own) {
+    drop(["role", "session"]);
+  }
+  if (ROUTE_DEFINITION_KEYS.some((key) => key in own)) {
+    drop(ROUTE_DEFINITION_KEYS);
+  }
+  if ("chat" in own) {
+    drop(["topic"]);
+  }
+  if ((own.route ?? base.route ?? "agent") !== "deterministic") {
+    drop(["text", "format", "approve-button"]);
+  }
+  return base;
 }
 
 const WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];

@@ -6,6 +6,7 @@ import type { ExtensionDefinition } from "../../src/extension-sdk/index.js";
 import { Logger } from "../../src/shared/telemetry/logger.js";
 import {
   DEFAULT_WATCH_TEXT,
+  type RepoWatch,
   type WatchBacklogEvent,
   type WatchConfig,
   type WatchSessionEvent,
@@ -299,6 +300,46 @@ describe("the GitHub watch", () => {
     expect((delivered[1] as WatchSessionEvent).watch).toMatchObject({
       route: "agent",
       role: "front-desk",
+    });
+  });
+
+  it("routes an event with its own route by it, the others by the entry", async () => {
+    const { http, queue } = fakeHttp();
+    const own: RepoWatch = {
+      repo: "a/b",
+      route: "agent",
+      role: "front-desk",
+      events: ["release-published"],
+      text: DEFAULT_WATCH_TEXT,
+    };
+    const watch: WatchConfig = {
+      github: {
+        intervalMs: 5 * MIN,
+        budgetPerHour: 50,
+        repos: [
+          {
+            repo: "a/b",
+            route: "deterministic",
+            events: ["issue-opened", "release-published"],
+            chat: -100123,
+            text: "{icon} #{number} {title}",
+            byEvent: { "release-published": own },
+          },
+        ],
+      },
+    };
+    const { svc, delivered, posts } = await service(watch, http);
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    queue.push(response(200, [], { date: new Date(T0).toUTCString() }));
+    await svc.pollDue(true);
+    queue.push(response(200, [issue(5, { created: T0 + MIN })]));
+    queue.push(response(200, [release(2, { published: T0 + 2 * MIN })]));
+    await svc.pollDue(true);
+    expect(posts).toEqual([{ chatId: -100123, text: "🆕 #5 Item 5" }]);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      watch: { route: "agent", role: "front-desk" },
+      event: { kind: "release", tag: "v0.1.2" },
     });
   });
 

@@ -14,6 +14,7 @@ import {
   type WatchItemEvent,
   watchesItems,
   watchesReleases,
+  watchForEvent,
   watchTextFor,
 } from "../../src/shared/watch.js";
 import {
@@ -149,7 +150,8 @@ export class GithubWatch {
     ) {
       return undefined;
     }
-    return watch;
+    // An event with its own route (`events:` as a map) goes by it.
+    return watchForEvent(watch, githubEventName(item.kind, item.action));
   }
 
   /** Starts polling, if anything is watched (webhook repositories wait for deliveries). */

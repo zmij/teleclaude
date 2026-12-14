@@ -160,6 +160,17 @@ export interface RepoWatch extends RouteSpec<Route> {
    * the app at the pull request (docs/apps.md#approve-buttons).
    */
   approveButton?: { app: string };
+  /**
+   * Events with their own route (`events:` as a map, `{ release-published:
+   * { role: front-desk } }`): the entry with that event's keys over it, each
+   * parsed as a whole watch. An event not here takes the entry's route.
+   */
+  byEvent?: Partial<Record<GithubEventName, RepoWatch>>;
+}
+
+/** The watch an event of this repository goes by: its own route, else the entry's. */
+export function watchForEvent(watch: RepoWatch, name: GithubEventName): RepoWatch {
+  return watch.byEvent?.[name] ?? watch;
 }
 
 /**
@@ -317,10 +328,6 @@ export function watchValues(event: WatchItemEvent): Record<WatchPlaceholder, str
 
 /** A repository watch in one line, for status. */
 export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string {
-  const where =
-    watch.chat === undefined
-      ? ""
-      : ` in ${watch.chat}${watch.topic !== undefined ? ` topic ${watch.topic}` : ""}`;
   const events =
     watch.events.length === GITHUB_EVENTS.length
       ? "all events"
@@ -328,11 +335,27 @@ export function describeRepoWatch(watch: RepoWatch, intervalMs: number): string 
         ? "issue and PR events"
         : watch.events.join(", ");
   const how = isPolled(watch) ? `every ${Math.round(intervalMs / 60_000)} min` : "by webhook";
+  const own = Object.entries(watch.byEvent ?? {}).map(
+    ([name, routed]) => `; ${name} → ${describeRoute(routed)}`,
+  );
+  return `github ${watch.repo} → ${describeRoute(watch)}, ${events}, ${how}${own.join("")}`;
+}
+
+/** Where a watch's events go: the route, its session or role, and its chat. */
+function describeRoute(watch: RepoWatch): string {
+  const where =
+    watch.chat === undefined
+      ? ""
+      : ` in ${watch.chat}${watch.topic !== undefined ? ` topic ${watch.topic}` : ""}`;
   const target =
-    watch.session !== undefined && watch.route !== "deterministic"
-      ? ` (session ${watch.session})`
-      : "";
-  return `github ${watch.repo} → ${watch.route}${target}${where}, ${events}, ${how}`;
+    watch.route === "deterministic"
+      ? ""
+      : watch.session !== undefined
+        ? ` (session ${watch.session})`
+        : watch.role !== undefined
+          ? ` (role ${watch.role})`
+          : "";
+  return `${watch.route}${target}${where}`;
 }
 
 function sameEvents(a: readonly string[], b: readonly string[]): boolean {

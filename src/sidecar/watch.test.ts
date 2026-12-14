@@ -91,6 +91,82 @@ github:
     });
   });
 
+  it("routes an event its own way when events: maps it, the rest by the entry", () => {
+    const repo = config(
+      `
+github:
+  repos:
+    zmij/teleclaude:
+      source: webhook
+      session: dev
+      events:
+        issue-opened:
+        pr-merged: {}
+        release-published: { role: front-desk }
+`,
+      "    webhooks:\n      github:\n        secret: 0123456789abcdef0123",
+    ).bots.get("alpha_bot")?.watch?.github?.repos[0];
+    expect(repo).toMatchObject({
+      route: "agent",
+      session: "dev",
+      source: "webhook",
+      events: ["issue-opened", "pr-merged", "release-published"],
+    });
+    expect(Object.keys(repo?.byEvent ?? {})).toEqual(["release-published"]);
+    expect(repo?.byEvent?.["release-published"]).toMatchObject({
+      route: "agent",
+      role: "front-desk",
+      source: "webhook",
+      events: ["release-published"],
+    });
+    expect(repo?.byEvent?.["release-published"]?.session).toBeUndefined();
+  });
+
+  it("lets an event's own route replace the entry's definition and post", () => {
+    const repo = config(`
+github:
+  repos:
+    zmij/teleclaude:
+      route: deterministic
+      chat: -100123
+      topic: 57
+      text: "{icon} {title}"
+      events:
+        pr-merged:
+        release-published:
+          route: triage
+          instructions: Post the notes in short.
+          chat: -100456
+`).bots.get("alpha_bot")?.watch?.github?.repos[0];
+    const release = repo?.byEvent?.["release-published"];
+    expect(release).toMatchObject({
+      route: "triage",
+      triage: { instructions: "Post the notes in short." },
+      chat: -100456,
+    });
+    expect(release?.topic).toBeUndefined();
+    expect(release?.text).not.toBe("{icon} {title}");
+  });
+
+  it("refuses an unknown event or an empty map of events", () => {
+    expect(() =>
+      config(`
+github:
+  repos:
+    zmij/teleclaude:
+      events: { release-made: {} }
+`),
+    ).toThrow(/unknown event release-made/);
+    expect(() =>
+      config(`
+github:
+  repos:
+    zmij/teleclaude:
+      events: {}
+`),
+    ).toThrow(/must list events/);
+  });
+
   it("takes approve-button on a deterministic watch, and refuses it elsewhere", () => {
     const watch = (route: string) => `
 github:

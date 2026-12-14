@@ -12,8 +12,10 @@ import { randomBytes } from "node:crypto";
 import type { AppInfo, ExtensionStorage } from "../../src/extension-sdk/index.js";
 import {
   type GithubWatchConfig,
+  githubEventName,
   type WatchItemEvent,
   wantsApproveButton,
+  watchForEvent,
 } from "../../src/shared/watch.js";
 import type { GithubProxy } from "./proxy.js";
 import { GITHUB_REPO_ROUTE, routeRepo } from "./routes.js";
@@ -329,7 +331,11 @@ export function watchApproveOf(
   if (event === null || typeof event !== "object" || typeof event.repo !== "string") {
     return undefined;
   }
-  const watch = github?.repos.find((repo) => repo.repo === event.repo);
+  const entry = github?.repos.find((repo) => repo.repo === event.repo);
+  const watch =
+    entry !== undefined && typeof event.kind === "string" && typeof event.action === "string"
+      ? watchForEvent(entry, githubEventName(event.kind, event.action))
+      : entry;
   return watch?.approveButton !== undefined &&
     typeof event.number === "number" &&
     wantsApproveButton(watch, event as WatchItemEvent)

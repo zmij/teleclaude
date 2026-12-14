@@ -42,7 +42,12 @@ export function parseGithubSection(section: unknown, place: ConfigPlace): Github
     value.access === undefined
       ? undefined
       : parseGithubAccess(value.access, value.accessAt ?? place.where, absolutePath);
-  for (const repoWatch of value.watch?.repos ?? []) {
+  // An event with its own route may carry its own button, so each is checked.
+  const watches = (value.watch?.repos ?? []).flatMap((entry) => [
+    entry,
+    ...Object.values(entry.byEvent ?? {}),
+  ]);
+  for (const repoWatch of watches) {
     if (repoWatch.approveButton === undefined) {
       continue;
     }
