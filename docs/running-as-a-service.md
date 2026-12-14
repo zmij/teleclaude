@@ -350,10 +350,10 @@ to the session, or your `/role` in its topic, overrides it (the latest command w
 and that choice survives a sidecar restart: the session gets the role back when it reconnects
 (not on a deliberate `/teleclaude connect`; a failover on usage limits forgets the choice). Choosing
 a session that is out of limits works, with a warning saying until when its messages wait.
-The sidecar prefers the capable session with the most usage left, and when the front desk runs out
-of its usage limits the role moves to another capable one ("Front desk is now b (a is out of limits
+The sidecar prefers the session holding the front-desk role with the most usage left, and when the
+front desk runs out of its usage limits the role moves to another holder ("Front desk is now b (a is out of limits
 until 14:05)" in Status), with its unanswered messages. If none has headroom, the front desk's
-messages are held until one has. The role doesn't switch back when the limit resets.
+messages are kept until one has ([Kept work](routing.md#kept-work)). The role doesn't switch back when the limit resets.
 See [the design](design/multi-session.md#choosing-the-front-desk).
 
 ## 5. macOS: a launchd agent

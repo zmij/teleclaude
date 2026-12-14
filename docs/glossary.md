@@ -18,7 +18,7 @@ itself after a restart. It detaches when its connection ends.
 the **central config**, or its entry in `managed-bots.yaml`, together with the bot's settings file
 (`settings:`), which may hold any of the bot's keys but its token (`api-key`), `webhooks` and
 `github`. It says who the bot's owner is and how the bot behaves: routes, commands, apps, watches,
-delegation, `offline:`, and (planned) its roles. The bot's sidecar reads it when it starts; the
+delegation, `offline:`, and its roles. The bot's sidecar reads it when it starts; the
 plugin and ctl read the parts they need. One bot's invalid section sets only that bot aside
 ([Configuration](configuration.md#the-config-file)).
 
@@ -32,6 +32,10 @@ plugin and the wrapper.
 **Disconnect** and **dropped.** `/teleclaude disconnect` detaches a session on purpose and drops
 what it set with the bot. A connection that **dropped** (a crash, a restart, a network break) keeps
 everything for the session's return.
+
+**Dispatch.** How a role's work picks among the sessions holding it, set by the role's
+`dispatch:`: `one-active`, `all`, `first-available`, `round-robin` or `pick`
+([Routing](routing.md#roles)). `pick` routes as `first-available` until its choosers are built.
 
 **Endpoint.** An HTTP path on a bot's listener (`webhooks:`) that an [extension](#extension)
 declares, for outside services to call, such as GitHub's webhook deliveries (designed; see
@@ -55,6 +59,13 @@ that has the extension on sees it as an MCP tool, next to teleclaude's own (desi
 **Front desk.** The one attached session that gets whatever no rule routes to a particular
 session. See [Routing](routing.md#the-front-desk). Not the same as the **main session**.
 
+**Generic.** No role. A session with no role set holds the bot's default role, `roles.default`,
+which is generic unless set. A generic session gets nothing from outside by default, only its own topic, replies to
+its posts, routes naming it and its own watches' and apps' events ([Routing](routing.md#roles)).
+
+**Held.** What waits for an away session, by the `offline: hold` rule: kept in the bot's store and
+delivered together when the session attaches again. Not the same as **kept** work.
+
 **Helper.** A model a session hands routine messages to: the `triage` model or the `delegate`
 agent ([Delegation](delegation.md)). Each session has its own helpers.
 
@@ -65,15 +76,28 @@ messages belong to the identity. The **session id** is Claude Code's id of one c
 `claude --continue` keeps it. The `sessions` tool, `status` and teleclaude's events about
 sessions name identities.
 
+**Kept** (work). What waits for a role when it had holders and none is available (away, or out of
+their limits): kept in the bot's store, shown in the Status topic with Hand over… and Discard
+buttons, and given to the first holder available again ([Kept work](routing.md#kept-work)). Not
+the same as **held** messages, which wait for one session.
+
+**Lead** and **one-active.** A `one-active` role has one active holder, its **lead**, which takes
+all its work. `/role lead <role>` picks it; the front desk is the lead of `front-desk`.
+
 **Main session.** In [Delegation](delegation.md), the session as opposed to its helpers: the one
 that delegated, and that its helpers escalate to. With several sessions attached, each is the main
 session of its own helpers; none of them need be the front desk.
+
+**meant_for.** The attribute on a message one session gets in another's place: the session or
+role it was meant for, and why (`not-owner`: someone else's private chat; `offline`: the target
+was away; `handoff`: the owner handed it over).
 
 **Name** (of a session). Unique among the attached sessions of a bot, kept with the identity.
 Routes name sessions by it (`session:`).
 
 **Owner.** The person in the bot's `owner-id`: the only one who reaches sessions other than the
-front desk in private chats, and who may use the owner-only commands.
+front desk in private chats (unless `dms:` names a session for other people's chats), and who may
+use the owner-only commands.
 
 **Peer.** Two different things:
 
@@ -94,12 +118,21 @@ sessions the tools. Code a sidecar loads is an [extension](#extension), not a pl
 - a **session on another host**: a session that dials in over SSH, shown "via ssh"
   ([Other hosts](multi-user-and-hosts.md#other-hosts)).
 
+**Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is
+built in, and `generic` means none. People set them, never a model: `/role` in Telegram,
+`/teleclaude role` in a session, `--role` for a wrapped session ([Routing](routing.md#roles)).
+
 **Route.** How an update is answered: `agent`, `triage`, `delegate` or `deterministic`
 ([Routing](routing.md#routes-how-something-is-answered)). In Mini Apps a **route** is also an
-endpoint of the app's API (`app.api.call("summary")`); its `handler.type` takes a route's values.
+endpoint of the app's API (`app.api.call("summary")`). A model route's `handler.type` takes a
+route's values (`triage`, `delegate`, `agent`); other app routes are `static-json`, `storage`,
+`github` and `github-user`.
 
 **Sidecar.** The long-lived process per bot that polls Telegram, keeps the store and routes
 updates to sessions.
+
+**Stand-in.** The session that takes a role's work while no session ever held the role: a generic
+session with usage left, else any with usage left. The owner is told once per switch.
 
 **Status.** Five things, named so:
 
@@ -115,7 +148,8 @@ the **same identity**, and makes it the front desk. Before several sessions coul
 session "took over" the bot from the old one; that no longer happens: sessions attach side by
 side.
 
-**Target** (session). The session a route names with `session:`.
+**Target** (session or role). The session a route names with `session:`, or the role it names
+with `role:`, whose holders answer as the role's dispatch picks.
 
 **Topic.** A forum topic in a group, or a topic in a private chat with the bot (Telegram's
 threaded mode). Your private chat has General, Status and a topic per session.

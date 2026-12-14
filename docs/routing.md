@@ -48,8 +48,8 @@ target, and other people's private chats.
   reconnect: when that session comes back by itself (a sidecar restart, its own restart), it gets
   the role back. The choice is forgotten when you choose another session, when the chosen one
   disconnects or forgets its identity, and when the role moves away from it while it is attached
-  (its limits ran out, or it stopped being capable). Choosing a session that is out of its limits
-  works, with a warning until when: messages for the front desk wait until then. A deliberate
+  (its limits ran out, or it no longer holds the front-desk role). Choosing a session that is out
+  of its limits works, with a warning until when: messages for the front desk wait until then. A deliberate
   `/teleclaude connect` neither restores nor forgets the choice.
 - **Who is told:** every move is noted in your Status topic, and the old and new front desk are
   each told once (`front-desk-changed`). A session that held the role before a sidecar restart and
@@ -133,7 +133,9 @@ A route's optional `session:` names the session that answers, by its name; `role
 [role](#roles) instead, whose holders answer as its dispatch picks. Every routable entry takes
 them: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
 routes, welcome messages, guard answers and other people's private chats (`dms:`). Without either
-the front desk answers, except for a watch a session set itself, which stays with that session.
+the front desk answers, except for a watch a session set itself, which stays with that session,
+and a Mini App's model route, which goes to the session that published the app (the
+Creator rule in [How an update is routed](#how-an-update-is-routed)).
 A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
 nothing there.
 
@@ -224,7 +226,7 @@ A Telegram command is one of three kinds ([Command reference](command-reference.
   (never a Claude Code command). The session is:
   1. the one you write in, if you type it in a session's own topic in your private chat;
   2. else the session whose message it replies to;
-  3. else the one its `session:` names;
+  3. else the one its `session:` names, or the holder of the role its `role:` names;
   4. else the front desk.
 
   In someone else's private chat only the last two apply (and `dms:`; see
@@ -267,11 +269,11 @@ the build number and the URL.
 Routing comes from three places. The config is the baseline; sessions change their own part of it
 at runtime; you steer from Telegram.
 
-| Where                                                        | What                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, `apps:` model routes, `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
-| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                          |
-| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                  |
+| Where                                                        | What                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, a permanent app's `manifest:` overrides under `apps:` (model routes included), `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
+| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                                                                                   |
+| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                                                           |
 
 How they combine:
 
@@ -292,7 +294,7 @@ A session can be away: restarting, crashed, a wrapper that is down. What happens
 routed to it is the bot's `offline:` setting, which a session can override for itself with
 `/teleclaude offline`:
 
-- `hold` (the default): kept, and delivered when the session attaches again.
+- `hold` (the default): held, and delivered when the session attaches again.
 - `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
   front desk may acknowledge or queue it; it does not act for that project.
 
@@ -304,9 +306,10 @@ Held messages reach the session together when it comes back: those whose route i
 one, the rest in one go, so the session can read them as a whole. They may contradict or cancel
 each other. You can hand what is held for an away session to another with `/handoff`.
 
-**Limits.** When the front desk runs out of its usage limits, the role moves to a capable session
-with usage left, and its unanswered messages move with it. With no such session, messages for the
-front desk are held until one has room again.
+**Limits.** When the front desk runs out of its usage limits, the role moves to another holder of
+the front-desk role with usage left, and its unanswered messages move with it. With no such
+session, messages for the front desk are kept until one has room again
+([Kept work](#kept-work)).
 
 **No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
 desk: messages for it are kept until one of yours attaches.

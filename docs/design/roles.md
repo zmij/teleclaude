@@ -47,7 +47,7 @@ A generic session gets no outside input by default. It is reached only through:
   the session published sends that session the app's events; a route whose `session:` names it.
 
 The first two are the routes that already follow a message's creator and an app's publisher today
-(rules 2 and 3 in [Routing](../routing.md#how-an-update-is-routed)); a route's `session:` naming a
+(rules 2 and 4 in [Routing](../routing.md#how-an-update-is-routed)); a route's `session:` naming a
 generic session counts as explicit routing too.
 
 ### The front desk
@@ -267,8 +267,8 @@ A sketch, not a plan:
   sidecar adopts them (the plugin's copy wins) and tells the session when the owner changes them
   from Telegram, so the plugin stores the new set.
 - **Routing** (`src/sidecar/server.ts`, `routing.ts`): target resolution resolves `role:` to a
-  holder through the role's strategy, after the topic, reply and creator rules, as `session:` does
-  today. The front desk's picking (`one-active`) becomes the general strategy, and the catch-all
+  holder through the role's strategy, after the topic and reply rules and before the creator rule,
+  as `session:` does. The front desk's picking (`one-active`) becomes the general strategy, and the catch-all
   stays the front desk.
 - **Commands:** `/role` in the owner's private chat on the sidecar, with `/frontdesk` as its
   shortcut; `/teleclaude role` in the plugin, replacing `/teleclaude frontdesk`; `--role` on

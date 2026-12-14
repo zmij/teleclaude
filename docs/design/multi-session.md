@@ -40,8 +40,8 @@ Non-goals:
 
 ## Roles
 
-Owner-defined roles, with the front desk as one of them, are designed in [roles.md](roles.md)
-(not built). The terms below are the ones built today.
+Owner-defined roles, with the front desk as one of them, are described in [roles.md](roles.md)
+and [Routing](../routing.md). The terms below are the ones the rest of this document uses.
 
 - **Session:** a Claude Code session attached to the bot, through the mod or a wrapper. It has a
   stable id and a name (see [Identity](#identity)).
@@ -243,8 +243,8 @@ lifts while all were limited (a timer at the earliest reset).
 
 **Held.** If no capable session has headroom, the front desk keeps the role and Status says "No
 front desk: messages are held (a is out of limits until 14:05)". Messages for the front desk wait
-in the sidecar (in memory, at most 100) and go to the front desk once it, or another capable
-session, has headroom again. Messages for a session's own topic, replies and watches still go to
+in the sidecar and go to the front desk once it, or another capable session, has headroom again
+(now kept in the bot's store; see [Kept work](../routing.md#kept-work)). Messages for a session's own topic, replies and watches still go to
 that session: its wrapper queues them while paused.
 
 **No switching back** when a limit resets: the role stays with the session that took it.
@@ -383,8 +383,9 @@ first rule that applies:
 2. **Reply.** A reply to a message a session sent goes to that session.
 3. **Target session.** Whatever a route the config or a watch names with `session:` (a tag or
    topic watch, a GitHub watch, a Telegram command, a widget type, a Mini App model route, a
-   welcome or guard answer) goes to that session, by name. Deterministic routes run on the
-   sidecar and take none. See [Target sessions](#target-sessions).
+   welcome or guard answer) goes to that session, by name; what it names with `role:` goes to the
+   role's holder as its dispatch picks ([Routing](../routing.md#roles)). Deterministic routes run
+   on the sidecar and take none. See [Target sessions](#target-sessions).
 4. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
    bot inline, so they go to the front desk (or to the code command that answers them, as today).
@@ -499,7 +500,8 @@ session it concerned (`meant_for`, the session's name in the payload as data). P
 - widget requests go to the widget's creator while it is attached (else the front desk: they wait
   only moments); app requests to the session that published the app;
 - bot commands: the menu merges every session's (the front desk's winning a name); a `/` command
-  still goes to the front desk unless the owner types it in a session's own topic.
+  goes to the session whose topic the owner types it in, else whose message it replies to, else to
+  the session or role its `session:` or `role:` names, else to the front desk.
 
 The offline rule is built: `offline: hold | front-desk` per bot, and `/teleclaude offline` per
 session (kept in its settings). Presses, votes and app events for an away creator are always held

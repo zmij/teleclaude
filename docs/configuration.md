@@ -86,7 +86,7 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   `api-key`, `webhooks` and `github` (and `settings`), so they can live in a git repository while the token stays in
   `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
-  `photo`, `transcribe.venv`) against the settings file's own folder. A key may be set in
+  `photo` and `handler.dir`, `transcribe.venv`) against the settings file's own folder. A key may be set in
   `config.yaml` or in the settings file, not both. The file needs no `chmod 600`, as it holds no
   secrets; it is read when the sidecar starts, so restart the sidecar after changing it. See
   [Delegating](delegation.md#keeping-settings-in-a-repository).
@@ -169,7 +169,7 @@ telegram:
         offline: front-desk # optional: when no holder is online: hold, or front-desk
       reviewer:
         dispatch: pick
-        pick: { route: deterministic } # dispatch: pick only: where the holder is chosen: deterministic (the sidecar's rule; first-available so far) or triage (a model: instructions, and model, as a triage route; not built yet)
+        pick: { route: deterministic } # dispatch: pick only: where the holder is chosen: deterministic (a program you write; not built yet) or triage (a model: instructions, and model, as a triage route; not built yet); until they are built, pick routes as first-available
       front-desk: # built in, always defined; only dispatch (default one-active) and offline may be tuned
         dispatch: one-active
 ```
@@ -526,7 +526,7 @@ telegram:
 - `/start` is always in the bot's menu; without a `response` it goes to a session.
   [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands), which the
   sidecar answers itself, cannot be redefined: `help`, `status`, `allow`, `revoke`, `users`,
-  `info`, `usage`, `inline`, `frontdesk`, `rename` and `handoff` are refused here.
+  `info`, `usage`, `inline`, `frontdesk`, `role`, `rename` and `handoff` are refused here.
 - Without `session:`, a command a session answers goes to the session whose topic it is typed in
   (or whose message it replies to), else to the front desk; see
   [Routing: commands](routing.md#commands).

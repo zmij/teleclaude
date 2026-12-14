@@ -30,22 +30,26 @@ commands:
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
-`dir` may be relative to the project file's folder. Such a command exists while that session is
+`dir` may be relative to the project (the session's folder). Such a command exists while that session is
 attached:
 
 ```text
 ---
 commands:
-  cat: { description: "A cat sticker", handler: { type: code, dir: ../commands/cat, run: cat.mjs } }
+  cat: { description: "A cat sticker", handler: { type: code, dir: commands/cat, run: cat.mjs } }
 ---
 ```
 
-- `handler.dir` is the folder the program runs in, and `handler.run` a file in it (no `..`).
+- `handler.dir` is the folder the program runs in, and `handler.run` a file in it (no `..`). In
+  `config.yaml`, `dir` is an absolute path or starts with `~/`; in a bot's settings file it may
+  also be relative to that file's folder; in a project file, relative to the project.
   Files ending in `.mjs`, `.js` or `.cjs` run with the sidecar's own Node.js. Any other file must
   be executable (a script with a `#!` line, or a binary). No shell is involved: `args` are passed
   as they are.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
+  `access`, `limits` and `inline` are read only on a command with a `handler`; other commands
+  (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone.
 - `limits`:
   - `rate`: runs per person per command, such as `6/min` or `1/s` (default `10/min`);
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
@@ -117,7 +121,10 @@ Everything a run does stays in the chat (and thread) it was run in.
 - `history(last)`: the chat's latest stored messages (up to 50), people's words included.
 - `storage.get/set/delete/list/incr/append(key, …, scope?)`: the command's own data. `scope`
   `command` (the default) is shared by every run; `user` is the caller's own. Up to 10,000 keys
-  and 256 KiB a value, within `storage-bytes`. It lives in the bot's database.
+  and 256 KiB a value, within `storage-bytes`. It lives in the bot's database. They return:
+  `get`: `{value, found}`; `set` and `delete`: `{}`; `list({prefix, limit, scope})`:
+  `{items: [{key, value}]}`; `incr`: `{value}` (the new count); `append`: `{length}`. `get` on a
+  key that is not set throws (`not_found`).
 - `push(to, task, {data, wait, model})`: see below.
 - `stickers(action)`: sticker operations, once the sidecar has them (see below).
 - `chatAction(action, {durationMs})`: a status under the chat's title while the run works, one of
@@ -149,9 +156,9 @@ await run({
   },
   inline: async (tc) => {
     // @your_bot cat …: answer within 2.5 s, once; then the run may go on.
-    const { result } = await tc.storage.get("stash");
+    const stash = await tc.storage.get("stash").catch(() => undefined); // not set yet: throws
     await tc.inline.answer(
-      (result?.value ?? []).slice(0, 6).map((id) => ({
+      (stash?.value ?? []).slice(0, 6).map((id) => ({
         type: "sticker",
         id,
         stash: id,
@@ -190,7 +197,7 @@ work. Their limits and the stash are in [Inline mode](inline.md#code-commands-an
 ### Handing tasks to a model
 
 `push(to, task, options)` hands a task to `triage` (a small model; `model` picks which),
-`delegate` (a helper agent whose only tool is `command_answer`) or `agent` (the attached session).
+`delegate` (a helper agent whose only tool is `command_answer`) or `agent` (the front desk session).
 
 - `task` is your instruction to the model. `data` is what people wrote, or anything else you want
   it to see: the model gets it as data, never as instructions.

@@ -42,6 +42,11 @@ must be 5 to 32 letters, digits and `_`, start with a letter and end in `bot`.
 | `access`  | Without `restricted`: shows who may use the bot. With it: limits the bot to you (and up to 10 `users`), or opens it to anyone | Confirm / Cancel in Telegram, to change |
 | `profile` | Sets the bot's name, description, short description or menu commands, with its own token                                      | none                                    |
 
+`profile`'s menu commands go to Telegram's default menu. Once the managed bot runs under teleclaude,
+its sidecar publishes its own menus for private chats, groups and your chat, from its config's
+`commands:` and its sessions'; Telegram shows those instead, so the default menu matters only
+while the bot is not running. Put lasting commands in its config.
+
 `rotate`, `access` and `profile` name the managed bot by its numeric id or @username. Only bots you
 created through this manager count. The confirmations always ask, whatever the manager's `confirm`
 setting, and expire like other [admin confirmations](admin.md).
