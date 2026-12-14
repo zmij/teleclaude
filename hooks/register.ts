@@ -6840,6 +6840,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         forgetIdentityNote($, bot);
         // Detached on purpose: it holds no role there any more.
         void rememberFrontDesk($, bot, false);
+        void rememberLeads($, bot, () => []);
       }
       $.ui.toast(
         event.reason === "taken-over"
@@ -6876,6 +6877,11 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         event.lead
           ? `teleclaude: this session leads ${event.role} on ${bot} now.`
           : `teleclaude: this session no longer leads ${event.role} on ${bot}.`,
+      );
+      void rememberLeads($, bot, (leads) =>
+        event.lead
+          ? [...leads.filter((role) => role !== event.role), event.role]
+          : leads.filter((role) => role !== event.role),
       );
       const text = present(roleLeadEvent(bot, event), "agent", formatRoleLead(bot, event));
       meterPrompt(bot, text);
@@ -8306,6 +8312,11 @@ async function attachRoleArgs($: EngineInterface, bot: string): Promise<string[]
   if ((await frontDeskBeliefs($))[bot] === true) {
     args.push("--was-front");
   }
+  // Last told it leads these roles: one it leads again is told nothing, one it lost is told so.
+  const leads = (await leadBeliefs($))[bot] ?? [];
+  if (leads.length > 0) {
+    args.push(`--leads=${leads.join(",")}`);
+  }
   // The session's model, for the attribution of its posts (docs/design/fan-out.md).
   const model = await sessionModel($);
   if (model !== undefined) {
@@ -8472,6 +8483,53 @@ async function rememberFrontDesk($: EngineInterface, bot: string, front: boolean
     }
     beliefs[bot] = front;
     if ((await $.state.set(FRONT_DESK_BELIEF, beliefs, { ifVersion: held.version })).isSet) {
+      return;
+    }
+  }
+}
+
+/**
+ * The one-active roles this session was last told it leads, per bot, as
+ * {@link FRONT_DESK_BELIEF} keeps the front desk: the attach says them, so a
+ * restarted sidecar neither tells it again nor leaves a lost lead untold.
+ */
+const LEAD_BELIEF = { plugin: "teleclaude", key: "role-leads" } as const;
+
+async function leadBeliefs($: EngineInterface): Promise<Record<string, string[]>> {
+  return readLeadBeliefs((await $.state.get(LEAD_BELIEF)).value);
+}
+
+function readLeadBeliefs(value: unknown): Record<string, string[]> {
+  const beliefs: Record<string, string[]> = {};
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    for (const [bot, roles] of Object.entries(value)) {
+      if (Array.isArray(roles)) {
+        beliefs[bot] = roles.filter((role): role is string => typeof role === "string");
+      }
+    }
+  }
+  return beliefs;
+}
+
+async function rememberLeads(
+  $: EngineInterface,
+  bot: string,
+  change: (leads: string[]) => string[],
+): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const held = await $.state.get(LEAD_BELIEF);
+    const beliefs = readLeadBeliefs(held.value);
+    const before = beliefs[bot] ?? [];
+    const after = change(before);
+    if (JSON.stringify(after) === JSON.stringify(before)) {
+      return;
+    }
+    if (after.length === 0) {
+      delete beliefs[bot];
+    } else {
+      beliefs[bot] = after;
+    }
+    if ((await $.state.set(LEAD_BELIEF, beliefs, { ifVersion: held.version })).isSet) {
       return;
     }
   }

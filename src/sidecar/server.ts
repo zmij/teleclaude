@@ -1042,6 +1042,13 @@ export class SidecarServer {
    */
   readonly #frontBelief = new Map<string, boolean>();
   /**
+   * The one-active roles each attached session believes it leads, by session
+   * id, as {@link #frontBelief} does for the front desk: from the attach
+   * (`leads`, the plugin's record), then kept by the `role-lead` notices this
+   * sidecar sends, so a lead that comes back to a role it led is told nothing.
+   */
+  readonly #leadBelief = new Map<string, Set<string>>();
+  /**
    * The roles set for each attached session, by session id (docs/design/roles.md);
    * missing: none set, the bot's default role applies. An empty set: cleared, the default applies too.
    */
@@ -2469,6 +2476,7 @@ export class SidecarServer {
     };
     const before = previous === undefined ? undefined : this.#attachments.attachedSession(previous);
     if (before !== undefined && this.#attachments.hasHeadroom(before.sessionId)) {
+      this.#leadBelief.get(before.sessionId)?.delete(role);
       this.#write(before.connection, {
         type: "event",
         event: { type: "role-lead", lead: false, ...moved },
@@ -2478,11 +2486,72 @@ export class SidecarServer {
     if (
       now !== undefined &&
       this.#attachments.hasHeadroom(now.sessionId) &&
-      (previous !== undefined || this.#roleMatters(now))
+      (previous !== undefined || this.#roleMatters(now)) &&
+      // A session that already believes it leads the role (it led it when it
+      // left, or before the sidecar restarted) is told nothing: nothing changed for it.
+      this.#leadBelief.get(now.sessionId)?.has(role) !== true
     ) {
+      this.#believesLead(now.sessionId, role);
       this.#write(now.connection, {
         type: "event",
         event: { type: "role-lead", lead: true, ...moved },
+      });
+    }
+  }
+
+  /** Records that a session was told it leads a role. */
+  #believesLead(sessionId: string, role: string): void {
+    const believed = this.#leadBelief.get(sessionId);
+    if (believed === undefined) {
+      this.#leadBelief.set(sessionId, new Set([role]));
+    } else {
+      believed.add(role);
+    }
+  }
+
+  /**
+   * A session that attaches believing it leads one-active roles (it was last
+   * told so, by this sidecar or one that ran before a restart) and does not
+   * lead one now is told so, once per role, with who leads it: a restarted
+   * sidecar has no previous lead to tell. Not a session out of usage limits
+   * (it could not take it in).
+   */
+  #correctStaleLeads(sessionId: string): void {
+    const session = this.#attachments.attachedSession(sessionId);
+    const believed = this.#leadBelief.get(sessionId);
+    if (
+      session === undefined ||
+      believed === undefined ||
+      believed.size === 0 ||
+      !this.#attachments.hasHeadroom(sessionId)
+    ) {
+      return;
+    }
+    for (const role of [...believed]) {
+      const active = this.#roleStates.get(role)?.active;
+      if (active === sessionId) {
+        continue;
+      }
+      believed.delete(role);
+      const lead = active === undefined ? undefined : this.#attachments.attachedSession(active);
+      const to =
+        lead === undefined
+          ? undefined
+          : { session: this.#identityOf(lead.sessionId), name: this.#sessionName(lead.sessionId) };
+      this.#log(
+        `role ${role}: ${this.#identityOf(sessionId)} reattached believing it led the role; told it does not (${
+          to === undefined ? "none" : to.session
+        } leads it)`,
+      );
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "role-lead",
+          lead: false,
+          role,
+          reason: "the sidecar restarted",
+          ...(to !== undefined && { to }),
+        },
       });
     }
   }
@@ -4978,10 +5047,11 @@ export class SidecarServer {
           ...(request.identity?.facts ?? {}),
           reportedAt: Date.now(),
         });
-        // What it believes about the front desk, as its plugin last recorded it; a
-        // session already attached keeps what this sidecar last told it.
+        // What it believes about the front desk and the roles it leads, as its plugin
+        // last recorded them; a session already attached keeps what this sidecar last told it.
         if (!already) {
           this.#frontBelief.set(sessionId, request.wasFront === true);
+          this.#leadBelief.set(sessionId, new Set(request.leads ?? []));
         }
         // Front-desk capable (#225, step 5): holding the front-desk role.
         const capable = this.#frontDeskCapable(roles.set);
@@ -5047,6 +5117,10 @@ export class SidecarServer {
           await this.#apply(restored.effects);
         }
         this.#correctStaleFront(sessionId);
+        // The leads settled with this session among the holders (as after any
+        // request), then a lead it believed it had and has not is corrected.
+        this.#reviewRoleLeads();
+        this.#correctStaleLeads(sessionId);
         if (
           identity !== undefined &&
           this.#options.sessionTopics?.known(identity.id) === undefined

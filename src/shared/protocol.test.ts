@@ -141,6 +141,23 @@ describe("parseRequest", () => {
     );
   });
 
+  it("accepts the roles a session believes it leads on attach and checks them", () => {
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", leads: ["dev"] })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+      leads: ["dev"],
+    });
+    expect(parseRequest({ id: 1, type: "attach", sessionId: "s", leads: [] })).toEqual({
+      id: 1,
+      type: "attach",
+      sessionId: "s",
+    });
+    expect(() => parseRequest({ id: 1, type: "attach", sessionId: "s", leads: ["Dev!"] })).toThrow(
+      /role names/,
+    );
+  });
+
   it("takes the session's model on attach and in session-model, one short line (attribution)", () => {
     expect(parseRequest({ id: 1, type: "attach", sessionId: "s", model: " opus " })).toEqual({
       id: 1,

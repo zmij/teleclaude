@@ -855,6 +855,12 @@ type RequestKind =
        */
       wasFront?: boolean;
       /**
+       * The one-active roles the session was last told it leads (a sidecar that
+       * restarted since cannot know): one it leads again is told nothing, and
+       * once the leads are settled, one it no longer leads is told so, once.
+       */
+      leads?: string[];
+      /**
        * The session's model (as `/model` shows it), for the attribution of its
        * posts (docs/design/fan-out.md); `session-model` reports a change.
        */
@@ -2839,6 +2845,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (wasFront !== undefined && typeof wasFront !== "boolean") {
         throw new ProtocolError("wasFront must be a boolean");
       }
+      const leads = record.leads === undefined ? undefined : parseRoleNames(record.leads);
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
@@ -2853,6 +2860,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(roles !== undefined && { roles }),
         ...(roles !== undefined && rolesSource === "launch" && { rolesSource }),
         ...(wasFront === true && { wasFront }),
+        ...(leads !== undefined && leads.length > 0 && { leads }),
         ...(identity !== undefined && { identity }),
       };
     }
