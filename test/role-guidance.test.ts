@@ -57,7 +57,7 @@ describe("role guidance in the plugin (#255)", () => {
         "",
         "Be brief.",
         "",
-        "### As the designer role",
+        '### As the designer role (as_role="designer")',
         "",
         "Draw first.",
         "",

@@ -278,7 +278,7 @@ describe("sidecar IPC with several sessions", () => {
     // What a got as the front desk and did not answer moves to b, marked.
     await vi.waitFor(() =>
       expect(b.events).toContainEqual({
-        ...messageEvent("unanswered by a"),
+        ...asFront("unanswered by a"),
         meantFor: { session: "project-a", reason: "offline" },
       }),
     );
@@ -2654,8 +2654,24 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await ctl({ type: "roles", sessionId: "b", roles: [] });
     expect(await server.deliverMessage(inThread("wait"), { role: "held" })).toBe(false);
     expect(owner.sent.some((text) => text.startsWith("No session holding held"))).toBe(true);
+    // An event for the role is kept with it too.
+    server.notifyAttached({
+      type: "topic-watch-event",
+      requestId: "g2",
+      role: "held",
+    } as unknown as SessionEvent);
     await ctl({ type: "roles", sessionId: "b", roles: ["held"] });
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["wait"]));
+    // Both say which role they came through (#255).
+    expect(messages(b.events)).toEqual([expect.objectContaining({ text: "wait", role: "held" })]);
+    await vi.waitFor(() =>
+      expect(b.events).toContainEqual({
+        type: "topic-watch-event",
+        requestId: "g2",
+        role: "held",
+        asRole: "held",
+      }),
+    );
   });
 
   it("keeps the front desk's messages once it had a holder and none is available; the owner hands them over (#261)", async () => {
@@ -2681,8 +2697,10 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
             expect.objectContaining({
               text: "kept one",
               meantFor: { session: "front-desk", role: "front-desk", reason: "handoff" },
+              // The role's work says so (#255).
+              role: "front-desk",
             }),
-            expect.objectContaining({ text: "kept two" }),
+            expect.objectContaining({ text: "kept two", role: "front-desk" }),
           ],
         }),
       ),
@@ -2718,6 +2736,7 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       limited: false,
     });
     await vi.waitFor(() => expect(texts(b.events)).toEqual(["later"]));
+    expect(messages(b.events)).toEqual([expect.objectContaining({ role: "held" })]);
     await vi.waitFor(() => expect(kept.at(-1)).toEqual(["held", 0]));
   });
 
@@ -2766,6 +2785,12 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
     await attach("a", "alpha");
     expect(await server.deliverMessage(inThread("anyway"), { role: "held" })).toBe(true);
     await vi.waitFor(() => expect(texts(a.events)).toEqual(["anyway"]));
+    // It holds no role: nothing says one; once it holds the role, its work says so (#255).
+    expect(messages(a.events)[0]?.role).toBeUndefined();
+    await ctl({ type: "roles", sessionId: "a", roles: ["held"] });
+    await server.deliverMessage(inThread("as held"), { role: "held" });
+    await vi.waitFor(() => expect(texts(a.events)).toEqual(["anyway", "as held"]));
+    expect(messages(a.events)[1]?.role).toBe("held");
   });
 
   it("routes events a role's route names to its holder (roles, step 2)", async () => {
@@ -2779,9 +2804,20 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       role: "everyone",
     } as unknown as SessionEvent;
     server.notifyAttached(guard);
-    await vi.waitFor(() => expect(a.events).toContainEqual(guard));
+    // It says which role it came through (#255).
+    const asRole = { ...guard, asRole: "everyone" };
+    await vi.waitFor(() => expect(a.events).toContainEqual(asRole));
     // A request needs one answer: only the first holder gets it.
-    expect(b.events).not.toContainEqual(guard);
+    expect(b.events).not.toContainEqual(asRole);
+  });
+
+  it("marks what the front desk gets as the catch-all as the front-desk role's work (#255)", async () => {
+    await start(undefined, { roles: ROLES });
+    const { b } = await two();
+    await ctl({ type: "roles", sessionId: "b", roles: ["front-desk"] });
+    const app = { type: "topic-watch-event", threadId: 7 } as unknown as SessionEvent;
+    server.notifyAttached(app);
+    await vi.waitFor(() => expect(b.events).toContainEqual({ ...app, asRole: "front-desk" }));
   });
 
   it("sends a widget's requests where its maker's widget_handler names (#225)", async () => {

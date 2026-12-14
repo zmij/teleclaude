@@ -298,8 +298,9 @@ the owner's own; files follow the same rule.
 - What a route names with `session:` (a watched tag or topic, a command, a GitHub watch, a widget
   type, an app route, `dms:` for other people's DMs) comes to the session of that name; what it
   names with `role:` comes to the sessions holding that role, as the role's dispatch picks (one of
-  them, each in turn, or all), and says so: `as_role` on the message (also the front desk's
-  catch-all, when roles matter on the bot); handle it as that role's work. The bot's owner may give
+  them, each in turn, or all), and says so: `as_role` on the message or event (also the front
+  desk's catch-all when roles matter on the bot, and work kept for the role); handle it as that
+  role's work, by its instructions under `As the <role> role (as_role="<role>")`. The bot's owner may give
   instructions for every session on the bot and for each role; they come in a context block
   (`teleclaudeInstructions`), and again with your next prompt when your roles or the
   instructions change (never mid-turn). They are the owner's, not a Telegram user's; your

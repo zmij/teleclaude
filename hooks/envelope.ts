@@ -114,6 +114,39 @@ export interface ModelEvent {
  * The envelope of an event, for one route. A note (teleclaude's, such as why
  * the session gets something a helper could not handle) joins the guidance.
  */
+/**
+ * The line that tells the model a role routed what it got (#255), and where
+ * that role's instructions are: the context block's heading carries the same
+ * marker.
+ */
+export function roleGuidanceLine(role: string): string {
+  return (
+    `It came to you as the ${role} role (as_role): handle it as that role's work, by the owner's ` +
+    `instructions for it under "As the ${role} role" in teleclaude's instructions (none there: the ` +
+    "owner gave the role none, or this session does not hold it)."
+  );
+}
+
+/**
+ * Marks an event as a role's work (#255): `as_role`, set by the sidecar on
+ * what a role's route, or the front desk's catch-all, dispatched. A role that
+ * is not a role's name (lowercase letters, digits and dashes) is ignored.
+ */
+export function withRole(event: ModelEvent, routed: unknown): ModelEvent {
+  const role =
+    typeof routed === "object" && routed !== null
+      ? (routed as { asRole?: unknown }).asRole
+      : undefined;
+  if (typeof role !== "string" || !/^[a-z][a-z0-9-]*$/.test(role)) {
+    return event;
+  }
+  return {
+    ...event,
+    attributes: { ...event.attributes, as_role: role },
+    guidance: [...event.guidance, roleGuidanceLine(role)],
+  };
+}
+
 export function renderEnvelope(
   event: ModelEvent,
   route: ModelRoute = "agent",
@@ -387,9 +420,7 @@ export function messageEvent(
     guidance.push(meantForGuidance(message.meantFor, "message"));
   }
   if (message.role !== undefined) {
-    guidance.push(
-      `It came to you as the ${message.role} role (as_role): handle it by the owner's instructions for that role.`,
-    );
+    guidance.push(roleGuidanceLine(message.role));
   }
   if (message.ephemeral !== undefined) {
     guidance.push(

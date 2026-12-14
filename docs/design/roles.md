@@ -150,9 +150,14 @@ The owner's decisions on #255:
   repository's own `CLAUDE.md` or `AGENTS.md` wins over them.
 - **`generic`** gets only the bot-wide instructions; **`front-desk`** has built-in instructions
   (`FRONT_DESK_INSTRUCTIONS` in `src/shared/roles.ts`) that its own in the bot config replace.
-- **A dispatched message carries the role** that routed it (`as_role` on its envelope): a route's
-  `role:`, or the front desk's catch-all when roles matter on the bot. Work kept for a role and
-  released later, events and watches do not carry it yet.
+- **Everything a role dispatches carries the role** (`as_role` on its envelope, in prose a
+  note): messages and events (presses, votes, app and widget requests, watch events) a route's
+  `role:` sends, what the front desk gets as its catch-all when roles matter on the bot, work kept
+  for a role and released or handed over later, and a stand-in's work. On the wire a message has
+  `role`, any other event `asRole`. A lone session gets the role only on work for a role it holds.
+  The envelope's guidance names the heading the role's instructions sit under in the context
+  block (`As the <role> role (as_role="<role>")`); a session given a role's work without holding
+  the role (a stand-in, a handover) has no instructions for it, and is told so.
 - **Changes** (a session's roles, an edited instruction file) reach the session after its current
   turn, never mid-turn. The sidecar sends each session its guidance with its roles (the attach,
   `roles` and `lead` answers, the `roles` event) and a `guidance` event when an instruction file
@@ -317,8 +322,8 @@ A sketch, not a plan:
 
 ## Open points
 
-- **The role on kept work and events:** messages a role kept and released later, events (presses,
-  votes) and watches do not say which role they came through yet.
+- **Instructions for a role a session does not hold:** a stand-in, or a session the owner handed a
+  role's kept work to, is told the role but has none of its instructions.
 - **The wrapper config's TBD keys:** spawn settings for sibling sessions. Any other claude
   argument (the permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's

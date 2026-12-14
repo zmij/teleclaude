@@ -94,7 +94,12 @@ export function guidanceText(byBot: readonly (readonly [string, Guidance])[]): s
     }
     for (const role of guidance.roles) {
       if (role.instructions !== undefined) {
-        lines.push("", `### As the ${role.role} role`, "", role.instructions);
+        lines.push(
+          "",
+          `### As the ${role.role} role (as_role="${role.role}")`,
+          "",
+          role.instructions,
+        );
       }
     }
     if (guidance.tools.deny.length > 0) {

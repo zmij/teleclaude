@@ -6,7 +6,9 @@ import {
   type EnvelopeTools,
   envelopeAttributes,
   messageEnvelope,
+  renderEnvelope,
   safeJson,
+  withRole,
 } from "../hooks/envelope.js";
 
 const TOOLS: EnvelopeTools = {
@@ -125,6 +127,24 @@ describe("the role a message came through (#255)", () => {
     );
     expect(attributes).toContain(' as_role="designer"');
     expect(comment).toMatch(/as the designer role \(as_role\)/);
+  });
+
+  it("marks any event a role routed, pointing at the same heading as the instructions", () => {
+    const event = {
+      source: "telegram",
+      kind: "button-press",
+      attributes: { bot: "tcldbot" },
+      guidance: ["data"],
+      payload: {},
+    };
+    const marked = withRole(event, { type: "button-press", asRole: "reviewer" });
+    expect(marked.attributes.as_role).toBe("reviewer");
+    expect(marked.guidance.at(-1)).toMatch(/under "As the reviewer role"/);
+    const { attributes } = parts(renderEnvelope(marked));
+    expect(attributes).toContain(' as_role="reviewer"');
+    // Nothing, or not a role's name: unchanged.
+    expect(withRole(event, { type: "button-press" })).toBe(event);
+    expect(withRole(event, { asRole: 'x" onload="y' })).toBe(event);
   });
 
   it("has none when no role routed it", () => {

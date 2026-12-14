@@ -47,6 +47,7 @@ import {
   pollVoteEvent,
   reactionEvent,
   renderEnvelope,
+  roleGuidanceLine,
   roleLeadEvent,
   type SourceItem,
   sessionMessageEvent,
@@ -58,6 +59,7 @@ import {
   welcomeRequestEvent,
   widgetQueryEvent,
   widgetsReportEvent,
+  withRole,
 } from "./envelope";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
 import { type Meter, MeterPool, meterArgs } from "./meter";
@@ -6753,7 +6755,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
     case "topic-watch-event": {
       $.ui.toast(`Telegram · ${bot} · watched topic ${event.threadId} ${event.event.slice(6)}`);
       const text = present(
-        topicChangeEvent(bot, event, ENVELOPE_TOOLS),
+        withRole(topicChangeEvent(bot, event, ENVELOPE_TOOLS), event),
         "agent",
         describeTopicEvent(bot, event),
       );
@@ -7224,7 +7226,11 @@ function present(
   if (promptFormatOption === "envelope") {
     return renderEnvelope(event, route, envelopeNote ?? note);
   }
-  return note === undefined ? prose : `${prose}\n(teleclaude: ${note}.)`;
+  // A role's work says so in prose too (#255).
+  const role = event.attributes.as_role;
+  const marked =
+    typeof role === "string" ? `${prose}\n(teleclaude: ${roleGuidanceLine(role)})` : prose;
+  return note === undefined ? marked : `${marked}\n(teleclaude: ${note}.)`;
 }
 
 function formatMessage(
@@ -11261,8 +11267,8 @@ async function routePollEvent(
   };
   const typed =
     event.type === "poll-vote"
-      ? pollVoteEvent(bot, event, ENVELOPE_TOOLS)
-      : pollClosedEvent(bot, event, ENVELOPE_TOOLS);
+      ? withRole(pollVoteEvent(bot, event, ENVELOPE_TOOLS), event)
+      : withRole(pollClosedEvent(bot, event, ENVELOPE_TOOLS), event);
   const toMain = (note?: string) => {
     $.ui.toast(`Telegram · ${bot} · poll: ${poll.question.slice(0, 60)}`);
     void $.prompt.submit({ text: present(typed, "agent", text, note) });
@@ -11304,7 +11310,7 @@ async function routeReactionEvent(
     from: event.user ?? { id: 0 },
     who,
   };
-  const typed = reactionEvent(bot, event, ENVELOPE_TOOLS);
+  const typed = withRole(reactionEvent(bot, event, ENVELOPE_TOOLS), event);
   const toMain = (note?: string) => {
     $.ui.toast(`Telegram · ${bot} · reaction: ${who} ${event.new.join(" ") || "removed"}`);
     void $.prompt.submit({ text: present(typed, "agent", text, note) });
@@ -11338,7 +11344,7 @@ async function routeButtonPress(
     `"${event.text}" (label: ${event.label}) under the bot's ${where}${topicLabel(event)} ` +
     `(chat_id ${event.chatId})${event.removed === true ? "; the buttons were removed" : ""}. ` +
     `${WHO_SENT_IT} Reply with ${TOOL_NAME}; all presses: ${BUTTON_PRESSES_TOOL_NAME}.`;
-  const typed = buttonPressEvent(bot, event, ENVELOPE_TOOLS);
+  const typed = withRole(buttonPressEvent(bot, event, ENVELOPE_TOOLS), event);
   const context: IncomingMessage = {
     bot,
     text,
@@ -12110,7 +12116,7 @@ async function routeAppRequest(
   const toMain = (note?: string) => {
     $.ui.toast(`App · ${bot} · ${event.app.id} ${event.route} request`);
     const text = present(
-      appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME),
+      withRole(appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME), event),
       "agent",
       describeAppRequest(bot, event),
       note,
@@ -12145,7 +12151,7 @@ async function triageAppRequest(
     model,
     system: appTriageSystem(event.instructions ?? ""),
     prompt: present(
-      appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME),
+      withRole(appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME), event),
       "triage",
       `Request to route "${event.route}" (${event.method}) of app ${event.app.id} from user ` +
         `${event.user.id} (access ${event.user.access}): ${appRequestData(event)}`,
@@ -12215,7 +12221,7 @@ async function sendToAppAgent(
     appAgents.set(key, agent);
   }
   const text = present(
-    appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME),
+    withRole(appRequestEvent(bot, event, APP_ANSWER_TOOL_NAME), event),
     "delegate",
     describeAppRequest(bot, event),
   );
@@ -12332,7 +12338,7 @@ async function routeCommandRequest(
   const toMain = (note?: string) => {
     $.ui.toast(`Command · ${bot} · /${event.command} request`);
     const text = present(
-      commandRequestEvent(bot, event, ENVELOPE_TOOLS),
+      withRole(commandRequestEvent(bot, event, ENVELOPE_TOOLS), event),
       "agent",
       describeCommandRequest(bot, event),
       note,
@@ -12367,7 +12373,7 @@ async function triageCommandRequest(
     model,
     system: commandTriageSystem(event.task),
     prompt: present(
-      commandRequestEvent(bot, event, ENVELOPE_TOOLS),
+      withRole(commandRequestEvent(bot, event, ENVELOPE_TOOLS), event),
       "triage",
       `From user ${event.user.id} (access ${event.user.access}), running /${event.command}. ` +
         `The data: ${commandRequestData(event)}`,
@@ -12430,7 +12436,7 @@ async function sendToCommandAgent(
     commandAgents.set(key, agent);
   }
   const text = present(
-    commandRequestEvent(bot, event, ENVELOPE_TOOLS),
+    withRole(commandRequestEvent(bot, event, ENVELOPE_TOOLS), event),
     "delegate",
     describeCommandRequest(bot, event),
   );
@@ -12582,7 +12588,11 @@ async function routeGuard(
   const result = await $.model.complete({
     model: event.model ?? DEFAULT_WELCOME_MODEL,
     system: guardTriageSystem(event.instructions),
-    prompt: present(guardRequestEvent(bot, event), "triage", describeGuardRequest(bot, event)),
+    prompt: present(
+      withRole(guardRequestEvent(bot, event), event),
+      "triage",
+      describeGuardRequest(bot, event),
+    ),
     maxTokens: 300,
   });
   if (!result.isAnswered || Date.now() > event.deadline) {
@@ -12626,7 +12636,7 @@ async function routeWelcome(
 ): Promise<void> {
   const model = event.model ?? DEFAULT_WELCOME_MODEL;
   const text = present(
-    welcomeRequestEvent(bot, event, ENVELOPE_TOOLS),
+    withRole(welcomeRequestEvent(bot, event, ENVELOPE_TOOLS), event),
     event.route,
     describeWelcome(bot, event),
     event.route === "agent"
@@ -12745,7 +12755,7 @@ async function routeWidgetQuery(
   event: Extract<SessionEvent, { type: "widget-query" }>,
 ): Promise<void> {
   const text = describeWidgetQuery(bot, event);
-  const typed = widgetQueryEvent(bot, event, ENVELOPE_TOOLS);
+  const typed = withRole(widgetQueryEvent(bot, event, ENVELOPE_TOOLS), event);
   const toMain = (note?: string) => {
     $.ui.toast(`Telegram · ${bot} · widget ${event.widgetId} request`);
     const prompt = present(typed, "agent", text, note);
@@ -12782,7 +12792,7 @@ async function triageWidget(
     model: handler.model,
     system: widgetTriageSystem(handler.instructions),
     prompt: present(
-      widgetQueryEvent(bot, event, ENVELOPE_TOOLS),
+      withRole(widgetQueryEvent(bot, event, ENVELOPE_TOOLS), event),
       "triage",
       `Widget ${event.widgetId} request from ${senderLabel(event.user)}: ${JSON.stringify(event.data)}`,
     ),
@@ -13068,7 +13078,7 @@ function watchFrame(bot: string, watch: WatchEvent): WatchFrame {
     const github = { watch: watch.watch, event };
     return {
       prose: describeWatchEvent(bot, github),
-      typed: githubEvent(bot, github, ENVELOPE_TOOLS),
+      typed: withRole(githubEvent(bot, github, ENVELOPE_TOOLS), watch),
       origin: "GitHub",
       label: `${event.repo}#${event.number} ${event.action}`,
       triageSystem: watchTriageSystem,
@@ -13078,7 +13088,7 @@ function watchFrame(bot: string, watch: WatchEvent): WatchFrame {
   const source = { watch: watch.watch, event };
   return {
     prose: describeSourceEvent(bot, source),
-    typed: sourceEvent(bot, source, ENVELOPE_TOOLS),
+    typed: withRole(sourceEvent(bot, source, ENVELOPE_TOOLS), watch),
     origin: event.source,
     label: `${event.target}: ${event.summary.slice(0, 60)}`,
     triageSystem: (instructions, canPost) =>

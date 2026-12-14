@@ -2129,7 +2129,13 @@ export interface WrapResult {
   threadId?: number;
 }
 
-export type ServerMessage = Response | { type: "event"; event: SessionEvent };
+/**
+ * An event as the sidecar sends it: a role's work (not a message, which says
+ * so in its own `role`) names the role it was dispatched through (#255).
+ */
+export type RoutedEvent = SessionEvent & { asRole?: string };
+
+export type ServerMessage = Response | { type: "event"; event: RoutedEvent };
 
 export const ACCESS_ACTIONS = ["list", "allow", "revoke"] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];

@@ -199,7 +199,9 @@ ones, and `front-desk` has built-in instructions unless you give it your own. Ea
 (`instructions`) or a file (`instructions-file`: absolute or `~/` in this file, relative to a
 settings file's folder there), never both; a file must be readable when the sidecar starts, and
 is read again each time it is sent. The repository's own `CLAUDE.md` or `AGENTS.md` wins where
-they disagree. A message routed to a session through a role says so (`as_role` on its envelope).
+they disagree. Whatever a role routes to a session (messages, events, watch events, work kept for the role and
+released later, the front desk's catch-all) says so (`as_role` on its envelope), and points at the
+heading its instructions are under.
 When you change a session's roles, or edit an instruction file (the sidecar looks every 30
 seconds), the session gets the new instructions once its current turn ends, never in the middle
 of one. `tools:` rules use Claude Code's permission rule syntax (`Read`, `mcp__teleclaude__*`,
