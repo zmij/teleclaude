@@ -7642,6 +7642,7 @@ var ROLE_DISPATCHES = [
   "pick"
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
+var PICK_DEADLINE_MS = 1e4;
 var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
 var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
@@ -11890,7 +11891,7 @@ function parseRoles(value, where, baseDir) {
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
-    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`);
+    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`, baseDir);
     if (pick !== void 0 && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
@@ -11962,14 +11963,21 @@ function parseRoleTools(value, where) {
 }
 __name(parseRoleTools, "parseRoleTools");
 var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
-function parseRolePick(value, where) {
+function parseRolePick(value, where, baseDir) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
+  rejectUnknownKeys(map, ["route", "triage", "instructions", "model", "handler", "limits"], where);
   if (map.route === void 0) {
     throw new ConfigError(`${where}.route is required: deterministic or triage`);
   }
+  const { handler, limits, ...routeFields } = map;
+  if ((handler !== void 0 || limits !== void 0) && map.route !== "deterministic") {
+    throw new ConfigError(`${where}: handler and limits are for route deterministic`);
+  }
+  if (map.route === "deterministic" && handler === void 0 && limits !== void 0) {
+    throw new ConfigError(`${where}.limits: limits are for a handler`);
+  }
   const spec = asConfigError(
-    () => parseRouteSpec(map, where, {
+    () => parseRouteSpec(routeFields, where, {
       allowed: ["deterministic", "triage"],
       default: "deterministic",
       refused: {
@@ -11982,7 +11990,22 @@ function parseRolePick(value, where) {
     })
   );
   if (spec.route === "deterministic") {
-    return { route: "deterministic" };
+    if (handler === void 0) {
+      return { route: "deterministic" };
+    }
+    if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
+      throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
+    }
+    const code = parseCodeCommand({ handler, limits }, where, baseDir);
+    const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
+    return {
+      route: "deterministic",
+      handler: {
+        ...code,
+        access: "owner",
+        limits: { ...code.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+      }
+    };
   }
   const definition = spec.triage;
   return {

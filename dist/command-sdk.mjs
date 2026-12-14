@@ -104,6 +104,9 @@ function connect(input = process.stdin, output = process.stdout) {
       inline: {
         answer: /* @__PURE__ */ __name((results, options = {}) => call("inline", { op: "answer", results, ...options }), "answer")
       },
+      pick: /* @__PURE__ */ __name(async (holder) => {
+        await call("pick", { holder });
+      }, "pick"),
       call,
       close: /* @__PURE__ */ __name(() => {
         closed = true;
@@ -121,7 +124,8 @@ var HANDLER_OF = {
   command: "command",
   button: "button",
   inline: "inline",
-  "inline-chosen": "inlineChosen"
+  "inline-chosen": "inlineChosen",
+  pick: "pick"
 };
 async function dispatch(client, handler) {
   if (typeof handler === "function") {

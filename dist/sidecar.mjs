@@ -25057,6 +25057,8 @@ var ROLE_DISPATCHES = [
   "pick"
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
+var PICK_DEADLINE_MS = 1e4;
+var PICK_TRIAGE_DEADLINE_MS = 3e4;
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
 function guidanceFor(held, roles, read) {
   const problems = [];
@@ -26711,7 +26713,8 @@ var WIRE_CALLS = [
   "stickers",
   "chatAction",
   "log",
-  "inline"
+  "inline",
+  "pick"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -28010,6 +28013,10 @@ var GITHUB_EVENTS = [
   "pr-reopened",
   "pr-ready-for-review"
 ];
+function isGithubItemEvent(event) {
+  return event.source === "github" && "repo" in event;
+}
+__name(isGithubItemEvent, "isGithubItemEvent");
 var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
@@ -31149,7 +31156,7 @@ function parseRoles(value, where, baseDir) {
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
       throw new ConfigError(`${at}: offline must be ${ROLE_OFFLINES.join(" or ")}`);
     }
-    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`);
+    const pick = fields.pick === void 0 ? void 0 : parseRolePick(fields.pick, `${at}.pick`, baseDir);
     if (pick !== void 0 && dispatch !== "pick") {
       throw new ConfigError(`${at}.pick: only a role with dispatch: pick has one`);
     }
@@ -31221,14 +31228,21 @@ function parseRoleTools(value, where) {
 }
 __name(parseRoleTools, "parseRoleTools");
 var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
-function parseRolePick(value, where) {
+function parseRolePick(value, where, baseDir) {
   const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["route", "triage", "instructions", "model"], where);
+  rejectUnknownKeys(map, ["route", "triage", "instructions", "model", "handler", "limits"], where);
   if (map.route === void 0) {
     throw new ConfigError(`${where}.route is required: deterministic or triage`);
   }
+  const { handler, limits, ...routeFields } = map;
+  if ((handler !== void 0 || limits !== void 0) && map.route !== "deterministic") {
+    throw new ConfigError(`${where}: handler and limits are for route deterministic`);
+  }
+  if (map.route === "deterministic" && handler === void 0 && limits !== void 0) {
+    throw new ConfigError(`${where}.limits: limits are for a handler`);
+  }
   const spec = asConfigError(
-    () => parseRouteSpec(map, where, {
+    () => parseRouteSpec(routeFields, where, {
       allowed: ["deterministic", "triage"],
       default: "deterministic",
       refused: {
@@ -31241,7 +31255,22 @@ function parseRolePick(value, where) {
     })
   );
   if (spec.route === "deterministic") {
-    return { route: "deterministic" };
+    if (handler === void 0) {
+      return { route: "deterministic" };
+    }
+    if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
+      throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
+    }
+    const code = parseCodeCommand({ handler, limits }, where, baseDir);
+    const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
+    return {
+      route: "deterministic",
+      handler: {
+        ...code,
+        access: "owner",
+        limits: { ...code.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+      }
+    };
   }
   const definition = spec.triage;
   return {
@@ -34411,6 +34440,34 @@ function parseRequestKind(record) {
       } catch (error2) {
         throw new ProtocolError(error2.message);
       }
+    }
+    case "role-pick-answer": {
+      const { request, holder, error: error2 } = record;
+      if (typeof request !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(request)) {
+        throw new ProtocolError("request must be the id of a role-pick event");
+      }
+      const text4 = /* @__PURE__ */ __name((value, what) => {
+        if (value === void 0) {
+          return void 0;
+        }
+        if (typeof value !== "string" || value.trim() === "" || value.length > 1e3) {
+          throw new ProtocolError(`${what} must be a non-empty text (up to 1000 characters)`);
+        }
+        return value;
+      }, "text");
+      const named3 = text4(holder, "holder");
+      const failed = text4(error2, "error");
+      if (named3 === void 0 === (failed === void 0)) {
+        throw new ProtocolError("give holder (the choice) or error (why there is none)");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        request,
+        ...named3 !== void 0 && { holder: named3 },
+        ...failed !== void 0 && { error: failed }
+      };
     }
     case "guard-decide": {
       const requestId = optionalInteger2(record, "requestId");
@@ -41567,6 +41624,11 @@ import { randomBytes as randomBytes10 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path11 from "node:path";
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
+var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
+function pickRunName(role) {
+  return `pick-${role}`;
+}
+__name(pickRunName, "pickRunName");
 var CallError = class extends Error {
   static {
     __name(this, "CallError");
@@ -41731,6 +41793,62 @@ var CodeCommands = class {
           reject(
             new Error(
               outcome.ok && outcome.error !== void 0 ? outcome.error : "the run ended without answering"
+            )
+          );
+        }
+      }).finally(() => {
+        this.#running -= 1;
+      });
+    });
+  }
+  /**
+   * Runs a `pick` role's chooser (kind pick) and resolves with the holder it
+   * names (the `pick` call), as soon as it names one. Rejects with the reason
+   * when too much is running, the run gives no answer within its timeout, or
+   * it ends without one. The answer is checked by the caller, which knows the
+   * holders.
+   */
+  pick(spec, call) {
+    const name = pickRunName(call.pick.role);
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.reject(new Error("too much is running"));
+    }
+    const stateDir = path11.join(this.#deps.stateRoot, name);
+    mkdirSync2(stateDir, { recursive: true, mode: 448 });
+    const invocation = {
+      v: 1,
+      kind: "pick",
+      command: name,
+      args: "",
+      user: call.user,
+      pick: call.pick,
+      stateDir
+    };
+    return new Promise((resolve2, reject) => {
+      const slot = {
+        settled: false,
+        deliver: /* @__PURE__ */ __name((holder) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            resolve2(holder);
+          }
+        }, "deliver")
+      };
+      const target = {
+        chatId: 0,
+        threadId: void 0,
+        userId: call.user.id,
+        replyToEphemeral: void 0,
+        by: `pick of role ${call.pick.role}`,
+        pick: slot
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target).then((outcome) => {
+        if (!slot.settled) {
+          slot.settled = true;
+          reject(
+            new Error(
+              outcome.ok && outcome.error !== void 0 ? outcome.error : "the handler ended without naming a holder"
             )
           );
         }
@@ -41948,7 +42066,24 @@ var CodeCommands = class {
         );
       }
     }
+    if (invocation.kind === "pick") {
+      if (!PICK_RUN_CALLS.includes(call) || call === "send" && args.to !== "owner") {
+        throw new CallError(
+          `${call === "send" ? "send (but to the owner)" : call} is not for pick runs: they only name a holder`
+        );
+      }
+    } else if (call === "pick") {
+      throw new CallError("pick is for pick runs (kind pick)");
+    }
     switch (call) {
+      case "pick": {
+        if (target.pick === void 0 || target.pick.settled) {
+          throw new CallError("the holder was already named, or the run took too long");
+        }
+        const holder = requireText(args.holder, "holder", 200);
+        target.pick.deliver(holder);
+        return {};
+      }
       case "inline":
         return this.#inline(name, invocation, target, args);
       case "send":
@@ -48674,6 +48809,7 @@ __name(toSender, "toSender");
 
 // src/sidecar/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { readFileSync as readFileSync5 } from "node:fs";
 import { chmod as chmod3, chown, rm as rm7 } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -49520,7 +49656,7 @@ function cachedGroups(lookup = groupsOf, now = Date.now) {
 __name(cachedGroups, "cachedGroups");
 
 // src/sidecar/role-dispatch.ts
-function dispatchRole(dispatch, holders, state, lead) {
+function dispatchRole(dispatch, holders, state, lead, chosen) {
   if (holders.length === 0) {
     return { to: [], state: dispatch === "one-active" ? {} : state };
   }
@@ -49531,14 +49667,18 @@ function dispatchRole(dispatch, holders, state, lead) {
       return { to: [...holders], state };
     case "one-active": {
       const current = ready.find((holder) => holder.id === state.active);
-      const chosen = current ?? (lead === void 0 ? void 0 : ready.find((holder) => holder.identity === lead)) ?? first;
-      return { to: [chosen], state: { active: chosen.id } };
+      const chosen2 = current ?? (lead === void 0 ? void 0 : ready.find((holder) => holder.identity === lead)) ?? first;
+      return { to: [chosen2], state: { active: chosen2.id } };
     }
     case "round-robin": {
       const pool = ready.length > 0 ? ready : holders;
       const at = pool.findIndex((holder) => holder.id === state.last);
       const next = pool[(at + 1) % pool.length];
       return { to: [next], state: { last: next.id } };
+    }
+    case "pick": {
+      const named3 = chosen === void 0 ? void 0 : ready.find((h) => h.id === chosen);
+      return { to: [named3 ?? first], state };
     }
     default:
       return { to: [first], state };
@@ -50046,6 +50186,12 @@ var SidecarServer = class {
   #keptAnnounced = false;
   /** The stand-in taking each never-held role's work (session id), told to the owner once per switch. */
   #roleStandIns = /* @__PURE__ */ new Map();
+  /** Triage picks waiting for a plugin's answer, by request id. */
+  #pickRequests = /* @__PURE__ */ new Map();
+  /** The last delivery queued per `pick` role and chat, so its messages keep their order. */
+  #pickOrder = /* @__PURE__ */ new Map();
+  /** Per `pick` role, the misconfiguration the owner was last told about (cleared once a pick works). */
+  #pickTold = /* @__PURE__ */ new Map();
   /** Wakes the sidecar when an attached session's usage limit lifts. */
   #resetTimer;
   constructor(options) {
@@ -50185,6 +50331,9 @@ var SidecarServer = class {
     clearTimeout(this.#resetTimer?.timer);
     this.#resetTimer = void 0;
     this.#closing = true;
+    for (const pending3 of [...this.#pickRequests.values()]) {
+      pending3.settle({ error: "the sidecar stops" });
+    }
     for (const state of this.#topicStatus.values()) {
       clearTimeout(state.timer);
       state.timer = void 0;
@@ -50227,7 +50376,7 @@ var SidecarServer = class {
     const dmTarget = notOwner && message.chat.type === "private" ? this.#routeTarget(named2(route2) ? route2 : this.#options.dmSession?.(message.from.id), true) : void 0;
     const offline = /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline");
     const roleOffline = /* @__PURE__ */ __name((role) => this.#roleOfflineRule(role), "roleOffline");
-    const decision = dmTarget !== void 0 ? (
+    const first = dmTarget !== void 0 ? (
       // Someone else's private chat a session or role is named for: only that rule.
       decideRoute({ target: dmTarget, offline, roleOffline })
     ) : decideRoute({
@@ -50239,6 +50388,25 @@ var SidecarServer = class {
       offline,
       roleOffline
     });
+    if (!this.#isPickRoute(first)) {
+      return this.#deliverDecided(message, first);
+    }
+    const user = {
+      id: message.from.id,
+      ...message.from.name !== void 0 && { name: message.from.name },
+      ...message.from.username !== void 0 && { username: message.from.username },
+      access: message.from.access ?? "none"
+    };
+    return this.#inPickOrder(
+      pickOrderKey(first.role, message.chat),
+      async () => this.#deliverDecided(
+        message,
+        await this.#pickedRoute(first, pickWorkOfMessage(message), user)
+      )
+    );
+  }
+  /** Delivers, holds or keeps a message as its routing decision says. */
+  async #deliverDecided(message, decision) {
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
@@ -50718,30 +50886,210 @@ var SidecarServer = class {
     }
   }
   /**
-   * The bot config's `pick` roles whose holder can't be chosen as configured:
-   * no `pick:` (nothing says where it is chosen), or `pick: { route: triage }`,
-   * whose model pick is not built yet. They are routed as `first-available`,
-   * and the owner is told once, when the sidecar starts. `route: deterministic`
-   * is the sidecar's own rule, which is `first-available` so far.
+   * The bot config's `pick` roles whose chooser is not configured: no `pick:`
+   * (nothing says where the holder is chosen), or `route: deterministic`
+   * without a `handler:`. They are routed as `first-available`, and the owner
+   * is told once, when the sidecar starts (not again at each message).
    */
   #reportPickRoles() {
     const lines = [];
     for (const [role, definition] of this.#rolesConfig.defined) {
-      if (definition.dispatch !== "pick") {
-        continue;
-      }
-      if (definition.pick === void 0) {
-        lines.push(`${role} has dispatch pick but no pick: saying where its holder is chosen`);
-      } else if (definition.pick.route === "triage") {
-        lines.push(`${role} picks its holder by triage, which is not built yet`);
+      const why = definition.dispatch === "pick" ? pickUnconfigured(definition) : void 0;
+      if (why !== void 0) {
+        this.#pickTold.set(role, why);
+        lines.push(`${role} ${why}`);
       }
     }
     if (lines.length === 0) {
       return;
     }
-    const text4 = `${lines.join("; ")}: routed as first-available.`;
+    const text4 = `Routing misconfiguration: ${lines.join("; ")}. Routed as first-available.`;
     this.#log(text4);
     void this.#notice("roles", this.#options.ownerChatId, text4);
+  }
+  /**
+   * A `pick` role's chooser names the holder that takes a piece of its work
+   * (docs/design/roles.md): the owner's handler (`route: deterministic`), or a
+   * small model in an available session's plugin (`route: triage`). Resolves
+   * with the chosen session's id, or undefined when there is nothing to
+   * choose (not a pick role, a lone session, one holder with headroom or none)
+   * or the chooser is not configured or failed: the role is then routed as
+   * `first-available`, and the owner is told what is wrong, once until it
+   * changes or a pick works again.
+   */
+  async #choosePick(role, work, user) {
+    if (role === FRONT_DESK_ROLE) {
+      return void 0;
+    }
+    const definition = this.roleDefinition(role);
+    if (definition?.dispatch !== "pick") {
+      return void 0;
+    }
+    const all = this.#attachments.attachedAll();
+    if (all.length === 1 && all[0] !== void 0 && !this.#roleMatters(all[0])) {
+      return void 0;
+    }
+    const ready = this.#roleHolders(role).filter((holder) => holder.headroom);
+    if (ready.length < 2) {
+      return void 0;
+    }
+    const unconfigured = pickUnconfigured(definition);
+    if (unconfigured !== void 0) {
+      this.#pickFailed(role, unconfigured);
+      return void 0;
+    }
+    const holders = ready.map((holder) => ({
+      name: this.#sessionName(holder.id, holder.session),
+      roles: this.#heldBy(holder.id)
+    }));
+    const pick = { role, holders, work };
+    const chooser = definition.pick;
+    let answer2;
+    try {
+      if (chooser?.route === "triage") {
+        answer2 = await this.#triagePick(pick, chooser.instructions, chooser.model);
+      } else {
+        const run3 = this.#options.runPick;
+        if (chooser?.handler === void 0 || run3 === void 0) {
+          throw new Error("this sidecar runs no pick handlers");
+        }
+        answer2 = await run3(chooser.handler, {
+          user: user ?? { id: 0, access: "none" },
+          pick
+        });
+      }
+    } catch (error2) {
+      this.#pickFailed(
+        role,
+        `could not pick its holder by ${chooser?.route ?? "its pick"}: ${error2.message}`
+      );
+      return void 0;
+    }
+    const at = holders.findIndex((holder) => holder.name === answer2.trim());
+    const chosen = at < 0 ? void 0 : ready[at];
+    if (chosen === void 0) {
+      this.#pickFailed(
+        role,
+        `could not pick its holder by ${chooser?.route ?? "its pick"}: it named "${answer2.slice(0, 60)}", not one of ${holders.map((h) => h.name).join(", ")}`
+      );
+      return void 0;
+    }
+    if (this.#pickTold.delete(role)) {
+      this.#log(`role ${role}: its pick works again`);
+    }
+    return chosen.id;
+  }
+  /**
+   * A routing decision with a `pick` role's choice in it: work its route sent
+   * to a `pick` role (not a topic's, a reply's or a watch's) goes to the holder
+   * the role's chooser names. Other decisions come back as they are.
+   */
+  async #pickedRoute(decision, work, user) {
+    if (!this.#isPickRoute(decision)) {
+      return decision;
+    }
+    const chosen = await this.#choosePick(decision.role, work, user);
+    const target = chosen === void 0 ? void 0 : this.#roleTarget(decision.role, false, chosen);
+    return target?.session === void 0 ? decision : { ...decision, session: target.session };
+  }
+  /** Whether a decision sends work to a `pick` role's holder by its route: its chooser names which. */
+  #isPickRoute(decision) {
+    return decision.action === "deliver" && decision.rule === "target" && decision.role !== void 0 && decision.session !== void 0 && this.roleDefinition(decision.role)?.dispatch === "pick";
+  }
+  /**
+   * Runs a `pick` role's message delivery after the ones queued before it
+   * under the same key (the role and the chat), so a message never overtakes
+   * an earlier one waiting for its chooser. The queue is dropped once empty.
+   */
+  #inPickOrder(key, task) {
+    const before = this.#pickOrder.get(key) ?? Promise.resolve();
+    const run3 = before.then(task);
+    const settled = run3.then(
+      () => void 0,
+      () => void 0
+    );
+    this.#pickOrder.set(key, settled);
+    void settled.then(() => {
+      if (this.#pickOrder.get(key) === settled) {
+        this.#pickOrder.delete(key);
+      }
+    });
+    return run3;
+  }
+  /** A `pick` role fell back to first-available: logged, and the owner told once per reason. */
+  #pickFailed(role, why) {
+    this.#log(`role ${role} ${why}; routed as first-available`);
+    if (this.#pickTold.get(role) === why) {
+      return;
+    }
+    this.#pickTold.set(role, why);
+    void this.#notice(
+      "roles",
+      this.#options.ownerChatId,
+      `Routing misconfiguration: ${role} ${why}. Its work goes to the first available holder until its pick works.`
+    );
+  }
+  /**
+   * Asks an available session's plugin (attached, within usage limits; a
+   * holder of the role first) to choose by a small model, as tag triage runs:
+   * it may run while that session is mid-turn. Resolves with the holder's
+   * name; rejects when no session can run it, or no answer comes in time.
+   */
+  #triagePick(pick, instructions, model) {
+    const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId));
+    const runner = available.find((session) => this.#heldBy(session.sessionId).includes(pick.role)) ?? available[0];
+    if (runner === void 0) {
+      return Promise.reject(new Error("no available session to run the triage"));
+    }
+    const waitMs = this.#options.pickTriageMs ?? PICK_TRIAGE_DEADLINE_MS;
+    const request = `p${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+    return new Promise((resolve2, reject) => {
+      const timer = setTimeout(() => {
+        if (this.#pickRequests.delete(request)) {
+          reject(
+            new Error(
+              `no answer from ${this.#sessionName(runner.sessionId, runner)} within ${Math.ceil(waitMs / 1e3)} s`
+            )
+          );
+        }
+      }, waitMs);
+      timer.unref();
+      this.#pickRequests.set(request, {
+        sessionId: runner.sessionId,
+        settle: /* @__PURE__ */ __name((answer2) => {
+          clearTimeout(timer);
+          this.#pickRequests.delete(request);
+          if (answer2.holder !== void 0) {
+            resolve2(answer2.holder);
+          } else {
+            reject(new Error(answer2.error ?? "no choice"));
+          }
+        }, "settle")
+      });
+      this.#write(runner.connection, {
+        type: "event",
+        event: {
+          type: "role-pick",
+          request,
+          ...pick,
+          instructions,
+          ...model !== void 0 && { model },
+          deadline: Date.now() + waitMs
+        }
+      });
+    });
+  }
+  /** The attached sessions holding a role, in attach order, with whether each has headroom. */
+  #roleHolders(role) {
+    return this.#attachments.attachedInOrder().filter((session) => this.#heldBy(session.sessionId).includes(role)).map((session) => {
+      const identity = this.#identities.get(session.sessionId)?.id;
+      return {
+        id: session.sessionId,
+        ...identity !== void 0 && { identity },
+        session,
+        headroom: this.#attachments.hasHeadroom(session.sessionId)
+      };
+    });
   }
   /**
    * Where a route's names (`session:` or `role:`, never both) send its work:
@@ -50749,9 +51097,9 @@ var SidecarServer = class {
    * `fanOut`: `all` gives every holder a copy (messages and watch events; a
    * request that needs one answer goes to the first holder only).
    */
-  #routeTarget(names, fanOut) {
+  #routeTarget(names, fanOut, chosen) {
     if (names?.role !== void 0 && names.session === void 0) {
-      return this.#roleTarget(names.role, fanOut);
+      return this.#roleTarget(names.role, fanOut, chosen);
     }
     return this.#namedTarget(names?.session);
   }
@@ -50759,9 +51107,9 @@ var SidecarServer = class {
    * A role's holder as its dispatch picks (with the others for `all`), or,
    * with none attached, the role alone (its offline rule applies). The front
    * desk role is the front desk. A bot with one session ignores roles: the
-   * lone session takes it.
+   * lone session takes it. `chosen`: the session a `pick` role's chooser named.
    */
-  #roleTarget(role, fanOut) {
+  #roleTarget(role, fanOut, chosen) {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone)) {
@@ -50771,15 +51119,7 @@ var SidecarServer = class {
       const front = this.#attachments.attached;
       return front === void 0 ? void 0 : { ...this.#sessionTarget(front), role };
     }
-    const holders = this.#attachments.attachedInOrder().filter((session) => this.#heldBy(session.sessionId).includes(role)).map((session) => {
-      const identity = this.#identities.get(session.sessionId)?.id;
-      return {
-        id: session.sessionId,
-        ...identity !== void 0 && { identity },
-        session,
-        headroom: this.#attachments.hasHeadroom(session.sessionId)
-      };
-    });
+    const holders = this.#roleHolders(role);
     if (holders.length === 0) {
       const standIn = this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold" ? void 0 : this.#roleStandIn(role);
       return standIn === void 0 ? { name: role, role } : { ...this.#sessionTarget(standIn), role };
@@ -50791,7 +51131,7 @@ var SidecarServer = class {
     const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
     const before = this.#roleStates.get(role) ?? {};
     const lead = dispatch === "one-active" ? this.#roleLead(role) : void 0;
-    const result = dispatchRole(dispatch, holders, before, lead);
+    const result = dispatchRole(dispatch, holders, before, lead, chosen);
     this.#roleStates.set(role, result.state);
     if (dispatch === "one-active" && result.state.active !== before.active) {
       this.#roleLeadMoved(
@@ -51861,8 +52201,8 @@ var SidecarServer = class {
   notifyAttached(event) {
     if (BROADCAST_EVENTS.has(event.type)) {
       const all = this.#attachments.attachedAll();
-      for (const attached2 of all) {
-        this.#write(attached2.connection, { type: "event", event });
+      for (const attached of all) {
+        this.#write(attached.connection, { type: "event", event });
       }
       if (all.length === 0) {
         this.#options.telemetry?.sessionEvent(event.type, false);
@@ -51896,6 +52236,19 @@ var SidecarServer = class {
       });
       return;
     }
+    const work = pickWorkOfEvent(event);
+    if (work !== void 0 && decision.rule === "target" && decision.role !== void 0 && this.roleDefinition(decision.role)?.dispatch === "pick") {
+      void this.#pickedRoute(decision, work).then((picked) => {
+        if (picked.action === "deliver") {
+          this.#sendRoutedEvent(event, picked);
+        }
+      });
+      return;
+    }
+    this.#sendRoutedEvent(event, decision);
+  }
+  /** Writes a routed event to the session (and the others of an `all` role) its decision names. */
+  #sendRoutedEvent(event, decision) {
     const routed = decision.role === void 0 ? event : { ...event, asRole: decision.role };
     for (const also of decision.also ?? []) {
       this.#write(also.connection, { type: "event", event: routed });
@@ -53951,6 +54304,24 @@ var SidecarServer = class {
         }
         return;
       }
+      case "role-pick-answer": {
+        const pending3 = this.#pickRequests.get(request.request);
+        if (pending3 === void 0 || pending3.sessionId !== sessionId) {
+          this.#respond(
+            connection,
+            id,
+            "pick-unknown",
+            `request ${request.request} is not waiting for this session's choice: unknown, answered, or too late`
+          );
+          return;
+        }
+        pending3.settle({
+          ...request.holder !== void 0 && { holder: request.holder },
+          ...request.error !== void 0 && { error: request.error }
+        });
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "guard-decide": {
         if (!this.#attachments.canSend(sessionId)) {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
@@ -55099,6 +55470,61 @@ var FAN_OUT_EVENTS = /* @__PURE__ */ new Set([
   "watch-event",
   "topic-watch-event"
 ]);
+function pickUnconfigured(definition) {
+  if (definition.pick === void 0) {
+    return "has dispatch pick but no pick: saying where its holder is chosen";
+  }
+  if (definition.pick.route === "deterministic" && definition.pick.handler === void 0) {
+    return "picks its holder by route deterministic but has no handler: to run";
+  }
+  return void 0;
+}
+__name(pickUnconfigured, "pickUnconfigured");
+function pickOrderKey(role, chat) {
+  return `${role}\0${chat.id}\0${chat.threadId ?? ""}`;
+}
+__name(pickOrderKey, "pickOrderKey");
+function pickWorkOfMessage(message) {
+  return {
+    kind: "message",
+    text: message.text,
+    from: {
+      id: message.from.id,
+      ...message.from.name !== void 0 && { name: message.from.name },
+      ...message.from.username !== void 0 && { username: message.from.username }
+    },
+    chat: {
+      id: message.chat.id,
+      type: message.chat.type,
+      ...message.chat.title !== void 0 && { title: message.chat.title }
+    },
+    ...message.chat.threadId !== void 0 && { thread: message.chat.threadId },
+    ...message.command !== void 0 && { command: message.command.name }
+  };
+}
+__name(pickWorkOfMessage, "pickWorkOfMessage");
+function pickWorkOfEvent(event) {
+  if (event.type !== "watch-event") {
+    return void 0;
+  }
+  const watched = event.event;
+  if (isGithubItemEvent(watched)) {
+    const labels = watched.labels.length > 0 ? ` [${watched.labels.join(", ")}]` : "";
+    return {
+      kind: "event",
+      source: "github",
+      summary: `${watched.repo} ${watched.kind} #${watched.number} ${watched.action} (${watched.state}): ${watched.title}${labels}`,
+      url: watched.url
+    };
+  }
+  return {
+    kind: "event",
+    source: watched.source,
+    summary: `${watched.target}: ${watched.summary}`,
+    ...watched.url !== void 0 && { url: watched.url }
+  };
+}
+__name(pickWorkOfEvent, "pickWorkOfEvent");
 function routedNamesOf(event) {
   switch (event.type) {
     case "watch-event":
@@ -66976,6 +67402,7 @@ async function startSidecar(deps) {
     welcomePost: /* @__PURE__ */ __name((post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo), "welcomePost"),
     guardDecide: /* @__PURE__ */ __name((d) => guard.decideFromHelper(d.requestId, d.decision, d.reason), "guardDecide"),
     commandAnswer: /* @__PURE__ */ __name((answer2, by) => codeCommands.answer(answer2.request, answer2, by), "commandAnswer"),
+    runPick: /* @__PURE__ */ __name((spec, call) => codeCommands.pick(spec, call), "runPick"),
     ...apps !== void 0 && {
       apps: /* @__PURE__ */ __name((action) => apps.run(action, sessionBy()), "apps")
     },
