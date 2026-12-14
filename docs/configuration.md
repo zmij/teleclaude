@@ -83,7 +83,7 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 ### Settings files
 
 - **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
-  `api-key`, `webhooks` and `github` (and `settings`), so they can live in a git repository while the token stays in
+  `api-key`, `webhooks` and `extensions.github` (and `settings`), so they can live in a git repository while the token stays in
   `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
   `photo` and `handler.dir`, `transcribe.venv`) against the settings file's own folder. A key may be set in
@@ -437,16 +437,22 @@ telegram:
         # (docs/apps.md#using-an-example-folder-as-it-is):
         #   manifest: { routes: { github: { handler: { repo: owner/repo } } } } # a JSON merge patch over its app.json
         #   files: { config.json: { repo: owner/repo } } # JSON files served over or next to the folder's
-    github: # optional, config.yaml only (never a settings file): a token for apps' read-only github routes; see docs/apps.md#github-routes
-      token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token)
-      token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
-      repos: [owner/repo] # required: the only repositories apps may read
-      user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
-        client-id: Iv23li0123456789abcd # the GitHub App's client id
-        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
-        key-file: ~/.config/teleclaude/github-user-key # encrypts people's tokens; created on first sign-in
-        actions: [approve] # optional: write actions apps may offer
+    extensions:
+      github: # optional, config.yaml only (never a settings file): a token for apps' read-only github routes; see docs/apps.md#github-routes
+        token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token)
+        token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
+        repos: [owner/repo] # required: the only repositories apps may read
+        user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
+          client-id: Iv23li0123456789abcd # the GitHub App's client id
+          client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+          key-file: ~/.config/teleclaude/github-user-key # encrypts people's tokens; created on first sign-in
+          actions: [approve] # optional: write actions apps may offer
 ```
+
+`extensions.github` was the bot's `github:` before; that key is still read, with a warning in
+`/teleclaude status` and `/teleclaude doctor` saying where it moved. A mistake in it turns only the
+GitHub extension off (its watches, webhooks and routes), shown there too; the bot still runs. The
+watch and webhook keys (`watch.github`, `webhooks.github`) stay where they are.
 
 ## Inline mode
 

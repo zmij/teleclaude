@@ -480,11 +480,12 @@ apps may read:
 ```yaml
 telegram:
   my_bot:
-    github:
-      token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
-      # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
-      # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
-      repos: [zmij/teleclaude] # required: the only repositories apps may read
+    extensions:
+      github: # the bot's github: before (still read, with a warning)
+        token-file: ~/.config/teleclaude/github-token # chmod 600; or token-env: GITHUB_TOKEN
+        # token-command: [/path/to/node, /path/to/github-app-token.mjs, ...] # or a program printing a token (no shell, no PATH lookup)
+        # token-ttl-minutes: 50 # with token-command: how long its token is kept; default 50
+        repos: [zmij/teleclaude] # required: the only repositories apps may read
 ```
 
 - Use a **fine-grained personal access token**, limited to those repositories, read-only:
@@ -602,19 +603,20 @@ stay in the sidecar, encrypted; the page only learns their login and avatar.
    - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read. Nothing else.
    - Install it on the repositories apps act on (only those).
 2. Generate a client secret and save it in a file (`chmod 600`). No private key is needed.
-3. Add `user-auth` to the bot's `github:` block in `config.yaml` and restart the sidecar:
+3. Add `user-auth` to the bot's `extensions.github` block in `config.yaml` and restart the sidecar:
 
 ```yaml
 telegram:
   my_bot:
-    github:
-      token-file: ~/.config/teleclaude/github-token # reads, as above (required)
-      repos: [zmij/teleclaude]
-      user-auth:
-        client-id: Iv23li0123456789abcd # the GitHub App's client id
-        client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
-        key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
-        actions: [approve] # write actions apps may offer; default none (sign-in only)
+    extensions:
+      github:
+        token-file: ~/.config/teleclaude/github-token # reads, as above (required)
+        repos: [zmij/teleclaude]
+        user-auth:
+          client-id: Iv23li0123456789abcd # the GitHub App's client id
+          client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+          key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
+          actions: [approve] # write actions apps may offer; default none (sign-in only)
 ```
 
 The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
@@ -712,7 +714,7 @@ presses it, with the GitHub sign-in they made in an app. A session adds it to `b
 
 - `app` names an app with a `github-user` route for `repo`. Its access decides who may press
   (whoever may open the app, in any chat the message is in), and its route's `notify` hears of
-  approvals. The bot needs `actions: [approve]` and `repo` in `github.repos`.
+  approvals. The bot needs `actions: [approve]` and `repo` in `extensions.github.repos`.
 - When the message goes out, the sidecar reads the pull request with the bot's token and keeps
   its head commit with the button; a press approves only that commit (`stale_head` otherwise).
   Sending fails when the pull request isn't open or something above is missing.
@@ -913,7 +915,7 @@ apps:
 ```
 
 The repository must also be among the bot's [GitHub routes](#github-routes) repositories
-(`github.repos`). A `git pull` in the clone is picked up on the next reload, with your overrides
+(`extensions.github.repos`). A `git pull` in the clone is picked up on the next reload, with your overrides
 applied again.
 
 **Dependencies are yours.** An app's pages, and any packages they bundle or load, are your code:

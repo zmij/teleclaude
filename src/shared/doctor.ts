@@ -246,8 +246,8 @@ async function checkConfig(deps: DoctorDeps, checks: DoctorCheck[]): Promise<Con
     checks.push({
       name: "config",
       status: "warn",
-      detail: `ignored ${config.warnings.length} unknown key(s): ${config.warnings.join("; ")}`,
-      hint: "a key written for a newer teleclaude takes effect after updating; otherwise fix the typo or remove it",
+      detail: `${config.warnings.length} warning(s): ${config.warnings.join("; ")}`,
+      hint: "a moved key: move it where the warning says; an unknown key written for a newer teleclaude takes effect after updating, otherwise fix the typo or remove it",
     });
   }
   const test = bots.filter((bot) => bot.environment === "test").length;

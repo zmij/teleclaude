@@ -3,6 +3,7 @@ import {
   type EventSource,
   type ExtensionDefinition,
 } from "../../src/extension-sdk/index.js";
+import type { GithubAccessConfig } from "../../src/shared/github-access.js";
 import { type GithubWatchConfig, watchValues } from "../../src/shared/watch.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
@@ -14,12 +15,16 @@ import { GithubWebhook, type GithubWebhookConfig } from "./webhook.js";
  */
 
 /**
- * Its config section. The keys stay where they are in the bot's config
- * (`watch.github`, `webhooks.github`); the core hands them over as parsed.
+ * Its config section: the access (`extensions.github`, or the old bot-level
+ * `github:`), and the watch and webhook keys, which stay where they are in the
+ * bot's config (`watch.github`, `webhooks.github`). The core hands them over
+ * as parsed; `error` when the access was wrong, which turns the extension off.
  */
 export interface GithubSection {
   watch?: GithubWatchConfig;
   webhook?: GithubWebhookConfig;
+  access?: GithubAccessConfig;
+  error?: string;
 }
 
 /** What tests replace: nothing reaches GitHub there. */
@@ -47,7 +52,11 @@ export function githubExtension(
     description: "GitHub repository watches and webhooks.",
     parseConfig: (section) => {
       const value = (section ?? {}) as GithubSection;
+      if (value.error !== undefined) {
+        throw new Error(value.error);
+      }
       return {
+        ...(value.access !== undefined && { access: value.access }),
         ...(value.watch !== undefined && { watch: value.watch }),
         ...(value.webhook !== undefined && { webhook: value.webhook }),
       };

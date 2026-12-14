@@ -1279,9 +1279,17 @@ describe("commands", () => {
   });
 });
 
-describe("github", () => {
+describe("extensions.github (the GitHub access)", () => {
   const bot = (body: string) =>
-    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n${body}`;
+    `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    extensions:\n     github:\n${body}`;
+  const sectionOf = (config: Config) =>
+    config.bots.get("a")?.extensions?.find((section) => section.name === "github");
+  /** An error in it turns only the extension off: the bot still loads. */
+  const errorOf = (text: string) => {
+    const config = parseConfig(text);
+    expect(config.bots.get("a")?.github).toBeUndefined();
+    return (sectionOf(config)?.value as { error?: string } | undefined)?.error ?? "";
+  };
 
   it("takes one token source and an allowlist of repositories", () => {
     const config = parseConfig(
@@ -1329,8 +1337,8 @@ describe("github", () => {
       "      token: abc\n      token-env: GH\n      repos: [zmij/teleclaude]\n",
       /token/,
     ],
-  ])("refuses %s", (_name, body, message) => {
-    expect(() => parseConfig(bot(body))).toThrow(message);
+  ])("refuses %s, turning the extension off", (_name, body, message) => {
+    expect(errorOf(bot(body))).toMatch(message);
   });
 
   const userAuth = (body: string) =>
@@ -1382,7 +1390,49 @@ describe("github", () => {
       /unknown client-secret/,
     ],
   ])("refuses user-auth with %s", (_name, body, message) => {
-    expect(() => parseConfig(userAuth(body))).toThrow(message);
+    expect(errorOf(userAuth(body))).toMatch(message);
+  });
+
+  it("hands the access to the extension's section", () => {
+    const config = parseConfig(bot("      token-env: GH\n      repos: [zmij/teleclaude]\n"));
+    expect(sectionOf(config)).toMatchObject({
+      where: "config: telegram.a.extensions.github",
+      value: { access: { token: { kind: "env", name: "GH" }, repos: ["zmij/teleclaude"] } },
+    });
+    expect(config.warnings).toBeUndefined();
+  });
+
+  it("still reads the old github:, with a warning saying where it moved", () => {
+    const config = parseConfig(
+      `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    github:\n      token-env: GH\n      repos: [zmij/teleclaude]\n`,
+    );
+    expect(config.bots.get("a")?.github?.repos).toEqual(["zmij/teleclaude"]);
+    expect(sectionOf(config)?.value).toMatchObject({ access: { repos: ["zmij/teleclaude"] } });
+    expect(config.warnings).toEqual([
+      "config: telegram.a.github has moved to config: telegram.a.extensions.github (still read; move it)",
+    ]);
+  });
+
+  it("refuses github: and extensions.github both", () => {
+    const text = bot("      token-env: GH\n      repos: [zmij/teleclaude]\n").replace(
+      "    extensions:",
+      "    github:\n      token-env: GH\n      repos: [zmij/teleclaude]\n    extensions:",
+    );
+    expect(() => parseConfig(text)).toThrow(/keep it in extensions\.github/);
+  });
+
+  it("keeps the token's source out of a settings file", () => {
+    expect(() =>
+      parseConfig(
+        `telegram:\n  a:\n    api-key: "${TOKEN_A}"\n    owner-id: 1\n    settings: /srv/a.yaml\n`,
+        "config",
+        undefined,
+        {
+          readFile: () =>
+            "extensions:\n  github:\n    token-env: GH\n    repos: [zmij/teleclaude]\n",
+        },
+      ),
+    ).toThrow(/extensions\.github may not be in a settings file/);
   });
 });
 

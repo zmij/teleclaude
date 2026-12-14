@@ -7,16 +7,18 @@ and GitHub access for sessions.
 
 ## Config
 
-There is no migration. The current shape of the config stays, and every key keeps its meaning and
-place:
+There is no migration. Every key keeps its meaning, and all but one keep their place:
 
-- `github:` (the token's source, `repos`, `user-auth`), in the private config file only;
+- `extensions.github` (the token's source, `repos`, `user-auth`), in the private config file only.
+  It was the bot's `github:`, which is still read, with a warning in status and doctor saying where
+  it moved;
 - `watch.github`, with its repositories, `budget`, `interval` and `approve-button`;
 - `webhooks.github`, with its secret;
 - the apps' `github` and `github-user` route types.
 
-The extension is on for a bot when one of these is present in that bot's config: `github:`,
-`watch.github` or `webhooks.github`.
+The extension is on for a bot when one of these is present in that bot's config:
+`extensions.github` (or `github:`), `watch.github` or `webhooks.github`. A mistake in
+`extensions.github` turns only the extension off, shown in status and doctor.
 
 These keys are the extension's config section: the extension reads and validates them through the
 SDK instead of `src/shared/config.ts`. The rules that span bots, such as the anonymous budget
