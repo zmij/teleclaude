@@ -2716,6 +2716,41 @@ describe("sidecar IPC: routing rules and the front desk (#225, step 4)", () => {
       await vi.waitFor(() => expect(misconfigured()).toHaveLength(2));
     });
 
+    it("keeps a chat's messages in order while one waits for its pick; other chats go on", async () => {
+      const asked: string[] = [];
+      let release: (holder: string) => void = () => {};
+      await start(undefined, {
+        roles: picking({ route: "deterministic", handler: HANDLER }),
+        runPick: (_spec, call) => {
+          const text = call.pick.work.kind === "message" ? call.pick.work.text : "";
+          asked.push(text);
+          if (text === "slow") {
+            return new Promise((resolve) => {
+              release = resolve;
+            });
+          }
+          return Promise.resolve("alpha");
+        },
+      });
+      const { a, b } = await coders();
+      const slow = server.deliverMessage(inThread("slow"), { role: "coder" });
+      const next = server.deliverMessage(inThread("next"), { role: "coder" });
+      // Another chat (thread) is another conversation: it does not wait.
+      await server.deliverMessage(inThread("elsewhere", 4242), { role: "coder" });
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["elsewhere"]));
+      expect(asked).toEqual(["slow", "elsewhere"]);
+      // "next" waits for "slow", whose pick has not answered yet.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(asked).toEqual(["slow", "elsewhere"]);
+      expect(texts(b.events)).toEqual([]);
+      release("beta");
+      expect(await slow).toBe(true);
+      expect(await next).toBe(true);
+      expect(asked).toEqual(["slow", "elsewhere", "next"]);
+      await vi.waitFor(() => expect(texts(b.events)).toEqual(["slow"]));
+      await vi.waitFor(() => expect(texts(a.events)).toEqual(["elsewhere", "next"]));
+    });
+
     it("picks for a watch's event routed to the role", async () => {
       const works: unknown[] = [];
       await start(undefined, {

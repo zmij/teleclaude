@@ -87,9 +87,10 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
     code-handled [commands](commands.md#choosing-a-roles-holder) run) or `triage` (a side model
     call with the pick's instructions, in the plugin of an available session, a holder first; it
     runs mid-turn). It chooses for messages and for watch events routed to the role; other work
-    (requests, welcomes, kept work) goes `first-available`. A message waits for its pick. With no
-    chooser configured you are told when the sidecar starts; a chooser that fails (no answer in
-    time, a name that is no holder) tells you once, until it works again. Either way the work
+    (requests, welcomes, kept work) goes `first-available`. A message waits for its pick, after
+    the earlier messages for the role in the same chat and thread, so they keep their order. With
+    no chooser configured you are told when the sidecar starts; a chooser that fails (no answer
+    in time, a name that is no holder) tells you once, until it works again. Either way the work
     goes `first-available`.
 - **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
   running out of usage limits), the old and the new lead are told, each only while it can take it

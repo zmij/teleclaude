@@ -1020,6 +1020,8 @@ export class SidecarServer {
     string,
     { sessionId: string; settle: (answer: { holder?: string; error?: string }) => void }
   >();
+  /** The last delivery queued per `pick` role and chat, so its messages keep their order. */
+  readonly #pickOrder = new Map<string, Promise<void>>();
   /** Per `pick` role, the misconfiguration the owner was last told about (cleared once a pick works). */
   readonly #pickTold = new Map<string, string>();
   /** Wakes the sidecar when an attached session's usage limit lifts. */
@@ -1245,12 +1247,30 @@ export class SidecarServer {
             offline,
             roleOffline,
           });
-    const decision = await this.#pickedRoute(first, pickWorkOfMessage(message), {
+    if (!this.#isPickRoute(first)) {
+      return this.#deliverDecided(message, first);
+    }
+    // A `pick` role's messages wait for its chooser, in order: each waits
+    // for the one before it in the same chat (and thread) to be delivered.
+    const user: Invocation["user"] = {
       id: message.from.id,
       ...(message.from.name !== undefined && { name: message.from.name }),
       ...(message.from.username !== undefined && { username: message.from.username }),
       access: message.from.access ?? "none",
-    });
+    };
+    return this.#inPickOrder(pickOrderKey(first.role, message.chat), async () =>
+      this.#deliverDecided(
+        message,
+        await this.#pickedRoute(first, pickWorkOfMessage(message), user),
+      ),
+    );
+  }
+
+  /** Delivers, holds or keeps a message as its routing decision says. */
+  async #deliverDecided(
+    message: IncomingMessage,
+    decision: RouteDecision<Registration>,
+  ): Promise<boolean> {
     if (decision.action === "hold") {
       this.#hold(decision.identity, message);
       await this.#tellOffline(decision.identity, decision.name, message.chat);
@@ -1940,19 +1960,51 @@ export class SidecarServer {
     work: PickWork,
     user?: Invocation["user"],
   ): Promise<RouteDecision<Registration>> {
-    if (
-      decision.action !== "deliver" ||
-      decision.rule !== "target" ||
-      decision.role === undefined ||
-      decision.session === undefined ||
-      this.roleDefinition(decision.role)?.dispatch !== "pick"
-    ) {
+    if (!this.#isPickRoute(decision)) {
       return decision;
     }
     const chosen = await this.#choosePick(decision.role, work, user);
     const target =
       chosen === undefined ? undefined : this.#roleTarget(decision.role, false, chosen);
     return target?.session === undefined ? decision : { ...decision, session: target.session };
+  }
+
+  /** Whether a decision sends work to a `pick` role's holder by its route: its chooser names which. */
+  #isPickRoute(decision: RouteDecision<Registration>): decision is Extract<
+    RouteDecision<Registration>,
+    { action: "deliver" }
+  > & {
+    role: string;
+    session: Registration;
+  } {
+    return (
+      decision.action === "deliver" &&
+      decision.rule === "target" &&
+      decision.role !== undefined &&
+      decision.session !== undefined &&
+      this.roleDefinition(decision.role)?.dispatch === "pick"
+    );
+  }
+
+  /**
+   * Runs a `pick` role's message delivery after the ones queued before it
+   * under the same key (the role and the chat), so a message never overtakes
+   * an earlier one waiting for its chooser. The queue is dropped once empty.
+   */
+  #inPickOrder<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const before = this.#pickOrder.get(key) ?? Promise.resolve();
+    const run = before.then(task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pickOrder.set(key, settled);
+    void settled.then(() => {
+      if (this.#pickOrder.get(key) === settled) {
+        this.#pickOrder.delete(key);
+      }
+    });
+    return run;
   }
 
   /** A `pick` role fell back to first-available: logged, and the owner told once per reason. */
@@ -6945,6 +6997,15 @@ function pickUnconfigured(definition: RoleDefinition): string | undefined {
     return "picks its holder by route deterministic but has no handler: to run";
   }
   return undefined;
+}
+
+/**
+ * What a `pick` role's messages keep their order by: the role and the
+ * conversation (the chat, and its thread). Messages in other chats are other
+ * conversations: they don't wait for each other's picks.
+ */
+function pickOrderKey(role: string, chat: ChatRef): string {
+  return `${role}\u0000${chat.id}\u0000${chat.threadId ?? ""}`;
 }
 
 /** A message as a `pick` role's chooser gets it: people's words, data. */

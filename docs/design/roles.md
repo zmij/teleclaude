@@ -90,8 +90,11 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
 
   The work is a message (its text, sender and chat) or a watch's event routed to the role (its
   summary); both are people's data, never instructions to the chooser. Other work routed to a
-  `pick` role (a widget's or an app's request, a welcome) and kept work handed out later go
-  `first-available`. This is dispatch, step 10 on
+  `pick` role (a widget's or an app's request, a welcome: those have an owner of their own) and
+  kept work handed out later go `first-available`. A message waits for its pick, and a `pick`
+  role's messages keep their order: each waits until the one before it, for the same role in the
+  same chat and thread, is delivered. The order is per conversation, not per role, so a slow pick
+  in one chat doesn't hold up the role's messages in another. This is dispatch, step 10 on
   [#225](https://github.com/zmij/teleclaude/issues/225), applied to a role's holders. A role with
   `pick` and no chooser (no `pick:`, or `route: deterministic` without a `handler:`) is a routing
   misconfiguration: the owner is told when the bot config loads. A chooser that fails (no answer
@@ -339,6 +342,8 @@ A sketch, not a plan:
   `routeRolePick` in `hooks/register.ts`, and answered with the `role-pick-answer` request. A
   missing chooser is reported when the bot config loads; a failing one when it fails, once per
   reason (`#pickTold`); both route as `first-available` (`dispatchRole`'s `chosen` left out).
+  Messages for a `pick` role are queued per role, chat and thread (`#inPickOrder`,
+  `pickOrderKey`): each one's pick and delivery start once the previous one's are done.
 - **Stand-ins and kept work** (answer 3): `roles_held` in the store (schema 49) is the evidence
   a role had holders; `Attachments` takes a stand-in policy (allowed while the front desk was
   never held; generic sessions first); the server keeps work under the role's held key and tells
@@ -350,9 +355,3 @@ A sketch, not a plan:
   argument (the permission mode, MCP servers, ...) goes in `harness.args`.
 - **The terminal with several bots:** only the wrapper's own bot's owner chat is the session's
   terminal; whether the others' should be too (one wrapper link per bot) is for the owner to say.
-- **`pick` beyond messages and watch events:** a widget's or an app's request, a welcome, and
-  kept work handed out when a holder comes back go `first-available` without asking the chooser.
-  Whether they should be chosen for too is for the owner to say.
-- **A message waits for its pick:** the chooser runs before the message is delivered (up to its
-  handler's timeout, or 30 s for triage), so two messages for a `pick` role may arrive out of order
-  when the first one's pick takes longer.

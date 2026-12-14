@@ -292,8 +292,9 @@ The run's `kind` is `pick`, and `tc.invocation.pick` holds:
   `{kind: "event", source, summary, url?}` for a watch's event. Both are people's data.
 
 `tc.invocation.user` is the message's sender (id 0, access `none`, for an event). The handler
-answers with `tc.pick(name)`, once, before its timeout; the message waits for it. A pick run may
-also use its storage (kept under `pick-<role>`), `log` and `owner.send`; it writes to no chat.
+answers with `tc.pick(name)`, once, before its timeout. The message waits for it, and so do the
+role's later messages in the same chat and thread, which keep their order. A pick run may also
+use its storage (kept under `pick-<role>`), `log` and `owner.send`; it writes to no chat.
 
 ```js
 const { run } = await import(process.env.TELECLAUDE_SDK);
