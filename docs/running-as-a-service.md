@@ -275,7 +275,8 @@ wrapper should start it (or anywhere, when only one wrapper runs). The wrapper r
 next to its own, with the same harness, model, bots and config, in its own topic. It runs in a new
 folder `<spawn.root>/<name>` (no folder given), in the wrapper's own (`.`), or in an existing
 folder named by its absolute path; lines after the first are its first message, passed as you
-wrote them. You can also ask a session ("do this big job in another session"): it spawns one for
+wrote them. The bot answers with buttons for how long it lives (persistent or transient, the
+wrapper's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
 you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
 one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
 lose (empty, or a git work tree with nothing uncommitted, unpushed or stashed). The wrapper's log

@@ -114,7 +114,12 @@ import {
   thisHostName,
   userName,
 } from "../shared/share.js";
-import { SPAWN_ANSWER_MS, type SpawnResult, type SpawnSpec } from "../shared/spawn.js";
+import {
+  SPAWN_ANSWER_MS,
+  type SpawnLifetime,
+  type SpawnResult,
+  type SpawnSpec,
+} from "../shared/spawn.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
   applyTagOverrides,
@@ -884,6 +889,16 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
 ]);
 
+/** A wrapped session a spawn can go to: its wrapper's link, topic and identity. */
+interface SpawnWrapper {
+  wrapped: string;
+  connection: ConnectionId;
+  threadId?: number;
+  name: string;
+  spawnDefault?: SpawnLifetime;
+  identity: string | undefined;
+}
+
 export class SidecarServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -927,7 +942,7 @@ export class SidecarServer {
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
-    { connection: ConnectionId; threadId?: number; name: string }
+    { connection: ConnectionId; threadId?: number; name: string; spawnDefault?: SpawnLifetime }
   >();
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
@@ -4690,6 +4705,7 @@ export class SidecarServer {
           connection,
           name: wrapName,
           ...(threadId !== undefined && { threadId }),
+          ...(request.spawnDefault !== undefined && { spawnDefault: request.spawnDefault }),
         });
         if (threadId !== undefined) {
           this.#setTopicStatus(threadId, wrapName, "online");
@@ -6239,52 +6255,68 @@ export class SidecarServer {
   }
 
   /**
-   * The owner's spawn (docs/design/spawning.md): carries it to a wrapper and
-   * waits for its answer. `here` is the session's own topic the owner asked
-   * in: that session's wrapper takes it. Else the only wrapper there is; with
-   * several, choosing is the wizard's (step 2), so it is refused.
+   * The wrapper an owner's spawn goes to (docs/design/spawning.md). `here` is
+   * the session's own topic the owner asked in: that session's wrapper takes
+   * it. Else the only wrapper there is; with several, choosing is the wizard's
+   * (step 2), so it is refused. With it, the lifetime its config gives a spawn
+   * that names none (`spawn.default`), when the wrapper said.
+   */
+  spawnWrapperFor(
+    here: { identity: string; threadId: number } | undefined,
+  ): { ok: true; name: string; spawnDefault?: SpawnLifetime } | { ok: false; reason: string } {
+    const chosen = this.#ownerSpawnWrapper(here);
+    if (!chosen.ok) {
+      return chosen;
+    }
+    const { name, spawnDefault } = chosen.wrapper;
+    return { ok: true, name, ...(spawnDefault !== undefined && { spawnDefault }) };
+  }
+
+  /**
+   * The owner's spawn (docs/design/spawning.md): carries it to the wrapper
+   * {@link spawnWrapperFor} names and waits for its answer.
    */
   async spawnForOwner(
     here: { identity: string; threadId: number } | undefined,
     spec: SpawnSpec,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
+    const chosen = this.#ownerSpawnWrapper(here);
+    if (!chosen.ok) {
+      return chosen;
+    }
+    return this.#carrySpawn(chosen.wrapper, spec, "the owner");
+  }
+
+  #ownerSpawnWrapper(
+    here: { identity: string; threadId: number } | undefined,
+  ): { ok: true; wrapper: SpawnWrapper } | { ok: false; reason: string } {
     const wrappers = this.#spawnWrappers();
-    let chosen: (typeof wrappers)[number] | undefined;
     if (here !== undefined) {
-      chosen = wrappers.find(
+      const chosen = wrappers.find(
         (wrapper) => wrapper.identity === here.identity || wrapper.threadId === here.threadId,
       );
-      if (chosen === undefined) {
-        return {
-          ok: false,
-          reason: "this session is not run by a wrapper (teleclaude), and only a wrapper spawns",
-        };
-      }
-    } else if (wrappers.length === 1) {
-      chosen = wrappers[0];
-    } else {
-      return {
-        ok: false,
-        reason:
-          wrappers.length === 0
-            ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions"
-            : `more than one wrapper runs (${wrappers.map((wrapper) => wrapper.name).join(", ")}); send /spawn in the topic of the session whose wrapper should start it`,
-      };
+      return chosen === undefined
+        ? {
+            ok: false,
+            reason: "this session is not run by a wrapper (teleclaude), and only a wrapper spawns",
+          }
+        : { ok: true, wrapper: chosen };
     }
-    if (chosen === undefined) {
-      return { ok: false, reason: "no wrapper to start it" };
+    const [only] = wrappers;
+    if (wrappers.length === 1 && only !== undefined) {
+      return { ok: true, wrapper: only };
     }
-    return this.#carrySpawn(chosen, spec, "the owner");
+    return {
+      ok: false,
+      reason:
+        wrappers.length === 0
+          ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions"
+          : `more than one wrapper runs (${wrappers.map((wrapper) => wrapper.name).join(", ")}); send /spawn in the topic of the session whose wrapper should start it`,
+    };
   }
 
   /** The wrapped sessions, with their wrappers and identities: where a spawn can go. */
-  #spawnWrappers(): {
-    wrapped: string;
-    connection: ConnectionId;
-    threadId?: number;
-    name: string;
-    identity: string | undefined;
-  }[] {
+  #spawnWrappers(): SpawnWrapper[] {
     return [...this.#wrappers].map(([wrapped, wrapper]) => ({
       wrapped,
       ...wrapper,

@@ -185,7 +185,9 @@ An extension takes part in spawning through the SDK ([Extensions](extensions.md#
   ([#258](https://github.com/zmij/teleclaude/issues/258)).
 - **The folder:** `root` (the default: `<spawn.root>/<name>`, made by the wrapper, refused when it
   is there already), `same` (the wrapper's own; `.` in `/spawn`) or an absolute path, which must
-  exist. `/spawn` takes the wrapper's `spawn.default` lifetime; the tool may name one.
+  exist. `/spawn` answers with a keyboard of the lifetimes, the wrapper's `spawn.default` marked
+  "(default)" (the wrapper tells the sidecar its default when it links); the owner's press starts
+  it. The tool may name a lifetime; without one, the wrapper's default.
 - **The name:** the one asked for (refused when the wrapper runs a session by it), else a slug of the
   first message, else `spawn-N`; a made-up one gets `-2`, `-3`... when taken.
 - **The session:** run like the wrapper's own, with its harness, model, bots and config arguments,

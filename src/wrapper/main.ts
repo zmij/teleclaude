@@ -24,6 +24,7 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/sidecar.js";
+import type { SpawnLifetime } from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
@@ -471,6 +472,7 @@ async function runWrapper(run: RunArgs): Promise<number> {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    spawnDefault: effective.spawn.lifetime,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -606,6 +608,8 @@ interface SessionCommon {
   /** Aborting it stops every session. */
   signal: AbortSignal;
   onSpawn: SpawnHandler;
+  /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
+  spawnDefault: SpawnLifetime;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
 }
@@ -649,6 +653,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
       onPress: (event) => conversation?.onButtonPress(event),
       onSpawn: common.onSpawn,
+      spawnDefault: common.spawnDefault,
     },
   );
   const talk = new Conversation(
