@@ -216,6 +216,10 @@ budget shared by all bots' polls, stay as they are.
 
 How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as on GitHub.
 
+This section, and the other GitHub specifics in this document, move to the extension's own README
+(`extensions/github/README.md`) once the extension is built. This document then keeps only the
+general design of extensions.
+
 ### Apps and bots
 
 - **Many to many.** One GitHub App can serve several bots, and one bot can use several Apps.
@@ -259,7 +263,8 @@ The extension helps create an App through GitHub's
 
 1. **The SDK surface, with GitHub moved onto it unchanged.** Build the extension loader and the SDK
    above, and move the GitHub code into `extensions/github/`. The config, the paths and the
-   behaviour stay the same, and the existing tests move with it.
+   behaviour stay the same, and the existing tests move with it. The GitHub specifics of this
+   document move to `extensions/github/README.md`.
 2. **App key custody.** The extension holds the GitHub App's private key and mints installation
    tokens itself, the job `scripts/github-app-token.mjs` does today through `token-command`.
    `token-command` keeps working. This step also brings
