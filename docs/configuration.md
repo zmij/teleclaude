@@ -476,7 +476,7 @@ telegram:
         app: my-app # one or more of github.apps (a name or a list): sessions get its installation tokens, the first installed on a repository wins; a token source below is then optional
         token-file: ~/.config/teleclaude/github-token # one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/node, /path/to/github-app-token.mjs, app-id, key.pem, owner/name] (a GitHub App: docs/apps.md#a-github-app-instead-of-a-personal-token); without app:, sessions get this token as it is
         token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
-        repos: [owner/repo] # optional: the only repositories apps may read (default none)
+        repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
         user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes); see docs/apps.md#github-sign-in
           client-id: Iv23li0123456789abcd # the GitHub App's client id
           client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600

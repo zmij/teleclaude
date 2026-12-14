@@ -6,11 +6,19 @@ without keys of their own. That includes sessions of other OS users through a
 extension hands them out in one of two ways:
 
 - **With a GitHub App** (`extensions.github.app`): an installation token of the App installed on
-  the repository, with every permission that installation grants. The session acts as the App's
-  bot (`my-app[bot]`) on GitHub. Tokens last an hour; the sidecar mints one and hands it out until
-  five minutes before it expires.
+  the repository, narrowed to that one repository, with every permission the installation grants.
+  The session acts as the App's bot (`my-app[bot]`) on GitHub. Tokens last an hour; the sidecar
+  mints one per repository and hands it out until five minutes before it expires.
 - **Without an App:** the bot's own token (`token-file`, `token-env` or `token-command`), as it
   is. The session acts as you on GitHub. Status and doctor say so plainly.
+
+Only the repositories the bot is configured for (`extensions.github.repos`) get a token; any other
+is refused, whatever is installed. On a configured repository none of the bot's Apps is installed
+on, the session gets the bot's own token instead, if it has one, and is told so: the tool's answer
+and `teleclaude git-credential` (on stderr) say the token is yours because no App is installed
+there, and status names those repositories. Without a token of its own, the session is refused and
+told to install the App there. A session that names an App gets that App or a refusal, never your
+token.
 
 Any session attached to the bot may get one; the only gates are who may attach at all
 (`share.users`, `share.trusted`).
@@ -35,6 +43,7 @@ Any session attached to the bot may get one; the only gates are who may attach a
        extensions:
          github:
            app: my-app # or a list: the first installed on a repository wins
+           repos: [owner/name] # the repositories sessions get tokens for
    ```
 
 5. **Restart the sidecar.** `/teleclaude status` shows a line saying the sessions act as the App.

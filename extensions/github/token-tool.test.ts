@@ -102,7 +102,7 @@ describe("github_token, through the extension host", () => {
 
   it("gives a session the App's installation token, as text and as data, and status says whose", async () => {
     const { host, requests } = await start(
-      { app: "slave" },
+      { app: "slave", repos: ["zmij/teleclaude"] },
       { slave: { "app-id": 366444116, key: "/k/slave.pem" } },
     );
     expect(host.tools().map((tool) => tool.name)).toContain("github_token");
@@ -141,6 +141,26 @@ describe("github_token, through the extension host", () => {
     expect(answer.text).toMatch(/owner's own GitHub token/);
     expect(requests).toEqual([]);
     expect(host.describe().join("\n")).toMatch(/the owner's own GitHub token as it is/);
+  });
+
+  it("falls back to the owner's token where no App is installed, and says so", async () => {
+    const { host } = await start(
+      { app: "slave", "token-env": "GH", repos: ["zmij/teleclaude", "zmij/elsewhere"] },
+      { slave: { "app-id": 366444116, key: "/k/slave.pem" } },
+    );
+    const answer = await host.callTool("github_token", { repo: "zmij/elsewhere" }, CALLER);
+    expect(answer.error).toBeUndefined();
+    expect(answer.data).toMatchObject({ token: FAKE_OWN_TOKEN, as: "personal" });
+    expect(String((answer.data as { note?: unknown }).note)).toMatch(
+      /isn't installed on zmij\/elsewhere, so this is the bot owner's own token/,
+    );
+    expect(answer.text).toMatch(/Note: the GitHub App slave isn't installed on zmij\/elsewhere/);
+    expect(host.describe().join("\n")).toMatch(
+      /no App is installed on zmij\/elsewhere: sessions get the owner's own token there/,
+    );
+    const refused = await host.callTool("github_token", { repo: "zmij/secret" }, CALLER);
+    expect(refused).toMatchObject({ error: true });
+    expect(refused.text).toMatch(/zmij\/secret isn't configured for this bot/);
   });
 
   it("reads for app routes with the App's token when the bot has no token source", async () => {

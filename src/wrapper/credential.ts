@@ -65,7 +65,7 @@ async function tokenOf(
   args: CredentialArgs,
   repo: string | undefined,
   deps: CredentialDeps,
-): Promise<{ token: string } | { problem: string }> {
+): Promise<{ token: string; note?: string } | { problem: string }> {
   const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
   if (sessionId === undefined || sessionId === "") {
     return {
@@ -89,7 +89,8 @@ async function tokenOf(
   if (typeof token !== "string" || token === "" || /\s/.test(token)) {
     return { problem: "the bot answered without a token (is its GitHub extension up to date?)" };
   }
-  return { token };
+  const note = answer.data?.note;
+  return { token, ...(typeof note === "string" && note !== "" && { note }) };
 }
 
 /** `teleclaude git-credential [--bot=..] [--repo=..] [--app=..] <get|store|erase>`. */
@@ -117,6 +118,9 @@ export async function gitCredential(args: CredentialArgs, deps: CredentialDeps):
     );
     return 1;
   }
+  if (got.note !== undefined) {
+    deps.err(`teleclaude git-credential: ${got.note}`);
+  }
   deps.out(`username=x-access-token\npassword=${got.token}\n`);
   return 0;
 }
@@ -127,6 +131,9 @@ export async function githubToken(args: CredentialArgs, deps: CredentialDeps): P
   if ("problem" in got) {
     deps.err(`teleclaude github-token: ${got.problem}`);
     return 1;
+  }
+  if (got.note !== undefined) {
+    deps.err(`teleclaude github-token: ${got.note}`);
   }
   deps.out(`${got.token}\n`);
   return 0;

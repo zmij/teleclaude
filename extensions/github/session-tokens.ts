@@ -5,10 +5,14 @@
  * - **No App:** the bot's own token (its token source), as it is: the session
  *   acts as the owner on GitHub, and status says so.
  * - **With Apps** (`extensions.github.app`): an installation token of the
- *   first of the bot's Apps installed on the repository, with every
- *   permission that installation grants. The session acts as the App's bot.
+ *   first of the bot's Apps installed on the repository, narrowed to that
+ *   repository, with every permission the installation grants there. The
+ *   session acts as the App's bot. On a configured repository none of the
+ *   Apps is installed on, the bot's own token, saying so.
  *
- * Tokens are minted once and handed out until shortly before they expire.
+ * Only the repositories the bot is configured for (`extensions.github.repos`)
+ * get a token. Tokens are minted once and handed out until shortly before they
+ * expire.
  * They are Secrets: never logged, never in an error.
  */
 
@@ -38,6 +42,8 @@ export interface SessionToken {
   /** When it expires (ISO), when GitHub said. */
   expiresAt?: string;
   as: TokenOwner;
+  /** Said to the session with the token: why it isn't what it might expect. */
+  note?: string;
 }
 
 /** A refusal for the session: the message says why, and never holds a token or key. */
@@ -45,6 +51,8 @@ export class TokenRefusal extends Error {}
 
 export interface SessionTokensDeps {
   apps: GithubAppConfig[];
+  /** The repositories the bot is configured for (owner/name, lower case). */
+  repos: string[];
   /** The bot's own token from its token source, when it has one. */
   ownToken?: () => Promise<Secret | undefined>;
   /** Replaced in tests; never the real GitHub there. */
@@ -76,9 +84,12 @@ export class SessionTokens {
   readonly #keys = new Map<string, KeyObject>();
   /** `<app> <owner/name>` → where it is installed. */
   readonly #installations = new Map<string, Installation>();
-  /** `<app> <installation id>` → its token. */
+  /** `<app> <installation id> <owner/name>` → its token, narrowed to that repository. */
   readonly #tokens = new Map<string, SessionToken & { until: number }>();
   readonly #minting = new Map<string, Promise<SessionToken>>();
+  readonly #looking = new Map<string, Promise<Installation | undefined>>();
+  /** Configured repositories none of the Apps is installed on, as last seen. */
+  readonly #uncovered = new Set<string>();
 
   constructor(deps: SessionTokensDeps) {
     this.#deps = deps;
@@ -95,7 +106,16 @@ export class SessionTokens {
   describe(): string {
     if (this.usesApps) {
       const names = this.#deps.apps.map((app) => app.name).join(", ");
-      return `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
+      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
+      const uncovered = this.#deps.repos.filter((repo) => this.#uncovered.has(repo));
+      if (uncovered.length === 0) {
+        return line;
+      }
+      return `${line}; no App is installed on ${uncovered.join(", ")}: ${
+        this.#deps.ownToken === undefined
+          ? "sessions get no token there (install the App)"
+          : "sessions get the owner's own token there"
+      }`;
     }
     return "sessions get the owner's own GitHub token as it is (github_token, teleclaude git-credential): they act as the owner on GitHub";
   }
@@ -107,6 +127,13 @@ export class SessionTokens {
   async token(repo?: string, app?: string): Promise<SessionToken> {
     if (repo !== undefined && !GITHUB_REPO.test(repo)) {
       throw new TokenRefusal(`${JSON.stringify(repo)} is not owner/name`);
+    }
+    if (repo !== undefined && !this.#deps.repos.includes(repo.toLowerCase())) {
+      throw new TokenRefusal(
+        `${repo.toLowerCase()} isn't configured for this bot (its extensions.github.repos${
+          this.#deps.repos.length === 0 ? " lists none" : `: ${this.#deps.repos.join(", ")}`
+        })`,
+      );
     }
     const apps = this.#deps.apps;
     if (apps.length === 0) {
@@ -137,13 +164,64 @@ export class SessionTokens {
     for (const candidate of candidates) {
       const installation = await this.#installation(candidate, lower);
       if (installation !== undefined) {
-        return this.#mint(candidate, installation);
+        if (app === undefined) {
+          this.#uncovered.delete(lower);
+        }
+        return this.#mint(candidate, installation, lower);
       }
     }
     const names = candidates.map((a) => a.name).join(", ");
-    throw new TokenRefusal(
-      `${candidates.length === 1 ? `the GitHub App ${names} isn't` : `none of the bot's GitHub Apps (${names}) is`} installed on ${lower}: install it there`,
-    );
+    const notInstalled = `${candidates.length === 1 ? `the GitHub App ${names} isn't` : `none of the bot's GitHub Apps (${names}) is`} installed on ${lower}`;
+    if (app !== undefined) {
+      throw new TokenRefusal(`${notInstalled}: install it there`);
+    }
+    this.#uncovered.add(lower);
+    // A configured repository no App covers: the bot's own token, saying so.
+    const own = await this.#deps.ownToken?.();
+    if (own === undefined) {
+      throw new TokenRefusal(
+        `${notInstalled}, and the bot has no token of its own to fall back to: install the App on ${lower}`,
+      );
+    }
+    this.#deps.log?.("github.session_token.fallback", "no App installed: the owner's own token", {
+      repo: lower,
+    });
+    return {
+      token: own,
+      as: { kind: "personal" },
+      note: `${notInstalled}, so this is the bot owner's own token: you act as the owner on GitHub there. Install the App on ${lower} to act as the App.`,
+    };
+  }
+
+  /**
+   * Looks up which configured repositories none of the Apps is installed on,
+   * for status. Errors are logged, never thrown.
+   */
+  async checkCoverage(): Promise<void> {
+    if (!this.usesApps) {
+      return;
+    }
+    for (const repo of this.#deps.repos) {
+      try {
+        let covered = false;
+        for (const app of this.#deps.apps) {
+          if ((await this.#installation(app, repo)) !== undefined) {
+            covered = true;
+            break;
+          }
+        }
+        if (covered) {
+          this.#uncovered.delete(repo);
+        } else {
+          this.#uncovered.add(repo);
+        }
+      } catch (error) {
+        this.#deps.log?.("github.session_token.coverage.failed", "couldn't check an App", {
+          repo,
+          error: (error as Error).message,
+        });
+      }
+    }
   }
 
   /** Where `app` is installed for `repo`; undefined where it isn't. */
@@ -153,6 +231,22 @@ export class SessionTokens {
     if (known !== undefined && this.#now() - known.at < INSTALLATION_MS) {
       return known;
     }
+    const pending = this.#looking.get(key);
+    if (pending !== undefined) {
+      return pending;
+    }
+    const looking = this.#lookUp(app, repo, key).finally(() => {
+      this.#looking.delete(key);
+    });
+    this.#looking.set(key, looking);
+    return looking;
+  }
+
+  async #lookUp(
+    app: GithubAppConfig,
+    repo: string,
+    key: string,
+  ): Promise<Installation | undefined> {
     // Not installed is never remembered: an App installed a minute ago works at once.
     const answer = await this.#call(app, `/repos/${repo}/installation`, undefined, repo);
     if (answer === undefined) {
@@ -172,8 +266,12 @@ export class SessionTokens {
     return installation;
   }
 
-  async #mint(app: GithubAppConfig, installation: Installation): Promise<SessionToken> {
-    const key = `${app.name} ${installation.id}`;
+  async #mint(
+    app: GithubAppConfig,
+    installation: Installation,
+    repo: string,
+  ): Promise<SessionToken> {
+    const key = `${app.name} ${installation.id} ${repo}`;
     const held = this.#tokens.get(key);
     if (held !== undefined && this.#now() < held.until) {
       const { until: _until, ...token } = held;
@@ -188,6 +286,9 @@ export class SessionTokens {
         app,
         `/app/installations/${installation.id}/access_tokens`,
         "POST",
+        undefined,
+        // Narrowed to the repository asked for (its name, without the owner).
+        { repositories: [repo.slice(repo.indexOf("/") + 1)] },
       )) as
         | {
             token?: unknown;
@@ -230,6 +331,7 @@ export class SessionTokens {
       this.#deps.log?.("github.session_token.minted", "minted a GitHub App token for sessions", {
         app: app.name,
         installation: installation.id,
+        repo,
       });
       return token;
     })().finally(() => {
@@ -248,6 +350,7 @@ export class SessionTokens {
     path: string,
     method: "POST" | undefined,
     repo?: string,
+    body?: unknown,
   ): Promise<unknown> {
     const jwt = appJwt(app.appId, await this.#key(app), this.#now());
     let response: Response;
@@ -261,7 +364,9 @@ export class SessionTokens {
           authorization: `Bearer ${jwt}`,
           "x-github-api-version": "2022-11-28",
           "user-agent": "teleclaude",
+          ...(body !== undefined && { "content-type": "application/json" }),
         },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       });
     } catch (error) {
       throw new TokenRefusal(`GitHub couldn't be reached: ${(error as Error).name}`);
@@ -354,6 +459,7 @@ export function describeToken(token: SessionToken, repo: string | undefined): st
     `GitHub token${repo === undefined ? "" : ` for ${repo}`}, ${as}${
       token.expiresAt === undefined ? "" : `; it expires at ${token.expiresAt}`
     }.`,
+    ...(token.note === undefined ? [] : [`Note: ${token.note}`]),
     token.token.reveal(),
     "",
     "Use it as GH_TOKEN for gh, or let git get it itself with `teleclaude git-credential` (the teleclaude:extensions skill says how). Keep it out of files, commits, logs and messages.",

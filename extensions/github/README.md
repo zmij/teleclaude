@@ -87,10 +87,13 @@ The extension helps create an App through GitHub's
   result and `teleclaude git-credential`. `doctor` and status say plainly that sessions get the
   user's own token.
 - **With an App:** sessions get installation tokens the extension mints, and act as the App's bot.
-  A token carries every permission the App's installation grants; it is minted once per
-  installation and handed out until five minutes before it expires. When none of the bot's Apps
-  is installed on the repository, the session is told so (it never falls back to the owner's
-  token).
+  A token is narrowed to the one repository asked for and carries every permission the App's
+  installation grants there; it is minted once per App and repository and handed out until five
+  minutes before it expires. When none of the bot's Apps is installed on a configured repository,
+  the session gets the owner's own token if the bot has one, with a note saying so (and status
+  names those repositories), else a refusal saying to install the App there.
+- **Only configured repositories:** a token for a repository outside `repos` is refused, with or
+  without Apps.
 
 Both are built (`session-tokens.ts`, the `github_token` tool, and `teleclaude git-credential` and
 `teleclaude github-token` in the core); the guide is

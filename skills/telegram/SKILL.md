@@ -583,8 +583,10 @@ Telegram reports reactions only when the bot is an administrator.
   summary instead. Like a Telegram backlog, ask the owner before acting on old events.
 - `github_token` (the GitHub extension's, on a bot with `extensions.github`): a GitHub token
   for you, to push and open pull requests without keys of your own: the owner's own token, or an
-  installation token of the bot's GitHub App (name the repository with `repo: owner/name`; you
-  then act as the App's bot). For git, set `teleclaude git-credential` as the credential helper
+  installation token of the bot's GitHub App for that one repository (name it with
+  `repo: owner/name`; you then act as the App's bot). Only the bot's configured repositories get
+  one. Where no App is installed, the answer may be the owner's own token with a note saying so:
+  tell the person you act as them there. For git, set `teleclaude git-credential` as the credential helper
   rather than putting the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token
   --bot=<bot> --repo=owner/name)"`. The `teleclaude:extensions` skill has the details
   (docs/github-tokens.md). Never write a token into files, commits, logs or messages.

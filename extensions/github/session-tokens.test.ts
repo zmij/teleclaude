@@ -79,10 +79,13 @@ function fakeGithub(installed: Record<string, number>, now: () => number) {
   };
 }
 
+const REPOS = ["zmij/teleclaude", "zmij/other", "zmij/elsewhere"];
+
 function setUp(
   apps: GithubAppConfig[],
   installed: Record<string, number> = {},
   own?: () => Promise<Secret | undefined>,
+  repos: string[] = REPOS,
 ) {
   let now = T0;
   const clock = () => now;
@@ -90,6 +93,7 @@ function setUp(
   const logs: string[] = [];
   const tokens = new SessionTokens({
     apps,
+    repos,
     ...(own !== undefined && { ownToken: own }),
     fetch: github.fetch,
     now: clock,
@@ -107,7 +111,7 @@ function setUp(
 }
 
 describe("SessionTokens with the bot's GitHub Apps", () => {
-  it("mints an installation token with the installation's permissions, signed as the App", async () => {
+  it("mints an installation token narrowed to the repository, signed as the App", async () => {
     const { tokens, github } = setUp([SLAVE], { "366444116 zmij/teleclaude": 77 });
     const token = await tokens.token("Zmij/TeleClaude");
     expect(token.token.reveal()).toBe(`${FAKE}_1`);
@@ -122,8 +126,8 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
       "GET /repos/zmij/teleclaude/installation",
       "POST /app/installations/77/access_tokens",
     ]);
-    // No body: no narrowing, the token carries what the installation grants (write included).
-    expect(github.calls[1]?.body).toBeUndefined();
+    // Narrowed to the one repository; every permission the installation grants (write included).
+    expect(github.calls[1]?.body).toEqual({ repositories: ["teleclaude"] });
     const [header, payload, signature] = (
       github.calls[0]?.auth.slice("Bearer ".length) ?? ""
     ).split(".") as [string, string, string];
@@ -172,6 +176,64 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     expect((await tokens.token("zmij/other", "slave")).as).toMatchObject({ app: "slave" });
   });
 
+  it("mints one token per repository, each narrowed to it", async () => {
+    const { tokens, github } = setUp([SLAVE], {
+      "366444116 zmij/teleclaude": 77,
+      "366444116 zmij/other": 77,
+    });
+    const a = await tokens.token("zmij/teleclaude");
+    const b = await tokens.token("zmij/other");
+    expect(a.token.reveal()).not.toBe(b.token.reveal());
+    expect(github.calls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([
+      { repositories: ["teleclaude"] },
+      { repositories: ["other"] },
+    ]);
+  });
+
+  it("refuses a repository the bot isn't configured for, whatever is installed", async () => {
+    const { tokens, github } = setUp(
+      [SLAVE],
+      { "366444116 zmij/secret": 77 },
+      async () => new Secret("ghp_owner_fake"),
+    );
+    await expect(tokens.token("zmij/secret")).rejects.toThrow(
+      /zmij\/secret isn't configured for this bot \(its extensions.github.repos: zmij\/teleclaude/,
+    );
+    expect(github.calls).toEqual([]);
+  });
+
+  it("falls back to the owner's own token on a configured repository no App is on, saying so", async () => {
+    const { tokens, logs } = setUp(
+      [OTHER, SLAVE],
+      { "366444116 zmij/teleclaude": 77 },
+      async () => new Secret("ghp_owner_fake"),
+    );
+    const token = await tokens.token("zmij/elsewhere");
+    expect(token.token.reveal()).toBe("ghp_owner_fake");
+    expect(token.as).toEqual({ kind: "personal" });
+    expect(token.note).toMatch(
+      /none of the bot's GitHub Apps \(other, slave\) is installed on zmij\/elsewhere, so this is the bot owner's own token/,
+    );
+    expect(describeToken(token, "zmij/elsewhere")).toMatch(/Note: none of the bot's GitHub Apps/);
+    expect(tokens.describe()).toMatch(
+      /no App is installed on zmij\/elsewhere: sessions get the owner's own token there/,
+    );
+    expect(logs.join("\n")).not.toContain("ghp_owner_fake");
+    // Naming an App asks for that App: no fallback.
+    await expect(tokens.token("zmij/elsewhere", "slave")).rejects.toThrow(
+      /the GitHub App slave isn't installed on zmij\/elsewhere: install it there/,
+    );
+  });
+
+  it("names the configured repositories no App covers in status, once checked", async () => {
+    const { tokens } = setUp([SLAVE], { "366444116 zmij/teleclaude": 77 });
+    expect(tokens.describe()).not.toMatch(/no App is installed/);
+    await tokens.checkCoverage();
+    expect(tokens.describe()).toMatch(
+      /no App is installed on zmij\/other, zmij\/elsewhere: sessions get no token there \(install the App\)/,
+    );
+  });
+
   it("refuses, saying why: no repository, an App the bot lacks, none installed, GitHub's no", async () => {
     const { tokens, github } = setUp([OTHER, SLAVE], { "42 zmij/teleclaude": 1 });
     await expect(tokens.token()).rejects.toThrow(/name the repository/);
@@ -180,7 +242,7 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
       /no GitHub App third \(its Apps: other, slave\)/,
     );
     await expect(tokens.token("zmij/elsewhere")).rejects.toThrow(
-      /none of the bot's GitHub Apps \(other, slave\) is installed on zmij\/elsewhere/,
+      /none of the bot's GitHub Apps \(other, slave\) is installed on zmij\/elsewhere, and the bot has no token of its own to fall back to: install the App on zmij\/elsewhere/,
     );
     await expect(tokens.token("zmij/elsewhere", "slave")).rejects.toThrow(
       /the GitHub App slave isn't installed/,
@@ -208,11 +270,14 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
 });
 
 describe("SessionTokens without an App", () => {
-  it("hands out the owner's own token as it is, for any repository or none", async () => {
+  it("hands out the owner's own token as it is, for a configured repository or none", async () => {
     const { tokens, github } = setUp([], {}, async () => new Secret("ghp_owner_fake"));
     expect((await tokens.token()).token.reveal()).toBe("ghp_owner_fake");
     const forRepo = await tokens.token("zmij/teleclaude");
     expect(forRepo.as).toEqual({ kind: "personal" });
+    expect(forRepo.note).toBeUndefined();
+    await expect(tokens.token("zmij/secret")).rejects.toThrow(/isn't configured for this bot/);
+    await tokens.checkCoverage();
     expect(github.calls).toEqual([]);
     expect(tokens.describe()).toMatch(/the owner's own GitHub token as it is.*act as the owner/);
   });

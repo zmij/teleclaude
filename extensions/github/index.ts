@@ -120,6 +120,7 @@ export function githubExtension(
       if (proxy !== undefined) {
         tokens = new SessionTokens({
           apps: config.apps,
+          repos: access?.repos ?? [],
           ownToken: () => proxy.ownToken(),
           ...(options.fetch !== undefined && { fetch: options.fetch }),
           ...(options.now !== undefined && { now: options.now }),
@@ -128,6 +129,8 @@ export function githubExtension(
         });
         handle.tokens = tokens;
         registerTokenTool(sdk, tokens);
+        // Which configured repositories no App covers, for status; never in the way of starting.
+        void tokens.checkCoverage();
       }
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
@@ -375,6 +378,7 @@ function registerTokenTool(sdk: ExtensionSdk<GithubConfig>, tokens: SessionToken
           token: token.token.reveal(),
           ...(token.expiresAt !== undefined && { expiresAt: token.expiresAt }),
           as: token.as.kind === "app" ? { app: token.as.app } : "personal",
+          ...(token.note !== undefined && { note: token.note }),
         },
       };
     },

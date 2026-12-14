@@ -46,6 +46,18 @@ describe("teleclaude git-credential", () => {
     ]);
   });
 
+  it("says on stderr when the token is the owner's own fallback, still answering git", async () => {
+    const note = "no App is installed on zmij/teleclaude, so this is the bot owner's own token";
+    const io = deps(GET, { text: "a token", data: { token: FAKE, note } });
+    expect(await gitCredential({ operation: "get" }, io.value)).toBe(0);
+    expect(io.out.join("")).toBe(`username=x-access-token\npassword=${FAKE}\n`);
+    expect(io.err).toEqual([`teleclaude git-credential: ${note}`]);
+    const printed = deps("", { text: "a token", data: { token: FAKE, note } });
+    expect(await githubToken({ repo: "zmij/teleclaude" }, printed.value)).toBe(0);
+    expect(printed.out).toEqual([`${FAKE}\n`]);
+    expect(printed.err).toEqual([`teleclaude github-token: ${note}`]);
+  });
+
   it("leaves other hosts and protocols to git's other helpers", async () => {
     for (const stdin of [
       "protocol=https\nhost=gitlab.com\npath=a/b.git\n",
