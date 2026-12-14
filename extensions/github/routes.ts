@@ -148,7 +148,8 @@ async function userRoute(
     return failure(405, "bad_request", `${action} answers POST`);
   }
   if (action === "start") {
-    const asked = (request.body as { return?: unknown } | null | undefined)?.return;
+    const body = request.body as { return?: unknown; githubApp?: unknown } | null | undefined;
+    const asked = body?.return;
     const returnTo = asked === undefined ? app.mountPath : returnPathOf(asked, app.mountPath);
     if (returnTo === undefined) {
       return failure(
@@ -157,9 +158,24 @@ async function userRoute(
         `return must be a path inside ${app.mountPath}, without a fragment`,
       );
     }
+    // Which of the bot's GitHub Apps the person signs in through is the page's choice;
+    // with none named, the bot's only sign-in App.
+    const named = body?.githubApp;
+    if (named !== undefined && typeof named !== "string") {
+      return failure(
+        400,
+        "bad_request",
+        "githubApp must be the name of one of the bot's GitHub Apps",
+      );
+    }
+    const chosen = users.signInApp(named);
+    if ("reason" in chosen) {
+      return failure(400, "bad_request", chosen.reason);
+    }
     const started = users.start({
       userId: person.userId,
       app: app.id,
+      githubApp: chosen.app,
       sessionHash: person.session,
       redirectUri: `${app.url}_tc/github/callback`,
       returnTo,

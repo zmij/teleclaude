@@ -24,7 +24,9 @@ export const USAGE = `Usage:
       sidecar as this account and pass the connection through stdin/stdout.
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
-      session it runs in (the bot owner's own token, or the bot's GitHub App's).
+      session it runs in: an installation token of the bot's GitHub App named by --app
+      (without --app, the first of the bot's Apps installed on the repository), or, on a
+      bot without Apps, the bot's configured token (token-env, token-file or token-command).
       Set it up with: git config credential.https://github.com.helper '!teleclaude
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]

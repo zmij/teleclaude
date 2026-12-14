@@ -2,13 +2,15 @@
  * GitHub tokens for the sessions attached to the bot (README.md#whom-sessions-act-as),
  * so a session on any host can push and open pull requests without keys of its own:
  *
- * - **No App:** the bot's own token (its token source), as it is: the session
- *   acts as the owner on GitHub, and status says so.
- * - **With Apps** (`extensions.github.app`): an installation token of the
- *   first of the bot's Apps installed on the repository, narrowed to that
+ * - **No App:** the bot's configured token (token-env, token-file or
+ *   token-command), as it is. Whose it is the extension can't know: status
+ *   and the answers name its source.
+ * - **With Apps** (`extensions.github.apps`): an installation token of the App
+ *   the caller names (choosing is the caller's), or, naming none, of the first
+ *   of the bot's Apps installed on the repository; narrowed to that
  *   repository, with every permission the installation grants there. The
  *   session acts as the App's bot. On a configured repository none of the
- *   Apps is installed on, the bot's own token, saying so.
+ *   Apps is installed on, the bot's configured token, saying so.
  *
  * Only the repositories the bot is configured for (`extensions.github.repos`)
  * get a token. Tokens are minted once and handed out until shortly before they
@@ -19,8 +21,7 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { Secret } from "../../src/shared/config.js";
-import { GITHUB_REPO } from "./access.js";
-import type { GithubAppConfig } from "./config.js";
+import { GITHUB_REPO, type GithubAppConfig, type GithubTokenSource } from "./access.js";
 import { GITHUB_API } from "./proxy.js";
 
 /** Who a token acts as. */
@@ -35,7 +36,25 @@ export type TokenOwner =
       /** "all" or "selected": the installation's repositories. */
       repositories?: string;
     }
-  | { kind: "personal" };
+  /** The bot's configured token, from this source: whose it is isn't known. */
+  | { kind: "configured"; source?: ConfiguredSource };
+
+/** The config key a configured token comes from. */
+export type ConfiguredSource = "token-env" | "token-file" | "token-command";
+
+/** The config key of a token source. */
+export function configuredSource(token: GithubTokenSource): ConfiguredSource {
+  return token.kind === "env"
+    ? "token-env"
+    : token.kind === "file"
+      ? "token-file"
+      : "token-command";
+}
+
+/** How the configured token is named to sessions and in status. */
+export function configuredToken(source: ConfiguredSource | undefined): string {
+  return `the bot's configured GitHub token${source === undefined ? "" : ` (${source})`}`;
+}
 
 export interface SessionToken {
   token: Secret;
@@ -53,8 +72,10 @@ export interface SessionTokensDeps {
   apps: GithubAppConfig[];
   /** The repositories the bot is configured for (owner/name, lower case). */
   repos: string[];
-  /** The bot's own token from its token source, when it has one. */
+  /** The bot's configured token from its token source, when it has one. */
   ownToken?: () => Promise<Secret | undefined>;
+  /** Where that token is configured (named in status and answers). */
+  ownSource?: ConfiguredSource;
   /** Replaced in tests; never the real GitHub there. */
   fetch?: typeof fetch;
   now?: () => number;
@@ -114,10 +135,18 @@ export class SessionTokens {
       return `${line}; no App is installed on ${uncovered.join(", ")}: ${
         this.#deps.ownToken === undefined
           ? "sessions get no token there (install the App)"
-          : "sessions get the owner's own token there"
+          : `sessions get ${configuredToken(this.#deps.ownSource)} there`
       }`;
     }
-    return "sessions get the owner's own GitHub token as it is (github_token, teleclaude git-credential): they act as the owner on GitHub";
+    return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to`;
+  }
+
+  /** The configured token, as a session's answer carries it. */
+  #configured(): TokenOwner {
+    return {
+      kind: "configured",
+      ...(this.#deps.ownSource !== undefined && { source: this.#deps.ownSource }),
+    };
   }
 
   /**
@@ -139,14 +168,14 @@ export class SessionTokens {
     if (apps.length === 0) {
       if (app !== undefined) {
         throw new TokenRefusal(
-          "this bot uses no GitHub App: sessions get the owner's own token (leave app out)",
+          `this bot has no GitHub App: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`,
         );
       }
       const own = await this.#deps.ownToken?.();
       if (own === undefined) {
         throw new TokenRefusal("the bot's GitHub token couldn't be read (see its status)");
       }
-      return { token: own, as: { kind: "personal" } };
+      return { token: own, as: this.#configured() };
     }
     if (repo === undefined) {
       throw new TokenRefusal(
@@ -183,13 +212,15 @@ export class SessionTokens {
         `${notInstalled}, and the bot has no token of its own to fall back to: install the App on ${lower}`,
       );
     }
-    this.#deps.log?.("github.session_token.fallback", "no App installed: the owner's own token", {
-      repo: lower,
-    });
+    this.#deps.log?.(
+      "github.session_token.fallback",
+      "no App installed: the bot's configured token",
+      { repo: lower },
+    );
     return {
       token: own,
-      as: { kind: "personal" },
-      note: `${notInstalled}, so this is the bot owner's own token: you act as the owner on GitHub there. Install the App on ${lower} to act as the App.`,
+      as: this.#configured(),
+      note: `${notInstalled}, so this is ${configuredToken(this.#deps.ownSource)}, not an App's: you act on GitHub as whoever it belongs to there. Install the App on ${lower} to act as the App.`,
     };
   }
 
@@ -444,8 +475,8 @@ export function appJwt(appId: string, key: KeyObject, now: number): string {
 /** The token's text for the session's model: whose it is, when it ends, and how to use it. */
 export function describeToken(token: SessionToken, repo: string | undefined): string {
   const as =
-    token.as.kind === "personal"
-      ? "the bot owner's own GitHub token: you act as the owner on GitHub"
+    token.as.kind === "configured"
+      ? `${configuredToken(token.as.source)}, not an App's: you act on GitHub as whoever it belongs to`
       : `an installation token of the GitHub App ${token.as.app}${
           token.as.account === undefined ? "" : ` on ${token.as.account}`
         }: you act as the App's bot on GitHub${

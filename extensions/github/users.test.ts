@@ -25,11 +25,18 @@ let clock: { now: number };
 let github: FakeGithub;
 let logs: string[];
 
+function signInApp() {
+  return {
+    name: "teleclaude",
+    clientId: "Iv23liFAKEFAKE00",
+    clientSecretFile: path.join(root, "secret"),
+  };
+}
+
 function users(): GithubUsers {
   return new GithubUsers({
     config: {
-      clientId: "Iv23liFAKEFAKE00",
-      clientSecretFile: path.join(root, "secret"),
+      apps: [signInApp()],
       keyFile: path.join(root, "keys", "github-user-key"),
       actions: ["approve"],
     },
@@ -61,6 +68,7 @@ async function signIn(service: GithubUsers, user = 7001) {
     app: "board",
     sessionHash: SESSION,
     redirectUri: REDIRECT,
+    githubApp: signInApp(),
     returnTo: "/tlc/board/",
   });
   const back = github.authorize(url, user);
@@ -81,6 +89,7 @@ describe("GitHub sign-in", () => {
       app: "board",
       sessionHash: SESSION,
       redirectUri: REDIRECT,
+      githubApp: signInApp(),
       returnTo: "/tlc/board/?tab=prs",
     });
     const query = new URL(url).searchParams;
@@ -128,6 +137,7 @@ describe("GitHub sign-in", () => {
         app: "board",
         sessionHash: SESSION,
         redirectUri: REDIRECT,
+        githubApp: signInApp(),
         returnTo: "/tlc/board/",
       });
     const first = github.authorize(start().url);
@@ -191,6 +201,7 @@ describe("GitHub sign-in", () => {
       app: "board",
       sessionHash: SESSION,
       redirectUri: REDIRECT,
+      githubApp: signInApp(),
       returnTo: "/tlc/board/",
     });
     const back = github.authorize(url);
@@ -200,6 +211,7 @@ describe("GitHub sign-in", () => {
       app: "board",
       sessionHash: SESSION,
       redirectUri: REDIRECT,
+      githubApp: signInApp(),
       returnTo: "/tlc/board/",
     });
     const state = new URL(second.url).searchParams.get("state") as string;
@@ -274,6 +286,57 @@ describe("GitHub sign-in", () => {
     expect(github.revoked).toHaveLength(2);
   });
 
+  it("signs in through the App the page names, and keeps using that App for the link", async () => {
+    await writeFile(path.join(root, "other-secret"), "fake-client-secret\n", { mode: 0o600 });
+    const other = {
+      name: "other",
+      clientId: "Iv23liOTHEROTHER",
+      clientSecretFile: path.join(root, "other-secret"),
+    };
+    const urls: string[] = [];
+    const service = new GithubUsers({
+      config: {
+        apps: [signInApp(), other],
+        keyFile: path.join(root, "keys", "github-user-key"),
+        actions: [],
+      },
+      store: store.githubUsers,
+      fetch: (async (input: URL | string, init?: RequestInit) => {
+        urls.push(String(input));
+        return github.fetch(input, init);
+      }) as typeof fetch,
+      now: () => clock.now,
+    });
+    // Choosing is the page's: with two Apps, none named is refused; an unknown one too.
+    expect(service.signInApp()).toEqual({ reason: expect.stringMatching(/githubApp/) });
+    expect(service.signInApp("nope")).toEqual({ reason: expect.stringMatching(/nope/) });
+    expect(service.signInApp("other")).toEqual({ app: other });
+    // With one App, it is the default.
+    expect(users().signInApp()).toEqual({ app: signInApp() });
+
+    const { url } = service.start({
+      userId: PERSON,
+      app: "board",
+      githubApp: other,
+      sessionHash: SESSION,
+      redirectUri: REDIRECT,
+      returnTo: "/tlc/board/",
+    });
+    expect(new URL(url).searchParams.get("client_id")).toBe("Iv23liOTHEROTHER");
+    const back = github.authorize(url, 7001);
+    const done = await service.finish({
+      state: back.state,
+      code: back.code,
+      userId: PERSON,
+      app: "board",
+      sessionHash: SESSION,
+    });
+    expect(done).toMatchObject({ ok: true });
+    expect(store.githubUsers.get(PERSON)?.githubApp).toBe("other");
+    expect(await service.signOut(PERSON)).toBe(true);
+    expect(urls).toContain("https://api.github.com/applications/Iv23liOTHEROTHER/grant");
+  });
+
   it("answers canWrite from the person's own permission, and caches it for a while", async () => {
     const service = users();
     await signIn(service);
@@ -344,8 +407,7 @@ describe("approve", () => {
   it("refuses without approve in actions, and without a sign-in", async () => {
     const service = new GithubUsers({
       config: {
-        clientId: "Iv23liFAKEFAKE00",
-        clientSecretFile: path.join(root, "secret"),
+        apps: [signInApp()],
         keyFile: path.join(root, "keys", "github-user-key"),
         actions: [],
       },

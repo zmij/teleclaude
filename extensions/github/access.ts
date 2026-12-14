@@ -1,25 +1,48 @@
 /**
  * A bot's optional GitHub access (`extensions.github`, private config file
- * only): where its token comes from, or the GitHub Apps it uses (`app`, from
- * the config's `github.apps`), and which repositories apps may read through
- * the sidecar's read-only proxy (`github` routes, #186). Sessions get their
- * tokens from the same place (`github_token`, `teleclaude git-credential`).
- * The config names the token's source, never the token; the token is read
- * when needed and held in a Secret.
+ * only): the GitHub Apps bound to the bot (`apps`, the one place an App is
+ * described), or a personal token's source, and which repositories apps may
+ * read through the sidecar's read-only proxy (`github` routes, #186). The
+ * extension's operations use the Apps: sessions' tokens (`github_token`,
+ * `teleclaude git-credential`), the proxy's reads, and people's sign-in
+ * (`user-auth`). The config names files and sources, never a token or key;
+ * they are read when needed and held in a Secret.
  */
 
-/** Where the token comes from: exactly one of these. */
+/** Where a personal token comes from: exactly one of these. */
 export type GithubTokenSource =
   | { kind: "env"; name: string }
   | { kind: "file"; path: string }
   /** A program (no shell) whose stdout is the token, run again after `ttlMs`. */
   | { kind: "command"; argv: string[]; ttlMs: number };
 
+/**
+ * One GitHub App bound to the bot (an entry of `apps`). The extension mints
+ * its installation tokens itself from the key; people sign in through it when
+ * it has a client id and secret.
+ */
+export interface GithubAppConfig {
+  /** The name a caller picks it by: lower-case, unique within the bot. */
+  name: string;
+  /** The App's numeric id. */
+  appId: string;
+  /** Its private key's file (a PEM only its owner may read). */
+  keyFile: string;
+  /** Its client id, for people's sign-in (public; it is in every sign-in URL). */
+  clientId?: string;
+  /** A file holding its client secret (mode 600), for people's sign-in. */
+  clientSecretFile?: string;
+}
+
 export interface GithubAccessConfig {
-  /** The token's source; there is this, `apps`, or both. */
+  /** A personal token's source (no App); there is this, `apps`, or both. */
   token?: GithubTokenSource;
-  /** The GitHub Apps the bot uses (`app`), in order: the first installed on a repository wins. */
-  apps: string[];
+  /**
+   * The GitHub Apps bound to the bot (`apps`), in the order written. A caller
+   * names the one it wants; one that names none gets the first installed on
+   * the repository.
+   */
+  apps: GithubAppConfig[];
   /** Repositories apps may read, as lower-case owner/name (deny by default). */
   repos: string[];
   /** People signing in to GitHub as themselves inside Mini Apps (`user-auth:`), when set. */
@@ -30,16 +53,27 @@ export interface GithubAccessConfig {
 export const GITHUB_USER_ACTIONS = ["approve"] as const;
 export type GithubUserAction = (typeof GITHUB_USER_ACTIONS)[number];
 
+/** An App people can sign in through: one of `apps` with a client id and secret. */
+export interface GithubSignInApp {
+  name: string;
+  /** The App's client id (public; it is in every sign-in URL). */
+  clientId: string;
+  /** A file holding the App's client secret (mode 600). */
+  clientSecretFile: string;
+}
+
 /**
- * `github.user-auth:` (docs/design/github-user-sign-in.md): the bot's GitHub
- * App, whose web sign-in people use inside the bot's Mini Apps. The config
- * names files, never their contents.
+ * `user-auth:` (docs/design/github-user-sign-in.md): people sign in to
+ * GitHub as themselves inside the bot's Mini Apps. Its own settings are
+ * `key-file` and `actions`; the Apps people sign in through are the bot's
+ * `apps` with a client id. The config names files, never their contents.
  */
 export interface GithubUserAuthConfig {
-  /** The GitHub App's client id (public; it is in every sign-in URL). */
-  clientId: string;
-  /** A file holding the GitHub App's client secret (mode 600). */
-  clientSecretFile: string;
+  /**
+   * The Apps people may sign in through, in the order of `apps`. The page
+   * names one; with only one, it is the default.
+   */
+  apps: GithubSignInApp[];
   /** A file holding the 32-byte key the people's tokens are encrypted with; created on first use. */
   keyFile: string;
   /** The write actions apps may offer. */
@@ -53,7 +87,7 @@ export const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1
 export const DEFAULT_TOKEN_TTL_MINUTES = 50;
 
 const KEYS = [
-  "app",
+  "apps",
   "token-env",
   "token-file",
   "token-command",
@@ -61,13 +95,20 @@ const KEYS = [
   "repos",
   "user-auth",
 ];
-const USER_AUTH_KEYS = ["client-id", "client-secret-file", "key-file", "actions"];
+/** user-auth's own keys, and the older client-id and client-secret-file (read with a warning). */
+const USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
+const APP_KEYS = ["name", "app-id", "key", "client-id", "client-secret-file"];
+/** An App's name in `apps`: lower-case letters, digits and -. */
+const APP_NAME = /^[a-z0-9][a-z0-9-]{0,38}$/;
 /** GitHub client ids: an App's (Iv1./Iv23…) or an OAuth app's (hex). */
 const CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
+/** The name an older `user-auth` (client id written there) signs in through. */
+export const LEGACY_SIGN_IN_APP = "user-auth";
 
 /**
- * Parses `github:`. `resolvePath` makes token-file absolute (as the config's
- * other paths); errors are plain strings, so the caller raises its own kind.
+ * Parses `extensions.github`. `resolvePath` makes paths absolute (as the
+ * config's other paths); errors are plain strings, so the caller raises its
+ * own kind. The core warns about the older user-auth keys (config.ts).
  */
 export function parseGithubAccess(
   value: unknown,
@@ -79,6 +120,11 @@ export function parseGithubAccess(
   }
   const map = value as Record<string, unknown>;
   for (const key of Object.keys(map)) {
+    if (key === "app") {
+      throw new Error(
+        `${where}.app: the bot's GitHub Apps are listed in ${where}.apps ({name, app-id, key} each)`,
+      );
+    }
     if (!KEYS.includes(key)) {
       throw new Error(`${where}: unknown ${key} (${KEYS.join(", ")})`);
     }
@@ -86,9 +132,9 @@ export function parseGithubAccess(
   const given = ["token-env", "token-file", "token-command"].filter(
     (key) => map[key] !== undefined && map[key] !== null,
   );
-  const apps = parseAppNames(map.app, `${where}.app`);
+  const apps = parseApps(map.apps, `${where}.apps`, resolvePath);
   if (given.length > 1 || (given.length === 0 && apps.length === 0)) {
-    throw new Error(`${where} needs one of token-env, token-file or token-command, or an app`);
+    throw new Error(`${where} needs apps, or one of token-env, token-file or token-command`);
   }
   if (map["token-ttl-minutes"] !== undefined && given[0] !== "token-command") {
     throw new Error(`${where}.token-ttl-minutes is for token-command`);
@@ -149,7 +195,7 @@ export function parseGithubAccess(
   const userAuth =
     map["user-auth"] === undefined || map["user-auth"] === null
       ? undefined
-      : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath);
+      : parseUserAuth(map["user-auth"], `${where}.user-auth`, resolvePath, apps);
   return {
     ...(token !== undefined && { token }),
     apps,
@@ -158,31 +204,100 @@ export function parseGithubAccess(
   };
 }
 
-/** `app`: a name from the config's `github.apps`, or a list of them, in order. */
-function parseAppNames(value: unknown, where: string): string[] {
+/**
+ * `apps`: the GitHub Apps bound to the bot, a list of `{name, app-id, key}`,
+ * each with `client-id` and `client-secret-file` when people sign in through it.
+ */
+function parseApps(
+  value: unknown,
+  where: string,
+  resolvePath: (file: string, where: string) => string,
+): GithubAppConfig[] {
   if (value === undefined || value === null) {
     return [];
   }
-  const list = typeof value === "string" ? [value] : value;
-  if (!Array.isArray(list) || list.length === 0) {
-    throw new Error(`${where} must name a GitHub App of github.apps, or list them`);
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`${where} must list the bot's GitHub Apps ({name, app-id, key} each)`);
   }
-  const names: string[] = [];
-  for (const name of list) {
-    if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(name)) {
-      throw new Error(`${where}: ${JSON.stringify(name)} is not an App name of github.apps`);
+  const apps: GithubAppConfig[] = [];
+  value.forEach((entry, index) => {
+    const app = parseApp(entry, `${where}[${index}]`, resolvePath);
+    if (apps.some((other) => other.name === app.name)) {
+      throw new Error(`${where}: two Apps are named ${app.name}; names must differ`);
     }
-    if (!names.includes(name)) {
-      names.push(name);
+    apps.push(app);
+  });
+  return apps;
+}
+
+function parseApp(
+  value: unknown,
+  where: string,
+  resolvePath: (file: string, where: string) => string,
+): GithubAppConfig {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be a map with name, app-id and key`);
+  }
+  const map = value as Record<string, unknown>;
+  for (const key of Object.keys(map)) {
+    if (!APP_KEYS.includes(key)) {
+      throw new Error(`${where}: unknown ${key} (${APP_KEYS.join(", ")})`);
     }
   }
-  return names;
+  const name = map.name;
+  if (typeof name !== "string" || !APP_NAME.test(name)) {
+    throw new Error(`${where}.name must name the App (lower-case letters, digits and -)`);
+  }
+  const at = `${where} (${name})`;
+  const id = map["app-id"];
+  const appId = typeof id === "number" ? String(id) : id;
+  if (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId)) {
+    throw new Error(`${at}.app-id must be the App's numeric id (on its settings page)`);
+  }
+  const key = map.key;
+  if (typeof key !== "string" || key.trim() === "") {
+    throw new Error(`${at}.key must be the path of the App's private key (.pem)`);
+  }
+  const keyFile = resolvePath(key.trim(), `${at}.key`);
+  const signIn = parseClient(map, at, resolvePath);
+  return { name, appId, keyFile, ...signIn };
+}
+
+/** An App's client id and secret's file (both or neither), for people's sign-in. */
+function parseClient(
+  map: Record<string, unknown>,
+  where: string,
+  resolvePath: (file: string, where: string) => string,
+): { clientId?: string; clientSecretFile?: string } {
+  const hasClientId = map["client-id"] !== undefined && map["client-id"] !== null;
+  const hasSecret = map["client-secret-file"] !== undefined && map["client-secret-file"] !== null;
+  if (!hasClientId && !hasSecret) {
+    return {};
+  }
+  if (hasClientId !== hasSecret) {
+    throw new Error(
+      `${where}: client-id and client-secret-file go together (for people's sign-in)`,
+    );
+  }
+  const clientId = map["client-id"];
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
+    throw new Error(`${where}.client-id must be the GitHub App's client id`);
+  }
+  const secret = map["client-secret-file"];
+  if (typeof secret !== "string" || secret.trim() === "") {
+    throw new Error(`${where}.client-secret-file must be the path of a file`);
+  }
+  return {
+    clientId,
+    clientSecretFile: resolvePath(secret.trim(), `${where}.client-secret-file`),
+  };
 }
 
 function parseUserAuth(
   value: unknown,
   where: string,
   resolvePath: (file: string, where: string) => string,
+  apps: GithubAppConfig[],
 ): GithubUserAuthConfig {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${where} must be a map`);
@@ -190,24 +305,38 @@ function parseUserAuth(
   const map = value as Record<string, unknown>;
   for (const key of Object.keys(map)) {
     if (!USER_AUTH_KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (${USER_AUTH_KEYS.join(", ")})`);
+      throw new Error(`${where}: unknown ${key} (key-file, actions)`);
     }
   }
-  const clientId = map["client-id"];
-  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
-    throw new Error(`${where}.client-id must be the GitHub App's client id`);
-  }
-  const file = (key: string): string => {
-    const raw = map[key];
-    if (typeof raw !== "string" || raw.trim() === "") {
-      throw new Error(`${where}.${key} must be the path of a file`);
+  const signIn: GithubSignInApp[] = apps.flatMap((app) =>
+    app.clientId !== undefined && app.clientSecretFile !== undefined
+      ? [{ name: app.name, clientId: app.clientId, clientSecretFile: app.clientSecretFile }]
+      : [],
+  );
+  // The older form: the sign-in App's client id and secret written in user-auth
+  // (still read; the core warns that they belong on the App's entry in apps).
+  const legacy = parseClient(map, where, resolvePath);
+  if (legacy.clientId !== undefined && legacy.clientSecretFile !== undefined) {
+    if (!signIn.some((app) => app.clientId === legacy.clientId)) {
+      signIn.push({
+        name: LEGACY_SIGN_IN_APP,
+        clientId: legacy.clientId,
+        clientSecretFile: legacy.clientSecretFile,
+      });
     }
-    return resolvePath(raw.trim(), `${where}.${key}`);
-  };
-  const clientSecretFile = file("client-secret-file");
-  const keyFile = file("key-file");
-  if (clientSecretFile === keyFile) {
-    throw new Error(`${where}: client-secret-file and key-file must be different files`);
+  }
+  if (signIn.length === 0) {
+    throw new Error(
+      `${where}: people sign in through one of the bot's apps with client-id and client-secret-file; none has them`,
+    );
+  }
+  const raw = map["key-file"];
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new Error(`${where}.key-file must be the path of a file`);
+  }
+  const keyFile = resolvePath(raw.trim(), `${where}.key-file`);
+  if (signIn.some((app) => app.clientSecretFile === keyFile)) {
+    throw new Error(`${where}: key-file must differ from the Apps' client-secret-file`);
   }
   const rawActions = map.actions ?? [];
   if (!Array.isArray(rawActions)) {
@@ -224,5 +353,5 @@ function parseUserAuth(
       actions.push(action as GithubUserAction);
     }
   }
-  return { clientId, clientSecretFile, keyFile, actions };
+  return { apps: signIn, keyFile, actions };
 }

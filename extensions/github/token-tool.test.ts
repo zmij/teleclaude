@@ -13,6 +13,8 @@ import { type GithubExtensionHandle, githubExtension } from "./index.js";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const FAKE_APP_TOKEN = "ghs_fake_app_token_for_tests";
 const FAKE_OWN_TOKEN = "ghp_fake_owner_token_for_tests";
+/** One of the bot's GitHub Apps, as `extensions.github.apps` lists it. */
+const SLAVE = { name: "slave", "app-id": 366444116, key: "/k/slave.pem" };
 const CALLER: Caller = { identity: "id-1", roles: [], maySendTo: () => true };
 
 describe("github_token, through the extension host", () => {
@@ -35,8 +37,8 @@ describe("github_token, through the extension host", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  /** The extension on a bot with `access` (and the config's `apps`); GitHub is a fake. */
-  async function start(access: Record<string, unknown>, apps?: Record<string, unknown>) {
+  /** The extension on a bot with `access` (its `extensions.github`); GitHub is a fake. */
+  async function start(access: Record<string, unknown>) {
     const requests: { path: string; auth: string }[] = [];
     const fetchFake = (async (input: URL | string, init?: RequestInit) => {
       const url = new URL(String(input));
@@ -82,10 +84,7 @@ describe("github_token, through the extension host", () => {
       sections: [
         {
           name: "github",
-          value: {
-            access,
-            ...(apps !== undefined && { apps, appsAt: "config: github.apps" }),
-          },
+          value: { access },
           where: "config: test",
         },
       ],
@@ -101,10 +100,7 @@ describe("github_token, through the extension host", () => {
   }
 
   it("gives a session the App's installation token, as text and as data, and status says whose", async () => {
-    const { host, requests } = await start(
-      { app: "slave", repos: ["zmij/teleclaude"] },
-      { slave: { "app-id": 366444116, key: "/k/slave.pem" } },
-    );
+    const { host, requests } = await start({ apps: [SLAVE], repos: ["zmij/teleclaude"] });
     expect(host.tools().map((tool) => tool.name)).toContain("github_token");
     const answer = await host.callTool("github_token", { repo: "zmij/teleclaude" }, CALLER);
     expect(answer.error).toBeUndefined();
@@ -127,36 +123,40 @@ describe("github_token, through the extension host", () => {
   });
 
   it("refuses without a repository when the bot uses an App", async () => {
-    const { host } = await start({ app: "slave" }, { slave: { "app-id": 1, key: "/k/slave.pem" } });
+    const { host } = await start({ apps: [SLAVE] });
     const answer = await host.callTool("github_token", {}, CALLER);
     expect(answer).toMatchObject({ error: true });
     expect(answer.text).toMatch(/name the repository/);
     expect(answer.data).toBeUndefined();
   });
 
-  it("gives the owner's own token without an App, and status says so plainly", async () => {
+  it("gives the bot's configured token without an App, and status names its source", async () => {
     const { host, requests } = await start({ "token-env": "GH", repos: ["zmij/teleclaude"] });
     const answer = await host.callTool("github_token", {}, CALLER);
-    expect(answer.data).toEqual({ token: FAKE_OWN_TOKEN, as: "personal" });
-    expect(answer.text).toMatch(/owner's own GitHub token/);
+    expect(answer.data).toEqual({ token: FAKE_OWN_TOKEN, as: { configured: "token-env" } });
+    expect(answer.text).toMatch(/the bot's configured GitHub token \(token-env\)/);
+    expect(answer.text).not.toMatch(/owner's/);
     expect(requests).toEqual([]);
-    expect(host.describe().join("\n")).toMatch(/the owner's own GitHub token as it is/);
+    expect(host.describe().join("\n")).toMatch(
+      /the bot's configured GitHub token \(token-env\) as it is/,
+    );
   });
 
-  it("falls back to the owner's token where no App is installed, and says so", async () => {
-    const { host } = await start(
-      { app: "slave", "token-env": "GH", repos: ["zmij/teleclaude", "zmij/elsewhere"] },
-      { slave: { "app-id": 366444116, key: "/k/slave.pem" } },
-    );
+  it("falls back to the bot's configured token where no App is installed, and says so", async () => {
+    const { host } = await start({
+      apps: [SLAVE],
+      "token-env": "GH",
+      repos: ["zmij/teleclaude", "zmij/elsewhere"],
+    });
     const answer = await host.callTool("github_token", { repo: "zmij/elsewhere" }, CALLER);
     expect(answer.error).toBeUndefined();
-    expect(answer.data).toMatchObject({ token: FAKE_OWN_TOKEN, as: "personal" });
+    expect(answer.data).toMatchObject({ token: FAKE_OWN_TOKEN, as: { configured: "token-env" } });
     expect(String((answer.data as { note?: unknown }).note)).toMatch(
-      /isn't installed on zmij\/elsewhere, so this is the bot owner's own token/,
+      /isn't installed on zmij\/elsewhere, so this is the bot's configured GitHub token \(token-env\)/,
     );
     expect(answer.text).toMatch(/Note: the GitHub App slave isn't installed on zmij\/elsewhere/);
     expect(host.describe().join("\n")).toMatch(
-      /no App is installed on zmij\/elsewhere: sessions get the owner's own token there/,
+      /no App is installed on zmij\/elsewhere: sessions get the bot's configured GitHub token \(token-env\) there/,
     );
     const refused = await host.callTool("github_token", { repo: "zmij/secret" }, CALLER);
     expect(refused).toMatchObject({ error: true });
@@ -164,10 +164,7 @@ describe("github_token, through the extension host", () => {
   });
 
   it("reads for app routes with the App's token when the bot has no token source", async () => {
-    const { handle, requests } = await start(
-      { app: "slave", repos: ["zmij/teleclaude"] },
-      { slave: { "app-id": 1, key: "/k/slave.pem" } },
-    );
+    const { handle, requests } = await start({ apps: [SLAVE], repos: ["zmij/teleclaude"] });
     const answer = await handle.proxy?.get("zmij/teleclaude", [], new URLSearchParams());
     expect(answer?.status).toBe(200);
     const read = requests.find((request) => request.path === "/repos/zmij/teleclaude");

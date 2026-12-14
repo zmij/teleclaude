@@ -47,7 +47,8 @@ describe("teleclaude git-credential", () => {
   });
 
   it("says on stderr when the token is the owner's own fallback, still answering git", async () => {
-    const note = "no App is installed on zmij/teleclaude, so this is the bot owner's own token";
+    const note =
+      "no App is installed on zmij/teleclaude, so this is the bot's configured GitHub token (token-command)";
     const io = deps(GET, { text: "a token", data: { token: FAKE, note } });
     expect(await gitCredential({ operation: "get" }, io.value)).toBe(0);
     expect(io.out.join("")).toBe(`username=x-access-token\npassword=${FAKE}\n`);

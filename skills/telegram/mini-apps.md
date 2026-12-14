@@ -61,7 +61,8 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
   `api.github.com` from the page. Only the owner adds the token, in `config.yaml`
   ([docs/apps.md](../../docs/apps.md#github-routes)); never ask for one in chat;
 - `github-user`: people sign in to GitHub as themselves (`{"type": "github-user", "repo":
-  "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn()`, `signOut()`,
+  "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn({githubApp})` (the
+  bot's GitHub App people sign in through, by name; optional when the bot has only one), `signOut()`,
   and `approve(number, headSha)` when the owner allows it with `actions: [approve]`). Ask the
   person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
   `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat

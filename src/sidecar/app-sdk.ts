@@ -382,7 +382,10 @@ export async function connect(options = {}) {
           return request(base + "me");
         },
         async signIn(signInOptions = {}) {
-          const { url } = await request(base + "start", jsonBody("POST", signInOptions.returnTo ? { return: signInOptions.returnTo } : {}));
+          const body = {};
+          if (signInOptions.returnTo) body.return = signInOptions.returnTo;
+          if (signInOptions.githubApp) body.githubApp = signInOptions.githubApp;
+          const { url } = await request(base + "start", jsonBody("POST", body));
           location.assign(url);
         },
         async signOut() {
@@ -551,8 +554,13 @@ export interface GithubSignIn {
   /** Why the last sign-in failed, from the address after the return: denied, expired, mismatch, github, unavailable. */
   readonly lastError?: string;
   me(): Promise<GithubMe>;
-  /** Navigates the page to GitHub's sign-in; it comes back to returnTo (default: the app's start page). */
-  signIn(options?: { returnTo?: string }): Promise<void>;
+  /**
+   * Navigates the page to GitHub's sign-in; it comes back to returnTo (default:
+   * the app's start page). githubApp names which of the bot's GitHub Apps
+   * (extensions.github.apps) to sign in through; it may be left out only when
+   * the bot has one App people can sign in through.
+   */
+  signIn(options?: { returnTo?: string; githubApp?: string }): Promise<void>;
   signOut(): Promise<void>;
   /**
    * Approves pull request \`number\` as the person, at \`sha\` (its head commit as

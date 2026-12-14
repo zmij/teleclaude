@@ -21,7 +21,7 @@ import {
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Secret } from "../../src/shared/config.js";
-import type { GithubUserAuthConfig } from "./access.js";
+import type { GithubSignInApp, GithubUserAuthConfig } from "./access.js";
 import type { GithubLinkState, GithubUserRow, GithubUserStore } from "./user-store.js";
 
 /** GitHub's web origin (sign-in, token exchange) and API origin: the only hosts asked. */
@@ -106,6 +106,8 @@ export interface GithubUsersDeps {
 interface PendingSignIn {
   userId: number;
   app: string;
+  /** The bot's GitHub App the person signs in through. */
+  githubApp: string;
   sessionHash: string;
   redirectUri: string;
   returnTo: string;
@@ -131,7 +133,8 @@ export class GithubUsers {
   /** Recent writes per person (times), for WRITE_LIMIT. */
   readonly #writes = new Map<number, number[]>();
   #key: Promise<Buffer | undefined> | undefined;
-  #secret: { value: Secret; at: number } | undefined;
+  /** Each sign-in App's client secret, by App name, re-read after a minute. */
+  readonly #secrets = new Map<string, { value: Secret; at: number }>();
 
   constructor(deps: GithubUsersDeps) {
     this.#deps = deps;
@@ -144,14 +147,45 @@ export class GithubUsers {
     return this.#deps.config.actions;
   }
 
+  /** The names of the bot's Apps people may sign in through. */
+  get signInApps(): string[] {
+    return this.#deps.config.apps.map((app) => app.name);
+  }
+
+  /**
+   * The App a sign-in goes through: the one named (the page's choice), or,
+   * named none, the bot's only sign-in App. Undefined with the reason when
+   * there is no such App, or several to choose from.
+   */
+  signInApp(name?: string): { app: GithubSignInApp } | { reason: string } {
+    const apps = this.#deps.config.apps;
+    if (name !== undefined) {
+      const app = apps.find((candidate) => candidate.name === name);
+      return app === undefined
+        ? {
+            reason: `the bot has no GitHub App ${name} to sign in through (${this.signInApps.join(", ")})`,
+          }
+        : { app };
+    }
+    const [only] = apps;
+    if (apps.length === 1 && only !== undefined) {
+      return { app: only };
+    }
+    return {
+      reason: `name the GitHub App to sign in through (githubApp): ${this.signInApps.join(", ")}`,
+    };
+  }
+
   /**
    * Starts a sign-in for a person in an app session: the authorize URL to
    * navigate to. The state is random, single-use, bound to the person, the
-   * app and the session, and lives 10 minutes in memory only.
+   * app and the session, and lives 10 minutes in memory only. `githubApp`
+   * names the bot's App to sign in through (see signInApp).
    */
   start(input: {
     userId: number;
     app: string;
+    githubApp: GithubSignInApp;
     sessionHash: string;
     redirectUri: string;
     returnTo: string;
@@ -170,14 +204,16 @@ export class GithubUsers {
     }
     const state = randomBytes(32).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
+    const { githubApp, ...rest } = input;
     this.#pending.set(state, {
-      ...input,
+      ...rest,
+      githubApp: githubApp.name,
       verifier,
       expiresAt: this.#now() + SIGN_IN_TTL_MS,
     });
     const url = new URL("/login/oauth/authorize", GITHUB_WEB);
     url.search = new URLSearchParams({
-      client_id: this.#deps.config.clientId,
+      client_id: githubApp.clientId,
       redirect_uri: input.redirectUri,
       state,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -220,14 +256,15 @@ export class GithubUsers {
     if (input.error !== undefined || input.code === undefined) {
       return this.#failed("denied", input, pending.returnTo);
     }
-    const secret = await this.#clientSecret();
+    const githubApp = this.#appNamed(pending.githubApp);
+    const secret = githubApp === undefined ? undefined : await this.#clientSecret(githubApp);
     const key = await this.#keyBuffer();
-    if (secret === undefined || key === undefined) {
+    if (githubApp === undefined || secret === undefined || key === undefined) {
       return this.#failed("unavailable", input, pending.returnTo);
     }
     const tokens = await this.#exchange(
       {
-        client_id: this.#deps.config.clientId,
+        client_id: githubApp.clientId,
         client_secret: secret.reveal(),
         code: input.code,
         redirect_uri: pending.redirectUri,
@@ -252,6 +289,7 @@ export class GithubUsers {
       state: "active",
       createdAt: now,
       lastUsedAt: now,
+      githubApp: githubApp.name,
     });
     this.#forgetCanWrite(input.userId);
     this.#log("info", "github.signin.done", "a person signed in to GitHub", {
@@ -353,22 +391,20 @@ export class GithubUsers {
     const access = key === undefined ? undefined : this.#open(key, userId, row.accessToken);
     this.#deps.store.delete(userId);
     this.#forgetCanWrite(userId);
-    const secret = await this.#clientSecret();
+    const githubApp = this.#appOf(row);
+    const secret = githubApp === undefined ? undefined : await this.#clientSecret(githubApp);
     let revoked = false;
-    if (access !== undefined && secret !== undefined) {
+    if (access !== undefined && githubApp !== undefined && secret !== undefined) {
       try {
         const response = await this.#fetch(
-          new URL(
-            `/applications/${encodeURIComponent(this.#deps.config.clientId)}/grant`,
-            GITHUB_API,
-          ),
+          new URL(`/applications/${encodeURIComponent(githubApp.clientId)}/grant`, GITHUB_API),
           {
             method: "DELETE",
             redirect: "error",
             signal: AbortSignal.timeout(TIMEOUT_MS),
             headers: {
               ...apiHeaders(),
-              authorization: `Basic ${Buffer.from(`${this.#deps.config.clientId}:${secret.reveal()}`).toString("base64")}`,
+              authorization: `Basic ${Buffer.from(`${githubApp.clientId}:${secret.reveal()}`).toString("base64")}`,
               "content-type": "application/json",
             },
             body: JSON.stringify({ access_token: access.reveal() }),
@@ -563,13 +599,19 @@ export class GithubUsers {
       this.#expire(row.userId, "the refresh token ran out");
       return undefined;
     }
-    const secret = await this.#clientSecret();
+    const githubApp = this.#appOf(row);
+    if (githubApp === undefined) {
+      // The App the person signed in through is no longer one of the bot's: sign in again.
+      this.#expire(row.userId, "the GitHub App they signed in through is no longer configured");
+      return undefined;
+    }
+    const secret = await this.#clientSecret(githubApp);
     if (secret === undefined) {
       return undefined;
     }
     const tokens = await this.#exchange(
       {
-        client_id: this.#deps.config.clientId,
+        client_id: githubApp.clientId,
         client_secret: secret.reveal(),
         grant_type: "refresh_token",
         refresh_token: refresh.reveal(),
@@ -810,24 +852,40 @@ export class GithubUsers {
     return opened;
   }
 
-  async #clientSecret(): Promise<Secret | undefined> {
+  /** The sign-in App of that name, if it is still one of the bot's. */
+  #appNamed(name: string): GithubSignInApp | undefined {
+    return this.#deps.config.apps.find((app) => app.name === name);
+  }
+
+  /**
+   * The App a stored link was made through. Links from before Apps had names
+   * carry none: they were made through the bot's one sign-in App, the first.
+   */
+  #appOf(row: GithubUserRow): GithubSignInApp | undefined {
+    return row.githubApp === undefined ? this.#deps.config.apps[0] : this.#appNamed(row.githubApp);
+  }
+
+  async #clientSecret(app: GithubSignInApp): Promise<Secret | undefined> {
     const now = this.#now();
-    if (this.#secret !== undefined && now - this.#secret.at < SECRET_REREAD_MS) {
-      return this.#secret.value;
+    const cached = this.#secrets.get(app.name);
+    if (cached !== undefined && now - cached.at < SECRET_REREAD_MS) {
+      return cached.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile)(this.#deps.config.clientSecretFile))
+      const raw = (await (this.#deps.readFile ?? readFile)(app.clientSecretFile))
         .toString("utf8")
         .trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
-      this.#secret = { value: new Secret(raw), at: now };
-      return this.#secret.value;
+      const value = new Secret(raw);
+      this.#secrets.set(app.name, { value, at: now });
+      return value;
     } catch (cause) {
       // Only the error's kind: the file's contents are the secret.
       this.#log("warn", "github.secret.failed", "the GitHub App's client secret couldn't be read", {
         error: (cause as Error).name,
+        app: app.name,
       });
       return undefined;
     }
