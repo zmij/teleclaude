@@ -253,4 +253,13 @@ describe("the watch tables", () => {
     expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 49 });
     check.close();
   });
+
+  it("counts the dropped events of a source that keeps no cursor row here", () => {
+    let dropped = 0;
+    for (let n = 1; n <= 4; n += 1) {
+      dropped += store.watch.enqueue("probe", "x", `{"n":${n}}`, T0, 2);
+    }
+    expect(dropped).toBe(2);
+    expect(store.watch.queueCounts("probe").get("x")).toEqual({ queued: 2, dropped: 2 });
+  });
 });
