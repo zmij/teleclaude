@@ -41,8 +41,8 @@ for `connect`, `disconnect`, `restart` and `status`.
 ## In Telegram: the bot's own commands
 
 The sidecar answers these itself, without involving a session. This is the canonical list. The
-config, a project file and a session's commands all refuse these names (a project file that names
-one has none of its commands loaded).
+config and a project file (the commands a session brings when it attaches) refuse these names (a
+project file that names one has none of its commands loaded).
 
 | Command                            | Who            | What it does                                                                                                               |
 | ---------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -83,7 +83,9 @@ menu. Each command is answered in one of three ways:
 The configuration is in [Telegram commands](configuration.md#telegram-commands). To add one:
 
 1. Declare it under `commands:` in the config (or the settings file), or in the project's
-   `.claude/teleclaude.md`.
+   `.claude/teleclaude.md`. A command a session answers goes to the front desk unless it is typed
+   in a session's topic or replies to a session's message, also when a project file declared it:
+   give it `session:` (or `role:`) to send it to a particular session from anywhere.
 2. Make it take effect: restart the sidecar (`/teleclaude restart`) after changing the config; run
    `/teleclaude connect` again in the session after changing the project file.
 3. Check the bot's menu in Telegram, and `/teleclaude status`.

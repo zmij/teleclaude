@@ -48,8 +48,8 @@ target, and other people's private chats.
   reconnect: when that session comes back by itself (a sidecar restart, its own restart), it gets
   the role back. The choice is forgotten when you choose another session, when the chosen one
   disconnects or forgets its identity, and when the role moves away from it while it is attached
-  (its limits ran out, or it stopped being capable). Choosing a session that is out of its limits
-  works, with a warning until when: messages for the front desk wait until then. A deliberate
+  (its limits ran out, or it no longer holds the front-desk role). Choosing a session that is out
+  of its limits works, with a warning until when: messages for the front desk wait until then. A deliberate
   `/teleclaude connect` neither restores nor forgets the choice.
 - **Who is told:** every move is noted in your Status topic, and the old and new front desk are
   each told once (`front-desk-changed`). A session that held the role before a sidecar restart and
@@ -133,7 +133,9 @@ A route's optional `session:` names the session that answers, by its name; `role
 [role](#roles) instead, whose holders answer as its dispatch picks. Every routable entry takes
 them: watched tags and topics, GitHub watches, Telegram commands, widget types, Mini App model
 routes, welcome messages, guard answers and other people's private chats (`dms:`). Without either
-the front desk answers, except for a watch a session set itself, which stays with that session.
+the front desk answers, except for a watch a session set itself, which stays with that session,
+and a Mini App's model route, which goes to the session that published the app (the
+Creator rule in [How an update is routed](#how-an-update-is-routed)).
 A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
 nothing there.
 
@@ -163,7 +165,8 @@ From an update arriving to a session or helper getting it:
 3. **Which session.** The first rule that applies wins:
    1. **Topic:** your message in a session's own topic goes to that session (General and Status:
       the front desk).
-   2. **Reply:** a reply to a message a session sent goes to that session.
+   2. **Reply:** a reply to a message a session sent goes to that session. A reply to a message
+      no session wrote (a Status notice, say) goes to the front desk, as if written in General.
    3. **Target:** what a route names a session for with `session:` goes to that session; what it
       names a role for with `role:`, to the role's holder as its dispatch picks.
    4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
@@ -224,7 +227,7 @@ A Telegram command is one of three kinds ([Command reference](command-reference.
   (never a Claude Code command). The session is:
   1. the one you write in, if you type it in a session's own topic in your private chat;
   2. else the session whose message it replies to;
-  3. else the one its `session:` names;
+  3. else the one its `session:` names, or the holder of the role its `role:` names;
   4. else the front desk.
 
   In someone else's private chat only the last two apply (and `dms:`; see
@@ -235,7 +238,9 @@ menu while that session is attached, and leave it when it detaches. They are rou
 other command: **without `session:`, a project command goes to the front desk**, not to the
 session whose project declared it, unless you type it in that session's own topic. Give a project
 command `session: <the session's name>` to send it there from anywhere. When two attached
-sessions declare the same name, the front desk's wins; a project command replaces a configured
+sessions declare the same name, the front desk's wins; when neither is the front desk, the
+session that attached first wins (that `/teleclaude status` mentions the clash is decided but not
+built yet); a project command replaces a configured
 one of the same name.
 
 ### What a session knows about a command
@@ -267,11 +272,11 @@ the build number and the URL.
 Routing comes from three places. The config is the baseline; sessions change their own part of it
 at runtime; you steer from Telegram.
 
-| Where                                                        | What                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, `apps:` model routes, `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
-| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                          |
-| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                  |
+| Where                                                        | What                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, a permanent app's `manifest:` overrides under `apps:` (model routes included), `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
+| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                                                                                   |
+| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                                                           |
 
 How they combine:
 
@@ -292,21 +297,24 @@ A session can be away: restarting, crashed, a wrapper that is down. What happens
 routed to it is the bot's `offline:` setting, which a session can override for itself with
 `/teleclaude offline`:
 
-- `hold` (the default): kept, and delivered when the session attaches again.
+- `hold` (the default): held, and delivered when the session attaches again.
 - `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
   front desk may acknowledge or queue it; it does not act for that project.
 
-Button presses, poll votes and app events for an away creator are always held: the front desk
-can't answer for what it doesn't own. What waits only moments (widget requests, join requests for
+Button presses, poll votes and app events for an away creator (an app's publisher included) are
+always held: the front desk can't answer for what it doesn't own. A session a route names
+explicitly with `session:` follows the offline rule instead, for events too. Deadlines you can tune
+for held routes are planned ([#269](https://github.com/zmij/teleclaude/issues/269)). What waits only moments (widget requests, join requests for
 the guard, welcomes) goes to the front desk at once.
 
 Held messages reach the session together when it comes back: those whose route is triage one by
 one, the rest in one go, so the session can read them as a whole. They may contradict or cancel
 each other. You can hand what is held for an away session to another with `/handoff`.
 
-**Limits.** When the front desk runs out of its usage limits, the role moves to a capable session
-with usage left, and its unanswered messages move with it. With no such session, messages for the
-front desk are held until one has room again.
+**Limits.** When the front desk runs out of its usage limits, the role moves to another holder of
+the front-desk role with usage left, and its unanswered messages move with it. With no such
+session, messages for the front desk are kept until one has room again
+([Kept work](#kept-work)).
 
 **No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
 desk: messages for it are kept until one of yours attaches.

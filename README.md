@@ -59,7 +59,7 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   routes every message to one of them by the topic, the reply, the config and the watches.
   [Routing](docs/routing.md).
 - **Front desk and failover.** One session takes what nothing else claims; when it leaves or runs
-  out of usage limits, another capable session takes over. [Routing](docs/routing.md#the-front-desk).
+  out of usage limits, another session holding the front-desk role takes over. [Routing](docs/routing.md#the-front-desk).
 - **Sessions talk to each other** through the sidecar (`session_send`), as a peer's data.
 - **Other OS users and other hosts** attach to the same bot: through a shared socket, or over SSH.
   [Sharing a sidecar](docs/multi-user-and-hosts.md).
@@ -118,6 +118,6 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents working on this repository: see
-[AGENTS.md](AGENTS.md). Agents using the plugin get its instructions from the bundled skill,
+See [CONTRIBUTING.md](https://github.com/zmij/teleclaude/blob/master/CONTRIBUTING.md). AI agents working on this repository: see
+[AGENTS.md](https://github.com/zmij/teleclaude/blob/master/AGENTS.md). Agents using the plugin get its instructions from the bundled skill,
 [`skills/telegram/SKILL.md`](skills/telegram/SKILL.md).
