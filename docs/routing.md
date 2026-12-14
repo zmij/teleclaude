@@ -61,6 +61,8 @@ A **role** says what a session is for on a bot ([design](design/roles.md)). The 
 `roles:` defines them ([configuration](configuration.md)); `front-desk` is built in, and
 `generic` means no role. A session can hold several; with none set it holds the bot's default
 role (`roles.default`, generic unless set). On a bot with one session, roles change nothing.
+Choosing among a role's holders by what each session runs on, has and is for (OS, Codex, a tag) is
+proposed in [session facts, capabilities and tags](design/session-metadata.md).
 
 - **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
   its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`
