@@ -322,6 +322,24 @@ ${extra}`);
     expect(roles?.defined.get("front-desk")).toEqual({ dispatch: "one-active", offline: "hold" });
     const plain = bot("    roles:\n      coder: { dispatch: all }")?.roles;
     expect(plain?.default).toBe("generic");
+    // What its holders must or should have: warnings for the owner, never routing.
+    const conditioned = bot(
+      '    roles:\n      dev:\n        dispatch: pick\n        require: os=linux|darwin\n        prefer: [capability=codex, "mode=headless"]',
+    )?.roles;
+    expect(conditioned?.defined.get("dev")).toEqual({
+      dispatch: "pick",
+      require: [{ key: "os", values: ["linux", "darwin"] }],
+      prefer: [
+        { key: "capability", values: ["codex"] },
+        { key: "mode", values: ["headless"] },
+      ],
+    });
+    expect(() => bot("    roles:\n      dev: { dispatch: all, require: cpu=fast }")).toThrow(
+      /roles\.dev\.require: "cpu" is not a key/,
+    );
+    expect(() => bot("    roles:\n      dev: { dispatch: all, prefer: os }")).toThrow(
+      /is not a condition/,
+    );
     expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
   });
 

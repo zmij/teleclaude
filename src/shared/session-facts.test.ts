@@ -5,6 +5,7 @@ import {
   collectFacts,
   factLines,
   factsSummary,
+  parseCapabilities,
   parsePeriodicFacts,
   parseReportedFacts,
   parseStoredFacts,
@@ -79,6 +80,42 @@ describe("collectFacts", () => {
       arch: "x64",
       osVersion: "6.8.0-34-generic",
     });
+  });
+});
+
+describe("capabilities", () => {
+  it("parses names separated by commas or a list: lower case, no repeats", () => {
+    expect(parseCapabilities(" Codex, xcode,,codex ")).toEqual(["codex", "xcode"]);
+    expect(parseCapabilities(["docker", "gpu"])).toEqual(["docker", "gpu"]);
+    expect(() => parseCapabilities("has space")).toThrow(/is not a capability/);
+    expect(() => parseCapabilities([1])).toThrow(/a list of names/);
+    expect(() => parseCapabilities(Array.from({ length: 33 }, (_, i) => `c${i}`))).toThrow(
+      /at most 32/,
+    );
+  });
+
+  it("collects the wrapper's and the plugin option's, skipping what isn't a name", () => {
+    expect(
+      collectFacts({
+        ...HOST,
+        env: { TELECLAUDE_CAPABILITIES: "codex,bad name" },
+        capabilities: "xcode, codex",
+      }).capabilities,
+    ).toEqual(["codex", "xcode"]);
+    expect(collectFacts({ ...HOST, env: {}, capabilities: "" }).capabilities).toBeUndefined();
+  });
+
+  it("are reported, stored and shown with the facts", () => {
+    expect(parseReportedFacts({ capabilities: ["codex"] })).toEqual({ capabilities: ["codex"] });
+    expect(() => parseReportedFacts({ capabilities: ["a b"] })).toThrow(/is not a capability/);
+    expect(parseStoredFacts(JSON.stringify({ os: "linux", capabilities: ["codex"] }))).toEqual({
+      os: "linux",
+      capabilities: ["codex"],
+    });
+    expect(parseStoredFacts(JSON.stringify({ capabilities: "a b" }))).toEqual({});
+    const facts: SessionFacts = { os: "linux", capabilities: ["codex", "xcode"] };
+    expect(factLines(facts, 0)).toContain("capabilities: codex, xcode");
+    expect(factsSummary(facts)).toBe("linux · codex, xcode");
   });
 });
 

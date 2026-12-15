@@ -13,7 +13,8 @@
 //       given at launch (`teleclaude run --role`); --was-front: the session was last told it
 //       holds the front desk (told once if it no longer does); --leads=<a,b>: the one-active
 //       roles it was last told it leads (told once of each it no longer leads); --model=<id>: the session's model,
-//       for the attribution of its posts (docs/design/fan-out.md)
+//       for the attribution of its posts (docs/design/fan-out.md); --capabilities=<a,b>: the plugin's
+//       capabilities option, reported with the facts (docs/design/session-metadata.md)
 //   node ctl.mjs session-model --session <id> --model=<id> [--bot <name>]   (the attached
 //       session's model changed: its posts name the new one)
 //   node ctl.mjs roles --session <id> --roles=<a,b> [--bot <name>]   (a person's
@@ -307,6 +308,8 @@ const options = {
   "was-front": { type: "boolean" },
   // attach: the one-active roles the session was last told it leads (comma-separated).
   leads: { type: "string" },
+  // attach: the plugin's capabilities option (comma-separated), reported with the facts.
+  capabilities: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // session-send: the files handed over with it, a JSON array of absolute paths.
@@ -1396,6 +1399,7 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
       arch: arch(),
       release: release(),
       env: process.env,
+      ...(values.capabilities !== undefined && { capabilities: values.capabilities }),
     }),
   };
 }

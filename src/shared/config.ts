@@ -90,6 +90,7 @@ import {
   type RouteSpecOptions,
   routeNames,
 } from "./routes.js";
+import { parseFilter } from "./session-filter.js";
 import {
   coveredByUsers,
   DEFAULT_RELAY_COMMAND,
@@ -4318,7 +4319,16 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
     const fields = entry === null ? {} : expectMap(entry, at);
     rejectUnknownKeys(
       fields,
-      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      [
+        "dispatch",
+        "offline",
+        "pick",
+        "instructions",
+        "instructions-file",
+        "tools",
+        "require",
+        "prefer",
+      ],
       at,
     );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : undefined);
@@ -4348,8 +4358,23 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       fields.tools === undefined || fields.tools === null
         ? undefined
         : parseRoleTools(fields.tools, `${at}.tools`);
+    const conditions = (key: "require" | "prefer") => {
+      const given = fields[key];
+      if (given === undefined || given === null) {
+        return undefined;
+      }
+      try {
+        return parseFilter(given, `${at}.${key}`);
+      } catch (error) {
+        throw new ConfigError((error as Error).message);
+      }
+    };
+    const require = conditions("require");
+    const prefer = conditions("prefer");
     defined.set(name, {
       dispatch: dispatch as RoleDispatch,
+      ...(require !== undefined && { require }),
+      ...(prefer !== undefined && { prefer }),
       ...(offline !== undefined && { offline: offline as RoleOffline }),
       ...(pick !== undefined && { pick }),
       ...(instructions !== undefined && { instructions }),

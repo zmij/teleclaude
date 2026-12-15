@@ -1395,6 +1395,11 @@ let projectFileOption = DEFAULT_PROJECT_FILE;
 let permissionRelayOption = false;
 /** The `promptFormat` option: the structured envelope (default) or prose (issue #145). */
 let promptFormatOption: "prose" | "envelope" = "envelope";
+/**
+ * The `capabilities` option: what this instance has at hand (`codex, xcode`;
+ * docs/design/session-metadata.md), reported with the facts on attach.
+ */
+let capabilitiesOption = "";
 const bots = new Map<string, BotState>();
 /**
  * Where replies go by default: the chat (and thread) of the latest message,
@@ -1808,6 +1813,8 @@ export const register: Register = (on, options) => {
       ? configured.trim()
       : DEFAULT_PROJECT_FILE;
   promptFormatOption = options.promptFormat === "prose" ? "prose" : "envelope";
+  capabilitiesOption =
+    typeof options.capabilities === "string" ? options.capabilities.trim().slice(0, 1024) : "";
 
   on("session.start", async ($, e, next) => {
     // Every step is caught and reported: a startup that fails silently leaves
@@ -8394,6 +8401,10 @@ async function attachRoleArgs($: EngineInterface, bot: string): Promise<string[]
     lastSessionModel = model;
     args.push(`--model=${model}`);
   }
+  // What this instance has at hand (the plugin's capabilities option), reported with its facts.
+  if (capabilitiesOption !== "") {
+    args.push(`--capabilities=${capabilitiesOption}`);
+  }
   return args;
 }
 
@@ -9383,6 +9394,8 @@ interface AttachedSessionView {
   viaSsh?: boolean;
   /** Its facts on one line (OS, harness, mode, load, free disk), as ctl writes them. */
   factsText?: string;
+  /** Its roles' conditions it doesn't meet (`dev requires os=linux (it reports os darwin)`). */
+  roleFit?: string[];
 }
 
 /** One line per attached session: the front desk first, this session marked. */
@@ -9414,7 +9427,8 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
       `, roles: ${roles.length === 0 ? "generic" : roles.join(", ")}` +
       (marks.length > 0 ? ` [${marks.join(", ")}]` : "") +
       (session.identity === undefined ? "" : ` — ${session.identity}`) +
-      (session.factsText === undefined ? "" : `\n    ${session.factsText}`)
+      (session.factsText === undefined ? "" : `\n    ${session.factsText}`) +
+      (session.roleFit ?? []).map((issue) => `\n    ⚠ ${issue}`).join("")
     );
   });
 }

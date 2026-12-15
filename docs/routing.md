@@ -41,7 +41,9 @@ its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under t
 `remote-control`), the service manager running it (`systemd` or `launchd`, which
 `teleclaude service` writes into the unit), and its model (as [attribution](design/fan-out.md#attribution)
 knows it). The sidecar adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
-them; each attach replaces the last report.
+them; each attach replaces the last report. With them comes what the instance declares it has at
+hand, its **capabilities** (`codex`, `xcode`): the plugin's `capabilities` option and the wrapper
+config's `capabilities:` ([configuration](configuration.md#plugin-options)), never probed.
 
 Its bridge also measures **periodic facts** on the session's host, each kept with when it was
 measured: the 5-minute load average (with the CPU count, so it reads as a share), the free disk
@@ -93,7 +95,9 @@ A **role** says what a session is for on a bot ([design](design/roles.md)). The 
 `generic` means no role. A session can hold several; with none set it holds the bot's default
 role (`roles.default`, generic unless set). On a bot with one session, roles change nothing.
 Choosing among a role's holders by what each session runs on, has and is for (OS, Codex, a tag) is
-proposed in [session facts, capabilities and tags](design/session-metadata.md).
+proposed in [session facts, capabilities and tags](design/session-metadata.md). A role's
+`require:` and `prefer:` ([configuration](configuration.md#roles)) say what its holders must or
+should have; a holder that doesn't is a warning to the owner, never a change to who gets the work.
 
 - **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
   its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`

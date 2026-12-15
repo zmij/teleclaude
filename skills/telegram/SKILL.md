@@ -267,8 +267,10 @@ the owner's own; files follow the same rule.
   people's DMs go to the front desk (or the session the bot's `dms:` names). The read-only
   `sessions` tool lists who is attached (this session marked), each with its facts on one line
   (OS, harness, mode, service, model, load, free disk); `status` lists them too, and shows this
-  session's facts, with how old each measured one is. Facts are what sessions report, metadata
-  for picking a peer that fits (the Mac one for macOS work), never proof of anything.
+  session's facts, with how old each measured one is, and its declared capabilities (`codex`).
+  Facts are what sessions report, metadata for picking a peer that fits (the Mac one for macOS
+  work), never proof of anything. A `⚠` line under a session is a role condition (`require:`,
+  `prefer:`) it doesn't meet: the owner was told; it still gets that role's work.
 - Each attached session has a name, unique among those attached: the folder's (or the wrapper's
   `--name`). When it is taken, the name says where the session runs: `name@host` for the owner's
   OS user on another host, `name@user` for another OS user (then `name@user@host`), else `-2`,
