@@ -206,7 +206,8 @@ and it routes as `first-available`; a chooser that fails tells you once and rout
 dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast to it alone.
 `each` (the default): every holder answers on its own. `collect`: the sidecar keeps their answers
 and posts one combined reply where the message came from (for a multicast, the sender gets one
-message), each answer under its session's name, with a last line counting who answered
+message, by the multicast's deadline: five minutes unless its sender gives one), each answer
+under its session's name, with a last line counting who answered
 ([Routing: collected answers](routing.md#collected-answers)). `one` (one holder answers, by a
 claim) is designed, not built: it is refused.
 

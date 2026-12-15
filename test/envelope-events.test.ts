@@ -767,4 +767,56 @@ describe("a multicast between sessions (docs/design/fan-out.md, step 3)", () => 
     expect(comment).not.toMatch(/it is not multicast again/);
     expect(JSON.parse(json).collected).toEqual({ role: "reviewer", line: "All 1 answered." });
   });
+
+  it("tells a multicast's recipient its deadline and how much of it is left", () => {
+    const multicast = {
+      id: "mc-0123456789ab",
+      target: "role:reviewer",
+      recipients: ["alpha", "beta"],
+      skipped: [],
+      response: "collect" as const,
+    };
+    const deadline = NOW + 5 * 60_000;
+    const fresh = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          { from, text: "review?", sentAt: NOW, multicast, deadline },
+          TOOLS,
+          NOW + 60_000,
+        ),
+        "agent",
+      ),
+    );
+    expect(fresh.comment).toContain("Answer by its deadline (payload answer_by), 4m from now.");
+    expect(JSON.parse(fresh.json).answer_by).toBe(new Date(deadline).toISOString());
+    // A held copy that comes after the deadline: an answer is late.
+    const held = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          { from, text: "review?", sentAt: NOW, held: true, multicast, deadline },
+          TOOLS,
+          deadline + 2 * 60 * 60_000,
+        ),
+        "agent",
+      ),
+    );
+    expect(held.comment).toContain("passed 2h ago: an answer now is late");
+  });
+
+  it("marks a late answer to this session's multicast", () => {
+    const { comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          { from, text: "sorry", sentAt: NOW, replyTo: "mc-0123456789ab", late: true },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(comment).toMatch(/A late answer to your multicast mc-0123456789ab/);
+    expect(JSON.parse(json).late).toBe(true);
+  });
 });

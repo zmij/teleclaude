@@ -323,6 +323,8 @@ export interface MulticastResult {
   skipped: string[];
   /** The recipients line: who got it now, who it is held for, who was skipped. */
   line: string;
+  /** When its answers are due (ms since epoch), if it has a deadline. */
+  deadline?: number;
 }
 
 /**
@@ -501,6 +503,10 @@ export type SessionEvent =
        * counting who answered, passed and was skipped.
        */
       collected?: { role: string; line: string };
+      /** When the multicast it carries wants its answers by (ms since epoch). */
+      deadline?: number;
+      /** An answer that came after its multicast's deadline (its collection was finished). */
+      late?: boolean;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -897,6 +903,12 @@ type RequestKind =
       replyTo?: string;
       /** Files to hand over: copied by the sidecar into the bot's hand-off folder. */
       files?: SessionSendFile[];
+      /**
+       * A multicast's deadline, in ms from now ({@link MIN_SESSION_DEADLINE_MS}
+       * to {@link MAX_SESSION_DEADLINE_MS}): its recipients are told when to
+       * answer by; a collected multicast is finished then.
+       */
+      deadline?: number;
     }
   /** A hand-off's files (`handOff` from a session-message), for an attached session. */
   | { id: number; type: "hand-off"; sessionId: string; handOff: string }
@@ -1505,6 +1517,11 @@ export type SendMediaRequest = {
   spoiler?: boolean;
   /** Tell the session about reactions to the sent message(s). */
   notifyReactions?: boolean;
+  /**
+   * The owner's `@all` these files answer (docs/design/fan-out.md): they go
+   * where it came from, under the combined reply when its role collects.
+   */
+  fanOut?: string;
 } & EphemeralTarget &
   ButtonsOption & { format?: TextFormat };
 
@@ -1781,6 +1798,13 @@ export interface HistoryResult {
 export const MAX_SESSION_COMMANDS = 50;
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
+/** The shortest deadline a multicast takes: one second. */
+export const MIN_SESSION_DEADLINE_MS = 1000;
+/** The longest deadline a multicast takes: a day. */
+export const MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1000;
+/** A collected multicast's deadline when its sender names none: five minutes. */
+export const DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1000;
+
 /** The most files one session-send hands over. */
 export const MAX_SESSION_FILES = 10;
 /** The longest path a session-send names. */
@@ -2923,6 +2947,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("hold must be a boolean");
       }
       const files = parseSessionFiles(record.files);
+      const deadline = record.deadline;
+      if (
+        deadline !== undefined &&
+        (typeof deadline !== "number" ||
+          !Number.isSafeInteger(deadline) ||
+          deadline < MIN_SESSION_DEADLINE_MS ||
+          deadline > MAX_SESSION_DEADLINE_MS)
+      ) {
+        throw new ProtocolError("deadline must be a duration from 1s to 24h, in milliseconds");
+      }
+      if (deadline !== undefined && replyTo !== undefined) {
+        throw new ProtocolError("an answer to a multicast takes no deadline");
+      }
       return {
         id,
         type,
@@ -2932,6 +2969,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(hold === false && { hold }),
         ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files }),
+        ...(deadline !== undefined && { deadline }),
       };
     }
     case "hand-off": {
@@ -3346,6 +3384,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
         ...buttonsOption(record),
+        ...fanOutOption(record),
       };
     }
     case "poll-create":

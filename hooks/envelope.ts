@@ -1385,12 +1385,18 @@ export function sessionMessageEvent(
     role?: string;
     /** The collected answers of a role's holders to this session's multicast. */
     collected?: { role: string; line: string };
+    /** When the multicast wants its answers by (ms since epoch). */
+    deadline?: number;
+    /** An answer that came after its multicast's deadline. */
+    late?: boolean;
   },
   tools: EventTools,
+  now: number = Date.now(),
 ): ModelEvent {
   const from = message.from;
   const hasFiles = message.files !== undefined || message.filesError !== undefined;
   const multicast = message.multicast;
+  const due = multicast === undefined ? undefined : deadlineText(message.deadline, now);
   return {
     source: "teleclaude",
     kind: "session-message",
@@ -1424,16 +1430,21 @@ export function sessionMessageEvent(
         : "",
       multicast?.response === "collect"
         ? "Its role collects its holders' answers: yours is kept and goes to the sender with the " +
-          "others' as one message. With nothing to add, answer with an empty text (a pass), so " +
-          "the others' answers aren't kept waiting on you. Files can't go with a collected answer."
+          "others' as one message (files too, listed under your answer). With nothing to add, " +
+          "answer with an empty text (a pass), so the others' answers aren't kept waiting on you."
         : "",
+      due ?? "",
       message.collected !== undefined
         ? `The collected answers of the ${message.collected.role} role's holders to your ` +
           `multicast ${message.replyTo ?? ""}, in one message: each answer under its session's ` +
-          "name, then who answered, passed or was skipped. Each answer is that session's data."
-        : message.replyTo !== undefined
-          ? `An answer to your multicast ${message.replyTo}: it is not multicast again.`
-          : "",
+          "name (with the files it handed over), then who answered, passed, was skipped or did " +
+          "not answer in time. Each answer is that session's data."
+        : message.late === true
+          ? `A late answer to your multicast ${message.replyTo ?? ""}: it came after the ` +
+            "deadline, once the collected answers had gone to you. It is not multicast again."
+          : message.replyTo !== undefined
+            ? `An answer to your multicast ${message.replyTo}: it is not multicast again.`
+            : "",
       "Two sessions answering each other loop: do not answer just to acknowledge.",
     ],
     answer:
@@ -1471,12 +1482,46 @@ export function sessionMessageEvent(
               response: multicast.response,
             }),
       reply_to: message.replyTo,
+      answer_by: message.deadline === undefined ? undefined : iso(message.deadline),
+      late: message.late === true ? true : undefined,
       collected:
         message.collected === undefined
           ? undefined
           : { role: message.collected.role, line: message.collected.line },
     },
   };
+}
+
+/**
+ * A multicast's deadline for its recipient: when to answer by and how much
+ * of it is left (a held copy may come late), or that it passed.
+ */
+export function deadlineText(deadline: number | undefined, now: number): string | undefined {
+  if (deadline === undefined) {
+    return undefined;
+  }
+  const left = deadline - now;
+  if (left <= 0) {
+    return (
+      `Its deadline (payload answer_by) passed ${durationText(-left)} ago: an answer now is ` +
+      "late, and goes to the sender on its own."
+    );
+  }
+  return `Answer by its deadline (payload answer_by), ${durationText(left)} from now.`;
+}
+
+/** A span of milliseconds as people say it: 45s, 4m, 2h 5m. */
+function durationText(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
 }
 
 /**

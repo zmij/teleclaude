@@ -436,18 +436,30 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
   posting it. An empty answer is a pass: the holder has nothing to add, and the others' answers
   aren't kept waiting on it.
 - The first answer posts the combined reply where the message came from, as a reply to it; each
-  later answer edits it in place. Each answer comes under its session's name and model, in the
-  order they came, and the last line counts: `2 of 3 answered; beta passed; waiting for qa.`
-  Past Telegram's length, the reply goes on in another message.
+  later answer edits it in place. Each answer comes under its session's name and model (in
+  italics), in the order they came, with its own formatting (an answer sent as markdown or HTML
+  keeps its bold, links and code), and the last line counts:
+  `2 of 3 answered; beta passed; waiting for qa.` Past Telegram's length, the reply goes on in
+  another message, never cutting a link or other formatted span in two unless it alone is longer
+  than a message.
+- Files answer too: `send_media` with `fan_out` counts as the holder's answer (its caption is the
+  text), the combined reply lists them under its entry (`Files: shot.png`), and the files are
+  sent as a reply to the combined reply.
 - A holder that detaches or runs out of its usage limits before answering is counted as skipped
   (`qa skipped (detached)`); if it comes back and answers, the answer still counts.
 - What a holder posts elsewhere (its own topic, a chat the text asked for) is not collected.
 - **A multicast** to a collect role: the sender gets one `session-message` with the answers, once
-  every holder answered, passed or was skipped. Recipients the multicast is held for (away, out of
-  usage) count as skipped; an answer of theirs counts while the others are awaited, and after the
-  combined answer went, it goes to the sender on its own. A collected answer is text only: files
-  go to the sender by name. There is no time limit: a holder that stays attached and never
-  answers keeps the combined answer waiting.
+  every holder answered, passed or was skipped, or at the multicast's **deadline**, whichever
+  comes first. The deadline is the sender's (`session_send` `deadline`: `90s`, `5m`, `1h`; at most
+  `24h`), five minutes by default; each recipient's message carries it (`answer_by`), held copies
+  too, with how much of it is left. At the deadline the last line names who did not answer in
+  time (`1 of 3 answered; qa did not answer in time.`). Recipients the multicast is held for
+  (away, out of usage) count as skipped; an answer of theirs counts while the collection is open.
+  An answer after the combined one went goes to the sender on its own, marked late if the deadline
+  had passed. An answer's files count (files with no text are an answer, not a pass): they are
+  copied when the answer comes, go to the sender as one hand-off with the combined answer, and are
+  listed under the session's entry. A multicast to a role that does not collect, or to a list,
+  may carry a deadline too: its recipients are told, nothing else.
 - The collections are kept in memory (a week, at most 1000 of each kind). A sidecar restart ends
   them: the combined reply keeps what it had, and an answer naming a fan-out the sidecar no longer
   collects is posted on its own, where the message came from, with its attribution.

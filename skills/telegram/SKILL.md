@@ -305,7 +305,11 @@ the owner's own; files follow the same rule.
   attribute (its id, `mc-…`) and, in the payload, what it was sent to and who else got it
   (`as_role` when it named one role you hold). Answer it with `session_send` and `reply_to` set
   to that id (no `to` needed): the answer goes to the sender only, never to the others or the role
-  again. An answer to your own multicast arrives with `reply_to` set.
+  again. An answer to your own multicast arrives with `reply_to` set (and `late` when it came
+  after the deadline).
+- A multicast can carry a **deadline**: `session_send` `deadline` (`90s`, `5m`, `1h`; at most
+  `24h`). Its recipients see it as `answer_by` with what is left of it; answer before it. A
+  multicast to a role that collects gets five minutes unless you give one.
 - Files go with a message: `session_send` with `files` (absolute paths, 1 to 10, at most 50 MB
   each). The sidecar copies them when it sends, so you may change or delete yours afterwards; a
   folder is refused (tar it and send the archive). The recipient's message lists each file with a
@@ -365,7 +369,10 @@ the owner's own; files follow the same rule.
   posted with the others' as one reply (the sender of a multicast gets one message), so answer
   for yourself only. With nothing to add, send an empty text with the same id: a pass, so the
   others aren't kept waiting on you. The tool's result says it was kept, and who has answered
-  so far. A collected multicast answer is text only.
+  so far. Your formatting is kept. Files count as an answer: `send_media` with `fan_out` (the
+  caption is your text), or `session_send` with `files` and `reply_to`; they are listed under your
+  entry and go with the combined answer. A collected multicast is finished at its deadline: an
+  answer after that goes to the sender on its own, marked late.
 - Outside your own topic in the owner's chat (General, another session's topic), the sidecar
   starts your post with an italic line naming you and your model (_name · model reply_), so the
   owner sees who wrote it: don't sign your posts or open them with your own name.

@@ -226,6 +226,14 @@ export class HandOffs {
     }
   }
 
+  /** Removes a hand-off now (its files were handed on in another); one already gone is fine. */
+  async discard(id: string): Promise<void> {
+    if (!ID.test(id)) {
+      return;
+    }
+    await rm(path.join(this.#locate().dir, id), { recursive: true, force: true });
+  }
+
   /** Removes the expired hand-offs; returns how many went. */
   async sweep(): Promise<number> {
     const folder = this.#locate();
