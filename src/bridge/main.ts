@@ -8,11 +8,13 @@ import { SidecarConnection } from "../shared/client.js";
 import { DEFAULT_FACTS } from "../shared/config.js";
 import { measureDirSize, measureDisk, measureLoad } from "../shared/measure-facts.js";
 import { encode } from "../shared/ndjson.js";
+import { ensureRuntimeDir } from "../shared/paths.js";
 import { restartSidecar } from "../shared/restart.js";
 import { connectOrStartSidecar, resolveTarget, sidecarScript } from "../shared/sidecar.js";
 import { SidecarUpgrader } from "../shared/upgrade.js";
 import { readBuild } from "../shared/version.js";
 import { type BridgeOutput, REMOTE_RETRY_DELAYS_MS, runBridge } from "./bridge.js";
+import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "./budget.js";
 import { FactsReporter } from "./facts.js";
 
 /** When this build was installed: the sidecar script's mtime, if it can be read. */
@@ -84,16 +86,40 @@ async function main(): Promise<number> {
   // The periodic facts of the session's host and directory (docs/design/session-metadata.md).
   const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
   const directory = values.project || process.cwd();
+  const log = (line: string): void => {
+    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`);
+  };
+  // The account's budget, from the session's own CLI: one poll per account on this machine.
+  const budgetSource = budgetSourceOf(process.env);
+  const budgetDir =
+    budgetSource === undefined
+      ? undefined
+      : await ensureRuntimeDir().catch((error: unknown) => {
+          log(`the budget is not polled: ${(error as Error).message}`);
+          return undefined;
+        });
+  const budget =
+    budgetSource === undefined || budgetDir === undefined
+      ? undefined
+      : new BudgetPoller({
+          source: budgetSource,
+          dir: budgetDir,
+          account: budgetAccountOf(budgetSource, process.env),
+          everyMs: factsConfig.budgetEveryMs,
+          log,
+        });
   const facts = new FactsReporter({
     everyMs: factsConfig.everyMs,
     dirSizeEveryMs: factsConfig.dirSizeEveryMs,
+    budgetEveryMs: factsConfig.budgetEveryMs,
     measure: {
       load: measureLoad,
       disk: (now) => measureDisk(directory, now),
       dirSize: (signal) =>
         measureDirSize(directory, { budgetMs: factsConfig.dirSizeBudgetMs, signal }),
+      ...(budget !== undefined && { budget: () => budget.read() }),
     },
-    log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
+    log,
   });
   facts.start();
 

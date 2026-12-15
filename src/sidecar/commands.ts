@@ -129,7 +129,33 @@ export async function answerCommand(
     case "spawn":
       // The sidecar's app answers it in the owner's private chat; anywhere else, this.
       return SPAWN_USAGE;
+    case "budget_alert":
+      return budgetAlertCommand(args, context.store);
   }
+}
+
+/**
+ * `/budget_alert [on|off]`: whether the owner is told when an account's usage
+ * window reaches warning and critical (off by default, kept in the store);
+ * alone, the setting.
+ */
+export function budgetAlertCommand(args: string, store: Pick<MessageStore, "settings">): string {
+  const word = args.trim().toLowerCase();
+  if (word === "") {
+    return store.settings.budgetAlert()
+      ? "Budget alerts are on: I tell you when a session's account reaches warning (75%, or as " +
+          "its CLI says) and again at critical (90%) in a usage window. /budget_alert off stops them."
+      : "Budget alerts are off. /budget_alert on tells you when a session's account reaches " +
+          "warning and critical in a usage window.";
+  }
+  if (word !== "on" && word !== "off") {
+    return "Use /budget_alert on, /budget_alert off, or /budget_alert alone for the setting.";
+  }
+  store.settings.setBudgetAlert(word === "on");
+  return word === "on"
+    ? "Budget alerts are on: I tell you once at warning and once at critical for each usage " +
+        "window, again after it resets."
+    : "Budget alerts are off.";
 }
 
 export const SPAWN_USAGE =
@@ -305,6 +331,7 @@ export function helpText(owner: boolean): string {
       "/info: the bot's settings and its rights in groups",
       "/usage [today|7d|30d] [model|session|route|day]: tokens sessions spent through the bot",
       "/inline [on [placeholder] | off]: whether people can type @bot in any chat",
+      "/budget_alert [on|off]: whether I tell you when a session's usage window fills up",
     );
   }
   return lines.join("\n");

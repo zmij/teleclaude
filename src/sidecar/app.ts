@@ -5078,6 +5078,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       });
     },
     quietNotices: bot.quietNotices,
+    budgetAlerts: () => {
+      try {
+        return store.settings.budgetAlert();
+      } catch (error) {
+        log(`reading /budget_alert failed: ${(error as Error).message}`);
+        return false;
+      }
+    },
+    budgetAlertsSent: store.budgetAlerts,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,
     ...(bot.watch?.topics !== undefined && { topicWatches: bot.watch.topics }),

@@ -99,4 +99,45 @@ describe("the bridge's periodic facts", () => {
     expect(logs.filter((line) => line.includes("could not be reported"))).toHaveLength(1);
     facts.stop();
   });
+
+  it("reads the budget at start, at attach and every budgetEveryMs, reporting changes", async () => {
+    let reads = 0;
+    let percent = 10;
+    const sent: PeriodicFacts[] = [];
+    const facts = new FactsReporter({
+      measure: {
+        ...measure,
+        budget: async () => {
+          reads++;
+          return {
+            source: "claude",
+            windows: [{ kind: "seven_day", percent }],
+            limited: false,
+            at: 1,
+          };
+        },
+      },
+      everyMs: 5 * MINUTE,
+      dirSizeEveryMs: 30 * MINUTE,
+      budgetEveryMs: 15 * MINUTE,
+      log: (line) => logs.push(line),
+    });
+    await facts.connected(async (value) => {
+      sent.push(value);
+    });
+    facts.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    expect(sent.at(-1)?.budget?.windows[0]?.percent).toBe(10);
+    const reports = sent.length;
+    // At attach: the quick facts' report, and the same budget again (the shared cache) adds none.
+    await facts.attached();
+    expect(reads).toBe(2);
+    expect(sent).toHaveLength(reports + 1);
+    percent = 20;
+    await vi.advanceTimersByTimeAsync(15 * MINUTE);
+    expect(reads).toBe(3);
+    expect(sent.at(-1)?.budget?.windows[0]?.percent).toBe(20);
+    facts.stop();
+  });
 });
