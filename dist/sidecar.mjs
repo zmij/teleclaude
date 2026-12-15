@@ -37150,7 +37150,7 @@ function isEphemeralToBot(message, bot) {
 __name(isEphemeralToBot, "isEphemeralToBot");
 function repliesToAddressed(message, bot, access2) {
   const target = replyTarget(message);
-  if (target === void 0) {
+  if (target === void 0 || access2.ownerFanOut?.(message.chat.id, target.message_id) === true) {
     return false;
   }
   return target.from?.id === bot.id || mentionsBot(target, bot) || access2.wasAddressed?.(message.chat.id, target.message_id) === true;
@@ -49495,7 +49495,8 @@ var NOTICE_POLICY = {
   "join-queued": { quiet: true },
   "join-decided": { quiet: true },
   roles: { quiet: true },
-  budget: { quiet: false }
+  budget: { quiet: false },
+  "all-watch": { quiet: true }
 };
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
@@ -50260,6 +50261,7 @@ import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
 import path19 from "node:path";
 
 // src/sidecar/all-watch.ts
+var ALL_WATCH_UNREADABLE_FIX = "For every @all of yours there to fan out, make the bot an administrator in the group, or turn its privacy mode off in @BotFather (/setprivacy, Disable).";
 var ALL_WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS all_watches (
     chat_id    INTEGER PRIMARY KEY,
@@ -51037,6 +51039,25 @@ var BotSettingsStore = class {
   }
   setBudgetAlert(on, now = Date.now()) {
     this.#set("budget-alert", on ? "on" : "off", now);
+  }
+  /**
+   * The watched groups the owner was told the bot can't read (the group
+   * watch, server.ts), so a restart doesn't tell them again.
+   */
+  allWatchUnreadableTold() {
+    const value = this.#get("all-watch-unreadable-told");
+    if (value === void 0) {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "number" && Number.isSafeInteger(id)) : [];
+    } catch {
+      return [];
+    }
+  }
+  setAllWatchUnreadableTold(chatIds, now = Date.now()) {
+    this.#set("all-watch-unreadable-told", JSON.stringify(chatIds), now);
   }
   #get(key) {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key);
@@ -52524,6 +52545,16 @@ var SidecarServer = class {
   #fanOuts;
   /** The groups where the owner's `@all` fans out (the group watch). */
   #allWatch;
+  /** The watched groups told of as unreadable, when no store keeps them. */
+  #allWatchUnreadableTold = /* @__PURE__ */ (() => {
+    let told = [];
+    return {
+      get: /* @__PURE__ */ __name(() => told, "get"),
+      set: /* @__PURE__ */ __name((chatIds) => {
+        told = [...chatIds];
+      }, "set")
+    };
+  })();
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   #multicasts = new Multicasts();
   /**
@@ -52855,6 +52886,57 @@ var SidecarServer = class {
   /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
   watchesAll(chatId) {
     return chatId < 0 && this.#allWatch.watches(chatId);
+  }
+  /**
+   * The group watch, each watched group marked when the bot can't read its
+   * messages (privacy mode on and not an administrator there: only an `@all`
+   * that addresses the bot reaches it); and the owner told of such a group
+   * once, until something changes (the bot can read it again, or the group's
+   * watch is turned off and on again). The fix is the owner's: make the bot an
+   * administrator, or turn privacy mode off in BotFather.
+   */
+  async allWatchReport() {
+    const report = this.#allWatch.report(this.#options.groupTitle);
+    const ask = this.#options.readsGroups;
+    const keeper = this.#options.allWatchUnreadableTold ?? this.#allWatchUnreadableTold;
+    if (ask === void 0 || report.watched.length === 0 && keeper.get().length === 0) {
+      return report;
+    }
+    let reads;
+    try {
+      reads = await ask(report.watched.map((group) => group.chatId));
+    } catch (error2) {
+      this.#log(
+        `checking whether the bot reads its watched groups failed: ${error2.message}`
+      );
+      return report;
+    }
+    const told = new Set(keeper.get());
+    const unreadable = report.watched.filter(
+      (group) => reads.has(group.chatId) ? reads.get(group.chatId) === false : told.has(group.chatId)
+    );
+    const fresh = unreadable.filter((group) => !told.has(group.chatId));
+    if (fresh.length > 0 || unreadable.length !== told.size) {
+      keeper.set(unreadable.map((group) => group.chatId));
+    }
+    if (fresh.length > 0) {
+      const names = fresh.map((group) => `${group.title === void 0 ? "" : `${group.title} `}(${group.chatId})`).join(", ");
+      this.#log(
+        `group watch on where the bot can't read: ${fresh.map((g) => g.chatId).join(", ")}`
+      );
+      void this.#notice(
+        "all-watch",
+        this.#options.ownerChatId,
+        `\u26A0\uFE0F Your @all fans out in ${names}, but the bot can't read ${fresh.length === 1 ? "that group's" : "those groups'"} messages: there it sees only an @all that addresses it (one that replies to its message). ${ALL_WATCH_UNREADABLE_FIX}`
+      );
+    }
+    const hidden = new Set(unreadable.map((group) => group.chatId));
+    return {
+      ...report,
+      watched: report.watched.map(
+        (group) => hidden.has(group.chatId) ? { ...group, unreadable: true } : group
+      )
+    };
   }
   /**
    * The `@all` prefix of the owner's message in their private chat (General
@@ -56467,6 +56549,7 @@ var SidecarServer = class {
         const unknownTargets = this.unknownTargets();
         const transcription = await this.#options.transcription?.();
         const extras = await this.#options.statusExtras?.() ?? {};
+        const allWatch = await this.allWatchReport();
         this.#write(connection, {
           type: "response",
           id,
@@ -56517,6 +56600,7 @@ var SidecarServer = class {
             ...this.topicWatches.length > 0 && {
               topicWatches: this.topicWatches.map((watch) => describeTopicWatch(watch))
             },
+            ...allWatch.watched.length + allWatch.off.length > 0 && { allWatch },
             ...transcription !== void 0 && { transcription },
             connections: this.#connections.size,
             sessions: this.#attachments.size
@@ -57428,12 +57512,11 @@ var SidecarServer = class {
           }
           this.#log(`group watch ${request.action === "add" ? "on" : "off"} in ${request.chatId}`);
         }
-        const title2 = this.#options.groupTitle;
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          allWatch: this.#allWatch.report(title2)
+          allWatch: await this.allWatchReport()
         });
         return;
       }
@@ -61981,6 +62064,18 @@ var FanOutStore = class {
       recipients: new Set(recipients.map((recipient) => recipient.session_id)),
       at: row.at
     };
+  }
+  /**
+   * Whether a message is the owner's `@all` that fanned out: a fan-out came
+   * from it, and the store has it from the owner (an `all` dispatch kept as a
+   * fan-out may come from someone else).
+   */
+  fromOwner(chatId, messageId, ownerId) {
+    return this.#db.prepare(
+      `SELECT 1 FROM fan_outs f JOIN messages m
+             ON m.chat_id = f.chat_id AND m.message_id = f.message_id
+           WHERE f.chat_id = ? AND f.message_id = ? AND m.sender_id = ? LIMIT 1`
+    ).get(chatId, messageId, ownerId) !== void 0;
   }
   /** Drops the fan-outs made before `before` (the bot's retention); returns how many. */
   pruneBefore(before) {
@@ -68403,20 +68498,27 @@ async function startSidecar(deps) {
     return messageIds;
   }, "sendText");
   const adminStatus = /* @__PURE__ */ new Map();
-  const isAdmin = /* @__PURE__ */ __name(async (chatId) => {
+  const adminOrUnknown = /* @__PURE__ */ __name(async (chatId) => {
     const known = adminStatus.get(chatId);
     if (known !== void 0 && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
       return known.admin;
     }
-    let admin2 = false;
     try {
       const status = await telegram.memberStatus(chatId, identity.id);
-      admin2 = status === "administrator" || status === "creator";
+      const admin2 = status === "administrator" || status === "creator";
+      adminStatus.set(chatId, { admin: admin2, at: Date.now() });
+      return admin2;
     } catch (error2) {
       log2(`checking the bot's status in chat ${chatId} failed: ${error2.message}`);
+      return void 0;
     }
-    adminStatus.set(chatId, { admin: admin2, at: Date.now() });
-    return admin2;
+  }, "adminOrUnknown");
+  const isAdmin = /* @__PURE__ */ __name(async (chatId) => {
+    const admin2 = await adminOrUnknown(chatId);
+    if (admin2 === void 0) {
+      adminStatus.set(chatId, { admin: false, at: Date.now() });
+    }
+    return admin2 ?? false;
   }, "isAdmin");
   const planEphemeral = /* @__PURE__ */ __name(async (chatId, target) => {
     if (chatId > 0) {
@@ -69910,7 +70012,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       {
         ...access2,
         // A reply to a message that reached the session continues the conversation.
-        wasAddressed: /* @__PURE__ */ __name((chatId, messageId) => store.wasAddressed(chatId, messageId), "wasAddressed")
+        wasAddressed: /* @__PURE__ */ __name((chatId, messageId) => store.wasAddressed(chatId, messageId), "wasAddressed"),
+        // ...but not one to the owner's @all: answers to it come from the sessions.
+        ownerFanOut: /* @__PURE__ */ __name((chatId, messageId) => store.fanOuts.fromOwner(chatId, messageId, bot.ownerId), "ownerFanOut")
       },
       commands()
     );
@@ -70489,6 +70593,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
     },
     async (update) => {
+      if (update.kind === "bot" && update.new.user.id === identity.id) {
+        const admin2 = update.new.status === "administrator" || update.new.status === "creator";
+        adminStatus.set(update.chat.id, { admin: admin2, at: Date.now() });
+        if (server.watchesAll(update.chat.id)) {
+          server.allWatchReport().catch((error2) => {
+            log2(`checking the group watch failed: ${error2.message}`);
+          });
+        }
+      }
       const source = joinSourceOf(update, bot.ownerId);
       if (source !== void 0 && update.kind === "member") {
         const joiner = update.new.user;
@@ -71891,6 +72004,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: /* @__PURE__ */ __name((chatId) => store.knownGroups().find((group) => group.id === chatId)?.title, "groupTitle"),
+    readsGroups: /* @__PURE__ */ __name(async (chatIds) => {
+      const all = (await deps.telegram.describeBot()).canReadAllGroupMessages;
+      const reads = /* @__PURE__ */ new Map();
+      for (const chatId of chatIds) {
+        const admin2 = all ? true : await adminOrUnknown(chatId);
+        if (admin2 !== void 0) {
+          reads.set(chatId, admin2);
+        }
+      }
+      return reads;
+    }, "readsGroups"),
+    allWatchUnreadableTold: {
+      get: /* @__PURE__ */ __name(() => store.settings.allWatchUnreadableTold(), "get"),
+      set: /* @__PURE__ */ __name((chatIds) => store.settings.setAllWatchUnreadableTold(chatIds), "set")
+    },
     wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
     sessionTopics,
     renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {
@@ -72121,6 +72249,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   await menus;
   polls.restore();
   startPolling();
+  server.allWatchReport().catch((error2) => {
+    events.warn("all_watch.check_failed", "the group watch could not be checked", {
+      error: error2.message
+    });
+  });
   if (inlineConfig !== void 0) {
     const settings = {
       ...inlineConfig.placeholder !== void 0 && {

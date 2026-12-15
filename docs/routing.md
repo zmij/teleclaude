@@ -477,10 +477,23 @@ only when trusted, `share.trusted`).
 In a watched group your `@all` works as in your private chat: the recipients line is a quiet reply
 to it in the group, the answers reply to it (each under its [session's name](#who-wrote-it)), and
 a role with `response: collect` gets one combined reply there. Anyone else's `@all` there is
-ordinary text. Your `@all` need not address the bot, but the bot sees messages that don't
-address it only with its privacy mode off (or as a group administrator), as for
+ordinary text. Your `@all` is an instruction, in history as any other, but group members' replies
+to it reach no session for replying to it, even when it mentioned the bot: the sessions answer it.
+A reply to a session's answer still reaches that session, as any reply to its messages does, and so
+does a reply that mentions the bot.
+
+Your `@all` need not address the bot, but the bot sees messages that don't address it only with
+its privacy mode off (or as a group administrator), as for
 [tag watches](tags.md#groups-and-privacy-mode); with privacy mode on, only an `@all` that replies
-to the bot's message reaches it.
+to the bot's message reaches it. Nothing on teleclaude's side changes that: make the bot an
+administrator in the group, or turn privacy mode off in BotFather (`/setprivacy` → _Disable_).
+Where the bot can't read a watched group's messages, it says so: in `all_watch`'s result, next to
+the group in `/teleclaude status`, and once to you in Telegram for each such group (at the start,
+when you add one, or when the bot's status in it changes); not again until something changes (the
+bot can read the group again, or the group's watch is turned off and on again).
+
+`/teleclaude status` lists the bot's watched groups, the config's and yours, each on or off, with
+the group's title when the bot has seen it.
 
 ### Collected answers
 
