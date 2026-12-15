@@ -2,9 +2,10 @@
 // JSON on stdin and stdout in the current folder, attached to a Telegram bot,
 // and keeps it running (see docs/design/headless-wrapper.md).
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import {
+  chmod,
   lstat,
   mkdir,
   open,
@@ -43,10 +44,22 @@ import {
 import type { SpawnLifetime } from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
+import {
+  codexEnv,
+  codexModels,
+  type ProxyDeps,
+  proxy,
+  proxyHealth,
+  proxyPaths,
+  readProxySettings,
+  setUpCodex,
+  signInCodex,
+} from "./proxy.js";
 import { relay } from "./relay.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { join, type ShareDeps, share } from "./share.js";
@@ -411,6 +424,18 @@ async function runWrapper(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
+  let codexEnvironment: Record<string, string | undefined> | undefined;
+  if (effective.provider === "codex") {
+    const settings = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
+    if (settings === undefined) {
+      process.stderr.write(
+        "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n",
+      );
+      return 2;
+    }
+    codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
+  }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -501,12 +526,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
     signal: controller.signal,
     onSpawn: takeSpawn,
     spawnDefault: effective.spawn.lifetime,
+    ...(codexEnvironment !== undefined && { env: codexEnvironment }),
+    onPress: (label) => codex?.onPress(label) ?? false,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
       }
     },
   };
+  let codex: CodexSignIn | undefined;
   const own = startSession(common, {
     name,
     cwd,
@@ -523,6 +551,20 @@ async function runWrapper(run: RunArgs): Promise<number> {
   );
   if (configFile !== undefined) {
     log(`wrapper config: ${configFile}`);
+  }
+  if (codexEnvironment !== undefined) {
+    log(
+      `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
+    );
+    const deps = proxyDeps();
+    codex = new CodexSignIn({
+      health: () => proxyHealth(deps, proxyPaths(deps.home)),
+      signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
+      send: (text, options) => own.link.send(text, options),
+      log,
+    });
+    // The link waits until it is linked before it sends.
+    void codex.check();
   }
   if (updatedFrom !== undefined && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
@@ -638,6 +680,10 @@ interface SessionCommon {
   onSpawn: SpawnHandler;
   /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
   spawnDefault: SpawnLifetime;
+  /** More of claude's environment: Codex's. */
+  env?: Record<string, string | undefined>;
+  /** A press under one of the wrapper's own messages (Codex's); true when it was taken. */
+  onPress?: (label: string) => boolean;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
 }
@@ -679,7 +725,11 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       name: spec.name,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
-      onPress: (event) => conversation?.onButtonPress(event),
+      onPress: (event) => {
+        if (common.onPress?.(event.label) !== true) {
+          conversation?.onButtonPress(event);
+        }
+      },
       onSpawn: common.onSpawn,
       spawnDefault: common.spawnDefault,
     },
@@ -751,6 +801,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             ...common.others.map((other): [string, string[]] => [other.bot, other.roles]),
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
+          ...(common.env !== undefined && { env: common.env }),
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
@@ -814,6 +865,8 @@ async function main(): Promise<number> {
       return githubToken(parsed.credential, credentialDeps());
     case "service":
       return service(parsed.service, serviceDeps());
+    case "proxy":
+      return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -929,10 +982,130 @@ function serviceDeps(): ServiceDeps {
     nodeDir: async () => path.dirname(await nodePath()),
     loadConfig: (file) => {
       const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
-      return config?.dir === undefined ? {} : { dir: config.dir };
+      return {
+        ...(config?.dir !== undefined && { dir: config.dir }),
+        ...(config?.provider !== undefined && { provider: config.provider }),
+      };
     },
+    ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
+    setUpCodex: (dryRun) => setUpCodex(proxyDeps(), dryRun),
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
+  };
+}
+
+/** A yes-or-no question on the terminal: yes only for y or yes. */
+async function askYesNo(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await new Promise<string>((resolve) => rl.question(question, resolve));
+    return /^\s*y(es)?\s*$/i.test(answer);
+  } finally {
+    rl.close();
+  }
+}
+
+/** A file's text, or undefined when there is none. */
+async function readIfMissing(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** How long the device-code sign-in may take before it is stopped. */
+const LOGIN_TIMEOUT_MS = 20 * 60_000;
+
+/** The system as `teleclaude proxy` sees it: the service's, downloads, and CLIProxyAPI. */
+function proxyDeps(): ProxyDeps {
+  const base = serviceDeps();
+  const home = base.home;
+  // Homebrew's folders too: a service's or a GUI's PATH may not have them.
+  const extraDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+  return {
+    ...base,
+    arch: process.arch,
+    findProgram: (name) => {
+      const found = findOnPath(name, process.env.PATH, isExecutable);
+      if (found !== undefined) {
+        return found;
+      }
+      for (const dir of extraDirs) {
+        const candidate = path.join(dir, name);
+        if (isExecutable(candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    },
+    runLong: (program, args) =>
+      new Promise((resolve) => {
+        const child = spawn(program, args, { stdio: "inherit" });
+        child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
+        child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
+      }),
+    download: async (url, file) => {
+      const response = await fetch(url, { redirect: "follow" });
+      if (!response.ok) {
+        throw new Error(`${url}: HTTP ${response.status}`);
+      }
+      await writeFile(file, Buffer.from(await response.arrayBuffer()), { mode: 0o600 });
+    },
+    sha256: async (file) =>
+      createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
+    writePrivate: async (file, text) => {
+      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await writeFile(file, text, { mode: 0o600 });
+      await chmod(file, 0o600);
+    },
+    makePrivateDir: async (dir) => {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await chmod(dir, 0o700);
+    },
+    chmod: (file, mode) => chmod(file, mode),
+    randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
+    terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
+    probe: async (port, key) => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+          headers: { "x-api-key": key },
+          signal: AbortSignal.timeout(5_000),
+        });
+        return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
+      } catch (error) {
+        const cause = (error as { cause?: { code?: string } }).cause?.code;
+        return { ok: false, why: cause ?? (error as Error).message };
+      }
+    },
+    login: (binary, config, onLine, signal) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
+          cwd: home,
+          stdio: ["ignore", "pipe", "pipe"],
+          ...(signal !== undefined && { signal }),
+        });
+        const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
+        for (const stream of [child.stdout, child.stderr]) {
+          createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
+            "line",
+            onLine,
+          );
+        }
+        child.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.on("exit", (code) => {
+          clearTimeout(timer);
+          resolve(code ?? 1);
+        });
+      }),
   };
 }
 

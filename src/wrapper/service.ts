@@ -33,9 +33,17 @@ export interface ServiceArgs {
   remoteControl: boolean;
   /** --dry-run: print the file and the commands, change nothing. */
   dryRun: boolean;
+  /**
+   * --codex / --no-codex: whether the session uses Codex models through the proxy
+   * (docs/codex.md); unset: the config's model.provider, else ask when there is a terminal.
+   */
+  codex?: boolean;
   /** After `--`: claude's arguments (the wrapper passes them on after its own `--`). */
   extraArgs: string[];
 }
+
+/** The Codex proxy's service (docs/codex.md): no session's service may take its name. */
+export const PROXY_SERVICE_NAME = "proxy";
 
 /** The line that marks a unit or plist as written here: only such a file is replaced or removed. */
 export const SERVICE_MARKER = "written by teleclaude service install";
@@ -361,15 +369,25 @@ export interface ServiceDeps {
    * versioned folder when such a link exists.
    */
   nodeDir: () => Promise<string | undefined>;
-  /** The wrapper config's folder (`dir`), or throws when the file is missing or wrong. */
-  loadConfig: (file: string) => { dir?: string };
+  /**
+   * The wrapper config's folder (`dir`) and model provider, or throws when the file is
+   * missing or wrong.
+   */
+  loadConfig: (file: string) => { dir?: string; provider?: string };
+  /** Asks a yes-or-no question on the terminal; undefined when there is none. */
+  ask?: (question: string) => Promise<boolean>;
+  /**
+   * Installs the Codex proxy and signs it in (docs/codex.md); false when the proxy
+   * could not be installed (a failed sign-in is only a warning).
+   */
+  setUpCodex: (dryRun: boolean) => Promise<boolean>;
   out: (text: string) => void;
   err: (line: string) => void;
 }
 
 export type Manager = "systemd" | "launchd";
 
-function managerOf(platform: NodeJS.Platform): Manager | undefined {
+export function managerOf(platform: NodeJS.Platform): Manager | undefined {
   return platform === "linux" ? "systemd" : platform === "darwin" ? "launchd" : undefined;
 }
 
@@ -477,7 +495,9 @@ async function buildSpec(
   args: ServiceArgs,
   manager: Manager,
   deps: ServiceDeps,
-): Promise<{ ok: true; spec: ServiceSpec } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; spec: ServiceSpec; codexInConfig: boolean } | { ok: false; message: string }
+> {
   let pathValue = args.path;
   if (pathValue === undefined) {
     const nodeDir = await deps.nodeDir();
@@ -505,6 +525,7 @@ async function buildSpec(
   let command: string[];
   let name = args.name;
   let description: string;
+  let codexInConfig = false;
   if (args.remoteControl) {
     if (args.config !== undefined) {
       return { ok: false, message: "--remote-control runs claude, not the wrapper: no --config" };
@@ -533,7 +554,9 @@ async function buildSpec(
     const configFile = path.resolve(deps.cwd, args.config);
     let configDir: string | undefined;
     try {
-      configDir = deps.loadConfig(configFile).dir;
+      const loaded = deps.loadConfig(configFile);
+      configDir = loaded.dir;
+      codexInConfig = loaded.provider === "codex";
     } catch (error) {
       return { ok: false, message: (error as Error).message };
     }
@@ -558,6 +581,12 @@ async function buildSpec(
       message: `"${name}" can't be a service name: letters, digits, ".", "_" and "-", starting with a letter or digit`,
     };
   }
+  if (name === PROXY_SERVICE_NAME) {
+    return {
+      ok: false,
+      message: `"${name}" is the Codex proxy's service; give the session another --name`,
+    };
+  }
   const spec: ServiceSpec = {
     name,
     description,
@@ -569,7 +598,7 @@ async function buildSpec(
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
   }
-  return { ok: true, spec };
+  return { ok: true, spec, codexInConfig };
 }
 
 /** Prints and (unless dry) runs a command; false when it failed. */
@@ -594,6 +623,11 @@ async function step(
   return result;
 }
 
+/** The question `service install` asks when neither --codex nor the config decides. */
+export const CODEX_QUESTION =
+  "Use Codex (OpenAI) models for this session, through a local CLIProxyAPI proxy signed in " +
+  "to your ChatGPT account? [y/N] ";
+
 async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): Promise<number> {
   const built = await buildSpec(args, manager, deps);
   if (!built.ok) {
@@ -601,16 +635,53 @@ async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): 
     return 2;
   }
   const { spec } = built;
+  if (args.remoteControl && args.codex === true) {
+    deps.err("teleclaude service install: Codex models need the wrapper: --codex takes --config");
+    return 2;
+  }
+  let codex = args.codex ?? (built.codexInConfig ? true : undefined);
+  if (codex === undefined && !args.remoteControl && deps.ask !== undefined) {
+    codex = await deps.ask(CODEX_QUESTION);
+  }
+  if (codex === true) {
+    if (!(await deps.setUpCodex(args.dryRun))) {
+      deps.err(
+        "teleclaude service install: the Codex proxy could not be set up (above); the session isn't installed",
+      );
+      return 1;
+    }
+    if (!built.codexInConfig) {
+      // Before claude's arguments, if any: --codex is the wrapper's.
+      const dashes = spec.command.indexOf("--");
+      spec.command.splice(dashes === -1 ? spec.command.length : dashes, 0, "--codex");
+    }
+  }
+  if (!(await writeService(spec, manager, deps, args.dryRun))) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Writes a service's unit or plist and (re)starts it: a session's, or the Codex proxy's.
+ * Only a file written here is replaced. False when it failed (told on err).
+ */
+export async function writeService(
+  spec: ServiceSpec,
+  manager: Manager,
+  deps: ServiceDeps,
+  dryRun: boolean,
+): Promise<boolean> {
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
   if (existing !== undefined && !isOurs(manager, spec.name, existing)) {
     deps.err(
       `teleclaude service install: ${file} exists. ${notOurs(manager, spec.name, file, deps.uid)}`,
     );
-    return 1;
+    return false;
   }
   const text = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
-  if (args.dryRun) {
+  if (dryRun) {
     deps.out(`would write ${file}:\n\n${text}\n`);
   } else {
     await deps.writeFile(file, text);
@@ -618,18 +689,18 @@ async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): 
   }
   const ok =
     manager === "systemd"
-      ? await installSystemd(spec, deps, args.dryRun)
-      : await installLaunchd(spec, file, deps, args.dryRun);
+      ? await installSystemd(spec, deps, dryRun)
+      : await installLaunchd(spec, file, deps, dryRun);
   if (!ok) {
-    return 1;
+    return false;
   }
   deps.out(`\nfiles: ${file}\n`);
   deps.out(`PATH: ${pathOf(spec)}\n`);
   deps.out(`logs: ${logsHint(spec.name, manager, deps.home)}\n`);
   deps.out(
-    `${args.dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it\n`,
+    `${dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it\n`,
   );
-  return 0;
+  return true;
 }
 
 function pathOf(spec: ServiceSpec): string {

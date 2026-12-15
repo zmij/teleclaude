@@ -51,7 +51,9 @@ and report the real results.
 - `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
 - `src/wrapper/` — the headless wrapper, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
   (`bin/teleclaude`, which Claude Code puts on `PATH` in sessions; `/teleclaude install-cli` writes
-  a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`.
+  a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`. It also
+  installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
+  `docs/codex.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,

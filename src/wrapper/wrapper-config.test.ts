@@ -89,6 +89,9 @@ describe("parseWrapperConfig", () => {
     refuses("add-dirs: /one", /add-dirs must be a list/);
     refuses("add-dirs: [a, 1]", /add-dirs\[1\] must be a non-empty string/);
     refuses("model: { effort: extreme }", /model\.effort takes low, medium, high, xhigh, max/);
+    refuses("model: { provider: openai }", /model\.provider takes anthropic, codex/);
+    refuses("model: { tiers: { opus: x } }", /model\.tiers is for model\.provider: codex/);
+    refuses("model: { provider: codex, tiers: { large: x } }", /unknown key model\.tiers\.large/);
     refuses("spawn: { siblings: 2 }", /unknown key spawn\.siblings/);
     refuses("spawn: { default: forever }", /spawn\.default takes persistent, transient/);
     refuses("spawn: { root: '' }", /spawn\.root must be a non-empty string/);
@@ -101,6 +104,25 @@ describe("parseWrapperConfig", () => {
     refuses("harness: { settings: '' }", /harness\.settings must be a non-empty string/);
     refuses("dir: [unclosed", /^\/etc\/wrap\/proj\.yaml: not valid YAML/);
     expect(() => parse("dri: x")).toThrowError(WrapperConfigError);
+  });
+});
+
+describe("Codex models", () => {
+  it("reads model.provider and model.tiers, and --codex wins over the config", () => {
+    const config = parse(
+      "model: { provider: codex, name: gpt-6.3-astra, tiers: { haiku: gpt-6-luna } }",
+    );
+    expect(config.provider).toBe("codex");
+    expect(config.tiers).toEqual({ haiku: "gpt-6-luna" });
+    expect(effectiveRun(run(), config, "/launch")).toMatchObject({
+      provider: "codex",
+      model: "gpt-6.3-astra",
+      tiers: { haiku: "gpt-6-luna" },
+    });
+    expect(effectiveRun(run("--codex"), undefined, "/launch").provider).toBe("codex");
+    expect(
+      effectiveRun(run("--codex"), parse("model: { provider: anthropic }"), "/l").provider,
+    ).toBe("codex");
   });
 });
 
@@ -139,6 +161,7 @@ describe("effectiveRun", () => {
       others: [],
       configArgs: [],
       spawn: { root: "/spawns", lifetime: "persistent" },
+      provider: "anthropic",
     });
     expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
       cwd: "/work/launch",
@@ -146,6 +169,7 @@ describe("effectiveRun", () => {
       others: [],
       configArgs: [],
       spawn: { root: "/work/spawns", lifetime: "persistent" },
+      provider: "anthropic",
     });
   });
 
@@ -191,6 +215,8 @@ describe("effectiveRun", () => {
         "5",
       ],
       spawn: { root: "/etc/src/spawns", lifetime: "persistent" },
+      provider: "anthropic",
+      model: "opus",
     });
   });
 

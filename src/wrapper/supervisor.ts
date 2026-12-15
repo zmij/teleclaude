@@ -78,6 +78,8 @@ export interface SupervisorOptions {
   roles?: ReadonlyMap<string, readonly string[]>;
   /** SHELL for the session; undefined keeps the wrapper's own. */
   shell?: string;
+  /** More of claude's environment (undefined removes a variable): Codex's (docs/codex.md). */
+  env?: Readonly<Record<string, string | undefined>>;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
@@ -243,7 +245,7 @@ async function runOnce(
   resume: string | undefined,
 ): Promise<RunOutcome> {
   const startedAt = deps.now();
-  const env: Record<string, string | undefined> = {};
+  const env: Record<string, string | undefined> = { ...options.env };
   if (options.bot !== undefined) {
     env.TELECLAUDE_BOT = options.bot;
   }

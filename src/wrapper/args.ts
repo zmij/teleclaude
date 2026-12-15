@@ -3,6 +3,7 @@ import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../s
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { CredentialArgs } from "./credential.js";
 import { ownedFlag } from "./harness-args.js";
+import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
 import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
 
@@ -34,6 +35,9 @@ export const USAGE = `Usage:
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
+  teleclaude proxy install|login|status|uninstall [--dry-run]
+      The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
+      through your ChatGPT account, as a service; teleclaude proxy --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -68,6 +72,8 @@ Options of run:
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
+  --codex                   Codex (OpenAI) models through the Codex proxy, whatever the
+                            config's model.provider says (docs/codex.md)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
@@ -81,7 +87,8 @@ refused.`;
 
 export const SERVICE_USAGE = `Usage:
   teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+                     [--bot <name>] [--path <PATH>] [--codex|--no-codex] [--dry-run]
+                     [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
                      [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
@@ -106,6 +113,11 @@ Options of install:
   --path <PATH>     the service's PATH as given (default: node's and claude's folders,
                     ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
                     and the system folders; never this shell's whole PATH)
+  --codex           the session uses Codex (OpenAI) models: installs the Codex proxy
+                    (teleclaude proxy install), signs it in to ChatGPT, and runs the
+                    session with teleclaude run --codex (docs/codex.md)
+  --no-codex        Anthropic's models, without asking
+                    (default: the config's model.provider; else, in a terminal, it asks)
   --dry-run         print the file and the commands, change nothing
 
 It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
@@ -121,7 +133,8 @@ export type Parsed =
   | { kind: "relay"; bot: string }
   | { kind: "git-credential"; credential: CredentialArgs }
   | { kind: "github-token"; credential: CredentialArgs }
-  | { kind: "service"; service: ServiceArgs };
+  | { kind: "service"; service: ServiceArgs }
+  | { kind: "proxy"; action: ProxyAction; dryRun: boolean };
 
 export interface RunArgs {
   /** --config: the wrapper config's path, as given. */
@@ -146,6 +159,8 @@ export interface RunArgs {
   /** --role, repeatable: the session's roles on the bot (docs/design/roles.md), in order. */
   roles: string[];
   debug: boolean;
+  /** --codex: Codex models through the proxy (docs/codex.md), whatever the config says. */
+  codex: boolean;
   extraArgs: string[];
 }
 
@@ -231,7 +246,15 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     "--bot": "bot",
     "--path": "path",
   } as const;
-  const installOnly = new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
+  const installOnly = new Set([
+    "--config",
+    "--dir",
+    "--bot",
+    "--path",
+    "--remote-control",
+    "--codex",
+    "--no-codex",
+  ]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index] as string;
     if (arg === "--") {
@@ -261,6 +284,16 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
       service.remoteControl = true;
       continue;
     }
+    if (arg === "--codex" || arg === "--no-codex") {
+      if (service.codex !== undefined && service.codex !== (arg === "--codex")) {
+        return {
+          kind: "error",
+          message: `service ${action}: --codex and --no-codex exclude each other`,
+        };
+      }
+      service.codex = arg === "--codex";
+      continue;
+    }
     if (!(name in keys)) {
       return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
     }
@@ -274,6 +307,47 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     return { kind: "error", message: `service ${action} takes the service's name` };
   }
   return { kind: "service", service };
+}
+
+export const PROXY_USAGE = `Usage:
+  teleclaude proxy install [--dry-run]
+      Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
+      a release pinned by teleclaude, into ~/.local/share/teleclaude/proxy), write its
+      config to ~/.config/teleclaude/proxy (loopback only, a random local key, readable by
+      you only), run it as the service "proxy", and sign it in to ChatGPT.
+  teleclaude proxy login
+      Sign it in to your ChatGPT account (again) with a device code.
+  teleclaude proxy status
+      Where it is, whether it answers and is signed in, and its service's state and logs.
+  teleclaude proxy uninstall [--dry-run]
+      Stop and remove its service; its config and sign-in stay.
+
+One proxy serves every session of this OS user that uses Codex models: teleclaude run
+--codex, or model.provider: codex in the wrapper config (docs/codex.md).`;
+
+/** \`proxy <action> [--dry-run]\`. */
+function parseProxyArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  if (help(action) || more.some(help)) {
+    return { kind: "help", usage: PROXY_USAGE };
+  }
+  if (action === undefined || !(PROXY_ACTIONS as readonly string[]).includes(action)) {
+    return {
+      kind: "error",
+      message: `proxy takes ${PROXY_ACTIONS.join(", ")}`,
+      usage: PROXY_USAGE,
+    };
+  }
+  let dryRun = false;
+  for (const arg of more) {
+    if (arg === "--dry-run" && (action === "install" || action === "uninstall")) {
+      dryRun = true;
+      continue;
+    }
+    return { kind: "error", message: `proxy ${action}: unexpected "${arg}"`, usage: PROXY_USAGE };
+  }
+  return { kind: "proxy", action: action as ProxyAction, dryRun };
 }
 
 export function parseArgs(argv: readonly string[]): Parsed {
@@ -297,6 +371,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
   }
+  if (command === "proxy") {
+    return parseProxyArgs(rest);
+  }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);
     return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
@@ -304,7 +381,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run: RunArgs = { keepShell: false, roles: [], debug: false, extraArgs: [] };
+  const run: RunArgs = {
+    keepShell: false,
+    roles: [],
+    debug: false,
+    codex: false,
+    extraArgs: [],
+  };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--") {
@@ -327,6 +410,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--debug") {
       run.debug = true;
+      continue;
+    }
+    if (arg === "--codex") {
+      run.codex = true;
       continue;
     }
     if (arg === "--no-drafts") {

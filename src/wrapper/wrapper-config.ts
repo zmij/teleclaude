@@ -21,6 +21,17 @@ export const DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORT_LEVELS)[number];
 
+/** `model.provider`: who answers the session (docs/codex.md). */
+export const MODEL_PROVIDERS = ["anthropic", "codex"] as const;
+export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+
+/** `model.tiers`: the models claude's opus, sonnet and haiku stand for (Codex only). */
+export interface ModelTiers {
+  opus?: string;
+  sonnet?: string;
+  haiku?: string;
+}
+
 export interface WrapperConfig {
   /** The file it was read from. */
   file: string;
@@ -48,6 +59,10 @@ export interface WrapperConfig {
   /** `model.name`, `model.effort`: claude's --model and --effort. */
   model?: string;
   effort?: Effort;
+  /** `model.provider`: Anthropic (the default) or Codex through the proxy. */
+  provider?: ModelProvider;
+  /** `model.tiers`: with Codex, the models for claude's opus, sonnet and haiku. */
+  tiers?: ModelTiers;
   /** `teleclaude.bots`: the bots to attach to, in order, with the session's roles on each. */
   bots: Map<string, { roles: string[] }>;
   /** `spawn.root`: where spawned sessions get their new folders (docs/design/spawning.md). */
@@ -147,7 +162,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
   }
   if (top.model !== undefined) {
     const model = mapping(top.model, "model", fail);
-    known(model, ["name", "effort"], "model.", fail);
+    known(model, ["name", "effort", "provider", "tiers"], "model.", fail);
     if (model.name !== undefined) {
       config.model = text_(model.name, "model.name", fail);
     }
@@ -157,6 +172,27 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
         fail(`model.effort takes ${EFFORT_LEVELS.join(", ")}, not "${effort}"`);
       }
       config.effort = effort as Effort;
+    }
+    if (model.provider !== undefined) {
+      const provider = text_(model.provider, "model.provider", fail);
+      if (!(MODEL_PROVIDERS as readonly string[]).includes(provider)) {
+        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
+      }
+      config.provider = provider as ModelProvider;
+    }
+    if (model.tiers !== undefined) {
+      const tiers = mapping(model.tiers, "model.tiers", fail);
+      known(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
+      const parsed: ModelTiers = {};
+      for (const tier of ["opus", "sonnet", "haiku"] as const) {
+        if (tiers[tier] !== undefined) {
+          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
+        }
+      }
+      if (config.provider !== "codex") {
+        fail("model.tiers is for model.provider: codex");
+      }
+      config.tiers = parsed;
     }
   }
   if (top.spawn !== undefined) {
@@ -257,6 +293,12 @@ export interface EffectiveRun {
    * lifetime when the request names none (`spawn.default`, else persistent).
    */
   spawn: { root: string; lifetime: SpawnLifetime };
+  /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
+  provider: ModelProvider;
+  /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
+  model?: string;
+  /** `model.tiers`, with Codex. */
+  tiers?: ModelTiers;
 }
 
 /**
@@ -279,6 +321,7 @@ export function effectiveRun(
     .filter(([name]) => name !== bot)
     .map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run.claude ?? config?.claude;
+  const provider: ModelProvider = run.codex ? "codex" : (config?.provider ?? "anthropic");
   const given = flagNames(run.extraArgs);
   const configArgs: string[] = [];
   if (config !== undefined) {
@@ -321,6 +364,9 @@ export function effectiveRun(
       root: config?.spawnRoot ?? path.join(path.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
     },
+    provider,
+    ...(config?.model !== undefined && { model: config.model }),
+    ...(config?.tiers !== undefined && { tiers: config.tiers }),
   };
 }
 
