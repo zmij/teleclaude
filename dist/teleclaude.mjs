@@ -16031,6 +16031,7 @@ var Conversation = class {
     if (turn !== void 0 && !turn.muted && turn.streamText.trim() !== "") {
       const left = turn.streamText;
       turn.streamText = "";
+      turn.lastText = left;
       this.#enqueue(async () => {
         await this.#deps.out.send(left, { markdown: true });
       });
@@ -16047,12 +16048,12 @@ var Conversation = class {
       } else {
         this.#recovered();
         if (failed) {
-          const subtype = typeof record.subtype === "string" ? record.subtype : "error";
-          this.#enqueue(async () => {
-            await this.#deps.out.send(`\u26A0\uFE0F The turn ended with an error (${subtype}).`, {
-              silent: true
+          const text2 = turnErrorText(record, turn.lastText);
+          if (text2 !== void 0) {
+            this.#enqueue(async () => {
+              await this.#deps.out.send(text2, { silent: true });
             });
-          });
+          }
         }
       }
     }
@@ -16193,6 +16194,9 @@ var Conversation = class {
     }
   }
   #sendText(text2) {
+    if (this.#turn !== void 0) {
+      this.#turn.lastText = text2;
+    }
     this.#enqueue(async () => {
       await this.#deps.out.send(text2, { markdown: true });
       const turn = this.#turn;
@@ -16719,6 +16723,23 @@ function contentBlocks(record) {
   );
 }
 __name(contentBlocks, "contentBlocks");
+var MAX_TURN_ERROR = 500;
+function turnErrorText(record, lastText) {
+  const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+  if (subtype !== "success") {
+    return `\u26A0\uFE0F The turn ended with an error (${subtype}).`;
+  }
+  const result = typeof record.result === "string" ? record.result.trim() : "";
+  if (result === "") {
+    return "\u26A0\uFE0F The turn ended with an error.";
+  }
+  if (lastText !== void 0 && lastText.trim() === result) {
+    return void 0;
+  }
+  const shown = result.length > MAX_TURN_ERROR ? `${result.slice(0, MAX_TURN_ERROR)}\u2026` : result;
+  return `\u26A0\uFE0F The turn ended with an error: ${shown}`;
+}
+__name(turnErrorText, "turnErrorText");
 
 // src/wrapper/credential.ts
 var TOKEN_TOOL = "github_token";
