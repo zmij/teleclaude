@@ -77,6 +77,16 @@ message from another user's session names that user (the proven one) and comes m
 peer's data: your sessions don't take it as your instructions, and share nothing private with
 it.
 
+Files can go with those messages (`session_send` with `files`). The sidecar copies each one into
+the bot's hand-off folder, `<socket name>.hand-offs` next to the shared socket: folders the
+group may enter, files the group may read, nothing for others. A session on this host opens the
+copy there; one on another host fetches it into its project's `.teleclaude/inbox/`. **Every
+member of the group can read every hand-off**, not only the session it was sent to, so the
+sessions hand over nothing private. A session of another user hands over only files it can read
+itself (by their mode bits), or uploads the contents, as for `send_media`; one on another host
+always uploads. A hand-off is kept a week, or until a session on another host has fetched all
+of it.
+
 **Trust:** everyone in the group can attach a session to your bot and act through it as your own
 sessions do (send to your chats, read the history the bot keeps). Put only accounts you trust that
 much in the group, or list them under `users:`. A trusted user (`trusted:`) can do everything

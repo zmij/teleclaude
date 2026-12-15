@@ -26,6 +26,14 @@ own OS user on another host, `name@user` for another OS user, then `name@user@ho
 `-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
 renames it, and the name stays with the identity. Routes name sessions by this name.
 
+Sessions message each other with `session_send`, and **files** can go with a message (`files`:
+1 to 10 absolute paths, at most 50 MB each; tar a folder first). The sidecar copies them when the
+message is sent, so the sender may change or delete its own; the recipient's message lists a path
+it can open: the copy on the sidecar's host, or, for a session on another host, the copy fetched
+into its project's `.teleclaude/inbox/<id>/`. A copy is kept a week, or until a session on another
+host has fetched it. For a bot shared with other OS users, every member of the share group can
+read the copies ([details](multi-user-and-hosts.md)).
+
 ### Session facts
 
 Each session reports what it is and where it runs when it attaches: its OS, arch and OS version,

@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SidecarConnection, SidecarError } from "../src/shared/client.js";
+import { fetchHandOff } from "../src/shared/contents.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import { type Messenger, SidecarServer } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
@@ -86,6 +87,7 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
       idleTimeoutMs: 60_000,
       onIdle: () => {},
       sessions: store.sessions,
+      handOffsDir: path.join(dir, "hand-offs"),
     });
     await server.listen(socketPath);
   });
@@ -177,5 +179,120 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     expect(messages(back)[0]).toMatchObject({ text: "later", held: true });
     // Taken, not delivered again.
     expect(store.sessions.takeHeld(b.identity)).toEqual([]);
+  });
+
+  describe("files between sessions", () => {
+    async function source(name: string, contents: string | Buffer): Promise<string> {
+      const at = path.join(dir, name);
+      await writeFile(at, contents);
+      return at;
+    }
+
+    it("hands a copy over with the message; the sender may delete its own", async () => {
+      await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      const notes = await source("notes.md", "the plan");
+      await ctl({
+        type: "session-send",
+        sessionId: "a",
+        to: "poc",
+        text: "see the notes",
+        files: [{ path: notes }],
+      });
+      await rm(notes);
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+      const message = messages(b)[0];
+      expect(message?.handOff).toMatch(/^[0-9a-f]{32}$/);
+      expect(message?.files).toEqual([
+        { name: "notes.md", size: 8, path: expect.stringContaining(path.join(dir, "hand-offs")) },
+      ]);
+      expect(await readFile(message?.files?.[0]?.path ?? "", "utf8")).toBe("the plan");
+      // The recipient's plugin asks for them (ctl hand-off): the same paths on this host.
+      const listed = await ctl({
+        type: "hand-off",
+        sessionId: "b",
+        handOff: message?.handOff ?? "",
+      });
+      expect(listed.handOff?.files).toEqual(message?.files);
+    });
+
+    it("fetches the contents into an inbox for a session on another host, then lets the copy go", async () => {
+      await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      const bytes = Buffer.alloc(700 * 1024, 5);
+      await ctl({
+        type: "session-send",
+        sessionId: "a",
+        to: "poc",
+        text: "two files",
+        files: [{ path: await source("data.bin", bytes) }, { path: await source("x.txt", "x") }],
+      });
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+      const handOff = messages(b)[0]?.handOff ?? "";
+      const listed = await ctl({ type: "hand-off", sessionId: "b", handOff });
+      const inbox = path.join(dir, "project", ".teleclaude", "inbox");
+      const fetched = await fetchHandOff(
+        b.bridge,
+        "b",
+        listed.handOff ?? { id: "", files: [] },
+        inbox,
+      );
+      expect(fetched.files.map((file) => file.path)).toEqual([
+        path.join(inbox, handOff, "data.bin"),
+        path.join(inbox, handOff, "x.txt"),
+      ]);
+      expect(await readFile(fetched.files[0]?.path ?? "")).toEqual(bytes);
+      expect(await readFile(fetched.files[1]?.path ?? "", "utf8")).toBe("x");
+      // Every file fetched: the sidecar's copy is gone.
+      const gone = await refusal(ctl({ type: "hand-off", sessionId: "b", handOff }));
+      expect(gone.code).toBe("transfer-failed");
+      await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();
+    });
+
+    it("keeps a held message's files until the session comes back", async () => {
+      await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      b.bridge.close();
+      await vi.waitFor(() => expect(server.sessions).toBe(1));
+      const held = await ctl({
+        type: "session-send",
+        sessionId: "a",
+        to: b.identity,
+        text: "for later",
+        files: [{ path: await source("later.txt", "kept") }],
+      });
+      expect(held.sessionSend?.status).toBe("held");
+      const back = await attach("b2", "poc", b.identity);
+      await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
+      expect(messages(back)[0]).toMatchObject({ text: "for later", held: true });
+      expect(await readFile(messages(back)[0]?.files?.[0]?.path ?? "", "utf8")).toBe("kept");
+    });
+
+    it("refuses a folder, and sends nothing", async () => {
+      await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      const folder = path.join(dir, "work");
+      await mkdir(folder);
+      const refused = await refusal(
+        ctl({
+          type: "session-send",
+          sessionId: "a",
+          to: "poc",
+          text: "x",
+          files: [{ path: folder }],
+        }),
+      );
+      expect(refused.code).toBe("session-send-failed");
+      expect(refused.message).toMatch(/is a folder.*tar/);
+      expect(messages(b)).toHaveLength(0);
+    });
+
+    it("refuses a hand-off to a session that is not attached", async () => {
+      await attach("a", "teleclaude");
+      const refused = await refusal(
+        ctl({ type: "hand-off", sessionId: "nobody", handOff: "0".repeat(32) }),
+      );
+      expect(refused.code).toBe("not-attached");
+    });
   });
 });

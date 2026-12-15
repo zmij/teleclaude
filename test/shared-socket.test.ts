@@ -649,6 +649,57 @@ describe("a shared socket", () => {
     ).toBe("transfer-failed");
   });
 
+  it("hands alice's files to the owner's session through the group's hand-off folder", async () => {
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    const ownerEvents: SessionEvent[] = [];
+    owner.onEvent((event) => ownerEvents.push(event));
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    await owner.request({ type: "attach", sessionId: "own", identity: { name: "main" } });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+
+    // A path she can't read herself is refused, whatever the sidecar could read.
+    expect(
+      await refusal(
+        alice.request({
+          type: "session-send",
+          sessionId: "a1",
+          to: "main",
+          text: "x",
+          files: [{ path: privateFile }],
+        }),
+      ),
+    ).toBe("not-shared");
+
+    const local = path.join(dir, "result.txt");
+    await writeFile(local, "done by alice");
+    const upload = await uploadFile(alice, "a1", local);
+    await alice.request({
+      type: "session-send",
+      sessionId: "a1",
+      to: "main",
+      text: "results",
+      files: [{ upload }],
+    });
+    await vi.waitFor(() =>
+      expect(ownerEvents.some((event) => event.type === "session-message")).toBe(true),
+    );
+    const message = ownerEvents.find(
+      (event): event is Extract<SessionEvent, { type: "session-message" }> =>
+        event.type === "session-message",
+    );
+    const copy = message?.files?.[0];
+    expect(copy?.name).toBe("result.txt");
+    // Next to the shared socket, the group's to read (every member's, not only the recipient's).
+    expect(copy?.path.startsWith(path.join(shareDir, "bot.hand-offs"))).toBe(true);
+    expect(await readFile(copy?.path ?? "", "utf8")).toBe("done by alice");
+    const info = await stat(copy?.path ?? "");
+    expect(info.mode & 0o777).toBe(0o640);
+    expect(info.gid).toBe(gid);
+  });
+
   it("lets nobody else use a connection's upload", async () => {
     const alice = await asAlice();
     const local = path.join(dir, "note.txt");

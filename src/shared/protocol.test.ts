@@ -89,6 +89,38 @@ describe("parseRequest", () => {
     expect(send({ hold: "no" })).toThrow(/hold must be a boolean/);
   });
 
+  it("checks the files a message hands over, and a hand-off's requests", () => {
+    const send = (files: unknown) => () =>
+      parseRequest({ id: 1, type: "session-send", sessionId: "s", to: "poc", text: "hi", files });
+    const upload = "ab".repeat(16);
+    expect(send([{ path: "/tmp/a.txt" }, { upload }])()).toMatchObject({
+      files: [{ path: "/tmp/a.txt" }, { upload }],
+    });
+    expect(send([])).toThrow(/1 to 10 files/);
+    expect(send(Array.from({ length: 11 }, () => ({ path: "/a" })))).toThrow(/1 to 10 files/);
+    expect(send([{ path: "relative.txt" }])).toThrow(/absolute/);
+    expect(send([{ path: "/a\0b" }])).toThrow(/absolute/);
+    expect(send([{ path: "/a", upload }])).toThrow(/either a path or an upload/);
+    expect(send([{ upload: "../x" }])).toThrow(/upload id/);
+    expect(send(["/a"])).toThrow(/an object/);
+
+    const id = "cd".repeat(16);
+    expect(parseRequest({ id: 1, type: "hand-off", sessionId: "s", handOff: id })).toEqual({
+      id: 1,
+      type: "hand-off",
+      sessionId: "s",
+      handOff: id,
+    });
+    expect(() => parseRequest({ id: 1, type: "hand-off", sessionId: "s", handOff: "x" })).toThrow(
+      /hand-off id/,
+    );
+    const fetch = (fields: Record<string, unknown>) => () =>
+      parseRequest({ id: 1, type: "hand-off-fetch", sessionId: "s", handOff: id, ...fields });
+    expect(fetch({ file: 1, offset: 0 })()).toMatchObject({ file: 1, offset: 0 });
+    expect(fetch({ file: 10, offset: 0 })).toThrow(/file must be/);
+    expect(fetch({ file: 0, offset: -1 })).toThrow(/offset/);
+  });
+
   it("wants a name on wrap", () => {
     expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
   });

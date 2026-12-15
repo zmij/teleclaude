@@ -18,6 +18,7 @@ import {
   type ErrorCode,
   type ExtensionAnswer,
   type ExtensionsResult,
+  type HandOffInfo,
   type HandoffResult,
   type HealthReport,
   type HistoryCount,
@@ -69,6 +70,8 @@ export interface Reply {
   sessions?: AttachedSessionInfo[];
   /** What a session-send did. */
   sessionSend?: SessionSendResult;
+  /** A hand-off's files (`hand-off`). */
+  handOff?: HandOffInfo;
   /** What a handoff did (#225). */
   handoff?: HandoffResult;
   /** What a spawn started (docs/design/spawning.md). */
@@ -239,6 +242,7 @@ export class SidecarConnection {
         ...(message.status !== undefined && { status: message.status }),
         ...(message.sessions !== undefined && { sessions: message.sessions }),
         ...(message.sessionSend !== undefined && { sessionSend: message.sessionSend }),
+        ...(message.handOff !== undefined && { handOff: message.handOff }),
         ...(message.handoff !== undefined && { handoff: message.handoff }),
         ...(message.spawn !== undefined && { spawn: message.spawn }),
         ...(message.health !== undefined && { health: message.health }),

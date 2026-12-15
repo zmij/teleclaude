@@ -1,7 +1,13 @@
-import { open, stat } from "node:fs/promises";
+import { mkdir, open, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Reply } from "./client.js";
-import { type RequestBody, TRANSFER_CHUNK_BYTES } from "./protocol.js";
+import {
+  type HandOffFile,
+  type HandOffInfo,
+  MAX_SESSION_FILES,
+  type RequestBody,
+  TRANSFER_CHUNK_BYTES,
+} from "./protocol.js";
 
 /**
  * Files as contents (#225, step 12): the sidecar of another OS user never
@@ -110,6 +116,105 @@ export async function fetchDownload(
     await handle.close();
   }
   return destination;
+}
+
+/**
+ * The files a session-send hands over (`--files`, a JSON array of absolute
+ * paths), checked before anything is asked of the sidecar: 1 to 10 regular
+ * files of at most 50 MB, none empty. A folder is refused with how to pack it.
+ */
+export async function sessionFiles(json: string): Promise<string[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error("--files must be a JSON array of absolute paths");
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length < 1 ||
+    parsed.length > MAX_SESSION_FILES ||
+    !parsed.every((file) => typeof file === "string")
+  ) {
+    throw new Error(`files must list 1 to ${MAX_SESSION_FILES} paths`);
+  }
+  for (const file of parsed as string[]) {
+    if (!path.isAbsolute(file)) {
+      throw new Error(`${file}: paths must be absolute`);
+    }
+    const info = await stat(file).catch(() => undefined);
+    if (info === undefined) {
+      throw new Error(`${file} does not exist`);
+    }
+    if (info.isDirectory()) {
+      throw new Error(
+        `${file} is a folder: only files are handed over; pack it first (tar -czf <name>.tgz -C ${file} .) and send the archive`,
+      );
+    }
+    if (!info.isFile()) {
+      throw new Error(`${file} is not a regular file`);
+    }
+    if (info.size === 0) {
+      throw new Error(`${file} is empty: there is nothing to hand over`);
+    }
+    if (info.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`${file} is larger than 50 MB, the most a hand-off takes`);
+    }
+  }
+  return parsed as string[];
+}
+
+/**
+ * Fetches a hand-off's files from a sidecar on another host into
+ * `<inbox>/<hand-off id>/`; returns them with their paths here. Never
+ * replaces or follows anything there.
+ */
+export async function fetchHandOff(
+  connection: RequestSender,
+  sessionId: string,
+  handOff: HandOffInfo,
+  inbox: string,
+): Promise<HandOffInfo> {
+  const dir = path.join(inbox, handOff.id);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const files: HandOffFile[] = [];
+  for (const [index, file] of handOff.files.entries()) {
+    // The sidecar made the name safe; it is checked again: it names a file here.
+    const name = path.basename(file.name);
+    if (name === "" || name.startsWith(".")) {
+      throw new Error(`the hand-off names a file ${JSON.stringify(file.name)}, which is not safe`);
+    }
+    const destination = path.join(dir, name);
+    const handle = await open(destination, "wx", 0o600);
+    let offset = 0;
+    try {
+      for (;;) {
+        const reply = await connection.request({
+          type: "hand-off-fetch",
+          sessionId,
+          handOff: handOff.id,
+          file: index,
+          offset,
+        });
+        if (reply.chunk === undefined) {
+          throw new Error("the sidecar sent no contents");
+        }
+        const bytes = Buffer.from(reply.chunk.data, "base64");
+        await handle.write(bytes, 0, bytes.length, offset);
+        offset += bytes.length;
+        if (reply.chunk.eof) {
+          break;
+        }
+        if (bytes.length === 0) {
+          throw new Error("the hand-off stopped short");
+        }
+      }
+    } finally {
+      await handle.close();
+    }
+    files.push({ name, size: offset, path: destination });
+  }
+  return { id: handOff.id, files };
 }
 
 /** Checks a download's folder before anything is asked of the sidecar. */

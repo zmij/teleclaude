@@ -466,6 +466,8 @@ export interface SidecarDeps {
   appsDir?: string;
   /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
   commandsDir?: string;
+  /** Where files handed between sessions are kept (tests use a temp dir; default the data dir's hand-offs/<bot>). */
+  handOffsDir?: string;
   /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
   commandSdkPath?: string;
   /** How the shared socket checks its folder and peers (tests replace them). */
@@ -4910,6 +4912,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ...(bot.roles !== undefined && { roles: bot.roles }),
     ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
     configuredTargets: () => configuredTargets(bot),
+    handOffsDir: deps.handOffsDir ?? path.join(dataDir(), "hand-offs", bot.fileKey),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: () => ({
       ...(bot.delegate !== undefined && { delegate: bot.delegate }),

@@ -19,6 +19,8 @@ export const TRANSFER_TTL_MS = 10 * 60 * 1000;
 interface Transfer {
   connection: number;
   file: string;
+  /** The name the first chunk of an upload gave. */
+  name?: string;
   size: number;
   /** An upload still being written; downloads are complete. */
   upload: boolean;
@@ -61,6 +63,9 @@ export class Transfers {
       const extension = path.extname(chunk.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path.join(await this.dir(), `${id}${safe}`), true);
+      if (chunk.name !== undefined) {
+        transfer.name = chunk.name;
+      }
     } else {
       transfer = this.#transfers.get(id);
       if (transfer === undefined || transfer.connection !== connection || !transfer.upload) {
@@ -83,6 +88,12 @@ export class Transfers {
       throw new Error("no such upload on this connection");
     }
     return transfer.file;
+  }
+
+  /** A finished upload on a connection: its file and the name it was sent with. */
+  uploadedFile(connection: number, id: string): { file: string; name: string } {
+    const file = this.uploaded(connection, id);
+    return { file, name: this.#transfers.get(id)?.name ?? path.basename(file) };
   }
 
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
