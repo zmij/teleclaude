@@ -266,7 +266,8 @@ the owner's own; files follow the same rule.
   session, and so do replies to its messages (the owner's in their DM, anyone's in a group); other
   people's DMs go to the front desk (or the session the bot's `dms:` names). The read-only
   `sessions` tool lists who is attached (this session marked), each with its facts on one line
-  (OS, harness, mode, service, model, load, free disk); `status` lists them too, and shows this
+  (OS, harness, mode, service, model, load, free disk, the fullest usage window or `out of usage
+  until 14:00`); `status` lists them too, and shows this
   session's facts, with how old each measured one is, and its declared capabilities (`codex`).
   Facts are what sessions report, metadata for picking a peer that fits (the Mac one for macOS
   work), never proof of anything. A `⚠` line under a session is a role condition (`require:`,
@@ -636,6 +637,10 @@ Telegram reports reactions only when the bot is an administrator.
   the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot>
   --repo=owner/name --app=<name>)"`. The `teleclaude:extensions` skill has the details
   (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
+- `github_app_create` (the GitHub extension's; the owner's own sessions only): creates a GitHub
+  App for the bot. The bot runs the whole flow itself and tells the owner in Telegram; you only
+  start it (`name`, `presets`, `org`, `mode`) and pass on the link or file it gives, then ask with
+  `flow` how it ended. No secret reaches you. The sidecar must restart to load the new App.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.

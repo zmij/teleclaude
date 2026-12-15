@@ -151,7 +151,7 @@ telegram:
     wrapper: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the wrapper restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-wrapper
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
-    facts: { every: 5m, dir-size-every: 30m, dir-size-budget: 1m } # optional: how often each session measures its periodic facts (the load and the free disk: every; the size of its directory: dir-size-every) and how long one count of the directory may take before it stops at a lower bound (dir-size-budget): s, m, h; the defaults shown; also for remote bots; see docs/routing.md#session-facts
+    facts: { every: 5m, dir-size-every: 30m, dir-size-budget: 1m, budget-every: 15m } # optional: how often each session measures its periodic facts (the load and the free disk: every; the size of its directory: dir-size-every; its account's subscription budget, read from its CLI once per account and machine: budget-every) and how long one count of the directory may take before it stops at a lower bound (dir-size-budget): s, m, h; the defaults shown; also for remote bots; see docs/routing.md#session-facts
 ```
 
 ### Roles
@@ -501,7 +501,7 @@ telegram:
         #   files: { config.json: { repo: owner/repo } } # JSON files served over or next to the folder's
     extensions:
       github: # optional, config.yaml only (never a settings file): GitHub for apps' read-only github routes and for sessions (github_token, teleclaude git-credential); see docs/apps.md#github-routes and docs/github-tokens.md
-        apps: # the GitHub Apps bound to this bot (the one place an App is described); a token source below is then optional
+        apps: # the GitHub Apps bound to this bot (the one place an App is described); a token source below is then optional; /github_app (or teleclaude github-app create) creates one and adds it here itself
           - name: my-app # the name callers pick it by (github_token's app, --app, a page's githubApp): lower-case letters, digits and -
             app-id: 123456 # the App's numeric id (its settings page)
             key: ~/.config/teleclaude/my-app.pem # its private key, chmod 600; the extension mints installation tokens itself
@@ -519,6 +519,13 @@ A caller chooses the App: `github_token` takes `app`, `teleclaude git-credential
 `teleclaude github-token` take `--app`, and a page's `signIn({githubApp})` names the App people sign
 in through. A caller that names none gets the first of the bot's Apps installed on the repository
 (for sign-in: the bot's only App with a `client-id`; with several, the page must name one).
+
+Creating an App from teleclaude (`/github_app`, the `github_app_create` tool or
+`teleclaude github-app create`; see [the GitHub extension](../extensions/github/README.md#creating-an-app))
+adds its entry to `apps` itself: it edits `config.yaml` as a YAML document, keeping its comments,
+after writing a backup next to it (`config.yaml.bak-<YYYYMMDD-HHMMSS>`); if the result wouldn't load,
+nothing is written, or the backup goes back. It may also set `webhooks.github.secret-file` to the
+App's webhook secret, when the bot has `webhooks:` without one. Restart the sidecar to load it.
 
 There is no top-level `github:`: a config that has one is refused, with an error pointing to
 `extensions.github.apps`. `client-id` and `client-secret-file` written under `user-auth` (the older

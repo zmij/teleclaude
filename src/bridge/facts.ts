@@ -1,24 +1,30 @@
+import type { BudgetFact } from "../shared/budget.js";
 import type { DirSizeResult } from "../shared/measure-facts.js";
 import type { DirSizeFact, DiskFact, LoadFact, PeriodicFacts } from "../shared/session-facts.js";
 
 /**
  * The bridge's periodic facts (docs/design/session-metadata.md): it measures
  * the load and the free disk every `everyMs`, the session directory's size
- * every `dirSizeEveryMs` (the expensive one), and reports the latest of each
- * to the sidecar: when it registers, when the session attaches, and after
- * each measurement.
+ * every `dirSizeEveryMs` (the expensive one), the account's budget at start,
+ * at attach and every `budgetEveryMs` (when it has a way to read it), and
+ * reports the latest of each to the sidecar: when it registers, when the
+ * session attaches, and after each measurement.
  */
 
 export interface FactsMeasurer {
   load(now: number): LoadFact;
   disk(now: number): Promise<DiskFact>;
   dirSize(signal: AbortSignal): Promise<DirSizeResult>;
+  /** The account's subscription budget (src/bridge/budget.ts); absent for a session without one. */
+  budget?: () => Promise<BudgetFact | undefined>;
 }
 
 export interface FactsReporterOptions {
   measure: FactsMeasurer;
   everyMs: number;
   dirSizeEveryMs: number;
+  /** How often the budget is read (with `measure.budget`). */
+  budgetEveryMs?: number;
   /** Sends the facts over the bridge's connection; rejects when that fails. */
   send?: (facts: PeriodicFacts) => Promise<void>;
   log: (line: string) => void;
@@ -33,6 +39,8 @@ export class FactsReporter {
   #load: LoadFact | undefined;
   #disk: DiskFact | undefined;
   #dirSize: DirSizeFact | undefined;
+  #budget: BudgetFact | undefined;
+  #readingBudget = false;
   #timers: ReturnType<typeof setTimeout>[] = [];
   #counting = false;
   /** The last measuring failure logged, so a lasting one is logged once. */
@@ -50,10 +58,11 @@ export class FactsReporter {
       ...(this.#load !== undefined && { load: this.#load }),
       ...(this.#disk !== undefined && { disk: this.#disk }),
       ...(this.#dirSize !== undefined && { dirSize: this.#dirSize }),
+      ...(this.#budget !== undefined && { budget: this.#budget }),
     };
   }
 
-  /** Starts measuring: everything now, then on the two intervals. */
+  /** Starts measuring: everything now, then on the intervals. */
   start(): void {
     void this.#measureQuick().then(() => this.#report());
     void this.#countDir();
@@ -62,6 +71,10 @@ export class FactsReporter {
       await this.#report();
     });
     this.#every(this.#options.dirSizeEveryMs, () => this.#countDir());
+    if (this.#options.measure.budget !== undefined) {
+      void this.#readBudget();
+      this.#every(this.#options.budgetEveryMs ?? 15 * 60 * 1000, () => this.#readBudget());
+    }
   }
 
   stop(): void {
@@ -78,10 +91,11 @@ export class FactsReporter {
     await this.#report();
   }
 
-  /** The session attached: measures the quick facts afresh and reports them. */
+  /** The session attached: measures the quick facts (and the budget) afresh and reports them. */
   async attached(): Promise<void> {
     await this.#measureQuick();
     await this.#report();
+    await this.#readBudget();
   }
 
   #every(ms: number, run: () => Promise<void>): void {
@@ -130,6 +144,30 @@ export class FactsReporter {
       this.#failed(`the session directory could not be measured: ${(error as Error).message}`);
     } finally {
       this.#counting = false;
+    }
+  }
+
+  /** Reads the budget (a cached reading while it is fresh) and reports it when it changed. */
+  async #readBudget(): Promise<void> {
+    const read = this.#options.measure.budget;
+    if (read === undefined || this.#readingBudget || this.#stop.signal.aborted) {
+      return;
+    }
+    this.#readingBudget = true;
+    try {
+      const budget = await read();
+      if (budget === undefined || this.#stop.signal.aborted) {
+        return;
+      }
+      const changed = JSON.stringify(budget) !== JSON.stringify(this.#budget);
+      this.#budget = budget;
+      if (changed) {
+        await this.#report();
+      }
+    } catch (error) {
+      this.#failed(`the budget could not be read: ${(error as Error).message}`);
+    } finally {
+      this.#readingBudget = false;
     }
   }
 

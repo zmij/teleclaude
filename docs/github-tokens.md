@@ -32,6 +32,25 @@ Any session attached to the bot may get one; the only gates are who may attach a
 
 ## Setting it up with a GitHub App
 
+**The quick way: let the bot create it.** The bot's GitHub extension runs GitHub's manifest flow
+itself: it builds the App's manifest, you create the App on GitHub with one click, and the bot
+saves the App's key (mode 600), adds the App to the bot's `extensions.github.apps` in `config.yaml`
+(after a backup, keeping your comments) and sends you the install link. Start it as the owner:
+
+- in Telegram, in your private chat with the bot: `/github_app my-app` (add presets, `org:<org>`
+  or `mode:<mode>`; `/github_app` alone says how);
+- in a session of yours: ask it to create the App (the `github_app_create` tool);
+- in a shell, in a session attached to the bot: `teleclaude github-app create --name=my-app
+  --bot=my_bot`.
+
+The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to start). Then
+install the App where the bot tells you, list the repositories in `extensions.github.repos`, and
+restart the sidecar. The modes (a page the bot serves when it has a public URL, a local file and a
+127.0.0.1 listener, or, as a last resort, sending the bot the key), the permission presets and how
+the config is edited are in [the extension's README](../extensions/github/README.md#creating-an-app).
+
+**By hand:**
+
 1. **Create the App** (GitHub → Settings → Developer settings → GitHub Apps → New GitHub App), with
    the repository permissions your sessions need, such as _Contents_, _Pull requests_ and _Issues_
    (read and write), and _Metadata_ (read). Note its numeric **App ID**.

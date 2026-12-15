@@ -41,6 +41,14 @@ A proxy that can't be installed stops the install: the session isn't installed, 
 answers with Anthropic's models when you asked for Codex. A sign-in that doesn't complete is only
 a warning: the session asks you to sign in through Telegram (below).
 
+## Usage budget
+
+A session on Codex models reports its account's usage windows (the five hours and the week) and
+credits as its `budget` fact ([routing](routing.md#session-facts)), read by its bridge from the
+**Codex CLI** (`codex app-server`) when `codex` is installed. That is the CLI's own sign-in, not
+the proxy's: the reading is right only when the Codex CLI is signed in to the same ChatGPT account
+as the proxy (`codex login`). Without the CLI, the session has no budget fact.
+
 ## Signing in
 
 The sign-in is a device code: open the URL shown and enter the code.

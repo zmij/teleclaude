@@ -55,11 +55,12 @@ is a capability, declared. More facts will come; each is a new key the plugin or
 child of the plugin, so a long count never holds up the session; the wrapper's sessions have one
 too), reported when the bridge registers, when the session attaches and after each measurement:
 
-| Fact      | Example                           | Measured                                                                   |
-| --------- | --------------------------------- | -------------------------------------------------------------------------- |
-| `load`    | `1.52 over 5 min on 8 CPUs (19%)` | `os.loadavg()[1]` and the CPU count, every `facts.every` (default 5m)      |
-| `disk`    | `120.3 GiB free of 500.0 GiB`     | `statfs` of the session's folder, with the load                            |
-| `dirSize` | `3.4 GiB`, or `at least 3.4 GiB`  | a walk of the session's folder, every `facts.dir-size-every` (default 30m) |
+| Fact      | Example                                                             | Measured                                                                           |
+| --------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `load`    | `1.52 over 5 min on 8 CPUs (19%)`                                   | `os.loadavg()[1]` and the CPU count, every `facts.every` (default 5m)              |
+| `disk`    | `120.3 GiB free of 500.0 GiB`                                       | `statfs` of the session's folder, with the load                                    |
+| `dirSize` | `3.4 GiB`, or `at least 3.4 GiB`                                    | a walk of the session's folder, every `facts.dir-size-every` (default 30m)         |
+| `budget`  | `5h 23% · week 41% (resets Mon 06:00) · credits $0/$100 this month` | the session's usage reports, and the CLI, every `facts.budget-every` (default 15m) |
 
 - **The folder's size is the expensive one:** an asynchronous walk counting allocated blocks as
   `du -s` does (hard links once, symbolic links not followed), stopped after
@@ -69,6 +70,47 @@ too), reported when the bridge registers, when the session attaches and after ea
   with its age. The sidecar takes them only from the connection that registered the session.
 - **Settings:** `facts:` in the bot's section of the central config (docs/configuration.md); no
   other limits.
+
+### The budget
+
+**Built.** The subscription usage of the session's account (`src/shared/budget.ts`), one fact
+inside the facts JSON (no store step of its own):
+
+- `windows`: only the windows the source reports, each with a kind (`five_hour`, `seven_day`,
+  `seven_day:<model>`, `spend_limit`, ...), the percentage used, when it resets and, from Claude's
+  `/usage`, a severity (`normal`, `warning`, `critical`);
+- `limited` (and when it lifts), the usage credits (Claude's extra usage this month in cents, with
+  its cap; Codex's balance), `source` (`claude` or `codex`) and when it was measured (`at`).
+
+Three sources, the newest reading wins:
+
+1. **The usage reports teleclaude already gets:** the plugin's `ctl limits` (`session.measure`'s
+   rate limits) and the wrapper's `rate_limit_event`. The sidecar keeps them in the facts too, not
+   only in memory for failover.
+2. **`claude -p --safe-mode --no-session-persistence --output-format stream-json --verbose
+   "/usage"`,** run by the bridge (execFile, no shell) at attach and every `budget-every`: a local
+   command, no model turn and no cost. Its synthetic message carries the `usage_report` (Claude
+   Code calls it experimental, so it is read leniently).
+3. **`codex app-server`** for a session on Codex models (the wrapper marks them
+   `TELECLAUDE_PROVIDER=codex`) when the `codex` CLI is installed: JSON-RPC on stdio, `initialize`,
+   `initialized`, then `account/rateLimits/read` only (never `account/rateLimitResetCredit/consume`,
+   which spends a credit). The primary window is the five hours, the secondary the week. Through
+   the proxy, this is the **Codex CLI's** account: right only when the CLI is signed in to the
+   same ChatGPT account as the proxy.
+
+The poll runs once per account and machine: each bridge of the OS user reads a cache file per
+source and account (the CLI's config directory) in the runtime directory, polls only when it is
+older than `budget-every`, and holds a lock file while it does, so one session polls and the
+others take its reading. A failure is cached for the round too; a CLI that isn't installed is told
+once in the bridge's log and not tried again. A session on an API key or another gateway has no
+budget and is not polled.
+
+**Alerts** (`/budget_alert on`, off by default, kept in the store's `bot_settings`, schema 54):
+the owner is told when an account's window reaches warning and again at critical: the severity
+Claude reports, else 75% and 90% (Claude's own meter). Once per account (the OS user, host and
+CLI), window and level, until the window's reset time passes or its level drops below it. What was
+told (account, window, level, reset time) is kept in the store's `budget_alerts_sent`, also schema
+54, so a sidecar restart (every release) doesn't tell it again; a reset or a drop clears it.
 
 ## Capabilities: per running instance
 

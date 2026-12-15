@@ -214,6 +214,8 @@ export function codexEnv(
     ANTHROPIC_DEFAULT_SONNET_MODEL: models.sonnet,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: models.haiku,
     CLAUDE_CODE_SUBAGENT_MODEL: models.sonnet,
+    // Tells the session's bridge to read the budget from the Codex CLI (src/bridge/budget.ts).
+    TELECLAUDE_PROVIDER: "codex",
   };
 }
 

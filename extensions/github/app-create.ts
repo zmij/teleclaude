@@ -1,0 +1,882 @@
+/**
+ * Creating a GitHub App through GitHub's manifest flow (README.md#creating-an-app),
+ * run whole in the sidecar: no session and no model is in the loop. The
+ * Telegram command, the session tool and the CLI only start a flow and read
+ * its state; the owner hears how it went from the extension in Telegram.
+ *
+ * Three modes, the best that can work picked by itself (the owner may name one):
+ *
+ * - **exposed** (the bot's listener has a public URL): the link opens a page
+ *   the bot serves, which posts the manifest to GitHub; GitHub redirects back
+ *   to the bot's endpoint with a code.
+ * - **local**: an HTML file with the form, opened on this machine, and a
+ *   one-shot listener on 127.0.0.1 (a random port) for the redirect, closed
+ *   after use or when the flow times out.
+ * - **manual** (nothing can reach teleclaude back): the owner gets the form as
+ *   a file, creates the App, downloads its private key from GitHub and sends
+ *   it to the bot. The sidecar takes that document straight to the key file,
+ *   deletes the owner's message at once and never stores it; the App's id
+ *   comes from GitHub with the key's own JWT. A poor flow: the owner is told.
+ *
+ * In every mode `state` is checked, a code is exchanged once, and the
+ * secrets GitHub hands over (key, client secret, webhook secret) go only to
+ * new files (mode 600, never overwriting), never to a log, a reply or a session.
+ */
+
+import { createPrivateKey, type KeyObject, randomBytes } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { homedir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import type {
+  EndpointDefinition,
+  ExtensionButton,
+  ExtensionLog,
+} from "../../src/extension-sdk/index.js";
+import {
+  type AppManifest,
+  buildManifest,
+  installLink,
+  MAX_APP_NAME,
+  manifestFormAction,
+  manifestPage,
+  PERMISSION_PRESETS,
+  presetPermissions,
+  resultPage,
+} from "./app-manifest.js";
+import {
+  type AddAppResult,
+  type AppEntry,
+  addGithubApp,
+  ConfigEditError,
+  configuredAppNames,
+  writeExclusive,
+} from "./config-edit.js";
+import { GITHUB_API } from "./proxy.js";
+import { appJwt } from "./session-tokens.js";
+
+export const APP_MODES = ["exposed", "local", "manual"] as const;
+export type AppMode = (typeof APP_MODES)[number];
+
+/** The endpoints of the exposed mode, under the listener's base path. */
+export const NEW_APP_PATH = "/github/app/new";
+export const CREATED_APP_PATH = "/github/app/created";
+
+/** How long a flow waits for the person (and the manual mode for the key). */
+export const FLOW_MS = 30 * 60_000;
+/** A private key is a few kilobytes. */
+const MAX_KEY_BYTES = 64 * 1024;
+const TIMEOUT_MS = 15_000;
+/** A name both GitHub and `apps` take: lower-case letters, digits and -. */
+export const NEW_APP_NAME = new RegExp(`^[a-z0-9][a-z0-9-]{0,${MAX_APP_NAME - 1}}$`);
+const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
+const CODE = /^[A-Za-z0-9_-]{1,200}$/;
+
+/** What starting a flow asks for. */
+export interface CreateRequest {
+  name: string;
+  presets: string[];
+  /** The organization that owns the App; the person's own account without it. */
+  org?: string;
+  /** Forced; the best that can work without it. */
+  mode?: AppMode;
+  /** Mini Apps (ids) people sign in through, for the sign-in preset's callbacks. */
+  signInApps?: string[];
+}
+
+/** Where a flow is, as the tool and the CLI read it (never a secret). */
+export type FlowState =
+  | { status: "waiting"; mode: AppMode; expiresAt: string }
+  | { status: "working" }
+  | { status: "created"; app: CreatedSummary }
+  | { status: "failed"; error: string }
+  | { status: "expired" };
+
+/** What is said about a created App: its name, id, key path and install link. */
+export interface CreatedSummary {
+  name: string;
+  slug: string;
+  id: number;
+  keyFile: string;
+  installLink: string;
+}
+
+/** A started flow: what the starter shows. */
+export interface Started {
+  flow: string;
+  mode: AppMode;
+  /** The link (exposed), or the form's file (local, manual). */
+  link?: string;
+  file?: string;
+  expiresAt: string;
+  /** For the starter: what to do now. */
+  text: string;
+}
+
+export interface AppCreatorDeps {
+  log: ExtensionLog;
+  /** The bot's config file and section; without them nothing can be written. */
+  config?: { file: string; section: readonly [string, string] };
+  /** The listener's public URL (the exposed mode). */
+  publicUrl?: string;
+  /** The bot's repositories (`extensions.github.repos`), for the install gaps. */
+  repos: () => string[];
+  /** The Apps the running config has (more may be in the file already). */
+  apps: () => string[];
+  /** A Mini App's public URL (ending with /), for sign-in callbacks. */
+  appUrl: (appId: string) => string | undefined;
+  /** Where the form's file is written (the extension's data folder). */
+  dataPath: (file: string) => string;
+  owner: {
+    send: (text: string, buttons?: ExtensionButton[][]) => Promise<unknown>;
+    file: (file: string, caption: string) => Promise<unknown>;
+    takeDocument: (claim: {
+      timeoutMs: number;
+      maxBytes: number;
+      accepts: (fileName: string | undefined) => boolean;
+    }) => {
+      document: Promise<{ bytes: Buffer; caption?: string; deleted: boolean } | undefined>;
+      cancel: () => void;
+    };
+    url: (text: string, url: string) => ExtensionButton;
+  };
+  /** Whether a browser can run on this machine (default: macOS, or a display). */
+  hasBrowser?: () => boolean;
+  /** Where the key and secret files go (default: the config file's folder). */
+  keyDir?: string;
+  fetch?: typeof fetch;
+  now?: () => number;
+  flowMs?: number;
+}
+
+interface Flow {
+  id: string;
+  state: string;
+  request: CreateRequest;
+  mode: AppMode;
+  manifest: AppManifest;
+  expiresAt: number;
+  status: FlowState;
+  file?: string;
+  timer?: NodeJS.Timeout;
+  close?: () => void;
+}
+
+/** The secrets of a new App, as GitHub handed them over (kept in memory only until written). */
+interface Conversion {
+  id: number;
+  slug: string;
+  name: string;
+  owner?: string;
+  pem: string;
+  clientId?: string;
+  clientSecret?: string;
+  webhookSecret?: string;
+}
+
+/** A refusal to start: the message says why. */
+export class CreateRefusal extends Error {}
+
+export class AppCreator {
+  readonly #deps: AppCreatorDeps;
+  readonly #fetch: typeof fetch;
+  readonly #now: () => number;
+  readonly #flows = new Map<string, Flow>();
+  readonly #byState = new Map<string, Flow>();
+
+  constructor(deps: AppCreatorDeps) {
+    this.#deps = deps;
+    this.#fetch = deps.fetch ?? fetch;
+    this.#now = deps.now ?? Date.now;
+  }
+
+  /** The mode a flow would take: the one named, else the best that can work. */
+  modeFor(asked: AppMode | undefined): AppMode {
+    if (asked !== undefined) {
+      return asked;
+    }
+    if (this.#deps.publicUrl !== undefined) {
+      return "exposed";
+    }
+    const browser =
+      this.#deps.hasBrowser ??
+      (() =>
+        process.platform === "darwin" ||
+        Boolean(process.env.DISPLAY) ||
+        Boolean(process.env.WAYLAND_DISPLAY));
+    return browser() ? "local" : "manual";
+  }
+
+  /** Starts a flow; throws a CreateRefusal saying why it can't. */
+  async start(request: CreateRequest): Promise<Started> {
+    const config = this.#deps.config;
+    if (config === undefined) {
+      throw new CreateRefusal(
+        "this bot's section isn't in the config file (a managed bot): add the App by hand",
+      );
+    }
+    if (!NEW_APP_NAME.test(request.name)) {
+      throw new CreateRefusal(
+        `name the App with lower-case letters, digits and - (up to ${MAX_APP_NAME})`,
+      );
+    }
+    if (request.org !== undefined && !ORG.test(request.org)) {
+      throw new CreateRefusal("org must be a GitHub organization's login");
+    }
+    const permissions = presetPermissions(request.presets);
+    if (typeof permissions === "string") {
+      throw new CreateRefusal(permissions);
+    }
+    const mode = this.modeFor(request.mode);
+    if (mode === "exposed" && this.#deps.publicUrl === undefined) {
+      throw new CreateRefusal(
+        "the exposed mode needs the bot's listener with apps.public-url (webhooks: and apps:)",
+      );
+    }
+    let written: string[];
+    try {
+      written = await configuredAppNames(config.file, config.section);
+    } catch (error) {
+      throw new CreateRefusal(`the config file: ${(error as Error).message}`);
+    }
+    if ([...written, ...this.#deps.apps()].includes(request.name)) {
+      throw new CreateRefusal(`the bot already has a GitHub App named ${request.name}`);
+    }
+    for (const other of this.#flows.values()) {
+      if (other.request.name === request.name && other.status.status === "waiting") {
+        throw new CreateRefusal(`an App named ${request.name} is being created already`);
+      }
+    }
+    const callbackUrls = permissions.signIn
+      ? (request.signInApps ?? []).map((id) => {
+          const url = this.#deps.appUrl(id);
+          if (url === undefined) {
+            throw new CreateRefusal(`the bot has no Mini App ${id} (for sign-in)`);
+          }
+          return `${url}_tc/github/callback`;
+        })
+      : [];
+    const id = randomBytes(9).toString("base64url");
+    const state = randomBytes(24).toString("base64url");
+    const expiresAt = this.#now() + (this.#deps.flowMs ?? FLOW_MS);
+    const flow: Flow = {
+      id,
+      state,
+      request,
+      mode,
+      // The redirect is set below, once it is known.
+      manifest: undefined as unknown as AppManifest,
+      expiresAt,
+      status: { status: "waiting", mode, expiresAt: new Date(expiresAt).toISOString() },
+    };
+    const manifestWith = (redirectUrl: string, publicUrl?: string) =>
+      buildManifest({
+        name: request.name,
+        presets: request.presets,
+        redirectUrl,
+        ...(publicUrl !== undefined && { publicUrl }),
+        callbackUrls,
+      });
+    let started: Started;
+    if (mode === "exposed") {
+      const base = this.#deps.publicUrl as string;
+      flow.manifest = manifestWith(`${base}${CREATED_APP_PATH}`, base);
+      const link = `${base}${NEW_APP_PATH}?state=${encodeURIComponent(state)}`;
+      started = {
+        flow: id,
+        mode,
+        link,
+        expiresAt: flow.status.status === "waiting" ? flow.status.expiresAt : "",
+        text: `Open the link to create the GitHub App ${request.name} on GitHub${request.org === undefined ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`,
+      };
+    } else if (mode === "local") {
+      const listener = await this.#listen(flow);
+      flow.close = listener.close;
+      flow.manifest = manifestWith(`http://127.0.0.1:${listener.port}/created`);
+      const file = await this.#writeForm(flow);
+      started = {
+        flow: id,
+        mode,
+        file,
+        link: pathToFileURL(file).href,
+        expiresAt: new Date(expiresAt).toISOString(),
+        text: `Open ${pathToFileURL(file).href} in a browser on the bot's machine to create the GitHub App ${request.name}; GitHub brings you back to 127.0.0.1:${listener.port}, which waits until ${new Date(expiresAt).toISOString()}. If your browser is elsewhere, start again with mode manual.`,
+      };
+    } else {
+      // Nothing comes back: GitHub's own page takes the redirect.
+      flow.manifest = manifestWith(
+        request.org === undefined
+          ? "https://github.com/settings/apps"
+          : `https://github.com/organizations/${request.org}/settings/apps`,
+      );
+      const file = await this.#writeForm(flow);
+      started = {
+        flow: id,
+        mode,
+        file,
+        expiresAt: new Date(expiresAt).toISOString(),
+        text: `The manual mode: nothing can reach teleclaude back, so the owner creates the App from the form file (sent to them in Telegram, and at ${file}), then downloads its private key on GitHub and sends the .pem to the bot in its private chat. The bot deletes that message at once and keeps only the key file.`,
+      };
+    }
+    this.#flows.set(id, flow);
+    this.#byState.set(state, flow);
+    flow.timer = setTimeout(() => this.#expire(flow), expiresAt - this.#now());
+    flow.timer.unref?.();
+    this.#deps.log.info("github.app_create.started", "a GitHub App is being created", {
+      flow: id,
+      mode,
+      app: request.name,
+    });
+    if (mode === "manual") {
+      void this.#manual(flow);
+    }
+    return started;
+  }
+
+  /** Where a flow is; undefined for a flow this sidecar doesn't know. */
+  state(id: string): FlowState | undefined {
+    return this.#flows.get(id)?.status;
+  }
+
+  /** The exposed mode's endpoints: the form's page and GitHub's redirect. */
+  endpoints(): EndpointDefinition[] {
+    return [
+      {
+        path: NEW_APP_PATH,
+        methods: ["GET"],
+        handle: async (request) => {
+          const flow = this.#waiting(request.query.get("state"), "exposed");
+          if (flow === undefined) {
+            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+          }
+          const nonce = randomBytes(16).toString("base64");
+          return page(
+            200,
+            manifestPage(flow.manifest, manifestFormAction(flow.request.org, flow.state), nonce),
+          );
+        },
+      },
+      {
+        path: CREATED_APP_PATH,
+        methods: ["GET"],
+        handle: async (request) => page(...(await this.#redirected(request.query, "exposed"))),
+      },
+    ];
+  }
+
+  /** Stops every flow (the sidecar stops). */
+  stop(): void {
+    for (const flow of this.#flows.values()) {
+      this.#end(flow);
+    }
+  }
+
+  #waiting(state: string | null, mode: AppMode): Flow | undefined {
+    if (state === null) {
+      return undefined;
+    }
+    const flow = this.#byState.get(state);
+    return flow !== undefined &&
+      flow.mode === mode &&
+      flow.status.status === "waiting" &&
+      this.#now() < flow.expiresAt
+      ? flow
+      : undefined;
+  }
+
+  /** GitHub's redirect with a code: checked, exchanged once, and answered with a page. */
+  async #redirected(
+    query: URLSearchParams,
+    mode: AppMode,
+  ): Promise<[number, { body: string; headers: Record<string, string> }]> {
+    const flow = this.#waiting(query.get("state"), mode);
+    if (flow === undefined) {
+      this.#deps.log.warn("github.app_create.bad_state", "a redirect came with an unknown state", {
+        mode,
+      });
+      return [400, resultPage("Not recognised", ["This link isn't one the bot is waiting for."])];
+    }
+    const code = query.get("code");
+    if (code === null || !CODE.test(code)) {
+      return [400, resultPage("No code", ["GitHub sent no code back."])];
+    }
+    flow.status = { status: "working" };
+    this.#byState.delete(flow.state);
+    const done = await this.#finish(flow, () => this.#convert(code));
+    if (done.status === "created") {
+      return [
+        200,
+        resultPage(
+          `Created ${done.app.name}`,
+          [
+            `The GitHub App ${done.app.name} (id ${done.app.id}) is created and its key saved. The bot told its owner the rest in Telegram.`,
+          ],
+          { text: `Install ${done.app.name}`, url: done.app.installLink },
+        ),
+      ];
+    }
+    return [
+      500,
+      resultPage("Not finished", [
+        done.status === "failed" ? done.error : "The App couldn't be set up.",
+      ]),
+    ];
+  }
+
+  /** The manual mode: the form to the owner, then the key from them. */
+  async #manual(flow: Flow): Promise<void> {
+    try {
+      await this.#deps.owner.file(
+        flow.file as string,
+        `The form to create the GitHub App ${flow.request.name}: open it in a browser.`,
+      );
+    } catch (error) {
+      this.#deps.log.warn("github.app_create.form_not_sent", "couldn't send the form", {
+        flow: flow.id,
+        error: (error as Error).message,
+      });
+    }
+    await this.#deps.owner.send(
+      [
+        `Creating the GitHub App ${flow.request.name} the manual way: nothing can reach teleclaude back from GitHub here. This is the poor way: the key travels through Telegram.`,
+        `1. Open the form file (above, or ${flow.file}) in a browser and create the App on GitHub.`,
+        "2. On the App's page on GitHub, under Private keys, generate a private key: a .pem file downloads.",
+        "3. Send that .pem to me here, as a file, with the App's ID (on the App's page, under About) as its caption. I save it as the App's key, delete your message at once, and keep no copy of it in Telegram or in my store.",
+        `I wait until ${new Date(flow.expiresAt).toISOString()}.`,
+      ].join("\n"),
+    );
+    const claim = this.#deps.owner.takeDocument({
+      timeoutMs: flow.expiresAt - this.#now(),
+      maxBytes: MAX_KEY_BYTES,
+      accepts: (name) => name?.toLowerCase().endsWith(".pem") === true,
+    });
+    flow.close = claim.cancel;
+    let taken: { bytes: Buffer; caption?: string; deleted: boolean } | undefined;
+    try {
+      taken = await claim.document;
+    } catch (error) {
+      await this.#fail(flow, `the key couldn't be taken: ${(error as Error).message}`);
+      return;
+    }
+    if (taken === undefined) {
+      return; // expired or stopped
+    }
+    if (!taken.deleted) {
+      await this.#deps.owner.send(
+        "I couldn't delete your message with the key: delete it yourself now, in this chat.",
+      );
+    }
+    flow.status = { status: "working" };
+    const pem = taken.bytes.toString("utf8");
+    taken.bytes.fill(0);
+    const appId = taken.caption?.trim().match(/^[1-9][0-9]{0,15}$/)?.[0];
+    if (appId === undefined) {
+      await this.#fail(
+        flow,
+        "the key came without the App's ID as its caption: start again, and send the key with the ID (on the App's page, under About) as the caption",
+      );
+      return;
+    }
+    await this.#finish(flow, () => this.#fromKey(pem, appId));
+  }
+
+  /**
+   * The App behind a private key and the id the owner gave: GitHub's GET /app
+   * with a JWT the key signs, which also proves the key is that App's.
+   */
+  async #fromKey(pem: string, appId: string): Promise<Conversion> {
+    let key: KeyObject;
+    try {
+      key = createPrivateKey(pem);
+    } catch {
+      throw new Error("that file isn't a PEM private key");
+    }
+    const answer = await this.#api("/app", "GET", appJwt(appId, key, this.#now()));
+    const value = answer as {
+      id?: unknown;
+      slug?: unknown;
+      name?: unknown;
+      owner?: unknown;
+      client_id?: unknown;
+    };
+    if (value.id !== Number(appId) || typeof value.slug !== "string" || !SLUG.test(value.slug)) {
+      throw new Error("GitHub didn't confirm the key is that App's");
+    }
+    return {
+      id: value.id,
+      slug: value.slug,
+      name: typeof value.name === "string" ? value.name : value.slug,
+      ...ownerOf(value.owner),
+      pem,
+      ...(typeof value.client_id === "string" && { clientId: value.client_id }),
+    };
+  }
+
+  /** The code's exchange: POST /app-manifests/{code}/conversions (no auth; the code is it). */
+  async #convert(code: string): Promise<Conversion> {
+    const answer = (await this.#api(
+      `/app-manifests/${encodeURIComponent(code)}/conversions`,
+      "POST",
+    )) as Record<string, unknown>;
+    const { id, slug, pem } = answer;
+    if (
+      typeof id !== "number" ||
+      typeof slug !== "string" ||
+      !SLUG.test(slug) ||
+      typeof pem !== "string" ||
+      !pem.includes("PRIVATE KEY")
+    ) {
+      throw new Error("GitHub's answer had no App in it");
+    }
+    const text = (field: unknown) =>
+      typeof field === "string" && field !== "" ? field : undefined;
+    const clientId = text(answer.client_id);
+    const clientSecret = text(answer.client_secret);
+    const webhookSecret = text(answer.webhook_secret);
+    return {
+      id,
+      slug,
+      name: text(answer.name) ?? slug,
+      ...ownerOf(answer.owner),
+      pem,
+      ...(clientId !== undefined && { clientId }),
+      ...(clientSecret !== undefined && { clientSecret }),
+      ...(webhookSecret !== undefined && { webhookSecret }),
+    };
+  }
+
+  async #api(apiPath: string, method: "GET" | "POST", jwt?: string): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await this.#fetch(new URL(apiPath, GITHUB_API), {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "teleclaude",
+          ...(jwt !== undefined && { authorization: `Bearer ${jwt}` }),
+        },
+      });
+    } catch (error) {
+      throw new Error(`GitHub couldn't be reached: ${(error as Error).name}`);
+    }
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404 && method === "POST"
+          ? "GitHub didn't take the code (used already, or over an hour old)"
+          : response.status === 401 && method === "GET"
+            ? "GitHub refused the key for that App ID (401): check the ID and the key"
+            : `GitHub answered ${response.status}`,
+      );
+    }
+    try {
+      return await response.json();
+    } catch {
+      throw new Error("GitHub's answer wasn't JSON");
+    }
+  }
+
+  /** Runs the last steps (secrets to files, the config entry) and tells the owner. */
+  async #finish(flow: Flow, get: () => Promise<Conversion>): Promise<FlowState> {
+    let app: Conversion;
+    try {
+      app = await get();
+    } catch (error) {
+      return this.#fail(flow, (error as Error).message);
+    }
+    const config = this.#deps.config as { file: string; section: readonly [string, string] };
+    const dir = this.#deps.keyDir ?? path.dirname(config.file);
+    let keyFile: string;
+    let clientSecretFile: string | undefined;
+    let webhookSecretFile: string | undefined;
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      keyFile = await writeNew(dir, app.slug, app.id, "pem", app.pem);
+      if (app.clientSecret !== undefined) {
+        clientSecretFile = await writeNew(dir, app.slug, app.id, "client-secret", app.clientSecret);
+      }
+      if (app.webhookSecret !== undefined) {
+        webhookSecretFile = await writeNew(
+          dir,
+          app.slug,
+          app.id,
+          "webhook-secret",
+          app.webhookSecret,
+        );
+      }
+    } catch (error) {
+      return this.#fail(
+        flow,
+        `the App ${app.slug} (id ${app.id}) was created on GitHub, but its key couldn't be saved in ${dir}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}. Generate a new private key on the App's page on GitHub.`,
+      );
+    }
+    const signIn = presetPermissions(flow.request.presets);
+    const entry: AppEntry = {
+      name: flow.request.name,
+      "app-id": app.id,
+      key: tildePath(keyFile),
+      ...(typeof signIn !== "string" &&
+        signIn.signIn &&
+        app.clientId !== undefined &&
+        clientSecretFile !== undefined && {
+          "client-id": app.clientId,
+          "client-secret-file": tildePath(clientSecretFile),
+        }),
+    };
+    let edit: AddAppResult | undefined;
+    let editError: string | undefined;
+    try {
+      edit = await addGithubApp({
+        file: config.file,
+        section: config.section,
+        entry,
+        ...(webhookSecretFile !== undefined && { webhookSecretFile: tildePath(webhookSecretFile) }),
+        now: this.#now,
+      });
+    } catch (error) {
+      editError =
+        error instanceof ConfigEditError
+          ? error.message
+          : `the config couldn't be written: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`;
+    }
+    const summary: CreatedSummary = {
+      name: flow.request.name,
+      slug: app.slug,
+      id: app.id,
+      keyFile,
+      installLink: installLink(app.slug),
+    };
+    flow.status = { status: "created", app: summary };
+    this.#deps.log.info("github.app_create.created", "a GitHub App was created", {
+      flow: flow.id,
+      app: flow.request.name,
+      app_id: app.id,
+      config: edit === undefined ? "not written" : "written",
+    });
+    await this.#tellCreated(flow, app, summary, entry, {
+      ...(clientSecretFile !== undefined && { clientSecretFile }),
+      ...(webhookSecretFile !== undefined && { webhookSecretFile }),
+      ...(edit !== undefined && { edit }),
+      ...(editError !== undefined && { editError }),
+    });
+    this.#end(flow);
+    return flow.status;
+  }
+
+  async #tellCreated(
+    flow: Flow,
+    app: Conversion,
+    summary: CreatedSummary,
+    entry: AppEntry,
+    files: {
+      clientSecretFile?: string;
+      webhookSecretFile?: string;
+      edit?: AddAppResult;
+      editError?: string;
+    },
+  ): Promise<void> {
+    const repos = this.#deps.repos();
+    const foreign =
+      app.owner === undefined
+        ? []
+        : repos.filter((repo) => repo.split("/")[0] !== app.owner?.toLowerCase());
+    const lines = [
+      `Created the GitHub App ${summary.name} (id ${summary.id}${app.owner === undefined ? "" : `, owned by ${app.owner}`}).`,
+      `Its private key: ${summary.keyFile}.`,
+      ...(files.clientSecretFile === undefined
+        ? []
+        : [`Its client secret: ${files.clientSecretFile}.`]),
+      ...(files.webhookSecretFile === undefined
+        ? []
+        : [
+            files.edit?.webhookSecret === "set"
+              ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.`
+              : files.edit?.webhookSecret === "kept"
+                ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.`
+                : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
+          ]),
+      files.edit !== undefined
+        ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's sidecar to load it.`
+        : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
+      repos.length === 0
+        ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on."
+        : `Install it on the bot's repositories, none of which it is on yet: ${repos.join(", ")}.`,
+      ...(foreign.length === 0
+        ? []
+        : [
+            `A private App installs only on its owner's account: ${foreign.join(", ")} belong to others (make the App public on GitHub, or create one there).`,
+          ]),
+    ];
+    try {
+      await this.#deps.owner.send(lines.join("\n"), [
+        [this.#deps.owner.url(`Install ${summary.name}`, summary.installLink)],
+      ]);
+    } catch (error) {
+      this.#deps.log.warn("github.app_create.not_told", "couldn't tell the owner", {
+        flow: flow.id,
+        error: (error as Error).message,
+      });
+    }
+  }
+
+  async #fail(flow: Flow, error: string): Promise<FlowState> {
+    flow.status = { status: "failed", error };
+    this.#deps.log.warn("github.app_create.failed", "creating a GitHub App failed", {
+      flow: flow.id,
+      error,
+    });
+    this.#end(flow);
+    try {
+      await this.#deps.owner.send(`Creating the GitHub App ${flow.request.name} failed: ${error}`);
+    } catch {
+      // Logged above; the state says it too.
+    }
+    return flow.status;
+  }
+
+  #expire(flow: Flow): void {
+    if (flow.status.status === "waiting") {
+      flow.status = { status: "expired" };
+      this.#deps.log.info("github.app_create.expired", "a GitHub App flow timed out", {
+        flow: flow.id,
+      });
+    }
+    this.#end(flow);
+  }
+
+  /** Closes what a flow holds: its listener or claim, its timer and its form's file. */
+  #end(flow: Flow): void {
+    this.#byState.delete(flow.state);
+    if (flow.timer !== undefined) {
+      clearTimeout(flow.timer);
+    }
+    flow.close?.();
+    delete flow.close;
+    if (flow.file !== undefined) {
+      void rm(flow.file, { force: true });
+    }
+  }
+
+  async #writeForm(flow: Flow): Promise<string> {
+    const file = this.#deps.dataPath(`new-app-${flow.id}.html`);
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const nonce = randomBytes(16).toString("base64");
+    const { body } = manifestPage(
+      flow.manifest,
+      manifestFormAction(flow.request.org, flow.state),
+      nonce,
+    );
+    await writeExclusive(file, body);
+    flow.file = file;
+    return file;
+  }
+
+  /** The local mode's one-shot listener on 127.0.0.1, at a port the system picks. */
+  async #listen(flow: Flow): Promise<{ port: number; close: () => void }> {
+    const server: Server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      const answer = (
+        status: number,
+        content: { body: string; headers: Record<string, string> },
+      ) => {
+        response.writeHead(status, {
+          "content-type": "text/html; charset=utf-8",
+          ...content.headers,
+        });
+        response.end(content.body);
+      };
+      if (request.method !== "GET" || url.pathname !== "/created") {
+        answer(404, resultPage("Not found", []));
+        return;
+      }
+      // No new connection reaches the listener while the code is exchanged; this
+      // one stays until its answer is out, then the listener is gone.
+      void this.#redirected(url.searchParams, "local").then(([status, content]) => {
+        if (flow.status.status !== "waiting") {
+          response.once("finish", () => server.closeAllConnections());
+          response.setHeader("connection", "close");
+        }
+        answer(status, content);
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    server.unref();
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      server.close();
+      throw new CreateRefusal("the local listener couldn't start");
+    }
+    return {
+      port: address.port,
+      // Answers being written finish; idle connections go at once.
+      close: () => {
+        server.close();
+        server.closeIdleConnections();
+      },
+    };
+  }
+}
+
+/** An endpoint answer of a page. */
+function page(
+  status: number,
+  content: { body: string; headers: Record<string, string> },
+): { status: number; body: string; contentType: string; headers: Record<string, string> } {
+  return {
+    status,
+    body: content.body,
+    contentType: "text/html; charset=utf-8",
+    headers: content.headers,
+  };
+}
+
+function ownerOf(owner: unknown): { owner?: string } {
+  const login = (owner as { login?: unknown } | null | undefined)?.login;
+  return typeof login === "string" ? { owner: login } : {};
+}
+
+/** A new file in `dir`: `<slug>.<ext>`, else `<slug>-<id>.<ext>`, else numbered; never replaces one. */
+async function writeNew(
+  dir: string,
+  slug: string,
+  id: number,
+  ext: string,
+  text: string,
+): Promise<string> {
+  const names = [`${slug}.${ext}`, `${slug}-${id}.${ext}`];
+  for (let n = 2; n <= 9; n++) {
+    names.push(`${slug}-${id}-${n}.${ext}`);
+  }
+  for (const name of names) {
+    const file = path.join(dir, name);
+    try {
+      await writeExclusive(file, text);
+      return file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
+    }
+  }
+  throw new Error(`every name for ${slug}.${ext} is taken in ${dir}`);
+}
+
+/** `~/…` for paths under the home folder, as the config's other paths are written. */
+function tildePath(file: string): string {
+  const home = homedir();
+  return file.startsWith(`${home}${path.sep}`) ? `~/${path.relative(home, file)}` : file;
+}
+
+/** The presets' names, for help texts. */
+export function presetHelp(): string {
+  return Object.entries(PERMISSION_PRESETS)
+    .map(([name, preset]) => `${name} (${preset.description})`)
+    .join("; ");
+}

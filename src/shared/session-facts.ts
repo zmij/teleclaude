@@ -1,3 +1,5 @@
+import { type BudgetFact, budgetSummary, budgetText, parseBudgetFact } from "./budget.js";
+
 /**
  * A session's facts (docs/design/session-metadata.md, step 1): what it is and
  * where it runs, reported on attach, never typed by anyone. Metadata, never
@@ -43,11 +45,14 @@ export interface SessionFacts extends PeriodicFacts {
  * - `dirSize`: bytes the session's directory takes on disk; `complete: false`
  *   when the count stopped short (out of time, or entries it could not read),
  *   so `bytes` is a lower bound.
+ * - `budget`: the account's subscription windows ({@link BudgetFact}), from the
+ *   session's usage reports and the bridge's own poll (`budget-every`).
  */
 export interface PeriodicFacts {
   load?: LoadFact;
   disk?: DiskFact;
   dirSize?: DirSizeFact;
+  budget?: BudgetFact;
 }
 
 export interface LoadFact {
@@ -199,6 +204,9 @@ export function parsePeriodicFacts(value: unknown, where = "facts"): PeriodicFac
       at: count(size.at, `${where}.dirSize.at`),
     };
   }
+  if (record.budget !== undefined) {
+    facts.budget = parseBudgetFact(record.budget, `${where}.budget`);
+  }
   return facts;
 }
 
@@ -225,7 +233,7 @@ export function parseStoredFacts(text: string): SessionFacts {
       // A fact that no longer parses: the rest still count.
     }
   }
-  for (const key of ["load", "disk", "dirSize"] as const) {
+  for (const key of ["load", "disk", "dirSize", "budget"] as const) {
     try {
       Object.assign(facts, parsePeriodicFacts({ [key]: record[key] }));
     } catch {
@@ -383,9 +391,9 @@ function serviceOf(env: FactSources["env"]): string | undefined {
 
 /**
  * The facts as `key: value` lines, in a fixed order (the design's names), the
- * periodic ones with how long ago they were measured.
+ * periodic ones with how long ago they were measured. `timeZone` is for tests.
  */
-export function factLines(facts: SessionFacts, now: number): string[] {
+export function factLines(facts: SessionFacts, now: number, timeZone?: string): string[] {
   const lines: string[] = [];
   const os = [facts.os, facts.osVersion].filter((part) => part !== undefined).join(" ");
   if (os !== "") {
@@ -422,6 +430,12 @@ export function factLines(facts: SessionFacts, now: number): string[] {
   if (facts.dirSize !== undefined) {
     lines.push(`directory: ${dirSizeText(facts.dirSize)}, ${ago(facts.dirSize.at, now)}`);
   }
+  if (facts.budget !== undefined) {
+    const source = facts.budget.source === "claude" ? "" : ` (${facts.budget.source})`;
+    lines.push(
+      `budget${source}: ${budgetText(facts.budget, now, timeZone)}, ${ago(facts.budget.at, now)}`,
+    );
+  }
   if (facts.reportedAt !== undefined) {
     lines.push(`reported: ${ago(facts.reportedAt, now)}`);
   }
@@ -430,9 +444,10 @@ export function factLines(facts: SessionFacts, now: number): string[] {
 
 /**
  * The facts on one line, for lists:
- * `linux 6.8.0 x64 · claude-code 2.1.341 · headless · systemd · load 19% · 120.3 GiB free`.
+ * `linux 6.8.0 x64 · claude-code 2.1.341 · headless · systemd · load 19% · 120.3 GiB free · week 41%`
+ * (the budget's fullest window, or `out of usage until 14:00`).
  */
-export function factsSummary(facts: SessionFacts): string {
+export function factsSummary(facts: SessionFacts, now = Date.now(), timeZone?: string): string {
   return [
     [facts.os, facts.osVersion, facts.arch].filter((part) => part !== undefined).join(" "),
     facts.harness,
@@ -444,6 +459,7 @@ export function factsSummary(facts: SessionFacts): string {
       : undefined,
     facts.load !== undefined ? `load ${loadShare(facts.load)}` : undefined,
     facts.disk !== undefined ? `${bytesText(facts.disk.free)} free` : undefined,
+    facts.budget !== undefined ? budgetSummary(facts.budget, now, timeZone) : undefined,
   ]
     .filter((part): part is string => part !== undefined && part !== "")
     .join(" · ");

@@ -923,6 +923,7 @@ export const RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
+  "budget_alert",
 ] as const;
 
 /** A command the sidecar answers itself (its `BOT_COMMANDS` has exactly these). */
@@ -2241,30 +2242,42 @@ export interface FactsConfig {
   dirSizeEveryMs: number;
   /** How long one count of the directory may take before it stops at a lower bound (`dir-size-budget`). */
   dirSizeBudgetMs: number;
+  /**
+   * The subscription budget (`budget-every`): read from the session's own CLI
+   * (`claude -p /usage`, `codex app-server`), once per account and machine.
+   */
+  budgetEveryMs: number;
 }
 
 export const DEFAULT_FACTS: FactsConfig = {
   everyMs: 5 * 60 * 1000,
   dirSizeEveryMs: 30 * 60 * 1000,
   dirSizeBudgetMs: 60 * 1000,
+  budgetEveryMs: 15 * 60 * 1000,
 };
 
-/** `facts:`: `every`, `dir-size-every` and `dir-size-budget`, each a short duration (90s, 5m, 1h). */
+/**
+ * `facts:`: `every`, `dir-size-every`, `dir-size-budget` and `budget-every`,
+ * each a short duration (90s, 5m, 1h).
+ */
 function parseFacts(value: unknown, where: string): FactsConfig | undefined {
   if (value === undefined || value === null) {
     return undefined;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+    throw new ConfigError(
+      `${where} must be a map: every, dir-size-every, dir-size-budget, budget-every`,
+    );
   }
   const map = value as Record<string, unknown>;
-  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
   const duration = (key: string, fallback: number): number =>
     map[key] === undefined ? fallback : parseShortDuration(map[key], `${where}.${key}`);
   return {
     everyMs: duration("every", DEFAULT_FACTS.everyMs),
     dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
     dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs),
+    budgetEveryMs: duration("budget-every", DEFAULT_FACTS.budgetEveryMs),
   };
 }
 

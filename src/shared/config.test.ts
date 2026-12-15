@@ -2210,14 +2210,16 @@ telegram:
       everyMs: 5 * MINUTE,
       dirSizeEveryMs: 30 * MINUTE,
       dirSizeBudgetMs: MINUTE,
+      budgetEveryMs: 15 * MINUTE,
     });
     const config = parseConfig(
-      withFacts("{ every: 2m, dir-size-every: 1h, dir-size-budget: 90s }"),
+      withFacts("{ every: 2m, dir-size-every: 1h, dir-size-budget: 90s, budget-every: 30m }"),
     );
     expect(config.bots.get("a")?.facts).toEqual({
       everyMs: 2 * MINUTE,
       dirSizeEveryMs: 60 * MINUTE,
       dirSizeBudgetMs: 90 * 1000,
+      budgetEveryMs: 30 * MINUTE,
     });
     // A remote bot's sessions measure on their own host: the key is theirs too.
     expect(config.bots.get("b")?.facts).toEqual({ ...DEFAULT_FACTS, everyMs: MINUTE });

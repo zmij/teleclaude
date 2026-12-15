@@ -1,0 +1,367 @@
+import { generateKeyPairSync } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import type { ExtensionButton } from "../../src/extension-sdk/index.js";
+import {
+  AppCreator,
+  type AppCreatorDeps,
+  CREATED_APP_PATH,
+  CreateRefusal,
+  NEW_APP_PATH,
+} from "./app-create.js";
+
+// A fake token in the shape BotFather issues; GitHub is always a fake here.
+const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs1", format: "pem" })
+  .toString();
+const CLIENT_SECRET = "fake-client-secret-0123456789";
+const WEBHOOK_SECRET = "fake-webhook-secret-0123456789";
+const CONFIG = `# hand-written
+telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+    extensions:
+      github:
+        repos: [zmij/one, other/two]
+        token-env: GH_TOKEN
+`;
+
+interface FakeGithub {
+  fetch: typeof fetch;
+  requests: { url: string; method: string; auth?: string }[];
+}
+
+function fakeGithub(answers: Record<string, () => Response>): FakeGithub {
+  const requests: FakeGithub["requests"] = [];
+  return {
+    requests,
+    fetch: (async (url: URL | string, init?: RequestInit) => {
+      const href = url.toString();
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      requests.push({ url: href, method: init?.method ?? "GET", ...(auth && { auth }) });
+      const answer = answers[`${init?.method ?? "GET"} ${new URL(href).pathname}`];
+      return answer === undefined ? new Response("{}", { status: 404 }) : answer();
+    }) as typeof fetch,
+  };
+}
+
+const conversion = () =>
+  Response.json(
+    {
+      id: 42,
+      slug: "slave",
+      name: "slave",
+      owner: { login: "zmij" },
+      pem: PEM,
+      client_id: "Iv23liFAKEFAKE",
+      client_secret: CLIENT_SECRET,
+      webhook_secret: WEBHOOK_SECRET,
+    },
+    { status: 201 },
+  );
+
+describe("AppCreator", () => {
+  let dir: string;
+  let configFile: string;
+  let told: { text: string; buttons?: ExtensionButton[][] }[];
+  let files: { file: string; caption: string }[];
+  let creator: AppCreator | undefined;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-app-create-"));
+    configFile = path.join(dir, "config.yaml");
+    await writeFile(configFile, CONFIG, { mode: 0o600 });
+    told = [];
+    files = [];
+  });
+
+  afterEach(async () => {
+    creator?.stop();
+    creator = undefined;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function make(github: FakeGithub, more: Partial<AppCreatorDeps> = {}): AppCreator {
+    const noop = () => undefined;
+    creator = new AppCreator({
+      log: { debug: noop, info: noop, warn: noop },
+      config: { file: configFile, section: ["telegram", "alpha_bot"] },
+      repos: () => ["zmij/one", "other/two"],
+      apps: () => [],
+      appUrl: (id) => (id === "board" ? "https://example.com/tlc/board/" : undefined),
+      dataPath: (file) => path.join(dir, "data", file),
+      owner: {
+        send: async (text, buttons) => {
+          told.push({ text, ...(buttons !== undefined && { buttons }) });
+        },
+        file: async (file, caption) => {
+          files.push({ file, caption });
+        },
+        takeDocument: () => ({ document: new Promise(() => undefined), cancel: () => undefined }),
+        url: (text, url) => ({ text, url }),
+      },
+      keyDir: path.join(dir, "keys"),
+      fetch: github.fetch,
+      hasBrowser: () => true,
+      ...more,
+    });
+    return creator;
+  }
+
+  const endpoint = (app: AppCreator, at: string) => {
+    const found = app.endpoints().find((e) => e.path === at);
+    if (found === undefined) {
+      throw new Error(`no endpoint ${at}`);
+    }
+    return (query: Record<string, string>) =>
+      found.handle({
+        method: "GET",
+        path: at,
+        query: new URLSearchParams(query),
+        headers: {},
+        body: Buffer.alloc(0),
+      });
+  };
+
+  /** Everything the owner and the starter were told, to check no secret is in it. */
+  const everythingSaid = () => JSON.stringify(told);
+
+  it("exposed: serves the form, checks the state, exchanges the code once and writes it all", async () => {
+    const github = fakeGithub({ "POST /app-manifests/the-code/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "slave", presets: ["sessions"] });
+    expect(started.mode).toBe("exposed");
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    expect(started.link).toBe(`https://example.com/tlc${NEW_APP_PATH}?state=${state}`);
+
+    expect((await endpoint(app, NEW_APP_PATH)({ state: "wrong" })).status).toBe(404);
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.status).toBe(200);
+    expect(form.body).toContain(`action="https://github.com/settings/apps/new?state=${state}"`);
+    expect(form.body).toContain(`https://example.com/tlc${CREATED_APP_PATH}`);
+    expect(form.body).toContain("https://example.com/tlc/webhooks/github");
+
+    const back = endpoint(app, CREATED_APP_PATH);
+    expect((await back({ state: "wrong", code: "the-code" })).status).toBe(400);
+    expect(github.requests).toEqual([]);
+    const done = await back({ state, code: "the-code" });
+    expect(done.status).toBe(200);
+    expect(done.body).not.toContain("PRIVATE KEY");
+    // Used once: the same redirect again is refused, and GitHub isn't asked again.
+    expect((await back({ state, code: "the-code" })).status).toBe(400);
+    expect(github.requests).toHaveLength(1);
+
+    const keys = path.join(dir, "keys");
+    const key = path.join(keys, "slave.pem");
+    expect(await readFile(key, "utf8")).toBe(PEM);
+    for (const file of [
+      key,
+      path.join(keys, "slave.client-secret"),
+      path.join(keys, "slave.webhook-secret"),
+    ]) {
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
+    }
+    expect(await readFile(path.join(keys, "slave.client-secret"), "utf8")).toBe(CLIENT_SECRET);
+    const config = parse(await readFile(configFile, "utf8"));
+    expect(config.telegram.alpha_bot.extensions.github.apps).toEqual([
+      { name: "slave", "app-id": 42, key },
+    ]);
+    expect(await readFile(configFile, "utf8")).toContain("# hand-written");
+
+    const state2 = app.state(started.flow);
+    expect(state2).toEqual({
+      status: "created",
+      app: {
+        name: "slave",
+        slug: "slave",
+        id: 42,
+        keyFile: key,
+        installLink: "https://github.com/apps/slave/installations/new",
+      },
+    });
+    const last = told.at(-1);
+    expect(last?.buttons).toEqual([
+      [{ text: "Install slave", url: "https://github.com/apps/slave/installations/new" }],
+    ]);
+    expect(last?.text).toContain("Install it on the bot's repositories");
+    expect(last?.text).toContain("zmij/one, other/two");
+    expect(last?.text).toContain("other/two belong to others");
+    expect(last?.text).toContain("Restart the bot's sidecar");
+    for (const secret of [PEM, CLIENT_SECRET, WEBHOOK_SECRET, "PRIVATE KEY"]) {
+      expect(everythingSaid()).not.toContain(secret);
+      expect(JSON.stringify(state2)).not.toContain(secret);
+    }
+  });
+
+  it("keeps sign-in Apps' client id and secret file in the entry", async () => {
+    const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({
+      name: "signin",
+      presets: ["sign-in"],
+      signInApps: ["board"],
+    });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    const form = await endpoint(app, NEW_APP_PATH)({ state });
+    expect(form.body).toContain("board/_tc/github/callback");
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    const entry = parse(await readFile(configFile, "utf8")).telegram.alpha_bot.extensions.github
+      .apps[0];
+    expect(entry["client-id"]).toBe("Iv23liFAKEFAKE");
+    expect(entry["client-secret-file"]).toBe(path.join(dir, "keys", "slave.client-secret"));
+  });
+
+  it("never overwrites a key file: a taken name gets the App's id", async () => {
+    const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
+    const app = make(github, { publicUrl: "https://example.com/tlc" });
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(path.join(dir, "keys"));
+    await writeFile(path.join(dir, "keys", "slave.pem"), "older key");
+    const started = await app.start({ name: "slave", presets: [] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
+    expect(await readFile(path.join(dir, "keys", "slave.pem"), "utf8")).toBe("older key");
+    expect(await readFile(path.join(dir, "keys", "slave-42.pem"), "utf8")).toBe(PEM);
+  });
+
+  it("refuses a name the bot's config already has, and a bad name", async () => {
+    await writeFile(
+      configFile,
+      CONFIG.replace(
+        "        token-env: GH_TOKEN\n",
+        "        token-env: GH_TOKEN\n        apps:\n          - name: slave\n            app-id: 1\n            key: ~/k.pem\n",
+      ),
+    );
+    const app = make(fakeGithub({}), { publicUrl: "https://example.com/tlc" });
+    await expect(app.start({ name: "slave", presets: [] })).rejects.toThrow(
+      /already has a GitHub App named slave/,
+    );
+    await expect(app.start({ name: "Not OK", presets: [] })).rejects.toThrow(CreateRefusal);
+    await expect(app.start({ name: "x", presets: ["admin"] })).rejects.toThrow(/no preset/);
+  });
+
+  it("picks the best mode, and refuses exposed without a public URL", async () => {
+    expect(make(fakeGithub({}), { publicUrl: "https://e.com/x" }).modeFor(undefined)).toBe(
+      "exposed",
+    );
+    expect(make(fakeGithub({}), { hasBrowser: () => true }).modeFor(undefined)).toBe("local");
+    expect(make(fakeGithub({}), { hasBrowser: () => false }).modeFor(undefined)).toBe("manual");
+    await expect(
+      make(fakeGithub({})).start({ name: "x", presets: [], mode: "exposed" }),
+    ).rejects.toThrow(/public-url/);
+  });
+
+  it("local: writes the form file and takes the redirect on a one-shot 127.0.0.1 listener", async () => {
+    const github = fakeGithub({ "POST /app-manifests/local-code/conversions": conversion });
+    const app = make(github);
+    const started = await app.start({ name: "slave", presets: [] });
+    expect(started.mode).toBe("local");
+    const form = await readFile(started.file as string, "utf8");
+    expect((await stat(started.file as string)).mode & 0o777).toBe(0o600);
+    expect(fileURLToPath(started.link as string)).toBe(started.file);
+    const port = /127\.0\.0\.1:(\d+)/.exec(form.replaceAll("\\/", "/"))?.[1];
+    expect(port).toBeDefined();
+    const state = /state=([A-Za-z0-9_-]+)/.exec(form)?.[1] as string;
+    const base = `http://127.0.0.1:${port}/created`;
+    expect((await fetch(`${base}?state=wrong&code=local-code`)).status).toBe(400);
+    const done = await fetch(`${base}?state=${state}&code=local-code`);
+    expect(done.status).toBe(200);
+    expect(app.state(started.flow)?.status).toBe("created");
+    // Closed after use, and the form's file is gone.
+    await expect(fetch(`${base}?state=${state}&code=local-code`)).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(existsSync(started.file as string)).toBe(false);
+  });
+
+  it("local: times out, closing the listener", async () => {
+    const app = make(fakeGithub({}), { flowMs: 100 });
+    const started = await app.start({ name: "slave", presets: [] });
+    const form = await readFile(started.file as string, "utf8");
+    const port = /127\.0\.0\.1:(\d+)/.exec(form.replaceAll("\\/", "/"))?.[1];
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(app.state(started.flow)).toEqual({ status: "expired" });
+    await expect(fetch(`http://127.0.0.1:${port}/created?state=x&code=y`)).rejects.toThrow();
+  });
+
+  it("manual: sends the form, takes the key the owner sends with the App's id, and checks it with GitHub", async () => {
+    let give: (taken: { bytes: Buffer; caption?: string; deleted: boolean }) => void = () => {};
+    const github = fakeGithub({
+      "GET /app": () =>
+        Response.json({ id: 42, slug: "slave", name: "slave", owner: { login: "zmij" } }),
+    });
+    const app = make(github, {
+      hasBrowser: () => false,
+      owner: {
+        send: async (text, buttons) => {
+          told.push({ text, ...(buttons !== undefined && { buttons }) });
+        },
+        file: async (file, caption) => {
+          files.push({ file, caption });
+        },
+        takeDocument: (claim) => {
+          expect(claim.accepts("slave.2026-12-15.private-key.pem")).toBe(true);
+          expect(claim.accepts("notes.txt")).toBe(false);
+          return {
+            document: new Promise((resolve) => {
+              give = resolve;
+            }),
+            cancel: () => undefined,
+          };
+        },
+        url: (text, url) => ({ text, url }),
+      },
+    });
+    const started = await app.start({ name: "slave", presets: [] });
+    expect(started.mode).toBe("manual");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(files[0]?.file).toBe(started.file);
+    expect(told[0]?.text).toContain("poor way");
+    give({ bytes: Buffer.from(PEM), caption: " 42 ", deleted: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(app.state(started.flow)?.status).toBe("created");
+    expect(github.requests[0]?.auth).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(await readFile(path.join(dir, "keys", "slave.pem"), "utf8")).toBe(PEM);
+    expect(everythingSaid()).not.toContain("PRIVATE KEY");
+  });
+
+  it("manual: a key without the App's id fails, and an undeleted message is pointed out", async () => {
+    const app = make(fakeGithub({}), {
+      hasBrowser: () => false,
+      owner: {
+        send: async (text) => {
+          told.push({ text });
+        },
+        file: async () => undefined,
+        takeDocument: () => ({
+          document: Promise.resolve({ bytes: Buffer.from(PEM), deleted: false }),
+          cancel: () => undefined,
+        }),
+        url: (text, url) => ({ text, url }),
+      },
+    });
+    const started = await app.start({ name: "slave", presets: [] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(app.state(started.flow)?.status).toBe("failed");
+    expect(told.map((t) => t.text).join("\n")).toContain("delete it yourself");
+    expect(existsSync(path.join(dir, "keys", "slave.pem"))).toBe(false);
+  });
+
+  it("reports GitHub refusing the code, and changes nothing", async () => {
+    const app = make(fakeGithub({}), { publicUrl: "https://example.com/tlc" });
+    const started = await app.start({ name: "slave", presets: [] });
+    const state = new URL(started.link as string).searchParams.get("state") as string;
+    expect((await endpoint(app, CREATED_APP_PATH)({ state, code: "old" })).status).toBe(500);
+    expect(app.state(started.flow)).toEqual({
+      status: "failed",
+      error: "GitHub didn't take the code (used already, or over an hour old)",
+    });
+    expect(await readFile(configFile, "utf8")).toBe(CONFIG);
+  });
+});

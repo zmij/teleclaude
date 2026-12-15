@@ -35,6 +35,7 @@ import {
   AppStore,
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
+import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -108,7 +109,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 53;
+const SCHEMA_VERSION = 54;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -732,6 +733,10 @@ export class MessageStore {
   readonly stickerStash: StickerStashStore;
   /** The owner's fan-outs (`@all`): where their answers go. */
   readonly fanOuts: FanOutStore;
+  /** The owner's settings of the bot, changed by their commands (`/budget_alert`). */
+  readonly settings: BotSettingsStore;
+  /** The budget alerts the owner was sent, so a restart doesn't send them again. */
+  readonly budgetAlerts: BudgetAlertStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -754,6 +759,8 @@ export class MessageStore {
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
+    this.settings = new BotSettingsStore(db);
+    this.budgetAlerts = new BudgetAlertStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -823,6 +830,11 @@ export class MessageStore {
     if (version < 53) {
       // 52 → 53: the role conditions the owner was warned of (session-store.ts).
       db.exec(ROLE_WARNINGS_SCHEMA);
+    }
+    if (version < 54) {
+      // 53 → 54: the owner's settings of the bot (`/budget_alert`) and the budget alerts sent
+      // (bot-settings-store.ts).
+      db.exec(BOT_SETTINGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

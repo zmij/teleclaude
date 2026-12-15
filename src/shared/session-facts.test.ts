@@ -198,6 +198,34 @@ describe("showing facts", () => {
     expect(factsSummary({})).toBe("");
   });
 
+  it("with the budget: its windows and age, and the fullest in lists", () => {
+    const withBudget: SessionFacts = {
+      budget: {
+        source: "codex",
+        windows: [
+          { kind: "five_hour", percent: 23, resetsAt: now + 60 * 60_000 },
+          { kind: "seven_day", percent: 41, resetsAt: now + 3 * 24 * 60 * 60_000 },
+        ],
+        limited: false,
+        credits: { balance: "42" },
+        at: now - 6 * 60_000,
+      },
+    };
+    expect(factLines(withBudget, now, "UTC")).toEqual([
+      "budget (codex): 5h 23% · week 41% (resets Sun 10:00) · credits 42, 6 min ago",
+    ]);
+    expect(factsSummary(withBudget, now, "UTC")).toBe("week 41%");
+    const limited = {
+      budget: { ...withBudget.budget, limited: true, resetsAt: now + 60 * 60_000 },
+    } as SessionFacts;
+    expect(factsSummary(limited, now, "UTC")).toBe("out of usage until 11:00");
+    // Stored with the facts, and read back; one that no longer parses is left out.
+    expect(parseStoredFacts(JSON.stringify(withBudget))).toEqual(withBudget);
+    expect(parseStoredFacts(JSON.stringify({ os: "linux", budget: { source: "x" } }))).toEqual({
+      os: "linux",
+    });
+  });
+
   it("in readable units", () => {
     expect(bytesText(512)).toBe("512 B");
     expect(bytesText(1536)).toBe("1.5 KiB");
