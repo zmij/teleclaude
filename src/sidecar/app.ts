@@ -5086,6 +5086,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         return false;
       }
     },
+    budgetAlertsSent: store.budgetAlerts,
     ...(statusBoard !== undefined && { statusBoard }),
     tagWatches: bot.tags,
     ...(bot.watch?.topics !== undefined && { topicWatches: bot.watch.topics }),

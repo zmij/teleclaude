@@ -481,6 +481,34 @@ describe("SessionStore", () => {
     check.close();
   });
 
+  it("keeps the role warnings an identity was given, and upgrades a schema 52 store to hold them", () => {
+    const one = attach("s1", "one (s1)", 1000, undefined, { name: "one" });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      DROP TABLE role_warnings;
+      PRAGMA user_version = 52;
+    `);
+    db.close();
+
+    store = MessageStore.open(file);
+    expect(store.sessions.roleWarnings(one)).toEqual([]);
+    store.sessions.setRoleWarnings(one, ["dev require os=linux", "dev require arch=x64"], 2000);
+    expect(store.sessions.roleWarnings(one)).toEqual([
+      "dev require arch=x64",
+      "dev require os=linux",
+    ]);
+    // The latest replaces the last, whole: met ones go.
+    store.sessions.setRoleWarnings(one, ["dev require os=linux"], 3000);
+    expect(store.sessions.roleWarnings(one)).toEqual(["dev require os=linux"]);
+    // Forgetting the identity drops them.
+    store.sessions.forgetIdentity(one);
+    expect(store.sessions.roleWarnings(one)).toEqual([]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+    check.close();
+  });
+
   it("holds messages for an identity until taken, the latest MAX_HELD, and drops them with it", () => {
     const a = attach("a", "a (a)", 1000);
     const b = attach("b", "b (b)", 1000);

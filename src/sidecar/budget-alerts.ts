@@ -6,6 +6,7 @@ import {
   windowName,
 } from "../shared/budget.js";
 import { clockText } from "../shared/clock.js";
+import { type BudgetAlertKeeper, MemoryBudgetAlerts } from "./bot-settings-store.js";
 
 /**
  * Budget alerts (`/budget_alert on`): the owner is told in Telegram when an
@@ -16,14 +17,10 @@ import { clockText } from "../shared/clock.js";
  * Each account, window and level is told once: not again until the window
  * resets (its reset time passes) or its level drops below it, so a window that
  * goes back down and up again is told again. Several sessions on one account
- * report the same windows; they count once. What was told is kept in memory:
- * a sidecar restart may tell a window's current level once more.
+ * report the same windows; they count once. What was told is kept in the
+ * store (`budget_alerts_sent`), so a sidecar restart (every release) doesn't
+ * tell it again; a reset or a drop clears it.
  */
-
-interface Told {
-  level: BudgetSeverity;
-  resetsAt?: number;
-}
 
 export interface BudgetAlert {
   /** The window that crossed, as named to the owner (`week`, `5h`). */
@@ -33,8 +30,12 @@ export interface BudgetAlert {
 }
 
 export class BudgetAlerts {
-  /** Per account, per window kind: the level last told (or seen, when it dropped). */
-  readonly #told = new Map<string, Map<string, Told>>();
+  /** Per account and window kind: the level last told (or seen, when it dropped). */
+  readonly #sent: BudgetAlertKeeper;
+
+  constructor(sent: BudgetAlertKeeper = new MemoryBudgetAlerts()) {
+    this.#sent = sent;
+  }
 
   /**
    * The alerts a new reading makes for an account (`who` names it in the
@@ -47,31 +48,31 @@ export class BudgetAlerts {
     now: number,
     timeZone?: string,
   ): BudgetAlert[] {
-    let windows = this.#told.get(account);
-    if (windows === undefined) {
-      windows = new Map();
-      this.#told.set(account, windows);
-    }
     const alerts: BudgetAlert[] = [];
     for (const window of fact.windows) {
-      let told = windows.get(window.kind);
+      let told = this.#sent.get(account, window.kind);
       if (told?.resetsAt !== undefined && told.resetsAt <= now) {
         // The window reset since: its levels may be told again.
-        windows.delete(window.kind);
+        this.#sent.delete(account, window.kind);
         told = undefined;
       }
       const level = levelOf(window);
-      const resetsAt = window.resetsAt ?? told?.resetsAt;
       if (level === "normal") {
-        windows.delete(window.kind);
+        if (told !== undefined) {
+          this.#sent.delete(account, window.kind);
+        }
         continue;
       }
+      const resetsAt = window.resetsAt ?? told?.resetsAt;
+      const next = { level, ...(resetsAt !== undefined && { resetsAt }) };
       if (told !== undefined && levelRank(level) <= levelRank(told.level)) {
         // Told already, or dropped from critical to warning: remember the lower level.
-        windows.set(window.kind, { level, ...(resetsAt !== undefined && { resetsAt }) });
+        if (told.level !== level || told.resetsAt !== resetsAt) {
+          this.#sent.set(account, window.kind, next);
+        }
         continue;
       }
-      windows.set(window.kind, { level, ...(resetsAt !== undefined && { resetsAt }) });
+      this.#sent.set(account, window.kind, next);
       const name = windowName(window);
       const resets =
         window.resetsAt === undefined

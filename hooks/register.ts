@@ -288,7 +288,13 @@ type SessionEvent =
       handOff?: string;
       files?: HandOffFile[];
       /** A multicast to a role or a list: its id (an answer names it), target and recipients. */
-      multicast?: { id: string; target: string; recipients: string[]; skipped: string[] };
+      multicast?: {
+        id: string;
+        target: string;
+        recipients: string[];
+        held?: string[];
+        skipped: string[];
+      };
       /** It answers a multicast this session sent. */
       replyTo?: string;
       /** The multicast named one role this session holds: it works as that role. */
@@ -889,7 +895,7 @@ interface CtlResult {
   handoff?: { count: number; from: string; to: string; delivered: boolean };
   /**
    * `ctl session-send`: delivered to the attached session, or held while it is
-   * away; a multicast to a role or a list (who got it, who was skipped).
+   * away; a multicast to a role or a list (who got it, who it is held for, who was skipped).
    */
   sessionSend?: {
     status: "delivered" | "held" | "multicast";
@@ -898,6 +904,7 @@ interface CtlResult {
       id: string;
       target: string;
       recipients: string[];
+      held?: string[];
       skipped: string[];
       line: string;
     };
@@ -4018,8 +4025,10 @@ export const register: Register = (on, options) => {
           "sidecar keeps a copy for a week (or until the sessions on other hosts fetched it), so " +
           'you may change or delete yours afterwards. Multicast: to a role ("role:<name>", ' +
           '"role:<a>,<b>", "role:generic") or a list of sessions sends one message to each ' +
-          "(you excluded) that is attached and within its usage limits; the rest are skipped, " +
-          "never held, and you get who got it. Answer a multicast you got with reply_to: its id " +
+          "(you excluded): the ones attached and within their usage limits get it now, it is " +
+          "held for the ones away (until they attach again) or out of usage (until they have " +
+          "usage again), unless hold is false (then they are skipped), and you get who got it " +
+          "and who it is held for. Answer a multicast you got with reply_to: its id " +
           "(mc-…): the answer goes to its sender only, never to the others.",
         inputSchema: {
           type: "object",
@@ -4048,7 +4057,8 @@ export const register: Register = (on, options) => {
               type: "boolean",
               description:
                 "Hold it for a session that is away until it attaches again (default true); " +
-                "false refuses instead.",
+                "false refuses instead. For a multicast: hold it for the recipients that are " +
+                "away or out of usage (default true); false skips them.",
             },
             bot: {
               type: "string",
@@ -4769,7 +4779,7 @@ export const register: Register = (on, options) => {
       const multicast = sent.multicast;
       return {
         result:
-          multicast.recipients.length === 0
+          multicast.recipients.length === 0 && (multicast.held?.length ?? 0) === 0
             ? `Multicast to ${multicast.target} via ${bot}: ${multicast.line}`
             : `Multicast ${multicast.id} to ${multicast.target}${withFiles} via ${bot}: ${multicast.line} ` +
               `Their answers name it and come back to you only.`,
@@ -7716,7 +7726,7 @@ function formatSessionMessage(
   const others =
     multicast === undefined
       ? ""
-      : `(Sent to ${multicast.recipients.join(", ")}${multicast.skipped.length > 0 ? `; skipped: ${multicast.skipped.join(", ")}` : ""}.)\n`;
+      : `(Sent to ${multicast.recipients.length > 0 ? multicast.recipients.join(", ") : "nobody now"}${(multicast.held?.length ?? 0) > 0 ? `; held for: ${multicast.held?.join(", ")}` : ""}${multicast.skipped.length > 0 ? `; skipped: ${multicast.skipped.join(", ")}` : ""}.)\n`;
   const answer =
     multicast !== undefined
       ? `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
@@ -9493,7 +9503,7 @@ interface AttachedSessionView {
   self?: boolean;
   otherUser?: "trusted" | "limited";
   viaSsh?: boolean;
-  /** Within its usage limits (the sessions list says; false: a multicast skips it). */
+  /** Within its usage limits (the sessions list says; false: a multicast is held for it). */
   available?: boolean;
   /** Its facts on one line (OS, harness, mode, load, free disk), as ctl writes them. */
   factsText?: string;
@@ -9549,7 +9559,7 @@ async function sessionsOf($: EngineInterface, bot: string, role?: string): Promi
       return `No attached session of ${bot} holds ${role === "generic" ? "no role (generic)" : `the ${role} role`}.`;
     }
     return [
-      `Sessions attached to ${bot} holding ${role === "generic" ? "no role (generic)" : `the ${role} role`} (${sessions.length}); a multicast to role:${role} reaches the ones not marked out of usage:`,
+      `Sessions attached to ${bot} holding ${role === "generic" ? "no role (generic)" : `the ${role} role`} (${sessions.length}); a multicast to role:${role} reaches the ones not marked out of usage now, and is held for the rest:`,
       ...describeSessions(sessions, Date.now()),
     ].join("\n");
   }

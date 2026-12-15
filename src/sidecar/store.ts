@@ -35,7 +35,7 @@ import {
   AppStore,
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
-import { BOT_SETTINGS_SCHEMA, BotSettingsStore } from "./bot-settings-store.js";
+import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -58,6 +58,7 @@ import {
   IDENTITY_SETTINGS_SCHEMA,
   MADE_BY_SCHEMA,
   ROLE_LEADS_SCHEMA,
+  ROLE_WARNINGS_SCHEMA,
   ROLES_HELD_SCHEMA,
   SESSION_IDENTITIES_SCHEMA,
   SESSION_SETTINGS_SCHEMA,
@@ -734,6 +735,8 @@ export class MessageStore {
   readonly fanOuts: FanOutStore;
   /** The owner's settings of the bot, changed by their commands (`/budget_alert`). */
   readonly settings: BotSettingsStore;
+  /** The budget alerts the owner was sent, so a restart doesn't send them again. */
+  readonly budgetAlerts: BudgetAlertStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -757,6 +760,7 @@ export class MessageStore {
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
+    this.budgetAlerts = new BudgetAlertStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -823,9 +827,13 @@ export class MessageStore {
         `);
       }
     }
-    // 53 is #329's step (role warnings), on its own branch: whichever merges second renumbers.
+    if (version < 53) {
+      // 52 → 53: the role conditions the owner was warned of (session-store.ts).
+      db.exec(ROLE_WARNINGS_SCHEMA);
+    }
     if (version < 54) {
-      // 52 → 54: the owner's settings of the bot (bot-settings-store.ts): `/budget_alert`.
+      // 53 → 54: the owner's settings of the bot (`/budget_alert`) and the budget alerts sent
+      // (bot-settings-store.ts).
       db.exec(BOT_SETTINGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

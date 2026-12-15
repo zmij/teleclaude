@@ -89,7 +89,7 @@ long it lives (persistent or transient, the wrapper's `spawn.default` marked); y
 `/budget_alert on` tells you in your private chat when an account's usage window (five hours,
 week, a model's week) reaches warning, and again at critical: the level Claude's `/usage` gives,
 else 75% and 90%. Each account, window and level is told once, until the window resets or its
-level drops below it. It is off by default and kept in the bot's store. (Telegram allows only
+level drops below it, also across sidecar restarts. It is off by default and kept in the bot's store. (Telegram allows only
 letters, digits and `_` in command names, hence the underscore.)
 
 Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), these are the

@@ -8,6 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { GENERIC_ROLE } from "../shared/roles.js";
+import { type FanOutSkip, skipText } from "./fan-out.js";
 
 export { MULTICAST_ID } from "../shared/protocol.js";
 
@@ -34,12 +35,34 @@ export function namedRole(roles: readonly string[]): string | undefined {
   return roles.length === 1 && roles[0] !== GENERIC_ROLE ? roles[0] : undefined;
 }
 
+/**
+ * The sender's line for a multicast: who got it now, who it is held for
+ * (away, or out of usage) and why, and who was skipped (it was not to be held).
+ */
+export function multicastLine(
+  sent: readonly string[],
+  held: readonly FanOutSkip[],
+  skipped: readonly FanOutSkip[],
+): string {
+  const heldPart = held.length === 0 ? "" : ` Held for: ${held.map(skipText).join(", ")}.`;
+  const skippedPart = skipped.length === 0 ? "" : ` Skipped: ${skipped.map(skipText).join(", ")}.`;
+  if (sent.length === 0 && held.length === 0) {
+    return `Sent to nobody: no session matches it.${skippedPart}`;
+  }
+  const now =
+    sent.length === 0 ? "Sent to nobody now." : `Sent to ${sent.length}: ${sent.join(", ")}.`;
+  return `${now}${heldPart}${skippedPart}`;
+}
+
 /** A multicast, as kept for its answers. */
 export interface MulticastRecord {
   id: string;
   /** Who sent it: its harness session, and its identity when it has one (answers find it by that). */
   from: { sessionId: string; identity?: string; name: string };
-  /** The sessions it went to: their harness sessions and identities. Only they answer it. */
+  /**
+   * The sessions it went to, or is held for: their harness sessions and
+   * identities. Only they answer it.
+   */
   recipients: Set<string>;
   /** What it was sent to (`role:…` or the names listed). */
   target: string;

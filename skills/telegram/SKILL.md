@@ -271,7 +271,8 @@ the owner's own; files follow the same rule.
   session's facts, with how old each measured one is, and its declared capabilities (`codex`).
   Facts are what sessions report, metadata for picking a peer that fits (the Mac one for macOS
   work), never proof of anything. A `⚠` line under a session is a role condition (`require:`,
-  `prefer:`) it doesn't meet: the owner was told; it still gets that role's work.
+  `prefer:`) it doesn't meet: the owner was told of a `require:` (a `prefer:` only shows here);
+  it still gets that role's work.
 - Each attached session has a name, unique among those attached: the folder's (or the wrapper's
   `--name`). When it is taken, the name says where the session runs: `name@host` for the owner's
   OS user on another host, `name@user` for another OS user (then `name@user@host`), else `-2`,
@@ -297,8 +298,10 @@ the owner's own; files follow the same rule.
   two sessions acknowledging each other loop.
 - To reach several sessions at once, multicast: `session_send` with `to` a role
   (`"role:coder"`, `"role:coder,design"`, `"role:generic"`) or a list of sessions
-  (`["coder", "design"]`). Sessions attached and within their usage limits get it, you excluded;
-  away and out-of-usage ones are skipped (not held), and the answer tells you who got it.
+  (`["coder", "design"]`). Sessions attached and within their usage limits get it now, you
+  excluded; it is held for away and out-of-usage ones (they get it when they attach again or have
+  usage again; `hold: false` skips them), and the answer tells you who got it and who it is held
+  for.
   `sessions` with `role` lists a role's holders first. A multicast you get has a `multicast`
   attribute (its id, `mc-…`) and, in the payload, what it was sent to and who else got it
   (`as_role` when it named one role you hold). Answer it with `session_send` and `reply_to` set

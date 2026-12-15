@@ -310,9 +310,14 @@ export interface MulticastResult {
   target: string;
   /** The sessions that got it, by name. */
   recipients: string[];
-  /** The sessions that matched and did not get it, and why ("qa (away)"). */
+  /**
+   * The sessions it is held for, and why ("qa (away)", "dev (out of usage
+   * until 14:00)"): they get it when they attach again or have usage again.
+   */
+  held?: string[];
+  /** The sessions that matched and did not get it (`hold` was false), and why. */
   skipped: string[];
-  /** The recipients line: who got it, who was skipped. */
+  /** The recipients line: who got it now, who it is held for, who was skipped. */
   line: string;
 }
 
@@ -325,6 +330,8 @@ export interface MulticastDelivery {
   id: string;
   target: string;
   recipients: string[];
+  /** The sessions it is held for (away or out of usage), and why: they get it later. */
+  held?: string[];
   skipped: string[];
 }
 
@@ -845,7 +852,9 @@ type RequestKind =
    * A message to another of the bot's sessions (#225, step 11), named by its
    * identity or, when only one session goes by it, its name. A session that
    * is away gets it when it attaches again, unless `hold` is false (then the
-   * send is refused). Only an attached session sends.
+   * send is refused). A multicast holds it the same way for the recipients
+   * that are away or out of usage (`hold` false: they are skipped). Only an
+   * attached session sends.
    */
   | {
       id: number;
