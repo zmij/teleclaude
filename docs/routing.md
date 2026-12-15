@@ -34,6 +34,20 @@ into its project's `.teleclaude/inbox/<id>/` (the inbox has a `.gitignore` of it
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
 
+**A session out of usage limits can't answer.** A `session_send` to one session that the sidecar
+knows is out of its usage limits (it reported them) fails with `session-send-failed`, naming the
+session and when its limits reset (`tcld-dev-mac is out of usage limits until Fri 02:00; it can't
+answer`); the message is not delivered, nor held, whatever `hold` says. And when a session runs out
+of its usage limits after it got a message and before it answered it, the sender gets
+teleclaude's notice (a `session-message-failed` event): which session, the message's time and
+first words, and when its limits reset. Any `session_send` from the recipient that reaches the
+sender counts as its answer (to the sender by name or identity, a multicast that includes it, or
+an answer to the sender's multicast), and answers every message the sender had waiting with it.
+A message waits for its answer for a day at most (the newest 20 per recipient), and the sidecar
+keeps them in memory. Nothing is retried or sent elsewhere: the sender decides. Multicasts are
+not tracked this way: a collected one already counts a holder that runs out of usage as skipped
+in its collected answers, and the recipients line says who was out of usage when it was sent.
+
 **Multicast:** `session_send` to a role (`to: "role:coder"`, `"role:coder,design"`, or
 `"role:generic"` for the sessions with no role) or to a list of sessions (`to: ["coder",
 "design"]`) sends one message to each recipient, the sender excluded

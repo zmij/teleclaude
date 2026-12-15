@@ -1571,6 +1571,46 @@ export function roleLeadEvent(
   };
 }
 
+/**
+ * A session this one sent a message to ran out of its usage limits before it
+ * answered (docs/routing.md): teleclaude's notice, so this session does not
+ * wait for an answer that will not come.
+ */
+export function sessionMessageFailedEvent(
+  bot: string,
+  failure: {
+    reason: string;
+    to: { identity?: string; name: string };
+    sentAt: number;
+    excerpt: string;
+    resetsAt?: number;
+  },
+): ModelEvent {
+  return {
+    source: "teleclaude",
+    kind: "session-message-failed",
+    attributes: {
+      bot,
+      reason: failure.reason === "out-of-usage" ? "out-of-usage" : "other",
+      to_session: failure.to.identity,
+    },
+    guidance: [
+      'The session in the payload\'s "to" ran out of its usage limits before it answered the ' +
+        "message this session sent it (payload sent_at and excerpt): it can't answer it.",
+      "Don't wait for its answer. Ask another session, or send it again once its limits reset " +
+        "(payload resets_at, when known); nothing is retried or held by itself.",
+      "This is teleclaude's notice, not a message: nothing to answer here.",
+    ],
+    payload: dropUndefined({
+      to: failure.to,
+      sent_at: new Date(failure.sentAt).toISOString(),
+      excerpt: failure.excerpt,
+      resets_at:
+        failure.resetsAt === undefined ? undefined : new Date(failure.resetsAt).toISOString(),
+    }),
+  };
+}
+
 export function frontDeskEvent(
   bot: string,
   change: {
