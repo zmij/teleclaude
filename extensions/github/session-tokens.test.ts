@@ -235,6 +235,19 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     );
   });
 
+  it("names each App's own gaps when the bot has several", async () => {
+    const { tokens } = setUp([OTHER, SLAVE], {
+      "366444116 zmij/teleclaude": 77,
+      "42 zmij/other": 5,
+    });
+    await tokens.checkCoverage();
+    expect(tokens.gaps("slave")).toEqual(["zmij/other", "zmij/elsewhere"]);
+    expect(tokens.gaps("other")).toEqual(["zmij/teleclaude", "zmij/elsewhere"]);
+    expect(tokens.describe()).toMatch(
+      /; other isn't installed on zmij\/teleclaude, zmij\/elsewhere; slave isn't installed on zmij\/other, zmij\/elsewhere; no App is installed on zmij\/elsewhere/,
+    );
+  });
+
   it("refuses, saying why: no repository, an App the bot lacks, none installed, GitHub's no", async () => {
     const { tokens, github } = setUp([OTHER, SLAVE], { "42 zmij/teleclaude": 1 });
     await expect(tokens.token()).rejects.toThrow(/name the repository/);

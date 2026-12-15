@@ -47,6 +47,17 @@ export interface ExtensionSdk<C = unknown> {
     ownerId: number;
     /** Whether a person has access to the bot now (allowlists, roles); asked when needed. */
     hasAccess: (userId: number) => boolean;
+    /**
+     * What the tunnel serves the bot's listener's base path as (`apps.public-url`),
+     * when the bot has a listener (`webhooks:`) and one: endpoints are reached there.
+     */
+    publicUrl?: string;
+    /**
+     * Where the bot's own section is written: the private config file and the
+     * section's keys in it (`telegram` or `telegram-test`, and the bot's name).
+     * Absent for a bot that comes from managed-bots.yaml.
+     */
+    config?: { file: string; section: readonly [string, string] };
   };
   /** Its config section, as `parseConfig` returned it. */
   readonly config: C;
@@ -121,9 +132,41 @@ export interface ExtensionSdk<C = unknown> {
     send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
     /** A direct message to the bot's owner. */
     owner: (text: string, options?: SendOptions) => Promise<number[]>;
+    /** Sends the owner a file (a document), from a path on this machine. */
+    ownerFile: (file: string, caption?: string) => Promise<number[]>;
+    /**
+     * Takes the next document the owner sends the bot in their private chat
+     * whose file name `accepts` takes, within `timeoutMs`: the sidecar
+     * downloads it, deletes the owner's message from Telegram at once, and
+     * neither keeps it in the bot's store nor passes it to any session. For a
+     * secret the owner must hand over (a GitHub App's private key). Resolves
+     * undefined when the time runs out or `cancel` is called.
+     */
+    takeOwnerDocument: (claim: DocumentClaim) => {
+      document: Promise<TakenDocument | undefined>;
+      cancel: () => void;
+    };
   };
   /** How the extension is doing, for status and doctor (called when they are asked). */
   readonly status: (report: () => ExtensionStatus) => void;
+}
+
+/** What a {@link ExtensionSdk.telegram} `takeOwnerDocument` takes. */
+export interface DocumentClaim {
+  timeoutMs: number;
+  /** The largest file taken; a bigger one is refused (and still deleted). */
+  maxBytes: number;
+  /** Whether a document by this name is the one (others pass as usual). */
+  accepts: (fileName: string | undefined) => boolean;
+}
+
+export interface TakenDocument {
+  bytes: Buffer;
+  fileName?: string;
+  /** The message's caption (untrusted text). */
+  caption?: string;
+  /** Whether the owner's message was deleted from Telegram (else they are told to). */
+  deleted: boolean;
 }
 
 export interface ExtensionLog {
@@ -262,6 +305,8 @@ export interface AppInfo {
   id: string;
   title: string;
   isolation: "path" | "sandbox";
+  /** Its public URL, ending with / (e.g. https://example.com/tlc/board/). */
+  url?: string;
   /** Discarded: its pages and routes are gone. */
   discarded: boolean;
   /** Its routes of extensions' route types: the route's name, type and handler params. */
@@ -360,6 +405,12 @@ export interface Caller {
   identity: string;
   name?: string;
   roles: string[];
+  /**
+   * Whether the session has the owner's rights: it runs as the sidecar's own
+   * OS user, or as one in `share.trusted`. Absent means no: a tool that acts
+   * for the owner refuses other sessions.
+   */
+  owner?: boolean;
   /**
    * Whether the bot may post in a chat for this session, as the core's `send`
    * checks it: a tool posting for its caller asks first.

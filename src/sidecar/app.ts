@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ import {
   defaultConfigPath,
   dmRoute,
   dmSession,
+  ENVIRONMENT_SECTIONS,
   isReservedCommand,
   managedBotsPath,
   type Secret,
@@ -2800,6 +2802,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (bot.setupMode) {
       return handleSetup(received);
     }
+    // A document an extension waits for from the owner (a key): deleted from
+    // Telegram, never stored, never routed to a session.
+    if (await extensions.takeDocument(received)) {
+      return;
+    }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
     const message = await moveTagged(withMovedReply(received));
@@ -3814,8 +3821,23 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     now,
   });
   // Extensions (extensions:): loaded into this sidecar when the bot's config turns them on.
+  const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
   const extensions = new ExtensionHost({
-    bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    bot: {
+      name: bot.name,
+      ownerId: bot.ownerId,
+      fileKey: bot.fileKey,
+      ...(bot.webhooks !== undefined &&
+        bot.apps !== undefined && { publicUrl: bot.apps.publicUrl }),
+      // Where its section is written, for an extension that adds to it (a GitHub App it created).
+      ...(bot.managedBy === undefined &&
+        configSection !== undefined && {
+          config: {
+            file: deps.configFile ?? defaultConfigPath(),
+            section: [configSection, bot.configName] as const,
+          },
+        }),
+    },
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
     storeFile: store.file,
     sections: bot.extensions ?? [],
@@ -3847,6 +3869,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
                     id: app.id,
                     title: app.title,
                     isolation: app.spec.isolation,
+                    ...(apps !== undefined && { url: apps.url(app) }),
                     discarded: app.discardedAt !== undefined,
                     routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
                       route.handler.type === "extension"
@@ -3886,6 +3909,29 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           by: "sidecar",
         });
         return messageIds;
+      },
+      sendFile: async (chatId, file, caption) => {
+        const messageIds = await telegram.sendMedia(chatId, [{ path: file, kind: "document" }], {
+          ...(caption !== undefined && { caption }),
+          silent: true,
+        });
+        recordSent({ chatId, threadId: undefined, messageIds, text: caption ?? "", by: "sidecar" });
+        return messageIds;
+      },
+      // A claimed document (a key the owner hands over): read through a private
+      // temporary folder, never into the store's media folder.
+      download: async (fileId) => {
+        const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-claim-"));
+        try {
+          const file = path.join(dir, "document");
+          await telegram.downloadFile(fileId, file);
+          return await readFile(file);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      },
+      deleteMessage: async (chatId, messageId) => {
+        await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
       },
     },
   });

@@ -34,6 +34,7 @@ import {
   loadConfig,
   type WrapperStall,
 } from "../shared/config.js";
+import type { ExtensionAnswer } from "../shared/protocol.js";
 import { groupId, ownGroups } from "../shared/share.js";
 import {
   connectOrStartSidecar,
@@ -47,6 +48,7 @@ import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.j
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
+import { githubApp } from "./github-app.js";
 import type { PluginCli } from "./harness-commands.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
@@ -912,6 +914,14 @@ async function main(): Promise<number> {
       return gitCredential(parsed.credential, credentialDeps());
     case "github-token":
       return githubToken(parsed.credential, credentialDeps());
+    case "github-app":
+      return githubApp(parsed.githubApp, {
+        env: process.env,
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+        ask: callExtensionTool,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
     case "service":
       return service(parsed.service, serviceDeps());
     case "proxy":
@@ -1199,30 +1209,33 @@ function credentialDeps(): CredentialDeps {
     },
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
-    ask: async (bot, sessionId, input) => {
-      const target = await resolveTarget(undefined, bot);
-      let connection: SidecarConnection;
-      try {
-        connection = await connectToBot(target.bot);
-      } catch (error) {
-        if (error instanceof SidecarError) {
-          throw error;
-        }
-        throw new Error(`no sidecar is running for bot ${target.bot.name}`);
-      }
-      try {
-        const reply = await connection.request({
-          type: "extension-call",
-          sessionId,
-          tool: TOKEN_TOOL,
-          input,
-        });
-        return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
-      } finally {
-        connection.close();
-      }
-    },
+    ask: (bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input),
   };
+}
+
+/** Calls an extension tool of the bot as a session: its sidecar, reached as ctl does. */
+async function callExtensionTool(
+  bot: string | undefined,
+  sessionId: string,
+  tool: string,
+  input: unknown,
+): Promise<ExtensionAnswer> {
+  const target = await resolveTarget(undefined, bot);
+  let connection: SidecarConnection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      throw error;
+    }
+    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
+    return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+  } finally {
+    connection.close();
+  }
 }
 
 /** The system as share and join see it. */

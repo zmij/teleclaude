@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { ExtensionAnswer } from "../shared/protocol.js";
+import { parseArgs } from "./args.js";
+import { APP_CREATE_TOOL, type GithubAppArgs, githubApp } from "./github-app.js";
+
+function io(answers: ExtensionAnswer[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const asked: { tool: string; input: Record<string, unknown> }[] = [];
+  return {
+    out,
+    err,
+    asked,
+    deps: {
+      env: { CLAUDE_CODE_SESSION_ID: "s-1" },
+      out: (line: string) => out.push(line),
+      err: (line: string) => err.push(line),
+      ask: async (
+        _bot: string | undefined,
+        _session: string,
+        tool: string,
+        input: Record<string, unknown>,
+      ) => {
+        asked.push({ tool, input });
+        const next = answers.shift();
+        if (next === undefined) {
+          throw new Error("no answer queued");
+        }
+        return next;
+      },
+      sleep: async () => undefined,
+    },
+  };
+}
+
+describe("teleclaude github-app", () => {
+  it("parses create and status", () => {
+    expect(
+      parseArgs([
+        "github-app",
+        "create",
+        "--name=slave",
+        "--preset",
+        "sessions,sign-in",
+        "--org=acme",
+        "--mode=local",
+        "--sign-in-apps=board",
+        "--bot=tcldbot",
+      ]),
+    ).toEqual({
+      kind: "github-app",
+      githubApp: {
+        action: "create",
+        name: "slave",
+        presets: ["sessions", "sign-in"],
+        org: "acme",
+        mode: "local",
+        signInApps: ["board"],
+        bot: "tcldbot",
+      },
+    });
+    expect(parseArgs(["github-app", "status", "--flow=f1"])).toEqual({
+      kind: "github-app",
+      githubApp: { action: "status", flow: "f1" },
+    });
+    expect(parseArgs(["github-app", "create"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["github-app", "remove"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["github-app", "create", "--name=x", "--key=y"])).toMatchObject({
+      kind: "error",
+    });
+  });
+
+  it("starts the flow and follows it until it ends", async () => {
+    const run = io([
+      { text: "Open the link", data: { flow: "f1", mode: "exposed" } },
+      { text: "waiting", data: { status: "waiting" } },
+      { text: "created the GitHub App slave", data: { status: "created" } },
+    ]);
+    const args: GithubAppArgs = { action: "create", name: "slave", presets: ["sessions"] };
+    expect(await githubApp(args, run.deps)).toBe(0);
+    expect(run.asked[0]).toEqual({
+      tool: APP_CREATE_TOOL,
+      input: { name: "slave", presets: ["sessions"] },
+    });
+    expect(run.asked.slice(1).map((a) => a.input)).toEqual([{ flow: "f1" }, { flow: "f1" }]);
+    expect(run.out).toEqual(["Open the link", "created the GitHub App slave"]);
+  });
+
+  it("fails on a refusal, and when the flow fails", async () => {
+    const refused = io([
+      { text: "only the owner's own sessions may create GitHub Apps", error: true },
+    ]);
+    expect(await githubApp({ action: "create", name: "x" }, refused.deps)).toBe(1);
+    expect(refused.err).toEqual([
+      "teleclaude github-app: only the owner's own sessions may create GitHub Apps",
+    ]);
+    const failed = io([{ text: "failed: GitHub answered 500", data: { status: "failed" } }]);
+    expect(await githubApp({ action: "status", flow: "f1" }, failed.deps)).toBe(1);
+    expect(failed.out).toEqual(["failed: GitHub answered 500"]);
+  });
+
+  it("needs a session", async () => {
+    const run = io([]);
+    expect(await githubApp({ action: "create", name: "x" }, { ...run.deps, env: {} })).toBe(1);
+    expect(run.err[0]).toMatch(/no session/);
+  });
+});

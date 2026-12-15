@@ -111,6 +111,8 @@ export class SessionTokens {
   readonly #looking = new Map<string, Promise<Installation | undefined>>();
   /** Configured repositories none of the Apps is installed on, as last seen. */
   readonly #uncovered = new Set<string>();
+  /** Per App, the configured repositories it isn't installed on, as last seen. */
+  readonly #gaps = new Map<string, Set<string>>();
 
   constructor(deps: SessionTokensDeps) {
     this.#deps = deps;
@@ -129,10 +131,19 @@ export class SessionTokens {
       const names = this.#deps.apps.map((app) => app.name).join(", ");
       const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
       const uncovered = this.#deps.repos.filter((repo) => this.#uncovered.has(repo));
+      // With several Apps, each one's own gaps: a repository another App covers still lacks it.
+      const gaps =
+        this.#deps.apps.length < 2
+          ? ""
+          : this.#deps.apps
+              .map((app) => [app.name, this.gaps(app.name)] as const)
+              .filter(([, repos]) => repos.length > 0)
+              .map(([name, repos]) => `; ${name} isn't installed on ${repos.join(", ")}`)
+              .join("");
       if (uncovered.length === 0) {
-        return line;
+        return `${line}${gaps}`;
       }
-      return `${line}; no App is installed on ${uncovered.join(", ")}: ${
+      return `${line}${gaps}; no App is installed on ${uncovered.join(", ")}: ${
         this.#deps.ownToken === undefined
           ? "sessions get no token there (install the App)"
           : `sessions get ${configuredToken(this.#deps.ownSource)} there`
@@ -236,9 +247,13 @@ export class SessionTokens {
       try {
         let covered = false;
         for (const app of this.#deps.apps) {
+          const gaps = this.#gaps.get(app.name) ?? new Set<string>();
+          this.#gaps.set(app.name, gaps);
           if ((await this.#installation(app, repo)) !== undefined) {
             covered = true;
-            break;
+            gaps.delete(repo);
+          } else {
+            gaps.add(repo);
           }
         }
         if (covered) {
@@ -253,6 +268,12 @@ export class SessionTokens {
         });
       }
     }
+  }
+
+  /** The configured repositories an App isn't installed on, as the last check saw. */
+  gaps(app: string): string[] {
+    const gaps = this.#gaps.get(app);
+    return gaps === undefined ? [] : this.#deps.repos.filter((repo) => gaps.has(repo));
   }
 
   /** Where `app` is installed for `repo`; undefined where it isn't. */
