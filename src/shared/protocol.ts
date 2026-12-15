@@ -292,15 +292,19 @@ export interface HandoffResult {
 export interface SessionSendResult {
   /**
    * `delivered` or `held` for one session (a single `to`, or an answer to a
-   * multicast, which goes to its sender); `multicast` for a role or a list.
+   * multicast, which goes to its sender); `multicast` for a role or a list;
+   * `collected` for an answer to a multicast to a `collect` role, kept for
+   * the sender's one combined answer.
    */
-  status: "delivered" | "held" | "multicast";
+  status: "delivered" | "held" | "multicast" | "collected";
   /** The one session it went to (not for a multicast). */
   to?: { identity?: string; name: string };
   /** A multicast: its id, who got it and who was skipped, and the recipients line. */
   multicast?: MulticastResult;
   /** An answer to a multicast: the multicast it answers (it went to its sender only). */
   replyTo?: string;
+  /** `collected`: the collection's count so far ("2 of 3 answered; waiting for qa."). */
+  collected?: string;
 }
 
 /** What a multicast did (docs/design/fan-out.md, Multicast between sessions). */
@@ -319,6 +323,8 @@ export interface MulticastResult {
   skipped: string[];
   /** The recipients line: who got it now, who it is held for, who was skipped. */
   line: string;
+  /** When its answers are due (ms since epoch), if it has a deadline. */
+  deadline?: number;
 }
 
 /**
@@ -333,6 +339,12 @@ export interface MulticastDelivery {
   /** The sessions it is held for (away or out of usage), and why: they get it later. */
   held?: string[];
   skipped: string[];
+  /**
+   * `collect`: it went to one role whose answers are collected
+   * (docs/design/fan-out.md, Response policies): the sender gets one combined
+   * answer; an empty answer is a pass.
+   */
+  response?: "collect";
 }
 
 /**
@@ -414,6 +426,12 @@ export interface FanOutDelivery {
   recipients: string[];
   /** The matching sessions that did not, with why: `review (away)`. */
   skipped: string[];
+  /**
+   * `collect`: it reached one role whose answers are collected
+   * (docs/design/fan-out.md, Response policies): answers with `fanOut` are
+   * kept and posted as one combined reply; an empty answer is a pass.
+   */
+  response?: "collect";
 }
 
 /**
@@ -479,6 +497,16 @@ export type SessionEvent =
       replyTo?: string;
       /** The multicast named one role, which this session holds: it works as that role. */
       role?: string;
+      /**
+       * The collected answers of a `collect` role's holders to this session's
+       * multicast (`replyTo`), in one message: the role, and the last line
+       * counting who answered, passed and was skipped.
+       */
+      collected?: { role: string; line: string };
+      /** When the multicast it carries wants its answers by (ms since epoch). */
+      deadline?: number;
+      /** An answer that came after its multicast's deadline (its collection was finished). */
+      late?: boolean;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -875,6 +903,12 @@ type RequestKind =
       replyTo?: string;
       /** Files to hand over: copied by the sidecar into the bot's hand-off folder. */
       files?: SessionSendFile[];
+      /**
+       * A multicast's deadline, in ms from now ({@link MIN_SESSION_DEADLINE_MS}
+       * to {@link MAX_SESSION_DEADLINE_MS}): its recipients are told when to
+       * answer by; a collected multicast is finished then.
+       */
+      deadline?: number;
     }
   /** A hand-off's files (`handOff` from a session-message), for an attached session. */
   | { id: number; type: "hand-off"; sessionId: string; handOff: string }
@@ -1483,6 +1517,11 @@ export type SendMediaRequest = {
   spoiler?: boolean;
   /** Tell the session about reactions to the sent message(s). */
   notifyReactions?: boolean;
+  /**
+   * The owner's `@all` these files answer (docs/design/fan-out.md): they go
+   * where it came from, under the combined reply when its role collects.
+   */
+  fanOut?: string;
 } & EphemeralTarget &
   ButtonsOption & { format?: TextFormat };
 
@@ -1552,6 +1591,11 @@ export interface SendOutcome {
   /** Whether the first message was pinned, when asked; the reason when it was not. */
   pinned?: true;
   pinFailed?: string;
+  /**
+   * An answer to a fan-out whose role collects its answers: kept for the
+   * combined reply (nothing was posted on its own), with the count so far.
+   */
+  collected?: string;
 }
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
@@ -1754,6 +1798,13 @@ export interface HistoryResult {
 export const MAX_SESSION_COMMANDS = 50;
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
+/** The shortest deadline a multicast takes: one second. */
+export const MIN_SESSION_DEADLINE_MS = 1000;
+/** The longest deadline a multicast takes: a day. */
+export const MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1000;
+/** A collected multicast's deadline when its sender names none: five minutes. */
+export const DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1000;
+
 /** The most files one session-send hands over. */
 export const MAX_SESSION_FILES = 10;
 /** The longest path a session-send names. */
@@ -2885,7 +2936,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       const to =
         record.to === undefined && replyTo !== undefined ? undefined : parseSendTarget(record.to);
-      if (typeof text !== "string" || text.trim() === "") {
+      // An answer to a multicast may be empty: a pass, under the collect policy.
+      if (typeof text !== "string" || (text.trim() === "" && replyTo === undefined)) {
         throw new ProtocolError("text is required");
       }
       if (text.length > MAX_SESSION_MESSAGE) {
@@ -2895,6 +2947,19 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("hold must be a boolean");
       }
       const files = parseSessionFiles(record.files);
+      const deadline = record.deadline;
+      if (
+        deadline !== undefined &&
+        (typeof deadline !== "number" ||
+          !Number.isSafeInteger(deadline) ||
+          deadline < MIN_SESSION_DEADLINE_MS ||
+          deadline > MAX_SESSION_DEADLINE_MS)
+      ) {
+        throw new ProtocolError("deadline must be a duration from 1s to 24h, in milliseconds");
+      }
+      if (deadline !== undefined && replyTo !== undefined) {
+        throw new ProtocolError("an answer to a multicast takes no deadline");
+      }
       return {
         id,
         type,
@@ -2904,6 +2969,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(hold === false && { hold }),
         ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files }),
+        ...(deadline !== undefined && { deadline }),
       };
     }
     case "hand-off": {
@@ -3318,6 +3384,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(notifyReactions(record) && { notifyReactions: true }),
         ...ephemeralTarget(record),
         ...buttonsOption(record),
+        ...fanOutOption(record),
       };
     }
     case "poll-create":
@@ -3525,7 +3592,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "logs":
       return { id, type, sessionId, query: parseLogsQuery(record.query) };
     case "send": {
-      const text = field(record, "text", LIMITS.text);
+      // An answer to a fan-out may be empty: a pass, under the collect policy.
+      const text =
+        record.fanOut !== undefined && record.text === "" ? "" : field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
       return {

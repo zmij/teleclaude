@@ -147,6 +147,7 @@ import {
   type HistoryLookup,
   type IncomingMessage,
   NO_SESSION_REPLY,
+  type PreformattedOption,
   type ReplyOption,
   type SessionTopics,
   type ShareDeps,
@@ -991,11 +992,20 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     threadId: number | undefined,
     by: string,
     extras:
-      | (ButtonsOption & FormattingOption & DeliveryOption & ReplyOption & AttributionOption)
+      | (ButtonsOption &
+          FormattingOption &
+          DeliveryOption &
+          ReplyOption &
+          AttributionOption &
+          PreformattedOption)
       | undefined,
     target?: { toUserId: number; replyToEphemeral?: number | undefined },
   ): Promise<SendOutcome> => {
-    const plain = formatFor(text, extras?.format);
+    // Text already parsed (a collected reply) goes as it is.
+    const plain =
+      extras?.formatted !== undefined
+        ? { formatted: extras.formatted }
+        : formatFor(text, extras?.format);
     // A session's post outside its own place starts with who wrote it (docs/design/fan-out.md).
     const styled = { ...plain, formatted: withAttribution(plain.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
@@ -1168,7 +1178,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       format?: TextFormat;
       linkPreview?: FormattingOption["linkPreview"];
     } & ButtonsOption &
-      AttributionOption,
+      AttributionOption &
+      PreformattedOption,
   ): Promise<OwnMessageOutcome> => {
     const { own, name } = ownOrFail(chatId, request);
     const ephemeral = own.ephemeralId !== undefined;
@@ -1180,7 +1191,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
       : { chat_id: chatId, message_id: own.messageId };
     const source = request.text ?? request.caption;
-    const formatted = source === undefined ? undefined : formatFor(source, request.format);
+    const formatted =
+      request.formatted !== undefined
+        ? { formatted: request.formatted }
+        : source === undefined
+          ? undefined
+          : formatFor(source, request.format);
     // An attributed post keeps its attribution line through an edit.
     const styled =
       formatted === undefined

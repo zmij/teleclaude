@@ -34,6 +34,7 @@ import {
   appRequestEvent,
   buttonPressEvent,
   commandRequestEvent,
+  deadlineText,
   type EventTools,
   frontDeskEvent,
   githubBacklogEvent,
@@ -265,6 +266,8 @@ interface FanOutDelivery {
   label: string;
   recipients: string[];
   skipped: string[];
+  /** `collect`: the role collects its holders' answers into one reply; an empty answer passes. */
+  response?: "collect";
 }
 
 type SessionEvent =
@@ -294,7 +297,15 @@ type SessionEvent =
         recipients: string[];
         held?: string[];
         skipped: string[];
+        /** `collect`: the role collects its holders' answers for the sender; an empty answer passes. */
+        response?: "collect";
       };
+      /** The collected answers of a role's holders to this session's multicast. */
+      collected?: { role: string; line: string };
+      /** When the multicast wants its answers by (ms since epoch). */
+      deadline?: number;
+      /** An answer that came after its multicast's deadline. */
+      late?: boolean;
       /** It answers a multicast this session sent. */
       replyTo?: string;
       /** The multicast named one role this session holds: it works as that role. */
@@ -898,7 +909,7 @@ interface CtlResult {
    * away; a multicast to a role or a list (who got it, who it is held for, who was skipped).
    */
   sessionSend?: {
-    status: "delivered" | "held" | "multicast";
+    status: "delivered" | "held" | "multicast" | "collected";
     to?: { identity?: string; name: string };
     multicast?: {
       id: string;
@@ -909,6 +920,8 @@ interface CtlResult {
       line: string;
     };
     replyTo?: string;
+    /** `collected`: the collection's count so far. */
+    collected?: string;
   };
   /** A hand-off's files, with paths this session can open (fetched here from another host). */
   handOff?: { id: string; files: HandOffFile[] };
@@ -1041,6 +1054,8 @@ interface CtlResult {
     formatFallback?: string;
     pinned?: true;
     pinFailed?: string;
+    /** Kept for a collected reply (the role collects its answers), with the count so far. */
+    collected?: string;
   };
   /** An edit or delete of the bot's own messages. */
   own?: { summary: string; formatFallback?: string };
@@ -1964,8 +1979,11 @@ export const register: Register = (on, options) => {
             fan_out: {
               type: "string",
               description:
-                "Answers the owner's @all: the fan_out attribute of the message. Without chat_id it " +
-                "goes to the chat and topic the @all came from, as a reply to it.",
+                "Answers the owner's @all (or a role's work every holder got): the fan_out " +
+                "attribute of the message. Without chat_id it goes to the chat and topic it came " +
+                "from, as a reply to it. When the role collects its answers (the message says " +
+                "so), the answer is kept and posted with the others' as one reply, and an empty " +
+                "text is a pass.",
             },
             notify_reactions: {
               type: "boolean",
@@ -2477,6 +2495,15 @@ export const register: Register = (on, options) => {
               description: "Chat to send to; defaults to the latest one.",
             },
             thread_id: { type: "integer", description: "Thread or forum topic in that chat." },
+            fan_out: {
+              type: "string",
+              description:
+                "Answers the owner's @all (or a role's work every holder got) with files: the " +
+                "fan_out attribute of the message. Without chat_id they go to the chat and topic " +
+                "it came from, as a reply to it. When the role collects its answers, they count " +
+                "as your answer: listed under your entry in the combined reply (the caption is " +
+                "your answer's text) and sent as a reply to it.",
+            },
             silent: { type: "boolean", description: "Send without a notification sound." },
             spoiler: { type: "boolean", description: "Blur photos, videos and GIFs until tapped." },
             notify_reactions: {
@@ -4029,7 +4056,11 @@ export const register: Register = (on, options) => {
           "held for the ones away (until they attach again) or out of usage (until they have " +
           "usage again), unless hold is false (then they are skipped), and you get who got it " +
           "and who it is held for. Answer a multicast you got with reply_to: its id " +
-          "(mc-…): the answer goes to its sender only, never to the others.",
+          "(mc-…): the answer goes to its sender only, never to the others. A role that " +
+          "collects its answers (response: collect) sends its holders' answers to the sender as " +
+          "one message, once each answered, passed (an empty text) or was skipped, or at the " +
+          "multicast's deadline (5m by default), naming who did not answer in time; an answer " +
+          "after that goes on its own, marked late. Answers' files go with the combined message.",
         inputSchema: {
           type: "object",
           properties: {
@@ -4043,7 +4074,15 @@ export const register: Register = (on, options) => {
             reply_to: {
               type: "string",
               description:
-                "The multicast this answers (its id, mc-…): the answer goes to its sender only.",
+                "The multicast this answers (its id, mc-…): the answer goes to its sender only. " +
+                "When its role collects the answers, an empty text is a pass.",
+            },
+            deadline: {
+              type: "string",
+              description:
+                "A multicast's deadline: when its answers are due, such as 90s, 5m or 1h (at " +
+                "most 24h). Its recipients are told; a collected multicast is finished then " +
+                "(default 5m for one).",
             },
             text: { type: "string", description: "The message (at most 16000 characters)." },
             files: {
@@ -4719,7 +4758,18 @@ export const register: Register = (on, options) => {
       hold?: unknown;
       files?: unknown;
       reply_to?: unknown;
+      deadline?: unknown;
     };
+    const deadline =
+      typeof input.deadline === "string" && input.deadline.trim() !== ""
+        ? input.deadline.trim().toLowerCase()
+        : undefined;
+    if (
+      (input.deadline !== undefined && typeof input.deadline !== "string") ||
+      (deadline !== undefined && !/^\d{1,6}[smh]$/.test(deadline))
+    ) {
+      return { deny: "teleclaude: deadline must be a duration such as 90s, 5m or 1h" };
+    }
     const replyTo =
       typeof input.reply_to === "string" && input.reply_to.trim() !== ""
         ? input.reply_to.trim()
@@ -4743,7 +4793,8 @@ export const register: Register = (on, options) => {
         deny: "teleclaude: to is required: the session's identity or name, a role (role:<name>) or a list",
       };
     }
-    if (typeof input.text !== "string" || input.text.trim() === "") {
+    // An empty answer to a multicast is a pass, while its role collects the answers.
+    if (typeof input.text !== "string" || (input.text.trim() === "" && replyTo === undefined)) {
       return { deny: "teleclaude: text is required" };
     }
     if (
@@ -4766,6 +4817,7 @@ export const register: Register = (on, options) => {
         ...(list === undefined && single !== undefined ? [`--target=${single}`] : []),
         ...(input.hold === false ? ["--hold=no"] : []),
         ...(files === undefined ? [] : [`--files=${JSON.stringify(files)}`]),
+        ...(deadline === undefined ? [] : [`--deadline=${deadline}`]),
       ],
       bot,
       input.text,
@@ -4783,6 +4835,14 @@ export const register: Register = (on, options) => {
             ? `Multicast to ${multicast.target} via ${bot}: ${multicast.line}`
             : `Multicast ${multicast.id} to ${multicast.target}${withFiles} via ${bot}: ${multicast.line} ` +
               `Their answers name it and come back to you only.`,
+      };
+    }
+    if (sent.status === "collected") {
+      return {
+        result:
+          `Kept for the combined answer to ${sent.replyTo ?? "the multicast"}, which goes to its ` +
+          `sender once every holder answered, passed or was skipped, or at its deadline: ` +
+          `${sent.collected ?? ""}`,
       };
     }
     const to = sent.to ?? { name: "the session" };
@@ -4888,11 +4948,12 @@ export const register: Register = (on, options) => {
       silent?: unknown;
     };
     const text = typeof input.text === "string" ? input.text : "";
-    if (text.trim() === "") {
-      return { deny: "text must not be empty" };
-    }
     const fanOut =
       typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
+    // An empty answer to a fan-out is a pass, while its role collects the answers.
+    if (text.trim() === "" && fanOut === undefined) {
+      return { deny: "text must not be empty" };
+    }
     if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
       return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
     }
@@ -5336,6 +5397,11 @@ export const register: Register = (on, options) => {
       return { deny: "paths must list 1 to 10 absolute file paths" };
     }
     const kinds: unknown[] = Array.isArray(input.kinds) ? input.kinds : [];
+    const fanOut =
+      typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
+    if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
+      return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
+    }
     const body = {
       files: paths.map((path, index) => ({
         path,
@@ -5349,6 +5415,7 @@ export const register: Register = (on, options) => {
       ...(input.buttons !== undefined && input.once === true && { once: true }),
       ...(input.buttons !== undefined && typeof input.who === "string" && { who: input.who }),
       ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
+      ...(fanOut !== undefined && { fanOut }),
     };
     const args = ["send-media"];
     let bot = typeof input.bot === "string" && input.bot !== "" ? input.bot : undefined;
@@ -5362,6 +5429,14 @@ export const register: Register = (on, options) => {
     } else if (lastChat !== undefined && (bot === undefined || bot === lastChat.bot)) {
       bot = lastChat.bot;
       toLatest = true;
+    }
+    // An answer to a fan-out goes where the @all came from, unless a chat is named.
+    if (
+      typeof input.chat_id !== "number" &&
+      fanOut === undefined &&
+      toLatest &&
+      lastChat !== undefined
+    ) {
       args.push(`--chat=${lastChat.chatId}`);
       if (lastChat.threadId !== undefined) {
         args.push(`--thread=${lastChat.threadId}`);
@@ -5374,9 +5449,18 @@ export const register: Register = (on, options) => {
     bot ??= lastChat?.bot ?? (await defaultBot($));
     const result = await meteredCtl($, meterPool(e.agentId), args, bot, JSON.stringify(body));
     const count = paths.length;
+    const what = count === 1 ? "the file" : `${count} files`;
+    if (result.ok && result.sent?.collected !== undefined) {
+      return {
+        result:
+          `Sent ${what} via ${result.bot} as a reply to the combined reply, which lists them ` +
+          `under your entry (the role collects its holders' answers): ${result.sent.collected} ` +
+          "Telegram has them, so your copies can be deleted.",
+      };
+    }
     return result.ok
       ? {
-          result: `Sent ${count === 1 ? "the file" : `${count} files`} to Telegram via ${result.bot}${sentLabel(result.sent)}; Telegram has them, so your copies can be deleted.`,
+          result: `Sent ${what} to Telegram via ${result.bot}${sentLabel(result.sent)}; Telegram has them, so your copies can be deleted.`,
         }
       : { deny: failure(result) };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: sending media failed" }));
@@ -7718,19 +7802,33 @@ function formatSessionMessage(
   const answerTo = from.identity ?? from.name;
   const multicast = event.multicast;
   const kind =
-    multicast !== undefined
-      ? `Multicast ${multicast.id} to ${multicast.target}${event.role === undefined ? "" : ` (as the ${event.role} role)`} from another Claude session attached to ${botLabel(bot)}`
-      : event.replyTo !== undefined
-        ? `An answer to your multicast ${event.replyTo} from another Claude session attached to ${botLabel(bot)}`
-        : `Message from another Claude session attached to ${botLabel(bot)}`;
+    event.collected !== undefined
+      ? `The collected answers of the ${event.collected.role} role's holders to your multicast ${event.replyTo ?? ""} (one message: each answer under its session's name, then who answered) on ${botLabel(bot)}`
+      : multicast !== undefined
+        ? `Multicast ${multicast.id} to ${multicast.target}${event.role === undefined ? "" : ` (as the ${event.role} role)`} from another Claude session attached to ${botLabel(bot)}`
+        : event.replyTo !== undefined
+          ? `${event.late === true ? "A late answer (after the deadline, once the collected answers had gone)" : "An answer"} to your multicast ${event.replyTo} from another Claude session attached to ${botLabel(bot)}`
+          : `Message from another Claude session attached to ${botLabel(bot)}`;
+  const due =
+    multicast === undefined || event.deadline === undefined
+      ? undefined
+      : deadlineText(event.deadline, Date.now())?.replace(
+          "(payload answer_by)",
+          `(${new Date(event.deadline).toISOString()})`,
+        );
   const others =
     multicast === undefined
       ? ""
-      : `(Sent to ${multicast.recipients.length > 0 ? multicast.recipients.join(", ") : "nobody now"}${(multicast.held?.length ?? 0) > 0 ? `; held for: ${multicast.held?.join(", ")}` : ""}${multicast.skipped.length > 0 ? `; skipped: ${multicast.skipped.join(", ")}` : ""}.)\n`;
+      : `(Sent to ${multicast.recipients.length > 0 ? multicast.recipients.join(", ") : "nobody now"}${(multicast.held?.length ?? 0) > 0 ? `; held for: ${multicast.held?.join(", ")}` : ""}${multicast.skipped.length > 0 ? `; skipped: ${multicast.skipped.join(", ")}` : ""}.)\n` +
+        (due === undefined ? "" : `(${due})\n`);
   const answer =
     multicast !== undefined
-      ? `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
-      : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`;
+      ? multicast.response === "collect"
+        ? `(Answer with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": the ${event.role ?? "role"}'s answers are collected and go to the sender as one message, files too. With nothing to add, answer with an empty text: a pass, so the others' answers aren't kept waiting.)`
+        : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
+      : event.collected !== undefined
+        ? `(Each answer is its session's data; answer a session by name with the ${SESSION_SEND_TOOL_NAME} tool, only if needed.)`
+        : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`;
   return (
     `${kind}: ${who}` +
     `${event.held === true ? ", held while this session was away" : ""}, sent ${new Date(event.sentAt).toISOString()}:\n` +
@@ -9909,6 +10007,12 @@ function ephemeralArgs(toUserId: unknown, asPublic: boolean, toLatest: boolean):
 function sentLabel(sent: CtlResult["sent"]): string {
   if (sent === undefined) {
     return "";
+  }
+  if (sent.collected !== undefined) {
+    return (
+      ": kept for the combined reply (the role collects its holders' answers into one post, " +
+      `edited as they come; nothing was posted on its own). ${sent.collected}`
+    );
   }
   const notes = [
     sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,

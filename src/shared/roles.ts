@@ -65,6 +65,10 @@ export interface RoleTools {
   deny: string[];
 }
 
+/** A role's response policy (`one`, with a claim, is designed, not built). */
+export type RoleResponse = "each" | "collect";
+export const ROLE_RESPONSES: readonly RoleResponse[] = ["each", "collect"];
+
 /** One role in the bot config's `roles:`. */
 export interface RoleDefinition {
   dispatch: RoleDispatch;
@@ -75,6 +79,12 @@ export interface RoleDefinition {
    */
   require?: FilterCondition[];
   prefer?: FilterCondition[];
+  /**
+   * How its holders answer what reaches all of them (its `all` dispatch,
+   * `@all:<role>`, a multicast to it): `each` (unset) or `collect`, the
+   * sidecar gathering their answers into one (docs/design/fan-out.md).
+   */
+  response?: RoleResponse;
   /** Unset: the bot's `offline:`. */
   offline?: RoleOffline;
   /** `dispatch: pick` only: where the holder is chosen; unset: misconfigured (routed as first-available). */

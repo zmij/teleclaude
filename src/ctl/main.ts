@@ -151,6 +151,7 @@ import {
   invalidBotError,
   loadClientConfig,
   parseDuration,
+  parseShortDuration,
   resolveBot,
 } from "../shared/config.js";
 import {
@@ -321,6 +322,8 @@ const options = {
   targets: { type: "string" },
   // session-send: the multicast it answers (mc-…): it goes to that multicast's sender only.
   "reply-to": { type: "string" },
+  // session-send: a multicast's deadline (90s, 5m, 1h; at most 24h): when its answers are due.
+  deadline: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -1029,6 +1032,10 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         );
       }
       const files = values.files === undefined ? undefined : await sessionFiles(values.files);
+      const deadline =
+        values.deadline === undefined || values.deadline.trim() === ""
+          ? undefined
+          : parseShortDuration(values.deadline, "--deadline");
       return {
         type: "session-send",
         sessionId,
@@ -1037,6 +1044,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.hold === false && { hold: false }),
         ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files: files.map((file) => ({ path: file })) }),
+        ...(deadline !== undefined && { deadline }),
       };
     }
     case "hand-off": {

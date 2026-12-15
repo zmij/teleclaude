@@ -175,6 +175,9 @@ telegram:
           deny: [WebFetch, "Bash(git push:*)"] # never called
         require: os=darwin # optional: what its holders must have: conditions on their facts and capabilities (a holder without them: you are told)
         prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
+      critic:
+        dispatch: all
+        response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
       reviewer:
         dispatch: pick
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
@@ -198,6 +201,15 @@ role until one attaches, `front-desk` gives it to the front desk, marked; unset,
 `instructions` and an optional `model`, as a triage route, run in an available session's plugin).
 Without `pick:`, or with `deterministic` and no `handler:`, you are told when the sidecar starts,
 and it routes as `first-available`; a chooser that fails tells you once and routes the same way.
+
+`response:` says how a role's holders answer what reaches all of them: a message its `all`
+dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast to it alone.
+`each` (the default): every holder answers on its own. `collect`: the sidecar keeps their answers
+and posts one combined reply where the message came from (for a multicast, the sender gets one
+message, by the multicast's deadline: five minutes unless its sender gives one), each answer
+under its session's name, with a last line counting who answered
+([Routing: collected answers](routing.md#collected-answers)). `one` (one holder answers, by a
+claim) is designed, not built: it is refused.
 
 `require:` and `prefer:` say what a role's holders must, or should, have: conditions on their
 [facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,
