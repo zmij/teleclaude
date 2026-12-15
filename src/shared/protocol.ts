@@ -54,7 +54,7 @@ import {
   parsePollSpec,
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
-import { ROLE_NAME, type SessionGuidance } from "./roles.js";
+import { GENERIC_ROLE, ROLE_NAME, type SessionGuidance } from "./roles.js";
 import {
   type PeriodicFacts,
   parsePeriodicFacts,
@@ -290,8 +290,42 @@ export interface HandoffResult {
 }
 
 export interface SessionSendResult {
-  status: "delivered" | "held";
-  to: { identity?: string; name: string };
+  /**
+   * `delivered` or `held` for one session (a single `to`, or an answer to a
+   * multicast, which goes to its sender); `multicast` for a role or a list.
+   */
+  status: "delivered" | "held" | "multicast";
+  /** The one session it went to (not for a multicast). */
+  to?: { identity?: string; name: string };
+  /** A multicast: its id, who got it and who was skipped, and the recipients line. */
+  multicast?: MulticastResult;
+  /** An answer to a multicast: the multicast it answers (it went to its sender only). */
+  replyTo?: string;
+}
+
+/** What a multicast did (docs/design/fan-out.md, Multicast between sessions). */
+export interface MulticastResult {
+  id: string;
+  /** What it was sent to: `role:<a>[,<b>]`, or the sessions named. */
+  target: string;
+  /** The sessions that got it, by name. */
+  recipients: string[];
+  /** The sessions that matched and did not get it, and why ("qa (away)"). */
+  skipped: string[];
+  /** The recipients line: who got it, who was skipped. */
+  line: string;
+}
+
+/**
+ * A multicast, as each of its recipients gets it with the session-message:
+ * its id (which an answer names, `replyTo`), what it was sent to, and who
+ * else got it and who was skipped.
+ */
+export interface MulticastDelivery {
+  id: string;
+  target: string;
+  recipients: string[];
+  skipped: string[];
 }
 
 /**
@@ -432,6 +466,12 @@ export type SessionEvent =
       /** Files handed over with it: the hand-off's id and its files (the sender's data too). */
       handOff?: string;
       files?: HandOffFile[];
+      /** A multicast to a role or a list of sessions: answer it with `replyTo` its id. */
+      multicast?: MulticastDelivery;
+      /** It answers a multicast this session sent (that multicast's id). */
+      replyTo?: string;
+      /** The multicast named one role, which this session holds: it works as that role. */
+      role?: string;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -811,9 +851,19 @@ type RequestKind =
       id: number;
       type: "session-send";
       sessionId: string;
-      to: string;
+      /**
+       * One session (its identity or name), a role (`role:<name>` or
+       * `role:<a>,<b>`; `generic` for the sessions with no role), or a list of
+       * sessions: the latter two multicast. Absent with `replyTo`.
+       */
+      to?: SessionSendTarget;
       text: string;
       hold?: boolean;
+      /**
+       * The multicast this answers: it goes to that multicast's sender only,
+       * never fanned out again (the loop guard).
+       */
+      replyTo?: string;
       /** Files to hand over: copied by the sidecar into the bot's hand-off folder. */
       files?: SessionSendFile[];
     }
@@ -935,7 +985,7 @@ type RequestKind =
   | { id: number; type: "forget"; sessionId: string; identity?: string }
   | { id: number; type: "status"; sessionId: string }
   /** The sessions attached to the bot, oldest (the front desk) first (#225); read-only. */
-  | { id: number; type: "sessions"; sessionId: string }
+  | { id: number; type: "sessions"; sessionId: string; role?: string }
   /**
    * Names the attached session on purpose (#231): its identity keeps the
    * name, its own topic in the owner's chat follows it. A session names only
@@ -1935,6 +1985,8 @@ export interface AttachedSessionInfo {
   frontDesk: boolean;
   /** The roles it holds on the bot (#255); empty: generic (no role). */
   roles: string[];
+  /** Within its usage limits: a multicast or fan-out reaches it (absent: not known). */
+  available?: boolean;
   /** Run by the headless wrapper. */
   wrapped?: boolean;
   /** The session that asked. */
@@ -2817,10 +2869,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       };
     }
     case "session-send": {
-      const { to, text, hold } = record;
-      if (typeof to !== "string" || to.trim() === "" || to.length > 128) {
-        throw new ProtocolError("to must name a session: its identity or its name");
+      const { text, hold } = record;
+      const replyTo = record.replyTo;
+      if (replyTo !== undefined && (typeof replyTo !== "string" || !MULTICAST_ID.test(replyTo))) {
+        throw new ProtocolError("replyTo must be a multicast id such as mc-0123456789ab");
       }
+      const to =
+        record.to === undefined && replyTo !== undefined ? undefined : parseSendTarget(record.to);
       if (typeof text !== "string" || text.trim() === "") {
         throw new ProtocolError("text is required");
       }
@@ -2835,9 +2890,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         id,
         type,
         sessionId,
-        to: to.trim(),
+        ...(to !== undefined && { to }),
         text,
         ...(hold === false && { hold }),
+        ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files }),
       };
     }
@@ -3026,7 +3082,16 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "detach":
     case "status":
-    case "sessions":
+    case "sessions": {
+      const role = record.role;
+      if (role === undefined) {
+        return { id, type, sessionId };
+      }
+      if (typeof role !== "string" || (role !== GENERIC_ROLE && !ROLE_NAME.test(role))) {
+        throw new ProtocolError("role must be a role's name, or generic");
+      }
+      return { id, type, sessionId, role };
+    }
     case "health":
     case "metrics":
     case "resume-polling":
@@ -3970,6 +4035,73 @@ export const MAX_FORWARD = 100;
 
 /** A fan-out's id, as the sidecar makes them (`fo-` and 12 hex digits). */
 export const FAN_OUT_ID = /^fo-[0-9a-f]{12}$/;
+
+/** A multicast's id, as the sidecar makes them (`mc-` and 12 hex digits). */
+export const MULTICAST_ID = /^mc-[0-9a-f]{12}$/;
+
+/** The most sessions one multicast may name in a list. */
+export const MAX_MULTICAST_NAMES = 20;
+
+/**
+ * Whom a `session-send` goes to: one session (identity or name), the holders
+ * of roles, or a list of sessions.
+ */
+export type SessionSendTarget = string | { roles: string[] } | { sessions: string[] };
+
+/**
+ * A `session-send`'s `to`: a session's identity or name; `role:<a>[,<b>]`
+ * (role names, or `generic`); or a list of 1 to MAX_MULTICAST_NAMES sessions.
+ */
+export function parseSendTarget(value: unknown): SessionSendTarget {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    // The parsed form, as clients send it: { roles } or { sessions }.
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.roles)) {
+      return parseSendTarget(`role:${record.roles.map(String).join(",")}`);
+    }
+    if (Array.isArray(record.sessions)) {
+      return parseSendTarget(record.sessions);
+    }
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.length > MAX_MULTICAST_NAMES) {
+      throw new ProtocolError(`to lists 1 to ${MAX_MULTICAST_NAMES} sessions`);
+    }
+    const sessions = value.map((item: unknown) => {
+      if (typeof item !== "string" || item.trim() === "" || item.length > 128) {
+        throw new ProtocolError("each session in to is its identity or its name");
+      }
+      return item.trim();
+    });
+    return { sessions: [...new Set(sessions)] };
+  }
+  if (typeof value !== "string" || value.trim() === "" || value.length > 128) {
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  const wanted = value.trim();
+  const role = /^role:(.*)$/i.exec(wanted);
+  if (role === null) {
+    return wanted;
+  }
+  const roles = [
+    ...new Set(
+      (role[1] ?? "")
+        .split(",")
+        .map((name) => name.trim().toLowerCase())
+        .filter((name) => name !== ""),
+    ),
+  ];
+  if (roles.length === 0) {
+    throw new ProtocolError("role: names one role or more (role:coder, role:coder,design)");
+  }
+  for (const name of roles) {
+    if (name !== GENERIC_ROLE && !ROLE_NAME.test(name)) {
+      throw new ProtocolError(`${name} is not a role's name`);
+    }
+  }
+  return { roles };
+}
 
 function fanOutOption(record: Record<string, unknown>): { fanOut?: string } {
   const fanOut = record.fanOut;

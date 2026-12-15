@@ -176,10 +176,11 @@ import {
 } from "./hand-offs.js";
 import { ago } from "./health.js";
 import { readingOf, untilText } from "./limits.js";
+import { Multicasts, namedRole, newMulticastId, roleTargetLabel } from "./multicast.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
-import { describeCandidates, resolvePeer } from "./session-messages.js";
+import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
   offlineSetting,
@@ -1086,6 +1087,8 @@ export class SidecarServer {
   readonly #roles = new Map<string, string[]>();
   /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
   readonly #fanOuts: FanOutKeeper;
+  /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
+  readonly #multicasts = new Multicasts();
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -5490,12 +5493,22 @@ export class SidecarServer {
         return;
       }
       case "sessions": {
-        this.#write(connection, {
-          type: "response",
-          id,
-          ok: true,
-          sessions: this.attachedSessions(sessionId),
-        });
+        const { role } = request;
+        const holders = this.#attachments.attachedAll();
+        // Whether each is available: within its usage limits, so a multicast or fan-out reaches it.
+        const sessions = this.attachedSessions(sessionId)
+          .map((session, index) => {
+            const attached = holders[index];
+            return attached === undefined
+              ? session
+              : { ...session, available: this.#attachments.hasHeadroom(attached.sessionId) };
+          })
+          .filter(
+            (session) =>
+              role === undefined ||
+              (role === GENERIC_ROLE ? session.roles.length === 0 : session.roles.includes(role)),
+          );
+        this.#write(connection, { type: "response", id, ok: true, sessions });
         return;
       }
       case "status": {
@@ -7084,8 +7097,8 @@ export class SidecarServer {
    * sender must be attached; the target is named by identity or name. An
    * attached target gets it as an event now; one that is away gets it when it
    * attaches again (held like the owner's messages), unless the sender asked
-   * for no hold. Every sender has a small sliding window, so two sessions
-   * answering each other can't loop for long.
+   * for no hold. A role or a list of sessions multicasts (#multicast); an
+   * answer to a multicast goes to its sender only (#multicastAnswer).
    */
   async #sessionSend(
     connection: ConnectionId,
@@ -7098,38 +7111,33 @@ export class SidecarServer {
     }
     const fail = (message: string): void =>
       this.#respond(connection, id, "session-send-failed", message);
-    const attached = this.#attachments.attachedAll().map((session) => {
-      const known = this.#identities.get(session.sessionId);
-      return {
-        ...(known !== undefined && { identity: known.id }),
-        name: known?.name ?? session.label,
-        sessionId: session.sessionId,
-      };
-    });
-    const liveIdentities = new Set(attached.flatMap((session) => session.identity ?? []));
-    const away = [...this.#ownTopics.entries()]
-      .filter(([identity]) => !liveIdentities.has(identity))
-      .map(([identity, topic]) => ({ identity, name: this.#identityName(identity) ?? topic.name }));
-    const found = resolvePeer(request.to, attached, away, (identity) =>
-      this.#identityName(identity),
-    );
+    if (request.replyTo !== undefined) {
+      await this.#multicastAnswer(connection, request, request.replyTo, fail);
+      return;
+    }
+    const to = request.to;
+    if (to === undefined) {
+      fail("to is required: a session, a role (role:<name>) or a list of sessions");
+      return;
+    }
+    if (typeof to !== "string") {
+      await this.#multicast(connection, request, to, fail);
+      return;
+    }
+    const found = this.#findPeer(to);
     if (found.kind === "unknown") {
       fail(
-        `no session ${JSON.stringify(request.to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`,
+        `no session ${JSON.stringify(to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`,
       );
       return;
     }
     if (found.kind === "ambiguous") {
       fail(
-        `more than one session is called ${JSON.stringify(request.to)}; name it by identity: ${describeCandidates(found.candidates)}`,
+        `more than one session is called ${JSON.stringify(to)}; name it by identity: ${describeCandidates(found.candidates)}`,
       );
       return;
     }
-    const self = this.#identities.get(sessionId);
-    if (
-      (found.kind === "attached" && found.target.sessionId === sessionId) ||
-      (found.target.identity !== undefined && found.target.identity === self?.id)
-    ) {
+    if (this.#isSelf(sessionId, found.target)) {
       fail("that is this session itself");
       return;
     }
@@ -7137,22 +7145,9 @@ export class SidecarServer {
       fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
-    let handOff: { handOff: string; files: HandOffFile[] } | undefined;
-    if (request.files !== undefined) {
-      try {
-        // Copied now: the sender may change or delete its files once this returns.
-        const sources: HandOffSource[] = request.files.map((file) => {
-          if ("upload" in file) {
-            return this.#transfers.uploadedFile(connection, file.upload);
-          }
-          return { file: file.path, name: path.basename(file.path) };
-        });
-        const made = await this.#handOffs.create(sources);
-        handOff = { handOff: made.id, files: made.files };
-      } catch (error) {
-        fail(`the files were not handed over: ${(error as Error).message}`);
-        return;
-      }
+    const handOff = await this.#handOffFor(connection, request, 1, fail);
+    if (handOff === null) {
+      return;
     }
     const event: SessionEvent = {
       type: "session-message",
@@ -7161,34 +7156,113 @@ export class SidecarServer {
       sentAt: Date.now(),
       ...handOff,
     };
-    const to = {
-      ...(found.target.identity !== undefined && { identity: found.target.identity }),
-      name: found.target.name,
-    };
-    if (found.kind === "attached") {
-      const target = this.#attachments.attachedSession(found.target.sessionId);
-      if (target !== undefined) {
-        this.#write(target.connection, { type: "event", event });
-        this.#write(connection, {
-          type: "response",
-          id,
-          ok: true,
-          sessionSend: { status: "delivered", to },
-        });
-        return;
-      }
-      if (found.target.identity === undefined) {
-        fail(`${found.target.name} is no longer attached`);
-        return;
-      }
+    this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
+  }
+
+  /** The session `to` names among the attached ones and those away (see resolvePeer). */
+  #findPeer(to: string): PeerTarget {
+    const live = this.#peerCandidates();
+    const liveIdentities = new Set(live.flatMap((session) => session.identity ?? []));
+    const away = [...this.#ownTopics.entries()]
+      .filter(([identity]) => !liveIdentities.has(identity))
+      .map(([identity, topic]) => ({ identity, name: this.#identityName(identity) ?? topic.name }));
+    return resolvePeer(to, live, away, (identity) => this.#identityName(identity));
+  }
+
+  /** The attached sessions as peers: their identity, name and harness session. */
+  #peerCandidates(): { identity?: string; name: string; sessionId: string }[] {
+    return this.#attachments.attachedAll().map((session) => {
+      const known = this.#identities.get(session.sessionId);
+      return {
+        ...(known !== undefined && { identity: known.id }),
+        name: known?.name ?? session.label,
+        sessionId: session.sessionId,
+      };
+    });
+  }
+
+  /** Whether a peer is the asking session itself (the same harness session or identity). */
+  #isSelf(sessionId: string, peer: { sessionId?: string; identity?: string }): boolean {
+    const self = this.#identities.get(sessionId);
+    return (
+      (peer.sessionId !== undefined && peer.sessionId === sessionId) ||
+      (peer.identity !== undefined && peer.identity === self?.id)
+    );
+  }
+
+  /**
+   * Copies a session-send's files into a hand-off for `recipients` sessions:
+   * the hand-off's id and files to put on the event, nothing without files,
+   * or null when it failed (the sender was told).
+   */
+  async #handOffFor(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "session-send" }>,
+    recipients: number,
+    fail: (message: string) => void,
+  ): Promise<{ handOff?: string; files?: HandOffFile[] } | null> {
+    if (request.files === undefined) {
+      return {};
     }
-    const identity = found.target.identity;
-    if (identity === undefined) {
-      fail(`${found.target.name} is no longer attached`);
+    try {
+      // Copied now: the sender may change or delete its files once this returns.
+      const sources: HandOffSource[] = request.files.map((file) => {
+        if ("upload" in file) {
+          return this.#transfers.uploadedFile(connection, file.upload);
+        }
+        return { file: file.path, name: path.basename(file.path) };
+      });
+      const made = await this.#handOffs.create(sources, recipients);
+      return { handOff: made.id, files: made.files };
+    } catch (error) {
+      fail(`the files were not handed over: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Gives one session a session-message: an attached one now, one that is
+   * away when it attaches again (unless `hold` is false); answers the sender.
+   */
+  #deliverToPeer(
+    connection: ConnectionId,
+    id: number,
+    target: { identity?: string; name: string; sessionId?: string },
+    event: Extract<SessionEvent, { type: "session-message" }>,
+    hold: boolean | undefined,
+    fail: (message: string) => void,
+    replyTo?: string,
+  ): void {
+    const to = {
+      ...(target.identity !== undefined && { identity: target.identity }),
+      name: target.name,
+    };
+    const live =
+      (target.sessionId === undefined
+        ? undefined
+        : this.#attachments.attachedSession(target.sessionId)) ??
+      (target.identity === undefined
+        ? undefined
+        : this.#attachments
+            .attachedAll()
+            .find((session) => this.#identities.get(session.sessionId)?.id === target.identity));
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event });
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionSend: { status: "delivered", to, ...(replyTo !== undefined && { replyTo }) },
+      });
       return;
     }
-    if (request.hold === false) {
-      fail(`${found.target.name} is away, and the message was not to be held`);
+    const identity = target.identity;
+    if (identity === undefined) {
+      fail(`${target.name} is no longer attached`);
+      return;
+    }
+    if (hold === false) {
+      fail(`${target.name} is away, and the message was not to be held`);
       return;
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
@@ -7196,8 +7270,219 @@ export class SidecarServer {
       type: "response",
       id,
       ok: true,
-      sessionSend: { status: "held", to },
+      sessionSend: { status: "held", to, ...(replyTo !== undefined && { replyTo }) },
     });
+  }
+
+  /**
+   * A multicast (docs/design/fan-out.md, step 3): one message to a role's
+   * holders, or to a list of sessions, the sender excluded. The recipients are
+   * chosen as a fan-out's are: attached sessions within their usage limits get
+   * it; away and out-of-usage ones are skipped, never held (a multicast is
+   * about now). One hand-off carries its files to every recipient. The sender
+   * gets the recipients line; each recipient the multicast's id, which its
+   * answer names, what it was sent to and who else got it.
+   */
+  async #multicast(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "session-send" }>,
+    to: { roles: string[] } | { sessions: string[] },
+    fail: (message: string) => void,
+  ): Promise<void> {
+    const { id, sessionId } = request;
+    const defined = [...this.#rolesConfig.defined.keys()];
+    const candidates: FanOutCandidate[] = [];
+    const candidate = (session: Registration): FanOutCandidate => {
+      const limit = this.#limitOf(session.sessionId);
+      return {
+        sessionId: session.sessionId,
+        name: this.#sessionName(session.sessionId, session),
+        roles: this.#heldBy(session.sessionId),
+        attached: true,
+        headroom: limit === undefined,
+        ...(limit !== undefined && { until: limit.until }),
+      };
+    };
+    let target: string;
+    if ("roles" in to) {
+      target = roleTargetLabel(to.roles);
+      for (const session of this.#attachments.attachedAll()) {
+        if (!this.#isSelf(sessionId, { sessionId: session.sessionId })) {
+          candidates.push(candidate(session));
+        }
+      }
+    } else {
+      const names: string[] = [];
+      for (const wanted of to.sessions) {
+        const found = this.#findPeer(wanted);
+        if (found.kind === "unknown") {
+          fail(
+            `no session ${JSON.stringify(wanted)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`,
+          );
+          return;
+        }
+        if (found.kind === "ambiguous") {
+          fail(
+            `more than one session is called ${JSON.stringify(wanted)}; name it by identity: ${describeCandidates(found.candidates)}`,
+          );
+          return;
+        }
+        names.push(found.target.name);
+        if (this.#isSelf(sessionId, found.target)) {
+          continue;
+        }
+        const live =
+          found.kind === "attached"
+            ? this.#attachments.attachedSession(found.target.sessionId)
+            : undefined;
+        candidates.push(
+          live !== undefined
+            ? candidate(live)
+            : {
+                sessionId: `identity:${found.target.identity ?? found.target.name}`,
+                name: found.target.name,
+                roles: [],
+                attached: false,
+                headroom: true,
+              },
+        );
+      }
+      target = names.join(", ");
+    }
+    const chosen = fanOutRecipients(
+      "roles" in to ? { kind: "roles", roles: to.roles } : { kind: "all" },
+      candidates,
+      defined,
+    );
+    if (chosen.unknownRoles.length > 0) {
+      fail(recipientsLine(chosen, defined));
+      return;
+    }
+    const multicastId = newMulticastId();
+    const result = {
+      id: multicastId,
+      target,
+      recipients: chosen.recipients.map((recipient) => recipient.name),
+      skipped: chosen.skipped.map(skipText),
+      line: recipientsLine(chosen, defined),
+    };
+    if (chosen.recipients.length === 0) {
+      this.#log(`multicast (${target}): no recipient`);
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionSend: { status: "multicast", multicast: result },
+      });
+      return;
+    }
+    const handOff = await this.#handOffFor(connection, request, chosen.recipients.length, fail);
+    if (handOff === null) {
+      return;
+    }
+    const received = new Set<string>();
+    for (const recipient of chosen.recipients) {
+      received.add(recipient.sessionId);
+      const identity = this.#identities.get(recipient.sessionId)?.id;
+      if (identity !== undefined) {
+        received.add(identity);
+      }
+    }
+    const sender = this.#peerSender(sessionId, connection);
+    this.#multicasts.add({
+      id: multicastId,
+      from: {
+        sessionId,
+        ...(sender.identity !== undefined && { identity: sender.identity }),
+        name: sender.name,
+      },
+      recipients: received,
+      target,
+      ...("roles" in to && { roles: to.roles }),
+    });
+    const role = "roles" in to ? namedRole(to.roles) : undefined;
+    const sentAt = Date.now();
+    for (const recipient of chosen.recipients) {
+      const session = this.#attachments.attachedSession(recipient.sessionId);
+      if (session === undefined) {
+        continue;
+      }
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "session-message",
+          from: sender,
+          text: request.text,
+          sentAt,
+          ...handOff,
+          multicast: {
+            id: multicastId,
+            target,
+            recipients: result.recipients,
+            skipped: result.skipped,
+          },
+          ...(role !== undefined && recipient.roles.includes(role) && { role }),
+        },
+      });
+    }
+    this.#log(`multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s)`);
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      sessionSend: { status: "multicast", multicast: result },
+    });
+  }
+
+  /**
+   * An answer to a multicast (the loop guard): it goes to the multicast's
+   * sender only, whatever `to` says, and is never fanned out again. Only a
+   * session the multicast went to answers it.
+   */
+  async #multicastAnswer(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "session-send" }>,
+    replyTo: string,
+    fail: (message: string) => void,
+  ): Promise<void> {
+    const { id, sessionId } = request;
+    const record = this.#multicasts.get(replyTo);
+    if (record === undefined) {
+      fail(
+        `no multicast ${replyTo} is known (they are kept for a week, and a sidecar restart forgets them); send to its sender by name`,
+      );
+      return;
+    }
+    const self = this.#identities.get(sessionId)?.id;
+    if (!record.recipients.has(sessionId) && (self === undefined || !record.recipients.has(self))) {
+      fail(`multicast ${replyTo} was not sent to this session`);
+      return;
+    }
+    const handOff = await this.#handOffFor(connection, request, 1, fail);
+    if (handOff === null) {
+      return;
+    }
+    const event: SessionEvent = {
+      type: "session-message",
+      from: this.#peerSender(sessionId, connection),
+      text: request.text,
+      sentAt: Date.now(),
+      ...handOff,
+      replyTo,
+    };
+    this.#deliverToPeer(
+      connection,
+      id,
+      {
+        ...(record.from.identity !== undefined && { identity: record.from.identity }),
+        name: record.from.name,
+        sessionId: record.from.sessionId,
+      },
+      event,
+      request.hold,
+      fail,
+      replyTo,
+    );
   }
 
   /**
@@ -7220,7 +7505,9 @@ export class SidecarServer {
         this.#write(connection, { type: "response", id, ok: true, handOff });
         return;
       }
-      const chunk = await this.#handOffs.fetch(request.handOff, request.file, request.offset);
+      // A multicast's hand-off goes once every recipient fetched it: each counted by its identity.
+      const by = this.#identities.get(sessionId)?.id ?? sessionId;
+      const chunk = await this.#handOffs.fetch(request.handOff, request.file, request.offset, by);
       this.#write(connection, { type: "response", id, ok: true, chunk });
     } catch (error) {
       this.#respond(connection, id, "transfer-failed", error as Error);

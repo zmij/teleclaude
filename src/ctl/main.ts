@@ -189,8 +189,10 @@ import {
   type PinsAction,
   parseLogsQuery,
   parseMeter,
+  parseSendTarget,
   type RequestBody,
   type ResumableBot,
+  type SessionSendTarget,
   type StatusResult,
   USAGE_BYS,
   USAGE_RANGES,
@@ -314,6 +316,11 @@ const options = {
   hold: { type: "boolean" },
   // session-send: the files handed over with it, a JSON array of absolute paths.
   files: { type: "string" },
+  // session-send: a multicast to a list of sessions, a JSON array of names or identities
+  // (--target=role:<name> multicasts to a role).
+  targets: { type: "string" },
+  // session-send: the multicast it answers (mc-…): it goes to that multicast's sender only.
+  "reply-to": { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -560,9 +567,15 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error("--new-name is required");
       }
       return { type: "rename", sessionId, name: values["new-name"] };
+    case "sessions":
+      // --role: only that role's holders (generic: the sessions with no role).
+      return {
+        type: verb,
+        sessionId,
+        ...(values.role !== undefined && values.role !== "" && { role: values.role }),
+      };
     case "detach":
     case "status":
-    case "sessions":
     case "health":
       return { type: verb, sessionId };
     case "metrics":
@@ -998,16 +1011,31 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     case "session-send": {
       // A message to another of the bot's sessions (#225, step 11); the text on stdin.
       const text = await readStdin();
-      if (values.target === undefined || values.target.trim() === "") {
-        throw new Error("--target is required: the session's identity or name");
+      const replyTo = values["reply-to"];
+      let to: SessionSendTarget | undefined;
+      if (values.targets !== undefined) {
+        let list: unknown;
+        try {
+          list = JSON.parse(values.targets);
+        } catch {
+          throw new Error("--targets must be a JSON array of session names or identities");
+        }
+        to = parseSendTarget(list);
+      } else if (values.target !== undefined && values.target.trim() !== "") {
+        to = parseSendTarget(values.target);
+      } else if (replyTo === undefined) {
+        throw new Error(
+          "--target is required: the session's identity or name, or role:<name>; or --targets",
+        );
       }
       const files = values.files === undefined ? undefined : await sessionFiles(values.files);
       return {
         type: "session-send",
         sessionId,
-        to: values.target,
+        ...(to !== undefined && { to }),
         text,
         ...(values.hold === false && { hold: false }),
+        ...(replyTo !== undefined && { replyTo }),
         ...(files !== undefined && { files: files.map((file) => ({ path: file })) }),
       };
     }

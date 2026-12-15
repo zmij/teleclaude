@@ -215,7 +215,10 @@ describe("sidecar IPC with several sessions", () => {
       connections: 3,
       sessions: 2,
     });
-    expect((await ctl({ type: "sessions", sessionId: "b" })).sessions).toEqual(listed);
+    // The sessions list also says whether each is available (within its usage limits).
+    expect((await ctl({ type: "sessions", sessionId: "b" })).sessions).toEqual(
+      listed.map((session) => ({ ...session, available: true })),
+    );
     // Both may act: each request is checked against the session that sent it.
     await ctl({ type: "send", sessionId: "b", text: "from b" });
     expect(owner.sent.at(-1)).toBe("from b");
