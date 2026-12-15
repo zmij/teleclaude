@@ -2246,18 +2246,17 @@ export interface AllWatchGroup {
   title?: string;
   /** Where it comes from: the config's `watch: all:`, or the owner's `all_watch`. */
   source: "config" | "tool";
+  /**
+   * A watched group whose messages the bot can't read (privacy mode on, and
+   * not an administrator there): only an `@all` that addresses it reaches it.
+   */
+  unreadable?: true;
 }
 
 /** The group watch: the groups where the owner's `@all` fans out, and configured ones turned off. */
 export interface AllWatchReport {
   watched: AllWatchGroup[];
   off: AllWatchGroup[];
-  /**
-   * The bot's privacy mode is on (getMe's `can_read_all_group_messages` is
-   * false): in a group it sees only an `@all` that addresses it, unless it is
-   * an administrator there. Absent when off or not known.
-   */
-  privacyMode?: true;
 }
 
 export const INLINE_ACTIONS = ["status", "on", "off"] as const;

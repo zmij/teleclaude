@@ -230,16 +230,19 @@ It is dynamic, like hashtag watches:
 In a watched group:
 
 - The recipients line is a quiet reply in the group.
-- The owner's `@all` is recorded as ignored (reason `fan-out`), not as forwarded: it is fanned out
-  and answered as a reply all the same, but members' replies to it don't reach a session for
-  replying to it (the owner's decision, after
-  [#334](https://github.com/zmij/teleclaude/pull/334)).
+- The owner's `@all` is an instruction, recorded as delivered (history's latest instruction), but
+  a reply to it addresses nobody by replying, even when the `@all` mentioned the bot: members'
+  replies to it don't reach a session for replying to it; the sessions answer it (the owner's
+  decision, after [#334](https://github.com/zmij/teleclaude/pull/334)).
 - The bot sees messages that don't address it only with privacy mode off, as for
-  [tag watches](../tags.md). Nothing to fix on our side: while privacy mode is on (getMe's
-  `can_read_all_group_messages` is false), `all_watch`'s result and `/teleclaude status` say so,
-  next to the group, and the owner is told once per watched group, at the start or on `add`, kept
-  in the bot's settings so a restart doesn't repeat it; until something changes (privacy mode
-  off, or the group's watch turned off and on again).
+  [tag watches](../tags.md). What matters is whether the bot can read the group's messages: it can
+  with privacy mode off (getMe's `can_read_all_group_messages`) or as an administrator there
+  (getChatMember for itself, remembered for a minute and refreshed by `my_chat_member` updates).
+  Where it can't, `all_watch`'s result and `/teleclaude status` mark the group, and the owner is
+  told once per such group, at the start, on `add` or when the bot's status there changes, kept
+  in the bot's settings so a restart doesn't repeat it; until something changes (the bot can read
+  the group again, or the group's watch is turned off and on again). The fix is the owner's: make
+  the bot an administrator, or turn privacy mode off in BotFather.
 - `/teleclaude status` lists the watched groups (config and tool), on or off, with their titles.
 
 ## Steps
@@ -300,12 +303,13 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    `src/sidecar/server.ts` takes the owner's `@all` in a watched group; `src/sidecar/app.ts`
    delivers the owner's unaddressed `@all` there (with privacy mode off) instead of ignoring it.
    The recipients line, the answers as replies to the `@all` with their attribution, and
-   `collect` needed no change: they already go where the `@all` came from. Follow-ups: the
-   owner's group `@all` is recorded as ignored (`fan-out`, in `src/sidecar/app.ts`; its 👀 still
-   turns 👌 on an answer); `allWatchReport` in `src/sidecar/server.ts` adds privacy mode (the
-   `privacyMode` option, getMe) to the report, which `status` carries too, and tells the owner
-   (notice kind `all-watch`) of watched groups not told yet, kept in `bot_settings`
-   (`all-watch-privacy-told`).
+   `collect` needed no change: they already go where the `@all` came from. Follow-ups: a reply to
+   the owner's `@all` addresses nobody by replying (`ownerFanOut` in `src/sidecar/routing.ts`'s
+   `Access`, from `FanOutStore.fromOwner`); `allWatchReport` in `src/sidecar/server.ts` marks the
+   watched groups the bot can't read (`unreadable`, from the `readsGroups` option: getMe, else
+   getChatMember), in the `all-watch` result and `status`, and tells the owner (notice kind
+   `all-watch`, silent) of those not told yet, kept in `bot_settings`
+   (`all-watch-unreadable-told`).
 6. **Later:** `one` with `claim`.
 
 ## Open questions

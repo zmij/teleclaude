@@ -1560,35 +1560,34 @@ const BOTS_TOOL = "bots";
 const INLINE_TOOL = "inline";
 const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
 const ALL_WATCH_TOOL = "all_watch";
-/** What privacy mode means for the group watch, and the owner's fix (only theirs, in BotFather). */
-const ALL_WATCH_PRIVACY_NOTE =
-  "The bot's privacy mode is on: in a group it sees only an @all that addresses it (one that " +
-  "replies to its message), unless it is an administrator there. For every @all to fan out, " +
-  "the owner turns privacy mode off in @BotFather (/setprivacy, Disable).";
+/** What an unreadable watched group means, and the owner's fix (only theirs). */
+const ALL_WATCH_UNREADABLE_NOTE =
+  "The bot can't read the messages of a group marked so: there it sees only an @all that " +
+  "addresses it (one that replies to its message). For every @all to fan out, the owner makes " +
+  "the bot an administrator in the group, or turns its privacy mode off in @BotFather " +
+  "(/setprivacy, Disable).";
 
 /** A group of the group watch (`ctl all-watch`, status). */
 interface AllWatchGroupView {
   chatId: number;
   title?: string;
   source: "config" | "tool";
+  /** The bot can't read its messages (privacy mode on, not an administrator). */
+  unreadable?: true;
 }
 
-/** The group watch: watched groups, configured ones turned off, and whether privacy mode is on. */
+/** The group watch: watched groups and configured ones turned off. */
 interface AllWatchView {
   watched: AllWatchGroupView[];
   off: AllWatchGroupView[];
-  privacyMode?: true;
 }
 
-/** A group of the group watch, one line: its title, id, where it comes from, privacy mode. */
-function allWatchGroupText(entry: AllWatchGroupView, report: AllWatchView): string {
-  const hidden =
-    report.privacyMode === true && report.watched.some((group) => group.chatId === entry.chatId)
-      ? ", privacy mode on: only an @all addressing the bot"
-      : "";
+/** A group of the group watch, one line: its title, id, where it comes from, whether it's read. */
+function allWatchGroupText(entry: AllWatchGroupView): string {
   return (
     `${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
-    `${entry.source === "config" ? "config" : "all_watch"}${hidden})`
+    `${entry.source === "config" ? "config" : "all_watch"}` +
+    `${entry.unreadable === true ? ", the bot can't read its messages" : ""})`
   );
 }
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
@@ -5921,7 +5920,7 @@ export const register: Register = (on, options) => {
     if (!result.ok || report === undefined) {
       return { deny: failure(result) };
     }
-    const group = (entry: AllWatchGroupView) => `- ${allWatchGroupText(entry, report)}`;
+    const group = (entry: AllWatchGroupView) => `- ${allWatchGroupText(entry)}`;
     const lines =
       report.watched.length === 0
         ? [`${bot}: the owner's @all fans out in no group (only in their private chat).`]
@@ -5929,8 +5928,8 @@ export const register: Register = (on, options) => {
     if (report.off.length > 0) {
       lines.push("Configured, turned off:", ...report.off.map(group));
     }
-    if (report.privacyMode === true && report.watched.length > 0) {
-      lines.push(ALL_WATCH_PRIVACY_NOTE);
+    if (report.watched.some((entry) => entry.unreadable === true)) {
+      lines.push(ALL_WATCH_UNREADABLE_NOTE);
     }
     return { result: lines.join("\n") };
   }).catch((_$, e, next) =>
@@ -10682,12 +10681,12 @@ function describeStatus(
   const allWatch = status?.allWatch;
   if (allWatch !== undefined && allWatch.watched.length + allWatch.off.length > 0) {
     const groups = [
-      ...allWatch.watched.map((entry) => `${allWatchGroupText(entry, allWatch)}: on`),
-      ...allWatch.off.map((entry) => `${allWatchGroupText(entry, allWatch)}: off`),
+      ...allWatch.watched.map((entry) => `${allWatchGroupText(entry)}: on`),
+      ...allWatch.off.map((entry) => `${allWatchGroupText(entry)}: off`),
     ];
     lines.push(`Group watch (your @all): ${groups.join("; ")}.`);
-    if (allWatch.privacyMode === true && allWatch.watched.length > 0) {
-      lines.push(ALL_WATCH_PRIVACY_NOTE);
+    if (allWatch.watched.some((entry) => entry.unreadable === true)) {
+      lines.push(ALL_WATCH_UNREADABLE_NOTE);
     }
   }
   if (status?.extensions !== undefined && status.extensions.length > 0) {

@@ -155,6 +155,12 @@ export interface Access {
    * Absent: only the replied-to message itself is checked.
    */
   wasAddressed?: ((chatId: number, messageId: number) => boolean) | undefined;
+  /**
+   * Whether a stored message is the owner's `@all` that fanned out
+   * (docs/design/fan-out.md): a reply to it addresses nobody by replying,
+   * even when the `@all` mentioned the bot; the sessions answer it.
+   */
+  ownerFanOut?: ((chatId: number, messageId: number) => boolean) | undefined;
 }
 
 export type IgnoreReason =
@@ -179,13 +185,7 @@ export type IgnoreReason =
   /** A message the bot learned of only because it was pinned (from a pin service message or getChat). */
   | "pinned"
   /** A service message: someone boosted the group. Stored as a boost event, never acted on. */
-  | "boost"
-  /**
-   * Set by the sidecar: the owner's `@all` in a watched group. Fanned out to
-   * the sessions, but recorded as ignored, so a reply to it from the group's
-   * members does not reach a session for replying to it.
-   */
-  | "fan-out";
+  | "boost";
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {
@@ -516,7 +516,7 @@ export function repliesToBot(message: TgMessage, bot: BotIdentity): boolean {
  */
 export function repliesToAddressed(message: TgMessage, bot: BotIdentity, access: Access): boolean {
   const target = replyTarget(message);
-  if (target === undefined) {
+  if (target === undefined || access.ownerFanOut?.(message.chat.id, target.message_id) === true) {
     return false;
   }
   return (

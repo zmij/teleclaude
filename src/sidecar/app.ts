@@ -842,21 +842,30 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   // Whether the bot is an administrator in a chat (it may then send ephemeral
   // messages at any time), remembered for a minute.
+  // my_chat_member updates refresh it.
   const adminStatus = new Map<number, { admin: boolean; at: number }>();
-  const isAdmin = async (chatId: number): Promise<boolean> => {
+  /** Whether the bot is an administrator in a chat; undefined when Telegram can't say. */
+  const adminOrUnknown = async (chatId: number): Promise<boolean | undefined> => {
     const known = adminStatus.get(chatId);
     if (known !== undefined && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
       return known.admin;
     }
-    let admin = false;
     try {
       const status = await telegram.memberStatus(chatId, identity.id);
-      admin = status === "administrator" || status === "creator";
+      const admin = status === "administrator" || status === "creator";
+      adminStatus.set(chatId, { admin, at: Date.now() });
+      return admin;
     } catch (error) {
       log(`checking the bot's status in chat ${chatId} failed: ${(error as Error).message}`);
+      return undefined;
     }
-    adminStatus.set(chatId, { admin, at: Date.now() });
-    return admin;
+  };
+  const isAdmin = async (chatId: number): Promise<boolean> => {
+    const admin = await adminOrUnknown(chatId);
+    if (admin === undefined) {
+      adminStatus.set(chatId, { admin: false, at: Date.now() });
+    }
+    return admin ?? false;
   };
 
   /**
@@ -2842,6 +2851,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ...access,
         // A reply to a message that reached the session continues the conversation.
         wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId),
+        // ...but not one to the owner's @all: answers to it come from the sessions.
+        ownerFanOut: (chatId, messageId) => store.fanOuts.fromOwner(chatId, messageId, bot.ownerId),
       },
       commands(),
     );
@@ -2934,22 +2945,6 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const decision: Route = ownerAll
       ? { action: "forward", text: messageText(message) ?? "" }
       : guarded;
-    // Any `@all` of the owner's that fans out in a watched group (addressing
-    // the bot or not) is recorded as ignored: fanned out all the same, its
-    // answers replying to it, but a member's reply to it is not routed to a
-    // session on account of replying to it.
-    const groupAll =
-      !stale &&
-      decision.action === "forward" &&
-      decision.command === undefined &&
-      decision.peer !== true &&
-      message.chat.type !== "private" &&
-      message.chat.type !== "channel" &&
-      message.from?.id === bot.ownerId &&
-      message.from.is_bot !== true &&
-      !isEphemeral(message) &&
-      server.watchesAll(message.chat.id) &&
-      parseFanOut(messageText(message) ?? "") !== undefined;
     // Not addressed to the bot, but it carries a watched tag (or is in a
     // watched topic): delivered for the watch.
     const forTag =
@@ -2981,9 +2976,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ? { action: "stale" }
         : forTag
           ? { action: "tagged" }
-          : groupAll
-            ? { action: "ignore", reason: "fan-out" }
-            : decision;
+          : decision;
     const row = store.record(message, recorded, undefined, tags);
     // Apps' whoami shows people's first names (display only).
     if (message.from !== undefined && !message.from.is_bot) {
@@ -3618,6 +3611,17 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         }
       },
       async (update) => {
+        if (update.kind === "bot" && update.new.user.id === identity.id) {
+          // The bot's own status changed: whether it is an administrator, and so
+          // whether it reads a watched group's messages.
+          const admin = update.new.status === "administrator" || update.new.status === "creator";
+          adminStatus.set(update.chat.id, { admin, at: Date.now() });
+          if (server.watchesAll(update.chat.id)) {
+            server.allWatchReport().catch((error: unknown) => {
+              log(`checking the group watch failed: ${(error as Error).message}`);
+            });
+          }
+        }
         const source = joinSourceOf(update, bot.ownerId);
         if (source !== undefined && update.kind === "member") {
           const joiner = update.new.user;
@@ -5166,10 +5170,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
-    privacyMode: async () => !(await deps.telegram.describeBot()).canReadAllGroupMessages,
-    allWatchPrivacyTold: {
-      get: () => store.settings.allWatchPrivacyTold(),
-      set: (chatIds) => store.settings.setAllWatchPrivacyTold(chatIds),
+    readsGroups: async (chatIds) => {
+      // Privacy mode off: every group; else the groups where it is an administrator.
+      const all = (await deps.telegram.describeBot()).canReadAllGroupMessages;
+      const reads = new Map<number, boolean>();
+      for (const chatId of chatIds) {
+        const admin = all ? true : await adminOrUnknown(chatId);
+        if (admin !== undefined) {
+          reads.set(chatId, admin);
+        }
+      }
+      return reads;
+    },
+    allWatchUnreadableTold: {
+      get: () => store.settings.allWatchUnreadableTold(),
+      set: (chatIds) => store.settings.setAllWatchUnreadableTold(chatIds),
     },
     wrapperTopic: (name) => dmTopics.named(name),
     sessionTopics,
@@ -5416,8 +5431,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
-  // A watched group whose plain @all the bot can't see (privacy mode on): the owner is told
-  // once, until something changes.
+  // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
+  // the owner is told once, until something changes.
   server.allWatchReport().catch((error: unknown) => {
     events.warn("all_watch.check_failed", "the group watch could not be checked", {
       error: (error as Error).message,

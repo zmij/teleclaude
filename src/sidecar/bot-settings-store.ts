@@ -40,11 +40,11 @@ export class BotSettingsStore {
   }
 
   /**
-   * The watched groups the owner was told of while the bot's privacy mode was
-   * on (the group watch, server.ts), so a restart doesn't tell them again.
+   * The watched groups the owner was told the bot can't read (the group
+   * watch, server.ts), so a restart doesn't tell them again.
    */
-  allWatchPrivacyTold(): number[] {
-    const value = this.#get("all-watch-privacy-told");
+  allWatchUnreadableTold(): number[] {
+    const value = this.#get("all-watch-unreadable-told");
     if (value === undefined) {
       return [];
     }
@@ -59,8 +59,8 @@ export class BotSettingsStore {
     }
   }
 
-  setAllWatchPrivacyTold(chatIds: readonly number[], now = Date.now()): void {
-    this.#set("all-watch-privacy-told", JSON.stringify(chatIds), now);
+  setAllWatchUnreadableTold(chatIds: readonly number[], now = Date.now()): void {
+    this.#set("all-watch-unreadable-told", JSON.stringify(chatIds), now);
   }
 
   #get(key: string): string | undefined {

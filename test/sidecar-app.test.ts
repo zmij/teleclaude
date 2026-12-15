@@ -4486,76 +4486,110 @@ lines.on("line", async (line) => {
       expect(messages(a)).toHaveLength(1);
     });
 
-    it("records the owner's group @all as ignored: members' replies to it reach no session", async () => {
+    it("keeps the owner's group @all an instruction; members' replies to it reach no session", async () => {
       await restartWithAll([GROUP]);
       const a = await attachedSession("a");
       await attachedSession("b");
       const unaddressed = inGroup(OWNER, "@all who is free?", false);
       await telegram.receive(unaddressed);
       await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
-      // One that addresses the bot fans out too, and is recorded the same.
+      // One that addresses the bot fans out too.
       const addressed = inGroup(OWNER, "@all @test_bot status?");
       await telegram.receive(addressed);
       await vi.waitFor(() => expect(messages(a)).toHaveLength(2));
       expect(messages(a)[1]).toMatchObject({ fanOut: { label: "@all" } });
       for (const message of [unaddressed, addressed]) {
-        expect(store.wasAddressed(GROUP, message.message_id)).toBe(false);
+        // Recorded as delivered, an instruction.
+        expect(store.wasAddressed(GROUP, message.message_id)).toBe(true);
         // A member's reply to it is not routed to a session for replying to it.
-        await telegram.receive({
-          ...inGroup(FRIEND, "me!", false),
-          reply_to_message: message,
-        });
+        await telegram.receive({ ...inGroup(FRIEND, "me!", false), reply_to_message: message });
       }
       await settle();
       expect(messages(a)).toHaveLength(2);
-      // Delivered all the same: 👀, then 👌 once an answer is posted.
-      expect(telegram.reactions).toContainEqual({
+      // History still has the latest @all as the instruction.
+      const history = await request({
+        type: "history",
+        sessionId: "a",
         chatId: GROUP,
-        messageId: unaddressed.message_id,
-        emoji: "👀",
+        range: { kind: "since-instruction" },
       });
-      const fanOut = (messages(a)[0] as { fanOut?: { id: string } }).fanOut?.id ?? "";
-      await request({ type: "send", sessionId: "a", text: "me", fanOut });
-      await vi.waitFor(() =>
-        expect(telegram.reactions).toContainEqual({
-          chatId: GROUP,
-          messageId: unaddressed.message_id,
-          emoji: "👌",
-        }),
+      expect(history.history?.messages.map((message) => message.id)).toContain(
+        addressed.message_id,
       );
+      expect(store.activity(GROUP).instructionAt).toBeDefined();
+      // A member's reply that mentions the bot still reaches a session, as any mention does.
+      await telegram.receive({
+        ...inGroup(FRIEND, "@test_bot me!"),
+        reply_to_message: unaddressed,
+      });
+      await vi.waitFor(() => expect(messages(a)).toHaveLength(3));
     });
 
-    it("tells the owner once when a watched group's @all is hidden by privacy mode", async () => {
+    it("tells the owner once when the bot can't read a watched group", async () => {
       const told = () =>
         telegram.sent.filter(
-          (sent) => sent.chatId === OWNER && /privacy mode is on/.test(sent.text),
+          (sent) => sent.chatId === OWNER && /the bot can't read that group's/.test(sent.text),
         );
       telegram.readsAllGroupMessages = false;
+      telegram.botStatus = "member";
       await restartWithAll([GROUP]);
       await vi.waitFor(() => expect(told()).toHaveLength(1));
+      expect(told()[0]?.text).toMatch(/administrator/);
       expect(told()[0]?.text).toMatch(/\/setprivacy/);
-      expect(store.settings.allWatchPrivacyTold()).toEqual([GROUP]);
+      expect(store.settings.allWatchUnreadableTold()).toEqual([GROUP]);
       // Not again at the next start.
       await restartWithAll([GROUP]);
       await settle();
       expect(told()).toHaveLength(1);
-      // The tool's result and status say so.
+      // The tool's result and status mark the group.
       await attachedSession("a");
       const listed = await request({ type: "all-watch", sessionId: "a", action: "list" });
-      expect(listed.allWatch).toMatchObject({ privacyMode: true });
+      expect(listed.allWatch?.watched).toEqual([
+        expect.objectContaining({ chatId: GROUP, unreadable: true }),
+      ]);
       const status = await request({ type: "status", sessionId: "a" });
-      expect(status.status?.allWatch).toMatchObject({
-        watched: [{ chatId: GROUP, source: "config" }],
-        privacyMode: true,
+      expect(status.status?.allWatch?.watched).toEqual([
+        expect.objectContaining({ chatId: GROUP, source: "config", unreadable: true }),
+      ]);
+      // Made an administrator (my_chat_member): it reads the group, and that is forgotten.
+      const member = (status: string) => ({
+        status,
+        user: { id: 900, is_bot: true, first_name: "bot", username: "test_bot" },
       });
-      // Privacy mode turned off forgets it; turned on again, the owner is told again.
-      telegram.readsAllGroupMessages = true;
-      const off = await request({ type: "all-watch", sessionId: "a", action: "list" });
-      expect(off.allWatch?.privacyMode).toBeUndefined();
-      expect(store.settings.allWatchPrivacyTold()).toEqual([]);
-      telegram.readsAllGroupMessages = false;
-      await restartWithAll([GROUP]);
+      telegram.botStatus = "administrator";
+      await telegram.membership({
+        kind: "bot",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: OWNER, first_name: "Owner" },
+        old: member("member"),
+        new: member("administrator"),
+        date: 1_700_000_000,
+      });
+      await vi.waitFor(() => expect(store.settings.allWatchUnreadableTold()).toEqual([]));
+      const admin = await request({ type: "all-watch", sessionId: "a", action: "list" });
+      expect(admin.allWatch?.watched[0]?.unreadable).toBeUndefined();
+      // Demoted again: told again.
+      telegram.botStatus = "member";
+      await telegram.membership({
+        kind: "bot",
+        chat: { id: GROUP, type: "supergroup", title: "Team" },
+        from: { id: OWNER, first_name: "Owner" },
+        old: member("administrator"),
+        new: member("member"),
+        date: 1_700_000_100,
+      });
       await vi.waitFor(() => expect(told()).toHaveLength(2));
+    });
+
+    it("doesn't warn when privacy mode is off", async () => {
+      telegram.readsAllGroupMessages = true;
+      telegram.botStatus = "member";
+      await restartWithAll([GROUP]);
+      await attachedSession("a");
+      const listed = await request({ type: "all-watch", sessionId: "a", action: "list" });
+      expect(listed.allWatch?.watched[0]?.unreadable).toBeUndefined();
+      await settle();
+      expect(telegram.sent.filter((sent) => /can't read/.test(sent.text))).toEqual([]);
     });
 
     it("leaves the owner's @all alone in a group whose watch is off", async () => {

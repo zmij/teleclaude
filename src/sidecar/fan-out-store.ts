@@ -89,6 +89,23 @@ export class FanOutStore implements FanOutKeeper {
     };
   }
 
+  /**
+   * Whether a message is the owner's `@all` that fanned out: a fan-out came
+   * from it, and the store has it from the owner (an `all` dispatch kept as a
+   * fan-out may come from someone else).
+   */
+  fromOwner(chatId: number, messageId: number, ownerId: number): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM fan_outs f JOIN messages m
+             ON m.chat_id = f.chat_id AND m.message_id = f.message_id
+           WHERE f.chat_id = ? AND f.message_id = ? AND m.sender_id = ? LIMIT 1`,
+        )
+        .get(chatId, messageId, ownerId) !== undefined
+    );
+  }
+
   /** Drops the fan-outs made before `before` (the bot's retention); returns how many. */
   pruneBefore(before: number): number {
     this.#db

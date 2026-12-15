@@ -87,8 +87,8 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
   let messenger: FakeMessenger;
   let server: SidecarServer;
   const open: SidecarConnection[] = [];
-  /** The bot's privacy mode, as getMe would say; undefined: not asked. */
-  let privacyOn: boolean | undefined;
+  /** The groups the bot can't read (privacy mode on, not an admin); undefined: not asked. */
+  let unreadable: number[] | undefined;
 
   async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
     const connection = await SidecarConnection.connect(socketPath);
@@ -155,7 +155,10 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
       sessions: store.sessions,
       allWatch: { config: [CONFIGURED], keeper: store.allWatches },
       groupTitle: (chatId) => (chatId === WATCHED ? "Team" : undefined),
-      ...(privacyOn !== undefined && { privacyMode: async () => privacyOn === true }),
+      ...(unreadable !== undefined && {
+        readsGroups: async (chatIds: readonly number[]) =>
+          new Map(chatIds.map((chatId) => [chatId, !(unreadable ?? []).includes(chatId)])),
+      }),
     });
     await server.listen(socketPath);
   }
@@ -165,7 +168,7 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
     socketPath = path.join(dir, "bot.sock");
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
     messenger = new FakeMessenger();
-    privacyOn = undefined;
+    unreadable = undefined;
     await start();
   });
 
@@ -231,16 +234,16 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
     expect(store.allWatches.list()).toEqual([{ chatId: WATCHED, watched: true }]);
   });
 
-  it("says when privacy mode is on: in add's result, and to the owner once per group", async () => {
+  it("says when the bot can't read a group: in add's result, and to the owner once per group", async () => {
     for (const connection of open.splice(0)) {
       connection.close();
     }
     await server.close();
-    privacyOn = true;
+    unreadable = [WATCHED, CONFIGURED];
     await start();
     const told = () =>
       messenger.sent.filter(
-        (sent) => sent.chatId === OWNER_CHAT && sent.text.includes("privacy mode is on"),
+        (sent) => sent.chatId === OWNER_CHAT && sent.text.includes("can't read"),
       );
     await attach("alpha");
     const added = await ctl({
@@ -249,7 +252,10 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
       action: "add",
       chatId: WATCHED,
     });
-    expect(added.allWatch?.privacyMode).toBe(true);
+    expect(added.allWatch?.watched).toEqual([
+      { chatId: CONFIGURED, source: "config", unreadable: true },
+      { chatId: WATCHED, source: "tool", title: "Team", unreadable: true },
+    ]);
     // The configured group and the added one, each told once.
     await vi.waitFor(() => expect(told()).toHaveLength(1));
     expect(told()[0]?.text).toContain(`Team (${WATCHED})`);

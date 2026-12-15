@@ -154,7 +154,7 @@ import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
 import {
-  ALL_WATCH_PRIVACY_FIX,
+  ALL_WATCH_UNREADABLE_FIX,
   AllWatch,
   type AllWatchKeeper,
   MemoryAllWatches,
@@ -525,16 +525,16 @@ export interface SidecarServerOptions {
   /** A group's title, as the bot last saw it (for the group watch's list). */
   groupTitle?: (chatId: number) => string | undefined;
   /**
-   * Whether the bot's privacy mode is on (getMe's `can_read_all_group_messages`
-   * is false); rejects when it can't be read. The group watch's list, status and
-   * a notice to the owner say so: plain `@all` don't reach the bot in a group then.
+   * Whether the bot reads each of these groups' messages (privacy mode off, or
+   * an administrator there), for the group watch: a group left out is not
+   * known. Rejects when it can't be told at all.
    */
-  privacyMode?: () => Promise<boolean>;
+  readsGroups?: (chatIds: readonly number[]) => Promise<ReadonlyMap<number, boolean>>;
   /**
-   * The watched groups the owner was told of while privacy mode was on, kept so
-   * a restart doesn't tell them again (the store); in memory when not given.
+   * The watched groups the owner was told the bot can't read, kept so a
+   * restart doesn't tell them again (the store); in memory when not given.
    */
-  allWatchPrivacyTold?: { get(): number[]; set(chatIds: readonly number[]): void };
+  allWatchUnreadableTold?: { get(): number[]; set(chatIds: readonly number[]): void };
   /**
    * Threaded DMs per session (#225, step 3): each attached session's own
    * topic in the owner's chat, by identity, and the standing topics there.
@@ -1192,8 +1192,8 @@ export class SidecarServer {
   readonly #fanOuts: FanOutKeeper;
   /** The groups where the owner's `@all` fans out (the group watch). */
   readonly #allWatch: AllWatch;
-  /** The watched groups told of with privacy mode on, when no store keeps them. */
-  readonly #allWatchPrivacyTold = (() => {
+  /** The watched groups told of as unreadable, when no store keeps them. */
+  readonly #allWatchUnreadableTold = (() => {
     let told: number[] = [];
     return {
       get: () => told,
@@ -1578,47 +1578,61 @@ export class SidecarServer {
   }
 
   /**
-   * The group watch, with whether the bot's privacy mode is on; and the owner
-   * told when a watched group's plain `@all` can't reach the bot for it: once
-   * per group until something changes (privacy mode turned off, the group's
-   * watch turned off and on again). Nothing to fix on our side: the owner
-   * turns privacy mode off in BotFather.
+   * The group watch, each watched group marked when the bot can't read its
+   * messages (privacy mode on and not an administrator there: only an `@all`
+   * that addresses the bot reaches it); and the owner told of such a group
+   * once, until something changes (the bot can read it again, or the group's
+   * watch is turned off and on again). The fix is the owner's: make the bot an
+   * administrator, or turn privacy mode off in BotFather.
    */
   async allWatchReport(): Promise<AllWatchReport> {
     const report = this.#allWatch.report(this.#options.groupTitle);
-    const ask = this.#options.privacyMode;
-    const keeper = this.#options.allWatchPrivacyTold ?? this.#allWatchPrivacyTold;
+    const ask = this.#options.readsGroups;
+    const keeper = this.#options.allWatchUnreadableTold ?? this.#allWatchUnreadableTold;
     if (ask === undefined || (report.watched.length === 0 && keeper.get().length === 0)) {
       // Nothing watched, nothing told: no need to ask Telegram.
       return report;
     }
-    let on: boolean;
+    let reads: ReadonlyMap<number, boolean>;
     try {
-      on = await ask();
+      reads = await ask(report.watched.map((group) => group.chatId));
     } catch (error) {
-      this.#log(`reading the bot's privacy mode failed: ${(error as Error).message}`);
+      this.#log(
+        `checking whether the bot reads its watched groups failed: ${(error as Error).message}`,
+      );
       return report;
     }
     const told = new Set(keeper.get());
-    const now = on ? report.watched : [];
-    const fresh = now.filter((group) => !told.has(group.chatId));
-    if (fresh.length > 0 || now.length !== told.size) {
-      keeper.set(now.map((group) => group.chatId));
+    // Unknown groups keep what was told of them.
+    const unreadable = report.watched.filter((group) =>
+      reads.has(group.chatId) ? reads.get(group.chatId) === false : told.has(group.chatId),
+    );
+    const fresh = unreadable.filter((group) => !told.has(group.chatId));
+    if (fresh.length > 0 || unreadable.length !== told.size) {
+      keeper.set(unreadable.map((group) => group.chatId));
     }
     if (fresh.length > 0) {
       const names = fresh
         .map((group) => `${group.title === undefined ? "" : `${group.title} `}(${group.chatId})`)
         .join(", ");
-      this.#log(`group watch on with privacy mode on in ${fresh.map((g) => g.chatId).join(", ")}`);
+      this.#log(
+        `group watch on where the bot can't read: ${fresh.map((g) => g.chatId).join(", ")}`,
+      );
       void this.#notice(
         "all-watch",
         this.#options.ownerChatId,
-        `⚠️ Your @all fans out in ${names}, but the bot's privacy mode is on: there it sees only ` +
-          "an @all that addresses it (one that replies to its message), unless it is an " +
-          `administrator in the group. ${ALL_WATCH_PRIVACY_FIX}`,
+        `⚠️ Your @all fans out in ${names}, but the bot can't read ${fresh.length === 1 ? "that group's" : "those groups'"} ` +
+          "messages: there it sees only an @all that addresses it (one that replies to its " +
+          `message). ${ALL_WATCH_UNREADABLE_FIX}`,
       );
     }
-    return on ? { ...report, privacyMode: true } : report;
+    const hidden = new Set(unreadable.map((group) => group.chatId));
+    return {
+      ...report,
+      watched: report.watched.map((group) =>
+        hidden.has(group.chatId) ? { ...group, unreadable: true as const } : group,
+      ),
+    };
   }
 
   /**
