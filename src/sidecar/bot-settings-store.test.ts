@@ -84,7 +84,7 @@ describe("the bot's own settings and /budget_alert", () => {
     const check = new DatabaseSync(file);
     expect(
       (check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version,
-    ).toBe(54);
+    ).toBe(55);
     check.close();
   });
 });

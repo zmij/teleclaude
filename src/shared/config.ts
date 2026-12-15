@@ -3464,7 +3464,7 @@ function parseGuardAnswer(
   };
 }
 
-const WATCH_KEYS = ["github", "topics"];
+const WATCH_KEYS = ["github", "topics", "all"];
 const GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 const REPO_WATCH_KEYS = [
   "source",
@@ -3492,11 +3492,37 @@ function parseWatch(value: unknown, where: string, baseDir: string | undefined):
     map.topics === undefined || map.topics === null
       ? []
       : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  const all =
+    map.all === undefined || map.all === null ? [] : parseAllWatch(map.all, `${where}.all`);
   return {
     ...(map.github !== undefined &&
       map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) }),
     ...(topics.length > 0 && { topics }),
+    ...(all.length > 0 && { all }),
   };
+}
+
+/**
+ * `watch: all:`: the group watch (docs/design/fan-out.md#the-group-watch),
+ * group chat id → true where the owner's `@all` fans out (false, as absent,
+ * leaves it off). The groups watched, in config order.
+ */
+function parseAllWatch(value: unknown, where: string): number[] {
+  const groups: number[] = [];
+  for (const [chatKey, on] of Object.entries(expectMap(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
+    }
+    if (on) {
+      groups.push(chatId);
+    }
+  }
+  return groups;
 }
 
 /**

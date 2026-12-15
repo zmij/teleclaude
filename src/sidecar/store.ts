@@ -27,6 +27,7 @@ import type {
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
+import { ALL_WATCH_SCHEMA, AllWatchStore } from "./all-watch.js";
 import {
   APP_CHANNELS_SCHEMA,
   APP_DIRECT_LINKS_SCHEMA,
@@ -109,7 +110,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 54;
+const SCHEMA_VERSION = 55;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -735,6 +736,8 @@ export class MessageStore {
   readonly fanOuts: FanOutStore;
   /** The owner's settings of the bot, changed by their commands (`/budget_alert`). */
   readonly settings: BotSettingsStore;
+  /** The owner's changes to the group watch (`all_watch`): where their `@all` fans out. */
+  readonly allWatches: AllWatchStore;
   /** The budget alerts the owner was sent, so a restart doesn't send them again. */
   readonly budgetAlerts: BudgetAlertStore;
   readonly #insert;
@@ -760,6 +763,7 @@ export class MessageStore {
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
+    this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
@@ -835,6 +839,10 @@ export class MessageStore {
       // 53 → 54: the owner's settings of the bot (`/budget_alert`) and the budget alerts sent
       // (bot-settings-store.ts).
       db.exec(BOT_SETTINGS_SCHEMA);
+    }
+    if (version < 55) {
+      // 54 → 55: the owner's changes to the group watch (`all_watch`, all-watch.ts).
+      db.exec(ALL_WATCH_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

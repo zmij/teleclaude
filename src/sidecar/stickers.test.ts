@@ -516,7 +516,7 @@ describe("StickerService", () => {
     expect(again.stickerStash.get("cat", "b")).toMatchObject({ fileId: "P", format: "photo" });
     again.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
     check.close();
   });
 
@@ -533,7 +533,7 @@ describe("StickerService", () => {
     ]);
     old.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
     check.close();
   });
 
@@ -595,7 +595,7 @@ describe("the sticker sets table", () => {
     });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
     check.close();
     await rm(dir, { recursive: true, force: true });
   });

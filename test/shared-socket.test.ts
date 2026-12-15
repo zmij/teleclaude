@@ -236,6 +236,12 @@ describe("a shared socket", () => {
     expect(await refusal(alice.request({ type: "resume-polling", sessionId: "a1" }))).toBe(
       "not-shared",
     );
+    // The group watch says where the owner's @all fans out: the owner's alone.
+    expect(
+      await refusal(
+        alice.request({ type: "all-watch", sessionId: "a1", action: "add", chatId: -500 }),
+      ),
+    ).toBe("not-shared");
     expect(
       await refusal(
         alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),

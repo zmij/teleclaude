@@ -152,6 +152,7 @@ import {
 import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
+import { AllWatch, type AllWatchKeeper, MemoryAllWatches } from "./all-watch.js";
 import {
   Attachments,
   type ConnectionId,
@@ -508,6 +509,14 @@ export interface SidecarServerOptions {
   wrapperTopic?: (name: string) => Promise<number | undefined>;
   /** Where the owner's fan-outs are kept (the store); in memory when not given. */
   fanOuts?: FanOutKeeper;
+  /**
+   * The group watch (docs/design/fan-out.md#the-group-watch): the groups of the
+   * config's `watch: all:`, and where the owner's changes (`all_watch`) are
+   * kept (the store; in memory when not given).
+   */
+  allWatch?: { config?: readonly number[]; keeper?: AllWatchKeeper };
+  /** A group's title, as the bot last saw it (for the group watch's list). */
+  groupTitle?: (chatId: number) => string | undefined;
   /**
    * Threaded DMs per session (#225, step 3): each attached session's own
    * topic in the owner's chat, by identity, and the standing topics there.
@@ -982,6 +991,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "welcome-post",
   "inline",
   "handoff",
+  "all-watch",
 ]);
 
 /** A wrapped session a spawn can go to: its wrapper's link, topic and identity. */
@@ -1162,6 +1172,8 @@ export class SidecarServer {
   readonly #roles = new Map<string, string[]>();
   /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
   readonly #fanOuts: FanOutKeeper;
+  /** The groups where the owner's `@all` fans out (the group watch). */
+  readonly #allWatch: AllWatch;
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   readonly #multicasts = new Multicasts();
   /**
@@ -1239,6 +1251,10 @@ export class SidecarServer {
   constructor(options: SidecarServerOptions) {
     this.#options = options;
     this.#fanOuts = options.fanOuts ?? new FanOuts();
+    this.#allWatch = new AllWatch(
+      options.allWatch?.config ?? [],
+      options.allWatch?.keeper ?? new MemoryAllWatches(),
+    );
     this.#attachments = new Attachments({
       ...(options.pickFrontDesk !== undefined && { pick: options.pickFrontDesk }),
       ...(options.timeZone !== undefined && { timeZone: options.timeZone }),
@@ -1523,15 +1539,21 @@ export class SidecarServer {
     );
   }
 
+  /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
+  watchesAll(chatId: number): boolean {
+    return chatId < 0 && this.#allWatch.watches(chatId);
+  }
+
   /**
    * The `@all` prefix of the owner's message in their private chat (General
-   * or any topic), if it has one. From anyone else, in any other chat, as a
-   * command, ephemeral or from a peer bot, `@all` is ordinary text.
+   * or any topic), or in a group whose group watch is on, if it has one. From
+   * anyone else, in any other chat, as a command, ephemeral or from a peer
+   * bot, `@all` is ordinary text.
    */
   #fanOutPrefix(message: IncomingMessage): FanOutPrefix | undefined {
     const owner = this.#options.ownerChatId;
     if (
-      message.chat.id !== owner ||
+      (message.chat.id !== owner && !this.watchesAll(message.chat.id)) ||
       message.from.id !== owner ||
       message.from.peer === true ||
       message.command !== undefined ||
@@ -6696,6 +6718,30 @@ export class SidecarServer {
         } catch (error) {
           this.#respond(connection, id, "guard-failed", error as Error);
         }
+        return;
+      }
+      case "all-watch": {
+        if (request.action !== "list" && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        if (request.chatId !== undefined) {
+          try {
+            this.#allWatch.set(request.chatId, request.action === "add");
+          } catch (error) {
+            this.#log(`changing the group watch failed: ${(error as Error).message}`);
+            this.#respond(connection, id, "all-watch-failed", "could not change the group watch");
+            return;
+          }
+          this.#log(`group watch ${request.action === "add" ? "on" : "off"} in ${request.chatId}`);
+        }
+        const title = this.#options.groupTitle;
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          allWatch: this.#allWatch.report(title),
+        });
         return;
       }
       case "inline": {

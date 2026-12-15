@@ -106,6 +106,7 @@ import {
   type ExtensionLoader,
   extensionKeyboard,
 } from "./extensions.js";
+import { parseFanOut } from "./fan-out.js";
 import { GuardService } from "./guard.js";
 import { evaluateHealth } from "./health.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -2917,7 +2918,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       // A person wrote: peer bots may talk in this chat again.
       peerGuard.human(message.chat.id);
     }
-    const decision = stale ? routed : guardPeer(message, routed, watched);
+    const guarded = stale ? routed : guardPeer(message, routed, watched);
+    // The owner's `@all` in a group whose group watch is on (docs/design/fan-out.md):
+    // fanned out though it did not address the bot.
+    const ownerAll =
+      !stale &&
+      guarded.action === "ignore" &&
+      guarded.reason === "not-addressed" &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      message.from?.id === bot.ownerId &&
+      message.from.is_bot !== true &&
+      server.watchesAll(message.chat.id) &&
+      parseFanOut(messageText(message) ?? "") !== undefined;
+    const decision: Route = ownerAll
+      ? { action: "forward", text: messageText(message) ?? "" }
+      : guarded;
     // Not addressed to the bot, but it carries a watched tag (or is in a
     // watched topic): delivered for the watch.
     const forTag =
@@ -5130,6 +5146,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     ownerChatId: bot.ownerId,
     fanOuts: store.fanOuts,
+    allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
+    groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     wrapperTopic: (name) => dmTopics.named(name),
     sessionTopics,
     renameWrapperTopic: async (threadId, name) => {

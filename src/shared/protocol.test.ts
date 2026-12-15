@@ -809,6 +809,36 @@ describe("inline requests", () => {
   });
 });
 
+describe("all-watch requests", () => {
+  const allWatch = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "all-watch", sessionId: "s", ...body });
+
+  it("parses list, and add and remove of a group", () => {
+    expect(allWatch({ action: "list" })).toEqual({
+      id: 1,
+      type: "all-watch",
+      sessionId: "s",
+      action: "list",
+    });
+    expect(allWatch({ action: "add", chatId: -1001 })).toMatchObject({
+      action: "add",
+      chatId: -1001,
+    });
+    expect(allWatch({ action: "remove", chatId: -5 })).toMatchObject({ chatId: -5 });
+  });
+
+  it.each([
+    [{}, /action must be one of/],
+    [{ action: "reset" }, /action must be one of/],
+    [{ action: "list", chatId: -1 }, /list takes no chatId/],
+    [{ action: "add" }, /needs chatId/],
+    [{ action: "add", chatId: 42 }, /needs chatId, a group's chat id/],
+    [{ action: "remove", chatId: "x" }, /chatId must be an integer/],
+  ])("refuses %j", (body, error) => {
+    expect(() => allWatch(body)).toThrow(error);
+  });
+});
+
 describe("topics requests", () => {
   it("take an optional chat and refuse a malformed one", () => {
     expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({
