@@ -12439,6 +12439,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.spawn !== void 0 && { spawn: message.spawn },
         ...message.health !== void 0 && { health: message.health },

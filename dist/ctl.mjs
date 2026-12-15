@@ -29637,6 +29637,7 @@ var LIMITS = {
 };
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
+var MAX_SESSION_FILES = 10;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var METER_ROUTES = ["agent", "triage", "delegate"];
 var MAX_METER_MODELS = 16;
@@ -29939,6 +29940,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.status !== void 0 && { status: message.status },
         ...message.sessions !== void 0 && { sessions: message.sessions },
         ...message.sessionSend !== void 0 && { sessionSend: message.sessionSend },
+        ...message.handOff !== void 0 && { handOff: message.handOff },
         ...message.handoff !== void 0 && { handoff: message.handoff },
         ...message.spawn !== void 0 && { spawn: message.spawn },
         ...message.health !== void 0 && { health: message.health },
@@ -30010,7 +30012,7 @@ var SidecarConnection = class _SidecarConnection {
 };
 
 // src/shared/contents.ts
-import { open as open2, stat as stat2 } from "node:fs/promises";
+import { mkdir as mkdir3, open as open2, stat as stat2 } from "node:fs/promises";
 import path5 from "node:path";
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 async function othersMayRead(file) {
@@ -30086,6 +30088,84 @@ async function fetchDownload(connection, sessionId, transfer, dir, name) {
   return destination;
 }
 __name(fetchDownload, "fetchDownload");
+async function sessionFiles(json) {
+  let parsed;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error("--files must be a JSON array of absolute paths");
+  }
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > MAX_SESSION_FILES || !parsed.every((file) => typeof file === "string")) {
+    throw new Error(`files must list 1 to ${MAX_SESSION_FILES} paths`);
+  }
+  for (const file of parsed) {
+    if (!path5.isAbsolute(file)) {
+      throw new Error(`${file}: paths must be absolute`);
+    }
+    const info = await stat2(file).catch(() => void 0);
+    if (info === void 0) {
+      throw new Error(`${file} does not exist`);
+    }
+    if (info.isDirectory()) {
+      throw new Error(
+        `${file} is a folder: only files are handed over; pack it first (tar -czf <name>.tgz -C ${file} .) and send the archive`
+      );
+    }
+    if (!info.isFile()) {
+      throw new Error(`${file} is not a regular file`);
+    }
+    if (info.size === 0) {
+      throw new Error(`${file} is empty: there is nothing to hand over`);
+    }
+    if (info.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`${file} is larger than 50 MB, the most a hand-off takes`);
+    }
+  }
+  return parsed;
+}
+__name(sessionFiles, "sessionFiles");
+async function fetchHandOff(connection, sessionId, handOff, inbox) {
+  const dir = path5.join(inbox, handOff.id);
+  await mkdir3(dir, { recursive: true, mode: 448 });
+  const files = [];
+  for (const [index, file] of handOff.files.entries()) {
+    const name = path5.basename(file.name);
+    if (name === "" || name.startsWith(".")) {
+      throw new Error(`the hand-off names a file ${JSON.stringify(file.name)}, which is not safe`);
+    }
+    const destination = path5.join(dir, name);
+    const handle = await open2(destination, "wx", 384);
+    let offset = 0;
+    try {
+      for (; ; ) {
+        const reply = await connection.request({
+          type: "hand-off-fetch",
+          sessionId,
+          handOff: handOff.id,
+          file: index,
+          offset
+        });
+        if (reply.chunk === void 0) {
+          throw new Error("the sidecar sent no contents");
+        }
+        const bytes2 = Buffer.from(reply.chunk.data, "base64");
+        await handle.write(bytes2, 0, bytes2.length, offset);
+        offset += bytes2.length;
+        if (reply.chunk.eof) {
+          break;
+        }
+        if (bytes2.length === 0) {
+          throw new Error("the hand-off stopped short");
+        }
+      }
+    } finally {
+      await handle.close();
+    }
+    files.push({ name, size: offset, path: destination });
+  }
+  return { id: handOff.id, files };
+}
+__name(fetchHandOff, "fetchHandOff");
 async function checkDownloadDir(dir) {
   if (!path5.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
@@ -31056,7 +31136,7 @@ __name(historyRange, "historyRange");
 
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
-import { chmod as chmod2, lstat as lstat3, mkdir as mkdir3 } from "node:fs/promises";
+import { chmod as chmod2, lstat as lstat3, mkdir as mkdir4 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path9 from "node:path";
 var MAX_SOCKET_PATH = 100;
@@ -31082,7 +31162,7 @@ function botPaths(bot, dir = runtimeDir()) {
 }
 __name(botPaths, "botPaths");
 async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir3(dir, { recursive: true, mode: 448 });
+  await mkdir4(dir, { recursive: true, mode: 448 });
   const info = await lstat3(dir);
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error(`${dir} is not a directory`);
@@ -31516,7 +31596,7 @@ __name(renderPrometheus, "renderPrometheus");
 // src/shared/transcription-env.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir4, readdir as readdir2, readFile as readFile7, realpath as realpath2, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir5, readdir as readdir2, readFile as readFile7, realpath as realpath2, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -31740,7 +31820,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir4(path11.dirname(dir), { recursive: true });
+  await mkdir5(path11.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -32307,6 +32387,10 @@ var options = {
   leads: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // session-send: the files handed over with it, a JSON array of absolute paths.
+  files: { type: "string" },
+  // hand-off: the hand-off a session-message named (its files; fetched here from another host).
+  "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
   // absolute path) and whether it is revived (persistent or transient); --name, --roles too.
   wrapper: { type: "string" },
@@ -32948,13 +33032,22 @@ async function request(verb, sessionId) {
       if (values.target === void 0 || values.target.trim() === "") {
         throw new Error("--target is required: the session's identity or name");
       }
+      const files = values.files === void 0 ? void 0 : await sessionFiles(values.files);
       return {
         type: "session-send",
         sessionId,
         to: values.target,
         text: text4,
-        ...values.hold === false && { hold: false }
+        ...values.hold === false && { hold: false },
+        ...files !== void 0 && { files: files.map((file) => ({ path: file })) }
       };
+    }
+    case "hand-off": {
+      const handOff = values["hand-off"];
+      if (handOff === void 0 || !/^[0-9a-f]{32}$/.test(handOff)) {
+        throw new Error("--hand-off is required: the hand-off's id from the message");
+      }
+      return { type: "hand-off", sessionId, handOff };
     }
     case "spawn": {
       const message = await readStdin();
@@ -33537,7 +33630,7 @@ async function main() {
     try {
       reply = await connection.request(body);
     } catch (error) {
-      if (!sameHost || body.type !== "send-media" || !(error instanceof SidecarError) || error.code !== "not-shared") {
+      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" || !(error instanceof SidecarError) || error.code !== "not-shared") {
         throw error;
       }
       body = await asContents(connection, original, false);
@@ -33549,6 +33642,14 @@ async function main() {
         ...download,
         path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path)
       };
+    }
+    if (target.bot.remote?.ssh !== void 0 && reply.handOff !== void 0) {
+      reply.handOff = await fetchHandOff(
+        connection,
+        body.sessionId,
+        reply.handOff,
+        path13.join(sessionProject(), ".teleclaude", "inbox")
+      );
     }
     if (body.type === "attach" && reply.identity !== void 0) {
       const claimed = body.identity?.id;
@@ -33623,6 +33724,17 @@ async function asContents(connection, body, sameHost = false) {
       }
       const upload = await uploadFile(connection, body.sessionId, file.path);
       files.push({ upload, ...file.kind !== void 0 && { kind: file.kind } });
+    }
+    return { ...body, files };
+  }
+  if (body.type === "session-send" && body.files !== void 0) {
+    const files = [];
+    for (const file of body.files) {
+      if (!("path" in file) || sameHost && await othersMayRead(file.path)) {
+        files.push(file);
+        continue;
+      }
+      files.push({ upload: await uploadFile(connection, body.sessionId, file.path) });
     }
     return { ...body, files };
   }

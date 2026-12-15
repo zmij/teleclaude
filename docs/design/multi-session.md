@@ -649,6 +649,19 @@ a protocol for other harnesses.
 - **Loops:** there is no send limit (an early sliding window of 20 sends in 10 minutes was
   dropped). The guidance tells the sessions not to answer just to acknowledge, so two sessions
   don't keep answering each other.
+- **Files (later):** `session-send` takes `files` (1 to 10 `{path}` or `{upload}`, at most 50 MB
+  each; no folders). The sidecar copies them at once into a hand-off (`src/sidecar/hand-offs.ts`):
+  a folder named by a random id, the files under safe names, and its record. The hand-off folder
+  is the sidecar's private one (`hand-offs/<bot>` in its data folder) or, for a shared bot,
+  `<socket name>.hand-offs` beside the shared socket, made the group's (`0750` folders, `0640`
+  files): every member of the group can read it. A path from another OS user passes the same
+  check as `send-media`'s; a session on another host uploads. The `session-message` event names
+  the hand-off and its files (name, size, the copy's path); the plugin asks for them (`ctl
+  hand-off`), and ctl answers with the copies' paths on the sidecar's host or, from another host,
+  fetches each in chunks (`hand-off-fetch`) into `<project>/.teleclaude/inbox/<id>/`. The id is
+  the capability: any attached session that has it may fetch, so a `handoff` of held messages
+  keeps its files. A hand-off goes when every file was fetched, or after 7 days (refused at once,
+  removed by an hourly sweep); one held for a session that is away keeps its files until then.
 - **Not yet:** the MCP server for sessions without the plugin (a stdio server speaking the same
   request through `ctl`); a session without the plugin has no bridge to receive on either, so
   both halves come together, later.
