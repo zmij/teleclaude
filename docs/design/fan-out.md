@@ -230,8 +230,17 @@ It is dynamic, like hashtag watches:
 In a watched group:
 
 - The recipients line is a quiet reply in the group.
+- The owner's `@all` is recorded as ignored (reason `fan-out`), not as forwarded: it is fanned out
+  and answered as a reply all the same, but members' replies to it don't reach a session for
+  replying to it (the owner's decision, after
+  [#334](https://github.com/zmij/teleclaude/pull/334)).
 - The bot sees messages that don't address it only with privacy mode off, as for
-  [tag watches](../tags.md).
+  [tag watches](../tags.md). Nothing to fix on our side: while privacy mode is on (getMe's
+  `can_read_all_group_messages` is false), `all_watch`'s result and `/teleclaude status` say so,
+  next to the group, and the owner is told once per watched group, at the start or on `add`, kept
+  in the bot's settings so a restart doesn't repeat it; until something changes (privacy mode
+  off, or the group's watch turned off and on again).
+- `/teleclaude status` lists the watched groups (config and tool), on or off, with their titles.
 
 ## Steps
 
@@ -291,7 +300,12 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    `src/sidecar/server.ts` takes the owner's `@all` in a watched group; `src/sidecar/app.ts`
    delivers the owner's unaddressed `@all` there (with privacy mode off) instead of ignoring it.
    The recipients line, the answers as replies to the `@all` with their attribution, and
-   `collect` needed no change: they already go where the `@all` came from.
+   `collect` needed no change: they already go where the `@all` came from. Follow-ups: the
+   owner's group `@all` is recorded as ignored (`fan-out`, in `src/sidecar/app.ts`; its 👀 still
+   turns 👌 on an answer); `allWatchReport` in `src/sidecar/server.ts` adds privacy mode (the
+   `privacyMode` option, getMe) to the report, which `status` carries too, and tells the owner
+   (notice kind `all-watch`) of watched groups not told yet, kept in `bot_settings`
+   (`all-watch-privacy-told`).
 6. **Later:** `one` with `claim`.
 
 ## Open questions

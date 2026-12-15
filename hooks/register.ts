@@ -815,10 +815,7 @@ interface CtlResult {
   changed?: boolean;
   onPath?: boolean;
   /** `ctl all-watch`: the group watch after the request (groups where the owner's @all fans out). */
-  allWatch?: {
-    watched: { chatId: number; title?: string; source: "config" | "tool" }[];
-    off: { chatId: number; title?: string; source: "config" | "tool" }[];
-  };
+  allWatch?: AllWatchView;
   /** `ctl inline`: the bot's inline mode after the request. */
   inline?: {
     username: string;
@@ -965,6 +962,8 @@ interface CtlResult {
     /** The watched hashtags in force, one line each; changed: by the attached session. */
     tags?: { watches: string[]; changed: boolean };
     topicWatches?: string[];
+    /** The group watch: groups where the owner's @all fans out, configured ones off. */
+    allWatch?: AllWatchView;
     watches?: string[];
     /** The bot's extensions: one line each (on, or why it failed), then their own lines. */
     extensions?: string[];
@@ -1561,6 +1560,37 @@ const BOTS_TOOL = "bots";
 const INLINE_TOOL = "inline";
 const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
 const ALL_WATCH_TOOL = "all_watch";
+/** What privacy mode means for the group watch, and the owner's fix (only theirs, in BotFather). */
+const ALL_WATCH_PRIVACY_NOTE =
+  "The bot's privacy mode is on: in a group it sees only an @all that addresses it (one that " +
+  "replies to its message), unless it is an administrator there. For every @all to fan out, " +
+  "the owner turns privacy mode off in @BotFather (/setprivacy, Disable).";
+
+/** A group of the group watch (`ctl all-watch`, status). */
+interface AllWatchGroupView {
+  chatId: number;
+  title?: string;
+  source: "config" | "tool";
+}
+
+/** The group watch: watched groups, configured ones turned off, and whether privacy mode is on. */
+interface AllWatchView {
+  watched: AllWatchGroupView[];
+  off: AllWatchGroupView[];
+  privacyMode?: true;
+}
+
+/** A group of the group watch, one line: its title, id, where it comes from, privacy mode. */
+function allWatchGroupText(entry: AllWatchGroupView, report: AllWatchView): string {
+  const hidden =
+    report.privacyMode === true && report.watched.some((group) => group.chatId === entry.chatId)
+      ? ", privacy mode on: only an @all addressing the bot"
+      : "";
+  return (
+    `${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
+    `${entry.source === "config" ? "config" : "all_watch"}${hidden})`
+  );
+}
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
 const APP_PUBLISH_TOOL = "app_publish";
@@ -5891,15 +5921,16 @@ export const register: Register = (on, options) => {
     if (!result.ok || report === undefined) {
       return { deny: failure(result) };
     }
-    const group = (entry: { chatId: number; title?: string; source: string }) =>
-      `- ${entry.title === undefined ? "" : `${entry.title} `}(${entry.chatId}, ` +
-      `${entry.source === "config" ? "config" : "all_watch"})`;
+    const group = (entry: AllWatchGroupView) => `- ${allWatchGroupText(entry, report)}`;
     const lines =
       report.watched.length === 0
         ? [`${bot}: the owner's @all fans out in no group (only in their private chat).`]
         : [`${bot}: the owner's @all fans out in:`, ...report.watched.map(group)];
     if (report.off.length > 0) {
       lines.push("Configured, turned off:", ...report.off.map(group));
+    }
+    if (report.privacyMode === true && report.watched.length > 0) {
+      lines.push(ALL_WATCH_PRIVACY_NOTE);
     }
     return { result: lines.join("\n") };
   }).catch((_$, e, next) =>
@@ -10647,6 +10678,17 @@ function describeStatus(
   }
   if (status?.topicWatches !== undefined && status.topicWatches.length > 0) {
     lines.push(`Watched topics: ${status.topicWatches.join("; ")}.`);
+  }
+  const allWatch = status?.allWatch;
+  if (allWatch !== undefined && allWatch.watched.length + allWatch.off.length > 0) {
+    const groups = [
+      ...allWatch.watched.map((entry) => `${allWatchGroupText(entry, allWatch)}: on`),
+      ...allWatch.off.map((entry) => `${allWatchGroupText(entry, allWatch)}: off`),
+    ];
+    lines.push(`Group watch (your @all): ${groups.join("; ")}.`);
+    if (allWatch.privacyMode === true && allWatch.watched.length > 0) {
+      lines.push(ALL_WATCH_PRIVACY_NOTE);
+    }
   }
   if (status?.extensions !== undefined && status.extensions.length > 0) {
     lines.push(`Extensions:\n${status.extensions.map((line) => `  ${line}`).join("\n")}`);

@@ -76,6 +76,8 @@ class FakeTelegram implements TelegramPort {
   activity: ActivitySnapshot | undefined = undefined;
   /** The bot's member status in groups (ephemeral messages at any time need an administrator). */
   botStatus = "member";
+  /** Privacy mode off (getMe's can_read_all_group_messages). */
+  readsAllGroupMessages = true;
   memberStatusCalls = 0;
   /** Telegram refuses ephemeral sends. */
   refuseEphemeral = false;
@@ -420,7 +422,7 @@ class FakeTelegram implements TelegramPort {
       id: 900,
       username: "test_bot",
       canJoinGroups: true,
-      canReadAllGroupMessages: true,
+      canReadAllGroupMessages: this.readsAllGroupMessages,
       topicsEnabled: this.topicsEnabled,
       canManageBots: this.canManageBots,
       supportsInlineQueries: this.supportsInlineQueries,
@@ -4482,6 +4484,78 @@ lines.on("line", async (line) => {
       await telegram.receive(inGroup(OWNER, "lunch at noon", false));
       await settle();
       expect(messages(a)).toHaveLength(1);
+    });
+
+    it("records the owner's group @all as ignored: members' replies to it reach no session", async () => {
+      await restartWithAll([GROUP]);
+      const a = await attachedSession("a");
+      await attachedSession("b");
+      const unaddressed = inGroup(OWNER, "@all who is free?", false);
+      await telegram.receive(unaddressed);
+      await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+      // One that addresses the bot fans out too, and is recorded the same.
+      const addressed = inGroup(OWNER, "@all @test_bot status?");
+      await telegram.receive(addressed);
+      await vi.waitFor(() => expect(messages(a)).toHaveLength(2));
+      expect(messages(a)[1]).toMatchObject({ fanOut: { label: "@all" } });
+      for (const message of [unaddressed, addressed]) {
+        expect(store.wasAddressed(GROUP, message.message_id)).toBe(false);
+        // A member's reply to it is not routed to a session for replying to it.
+        await telegram.receive({
+          ...inGroup(FRIEND, "me!", false),
+          reply_to_message: message,
+        });
+      }
+      await settle();
+      expect(messages(a)).toHaveLength(2);
+      // Delivered all the same: 👀, then 👌 once an answer is posted.
+      expect(telegram.reactions).toContainEqual({
+        chatId: GROUP,
+        messageId: unaddressed.message_id,
+        emoji: "👀",
+      });
+      const fanOut = (messages(a)[0] as { fanOut?: { id: string } }).fanOut?.id ?? "";
+      await request({ type: "send", sessionId: "a", text: "me", fanOut });
+      await vi.waitFor(() =>
+        expect(telegram.reactions).toContainEqual({
+          chatId: GROUP,
+          messageId: unaddressed.message_id,
+          emoji: "👌",
+        }),
+      );
+    });
+
+    it("tells the owner once when a watched group's @all is hidden by privacy mode", async () => {
+      const told = () =>
+        telegram.sent.filter(
+          (sent) => sent.chatId === OWNER && /privacy mode is on/.test(sent.text),
+        );
+      telegram.readsAllGroupMessages = false;
+      await restartWithAll([GROUP]);
+      await vi.waitFor(() => expect(told()).toHaveLength(1));
+      expect(told()[0]?.text).toMatch(/\/setprivacy/);
+      expect(store.settings.allWatchPrivacyTold()).toEqual([GROUP]);
+      // Not again at the next start.
+      await restartWithAll([GROUP]);
+      await settle();
+      expect(told()).toHaveLength(1);
+      // The tool's result and status say so.
+      await attachedSession("a");
+      const listed = await request({ type: "all-watch", sessionId: "a", action: "list" });
+      expect(listed.allWatch).toMatchObject({ privacyMode: true });
+      const status = await request({ type: "status", sessionId: "a" });
+      expect(status.status?.allWatch).toMatchObject({
+        watched: [{ chatId: GROUP, source: "config" }],
+        privacyMode: true,
+      });
+      // Privacy mode turned off forgets it; turned on again, the owner is told again.
+      telegram.readsAllGroupMessages = true;
+      const off = await request({ type: "all-watch", sessionId: "a", action: "list" });
+      expect(off.allWatch?.privacyMode).toBeUndefined();
+      expect(store.settings.allWatchPrivacyTold()).toEqual([]);
+      telegram.readsAllGroupMessages = false;
+      await restartWithAll([GROUP]);
+      await vi.waitFor(() => expect(told()).toHaveLength(2));
     });
 
     it("leaves the owner's @all alone in a group whose watch is off", async () => {

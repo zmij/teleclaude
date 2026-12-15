@@ -87,6 +87,8 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
   let messenger: FakeMessenger;
   let server: SidecarServer;
   const open: SidecarConnection[] = [];
+  /** The bot's privacy mode, as getMe would say; undefined: not asked. */
+  let privacyOn: boolean | undefined;
 
   async function ctl(body: Parameters<SidecarConnection["request"]>[0]): Promise<Reply> {
     const connection = await SidecarConnection.connect(socketPath);
@@ -153,6 +155,7 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
       sessions: store.sessions,
       allWatch: { config: [CONFIGURED], keeper: store.allWatches },
       groupTitle: (chatId) => (chatId === WATCHED ? "Team" : undefined),
+      ...(privacyOn !== undefined && { privacyMode: async () => privacyOn === true }),
     });
     await server.listen(socketPath);
   }
@@ -162,6 +165,7 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
     socketPath = path.join(dir, "bot.sock");
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
     messenger = new FakeMessenger();
+    privacyOn = undefined;
     await start();
   });
 
@@ -225,6 +229,38 @@ describe("sidecar: the group watch (fan-out step 5)", () => {
     await attach("alpha");
     await ctl({ type: "all-watch", sessionId: "alpha", action: "add", chatId: CONFIGURED });
     expect(store.allWatches.list()).toEqual([{ chatId: WATCHED, watched: true }]);
+  });
+
+  it("says when privacy mode is on: in add's result, and to the owner once per group", async () => {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    privacyOn = true;
+    await start();
+    const told = () =>
+      messenger.sent.filter(
+        (sent) => sent.chatId === OWNER_CHAT && sent.text.includes("privacy mode is on"),
+      );
+    await attach("alpha");
+    const added = await ctl({
+      type: "all-watch",
+      sessionId: "alpha",
+      action: "add",
+      chatId: WATCHED,
+    });
+    expect(added.allWatch?.privacyMode).toBe(true);
+    // The configured group and the added one, each told once.
+    await vi.waitFor(() => expect(told()).toHaveLength(1));
+    expect(told()[0]?.text).toContain(`Team (${WATCHED})`);
+    expect(told()[0]?.text).toContain(`(${CONFIGURED})`);
+    await ctl({ type: "all-watch", sessionId: "alpha", action: "list" });
+    expect(told()).toHaveLength(1);
+    // Turned off and on again: told again, for that group alone.
+    await ctl({ type: "all-watch", sessionId: "alpha", action: "remove", chatId: WATCHED });
+    await ctl({ type: "all-watch", sessionId: "alpha", action: "add", chatId: WATCHED });
+    await vi.waitFor(() => expect(told()).toHaveLength(2));
+    expect(told()[1]?.text).not.toContain(`(${CONFIGURED})`);
   });
 
   it("changes only from the attached session; anyone registered may list", async () => {

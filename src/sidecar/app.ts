@@ -2934,6 +2934,22 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const decision: Route = ownerAll
       ? { action: "forward", text: messageText(message) ?? "" }
       : guarded;
+    // Any `@all` of the owner's that fans out in a watched group (addressing
+    // the bot or not) is recorded as ignored: fanned out all the same, its
+    // answers replying to it, but a member's reply to it is not routed to a
+    // session on account of replying to it.
+    const groupAll =
+      !stale &&
+      decision.action === "forward" &&
+      decision.command === undefined &&
+      decision.peer !== true &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      message.from?.id === bot.ownerId &&
+      message.from.is_bot !== true &&
+      !isEphemeral(message) &&
+      server.watchesAll(message.chat.id) &&
+      parseFanOut(messageText(message) ?? "") !== undefined;
     // Not addressed to the bot, but it carries a watched tag (or is in a
     // watched topic): delivered for the watch.
     const forTag =
@@ -2965,7 +2981,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         ? { action: "stale" }
         : forTag
           ? { action: "tagged" }
-          : decision;
+          : groupAll
+            ? { action: "ignore", reason: "fan-out" }
+            : decision;
     const row = store.record(message, recorded, undefined, tags);
     // Apps' whoami shows people's first names (display only).
     if (message.from !== undefined && !message.from.is_bot) {
@@ -5148,6 +5166,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    privacyMode: async () => !(await deps.telegram.describeBot()).canReadAllGroupMessages,
+    allWatchPrivacyTold: {
+      get: () => store.settings.allWatchPrivacyTold(),
+      set: (chatIds) => store.settings.setAllWatchPrivacyTold(chatIds),
+    },
     wrapperTopic: (name) => dmTopics.named(name),
     sessionTopics,
     renameWrapperTopic: async (threadId, name) => {
@@ -5393,6 +5416,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   await menus;
   polls.restore();
   startPolling();
+  // A watched group whose plain @all the bot can't see (privacy mode on): the owner is told
+  // once, until something changes.
+  server.allWatchReport().catch((error: unknown) => {
+    events.warn("all_watch.check_failed", "the group watch could not be checked", {
+      error: (error as Error).message,
+    });
+  });
   if (inlineConfig !== undefined) {
     // The config's placeholder and feedback win over what /inline set; /inline on|off stays the switch.
     const settings = {

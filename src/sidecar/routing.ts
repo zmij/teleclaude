@@ -179,7 +179,13 @@ export type IgnoreReason =
   /** A message the bot learned of only because it was pinned (from a pin service message or getChat). */
   | "pinned"
   /** A service message: someone boosted the group. Stored as a boost event, never acted on. */
-  | "boost";
+  | "boost"
+  /**
+   * Set by the sidecar: the owner's `@all` in a watched group. Fanned out to
+   * the sessions, but recorded as ignored, so a reply to it from the group's
+   * members does not reach a session for replying to it.
+   */
+  | "fan-out";
 
 /** Commands the sidecar answers itself. */
 export const BOT_COMMANDS = {

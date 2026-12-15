@@ -2166,6 +2166,8 @@ export interface StatusResult {
   tags?: { watches: string[]; changed: boolean };
   /** The watched forum topics in force, one line each (config and the attached session's). */
   topicWatches?: string[];
+  /** The group watch: the groups where the owner's `@all` fans out, and configured ones off. */
+  allWatch?: AllWatchReport;
   /** The bot's watches (`watch:`), one line each, with how each is doing. */
   watches?: string[];
   /** The bot's extensions (`extensions:`): each on or why off, with its own status lines. */
@@ -2250,6 +2252,12 @@ export interface AllWatchGroup {
 export interface AllWatchReport {
   watched: AllWatchGroup[];
   off: AllWatchGroup[];
+  /**
+   * The bot's privacy mode is on (getMe's `can_read_all_group_messages` is
+   * false): in a group it sees only an `@all` that addresses it, unless it is
+   * an administrator there. Absent when off or not known.
+   */
+  privacyMode?: true;
 }
 
 export const INLINE_ACTIONS = ["status", "on", "off"] as const;

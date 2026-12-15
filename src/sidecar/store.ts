@@ -1666,7 +1666,8 @@ export class MessageStore {
   autoReacted(chatId: number, emoji: string): number[] {
     const rows = this.#db
       .prepare(
-        `SELECT message_id FROM messages WHERE chat_id = ? AND action = 'forward'
+        `SELECT message_id FROM messages WHERE chat_id = ?
+         AND (action = 'forward' OR (action = 'ignore' AND reason = 'fan-out'))
          AND bot_reaction = ? AND bot_reaction_auto = 1`,
       )
       .all(chatId, emoji) as { message_id: number }[];

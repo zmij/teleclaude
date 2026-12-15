@@ -364,7 +364,9 @@ the owner's own; files follow the same rule.
   message, also when this session's project file declared it.
 - The owner can write to several sessions at once with `@all` (or `@all:<role>`) in their private
   chat, or in a group whose group watch is on (`all_watch`: `list`, `add`, `remove` a group;
-  change it only on the owner's instructions; only the owner's `@all` fans out): the copy you get has a `fan_out` attribute (its id), and the `fan_out` payload says what
+  change it only on the owner's instructions; only the owner's `@all` fans out; with the bot's
+  privacy mode on, only an `@all` that addresses the bot reaches it there, and only the owner can
+  turn that off, in BotFather): the copy you get has a `fan_out` attribute (its id), and the `fan_out` payload says what
   the prefix named, who else got it and who was skipped; with one role named, `as_role` is set.
   Answer for yourself, not for the others: `send` with `fan_out` set to that id posts a reply to
   the `@all` where it came from (the chat and topic; no `chat_id` needed). Under the headless

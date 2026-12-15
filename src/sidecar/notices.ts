@@ -42,7 +42,9 @@ export type NoticeKind =
   /** A session lost roles the bot config no longer defines (docs/design/roles.md). */
   | "roles"
   /** An account's usage window reached warning or critical (`/budget_alert on`). */
-  | "budget";
+  | "budget"
+  /** The group watch is on in a group while the bot's privacy mode hides plain `@all` there. */
+  | "all-watch";
 
 export interface NoticePolicy {
   /**
@@ -76,6 +78,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "join-decided": { quiet: true },
   roles: { quiet: true },
   budget: { quiet: false },
+  "all-watch": { quiet: true },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
