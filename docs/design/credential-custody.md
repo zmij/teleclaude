@@ -1,6 +1,6 @@
 # LLM provider credential custody: design
 
-Status: sketch for discussion, nothing built; fifth pass. The owner's brief and answers are under
+Status: sketch for discussion, nothing built; sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
 [Open questions](#open-questions). Builds on [the headless wrapper](headless-wrapper.md),
@@ -70,6 +70,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 ### Claude Code: usage with a `setup-token`
 
+- **No `claude usage` command** in 2.1.341: `claude --help` lists none, and `claude usage` is taken
+  as a prompt. The usage read is the `/usage` command in a headless run.
 - **`/usage`** (tried, `claude -p "/usage"` with a fake token in the variable, the real network
   blocked): the session tried the real network (four connections, none to the fake API) and
   printed only the session's cost summary ("Estimated cost", "Usage: 0 input, 0 output…"), no
@@ -84,9 +86,11 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   reads it (`src/wrapper/conversion.ts`): `status` (`allowed`, `allowed_warning`, `rejected`),
   `rateLimitType`, `utilization`, `resetsAt`, `isUsingOverage`, and `unifiedWindows` with each
   window's utilisation, reset and status.
-- **So a Claude plan's usage comes from model requests:** its sessions' `rate_limit_event`s, or a
-  minimal request the custodian makes with the token (`claude -p` with a one-word prompt,
-  stream-json), which costs a sliver of the plan's usage.
+- **So the custodian reads a Claude plan's usage** with `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p
+  "/usage"` (stream-json, its `usage_report`) if that works with a real token, which only a real
+  `setup-token` can show (build step 1). If it doesn't: a minimal model request with the token
+  (`claude -p` with a one-word prompt, stream-json) and its `rate_limit_event`, which costs a sliver
+  of the plan's usage; and between polls, its sessions' `rate_limit_event`s.
 
 ### Codex (ChatGPT)
 
@@ -99,14 +103,33 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   and round-robins across all sign-ins in its auth folder.
 - **So a Codex plan has one refresher, its proxy;** the session sees only the proxy's address and
   local key.
+- **Usage:** teleclaude already reads it (the budget fact, [#332](https://github.com/zmij/teleclaude/pull/332),
+  `readCodexRateLimits` in `src/bridge/budget.ts`): `codex app-server` over JSON-RPC on stdio,
+  `initialize`, `initialized`, then `account/rateLimits/read` only (never
+  `account/rateLimitResetCredit/consume`, which spends a credit). It returns a five-hour primary
+  and a one-week secondary window, and credits. It reads the Codex CLI's own sign-in
+  (`$CODEX_HOME/auth.json`).
+- **The proxy's sign-in file** (CLIProxyAPI's `internal/auth/codex/token.go`): `codex-<…>.json`
+  (the name from the account's e-mail and plan), mode 600, written by a temporary file and a rename,
+  holding `id_token`, `access_token`, `refresh_token`, `account_id`, `last_refresh`, `email`,
+  `type: codex`, `expired` (the access token's expiry), and `plan_type`. Codex's `auth.json` holds
+  `tokens.{id_token, access_token, refresh_token, account_id}` and `last_refresh`. The two map
+  field for field; `email` and `plan_type` are claims in the id token, `expired` the access token's
+  `exp`.
+- **Device login:** CLIProxyAPI's `-codex-device-login` (what `teleclaude proxy login` runs today)
+  and Codex's `codex login --device-auth`, both once turned on in ChatGPT's security settings.
 
 ## What wrapped sessions lose on a `setup-token`
 
 - **Remote Control:** not used by wrapped sessions; it is the other service variant
   (`teleclaude service install --remote-control`), which keeps the user's own login.
-- **claude.ai connectors** (MCP servers configured on claude.ai): a wrapped session on a plan
-  doesn't get them. Sessions on Codex already go without them. Locally configured MCP servers and
-  the teleclaude plugin are unaffected.
+- **claude.ai connectors:** MCP servers a user adds in claude.ai's settings (Connectors: Gmail,
+  Google Drive, Calendar, Sentry and the like). Claude Code loads them into sessions signed in with
+  that claude.ai account, where they appear as `claude.ai <name>` MCP servers
+  ([MCP](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claude-ai)). A `setup-token`'s
+  inference-only scope can't fetch them, so a wrapped session on a plan goes without them; sessions
+  on Codex already do. MCP servers configured locally (in Claude Code's own settings or a project)
+  and plugins, teleclaude among them, still work.
 - **Account details** in `/status` and `claude auth status`: no e-mail or plan.
 - **The bridge's budget poll** (`claude -p "/usage"` per config folder): no windows with the token;
   under custody the plan's facts replace it ([below](#usage-and-limits)).
@@ -187,17 +210,27 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   made elsewhere can be put into `custody.yaml` by hand.
 - **On another OS user's account:** the same, with that user's custodian: they are the owner's
   service accounts, the subscriptions his.
-- **Codex:** CLIProxyAPI's login into the plan's proxy auth folder, as today (through Telegram: a
-  follow-up).
+- **Codex, from an existing sign-in:** the custodian converts the user's `~/.codex/auth.json` into a
+  CLIProxyAPI sign-in file in the new plan's proxy folder (the mapping above) and removes the
+  original, so the proxy is its only refresher; the user's own `codex` is then signed out.
+- **Codex, otherwise** (or when the conversion fails): the device login, CLIProxyAPI's
+  `-codex-device-login` into the plan's proxy folder, as `teleclaude proxy login` does today
+  (through Telegram: a follow-up).
 
 ## Usage and limits
 
 - The sidecar knows each plan exists and its usage and limits: **plan facts**, reported by the
   custodian. A session reports the plan it uses; its budget comes from that plan's facts.
-- **Claude plans:** the facts come from model requests: the wrapper passes each session's
-  `rate_limit_event` readings to the custodian, which keeps the latest per plan. A plan no session
-  is using goes stale; whether the custodian probes it is an open question.
-- **Codex plans:** an open question.
+- **The custodian polls every plan** at a configurable interval, whether or not a session of this
+  user is on it: the account may be in use elsewhere.
+- **Claude plans:** `claude -p "/usage"` with the plan's token, if a real `setup-token` gets the
+  windows that way; otherwise a minimal model request and its `rate_limit_event`. Between polls,
+  the wrapper passes its sessions' `rate_limit_event` readings on, and the newest reading wins.
+- **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does today,
+  run with a throwaway `CODEX_HOME` whose `auth.json` the custodian writes from the proxy's current
+  sign-in **without the refresh token** (and `last_refresh` now), so it can't refresh and become a
+  second refresher. If the access token has just expired, the read fails and the next poll, after
+  the proxy refreshed, succeeds. Whether `codex app-server` accepts such a file is to check.
 - The bridge's own budget poll is skipped for a session on a plan.
 
 ## Security
@@ -213,15 +246,18 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 ## Steps
 
-1. **Check the mechanics:** `claude setup-token` completed through a pseudo-terminal with a pasted
-   code, and the token parsed; a session on it, and its `rate_limit_event`s; whether a minimal
-   request reports the plan's windows.
+1. **Check the mechanics,** first of all whether `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p
+   "/usage"` returns the plan's windows with a real `setup-token`; then `claude setup-token`
+   completed through a pseudo-terminal with a pasted code, and the token parsed; a minimal request's
+   `rate_limit_event`; `codex app-server` on an `auth.json` without a refresh token; a converted
+   `~/.codex/auth.json` loaded by the pinned CLIProxyAPI (8.1.27).
 2. **The custodian:** opt-in service, `custody.yaml`, the wrapper's launch with a plan's token,
    plans in the wrapper config.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
 4. **Plan facts** in the sidecar, from the sessions' readings; sessions report their plan.
 5. **Adding Claude plans** through Telegram.
-6. **Codex proxies per plan** under the custodian.
+6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
+   `proxy.json` goes), the conversion of an existing sign-in, the device login.
 7. Then the [follow-ups](#follow-ups).
 
 ## Decided
@@ -255,6 +291,13 @@ The owner's answers:
 11. **Plan facts:** the sidecar knows plans exist and their usage and limits; a session reports its
     plan, and its usage and limits derive from it.
 12. **YAML** for teleclaude's own files; JSON only where outside software requires it.
+13. **The custodian polls every plan's usage periodically**, used here or not: the account may be
+    used elsewhere. For Claude, `CLAUDE_CODE_OAUTH_TOKEN=<token>` with Claude Code's usage read is
+    to check first.
+14. **Codex usage:** the custodian checks it, the way the budget poll does (`codex app-server`,
+    `account/rateLimits/read`).
+15. **An existing Codex sign-in:** converted into the proxy's format where possible; otherwise the
+    device login.
 
 ## Follow-ups
 
@@ -282,22 +325,20 @@ The owner's answers:
 8. The owner picks a session's plan from its topic (`/plan`) and sees plans in `/plans`.
 9. The custodian's Telegram traffic (commands, prompts, replies) goes through the sidecar like any
    client's; the owner's reply with a code is deleted at once.
-10. Plan facts for Claude come from the sessions' `rate_limit_event`s, passed on by the wrapper;
-    the bridge's budget poll is skipped for sessions on a plan.
+10. Between the custodian's polls, the wrapper passes its sessions' `rate_limit_event` readings on;
+    the newest reading of a plan wins. The bridge's budget poll is skipped for sessions on a plan.
 11. The custodian warns a few weeks before a `setup-token`'s year ends.
 12. Removing a plan deletes its token from custody; revoking it is the owner's, in his claude.ai
     settings (the CLI prints "You can revoke it later at" a claude.ai page).
 13. One CLIProxyAPI per Codex plan replaces the user-wide `proxy` service and `teleclaude proxy`.
 14. Credentials never cross hosts; one account on several hosts is a token (or proxy sign-in) on
     each.
+15. The Codex usage read runs on a throwaway `CODEX_HOME` with the access token only.
+16. Converting `~/.codex/auth.json` removes the original (the user's `codex` signed out), so the
+    proxy is the only refresher.
 
 ## Open questions
 
-1. **Facts for a plan no session is using:** stale until a session uses it / the custodian probes
-   it with a minimal request at an interval (a sliver of the plan's usage).
-2. **claude.ai connectors:** wrapped sessions go without them / a plan kind on a `/login` session
-   for whoever needs them (brings back refresh).
-3. **Codex usage:** from the sessions' `rate_limit_event`s only / the custodian reads it with the
-   proxy's current access token, without refreshing.
-4. **An existing Codex sign-in:** convert `~/.codex/auth.json` into CLIProxyAPI's format (to check)
-   / Codex plans only through the proxy's own login.
+1. **claude.ai connectors** (above): wrapped sessions go without them / a plan kind on a `/login`
+   session for the sessions that need them (brings back refresh).
+2. **The poll interval:** one configurable interval for all plans / per plan.
