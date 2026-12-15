@@ -14,6 +14,7 @@ import {
   type AttachedSessionInfo,
   type BotDefaults,
   type BotsOutcome,
+  type ClaimOutcome,
   type ContactsResult,
   type DownloadResult,
   type ErrorCode,
@@ -112,6 +113,7 @@ export interface Reply {
   bots?: BotsOutcome;
   inline?: InlineState;
   allWatch?: AllWatchReport;
+  claim?: ClaimOutcome;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -281,6 +283,7 @@ export class SidecarConnection {
         ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.inline !== undefined && { inline: message.inline }),
         ...(message.allWatch !== undefined && { allWatch: message.allWatch }),
+        ...(message.claim !== undefined && { claim: message.claim }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

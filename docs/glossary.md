@@ -124,7 +124,7 @@ sessions the tools. Code a sidecar loads is an [extension](#extension), not a pl
   ([Other hosts](multi-user-and-hosts.md#other-hosts)).
 
 **Response policy.** A role's `response:`: how its holders answer what reaches all of them, each
-(`each`) or in one combined reply (`collect`) (designed; see
+(`each`), in one combined reply (`collect`), or by one of them, the first to claim it (`one`) (see
 [Fan-out](design/fan-out.md#response-policies)).
 
 **Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is

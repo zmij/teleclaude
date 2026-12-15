@@ -1,7 +1,9 @@
 # Fan-out, multicast and response policies: design
 
-Status: steps 1 to 5 built (fan-out in the owner's private chat, attribution, multicast between
-sessions, the `each` and `collect` response policies, the group watch); step 6 designed, not built
+Status: steps 1 to 6 built (fan-out in the owner's private chat, attribution, multicast between
+sessions, the `each` and `collect` response policies, the group watch, `one` with `claim`); the
+details of step 6 that #262 left open are chosen conservatively and listed under
+[open questions](#open-questions)
 ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
@@ -17,8 +19,8 @@ answer to "who answers, and where":
   `session_send`.
 
 A role with the `all` dispatch strategy already gives every holder a copy of its work. Its
-**response policy** says whether every holder answers, or the sidecar gathers their answers into
-one.
+**response policy** says whether every holder answers, the sidecar gathers their answers into
+one, or one holder answers.
 
 ## Syntax
 
@@ -135,7 +137,11 @@ dispatch sends, `@all:<role>` naming it, and a multicast to it.
 roles:
   reviewer:
     dispatch: all
-    response: collect # each (the default) or collect; one later
+    response: collect # each (the default), collect or one
+  triager:
+    dispatch: all
+    response: one
+    claim: 10m # one only: how long a claim holds without an answer (1s to 24h; 5m by default)
 ```
 
 - **`each`** (the default): every holder answers, as above. This is how `all` dispatch works today.
@@ -160,10 +166,50 @@ roles:
     schema change. A sidecar restart ends the collections: the combined reply keeps what it had,
     and an answer naming a fan-out the sidecar no longer knows is posted on its own, where the
     message came from, with its attribution.
-- **`one`** (later): the holders coordinate and one answers, through a **claim**. The first holder
-  to call `claim` on the fan-out answers; the others get "claimed by X" and stay silent. A claim
-  expires if the holder doesn't answer within a time the owner sets, and another holder may claim
-  it.
+- **`one`:** the holders coordinate and one answers, through a **claim** (the owner's decision on
+  #262). The first holder to call `claim` on the fan-out answers; the others get "claimed by X"
+  and stay silent. A claim expires if the holder doesn't answer within a time the owner sets, and
+  another holder may claim it. In detail (step 6; the points #262 did not settle are marked
+  _chosen_ and listed under [open questions](#open-questions)):
+  - **Every holder gets the message,** as under `each`, with `response: one` and how long a claim
+    holds (`claimFor`), and the guidance: decide whether you should be the one; if so, claim it
+    before you work on it; if another took it, stay silent.
+  - **Who claims:** only a session the message went to (a recipient of the fan-out, or of the
+    multicast, those it was held for included, by their identity), on the main session, not a
+    subagent (_chosen_).
+  - **How:** a tool, `claim`, with the message's id (`fo-…` or `mc-…`) (_chosen_: a tool rather
+    than an envelope action, as `send` with `fan_out` and `session_send` with `reply_to` already
+    take those ids). Its answer: `claimed` (yours, with when it lapses), `yours` (already),
+    `taken` (by whom, answered or not), or, with `action: release`, `released`.
+  - **The first claim wins**, and so does the first answer while nobody holds the claim: an answer
+    claims it (_chosen_, so an answer is never lost to a forgotten claim). The holder answers as
+    under `each` (`send` with `fan_out`, `send_media` with `fan_out`, `session_send` with
+    `reply_to`), as often as it likes; its first answer makes the claim final. An answer from any
+    other holder while the claim is held or answered is **refused**, nothing posted, with who
+    holds it (_chosen_: refused rather than posted, so "stay silent" holds even for a session that
+    missed the notice).
+  - **The losers** each get a `claim` event, teleclaude's notice: `claimed`, by whom. The holder
+    gets none.
+  - **The time a claim holds:** the role's `claim:` (`90s`, `10m`, `1h`; 1s to 24h), the owner's
+    setting; five minutes unless set, the collected multicast's deadline reused (_chosen_). It
+    counts from the claim. Past it, with no answer, the claim **lapses**: every recipient gets a
+    `claim` event, `open`, naming who held it and why (the holder's own marked `yours`), and any
+    of them may claim it again, the old holder too.
+  - **The holder may give it back** (`claim` with `action: release`) before it answers: the claim
+    lapses at once, the same way.
+  - **The holder detaches or runs out of usage** before answering: the claim lapses at once, the
+    same way (`detached`, `out-of-usage`), as a collection counts such a holder as skipped.
+  - **Nobody claims:** nothing happens by itself (_chosen_). The message stays claimable for the
+    week the sidecar keeps it; no reminder, no fallback to `each`, nothing posted.
+  - **What the owner sees:** for an `@all`, the recipients line says "One of them answers: the
+    first to claim it." and is edited in place: "Claimed by X." while held, "Answered by X." once
+    answered, back to plain when a claim lapses (_chosen_: the existing quiet line, edited, rather
+    than a new post). The answer itself carries the holder's [attribution](#attribution). For an
+    `all` dispatch there is no recipients line, so only the attributed answer shows who took it;
+    for a multicast, its sender's recipients line says the role answers one, and the answer comes
+    from the holder.
+  - **Kept in memory,** like collections: a week, at most 1000. A sidecar restart forgets the
+    claims: an answer then goes as under `each`, and `claim` says the message is unknown.
 
 Bare `@all`, `@all:<a>,<b>` (several roles) and a multicast to a list of sessions answer as
 `each`: there is no one role whose policy applies. A fan-out's text can still ask for a summary; a
@@ -292,11 +338,34 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    delivers the owner's unaddressed `@all` there (with privacy mode off) instead of ignoring it.
    The recipients line, the answers as replies to the `@all` with their attribution, and
    `collect` needed no change: they already go where the `@all` came from.
-6. **Later:** `one` with `claim`.
+6. **`one` with `claim`.** _Built:_ `response: one` and `claim:` on roles
+   (`src/shared/config.ts`, `src/shared/roles.ts`); `src/sidecar/claim.ts` (who holds a claim and
+   until when, answers, releases, lapses); in `src/sidecar/server.ts`, `#fanOut` (one `one` role
+   named: the line says so, and `#showClaim` edits it), `#claimAll` (an `all` dispatch to two or
+   more holders becomes a fan-out, as under `collect`), `#multicast` (one `one` role named),
+   `#claimRequest` (the `claim` request: `claim` or `release`), `#answerClaim` (in the `send`,
+   `send-media` and multicast-answer paths: the holder's answer makes the claim final, an
+   unclaimed one claims it, another holder's is refused), the lapse timer and `#sweepCollections`
+   (a holder that detached or ran out of usage). The `claim` event, the `claim` tool (main
+   session only) and the guidance in `hooks/envelope.ts` and `hooks/register.ts`.
 
 ## Open questions
 
-None.
+Step 6: what #262 left open, as built (the conservative choice first):
+
+1. **Claim by tool or by envelope action:** a `claim` tool naming the id; or a button-like action
+   on the envelope.
+2. **An answer while nobody holds the claim:** it claims it; or it is refused until claimed.
+3. **Another holder's answer while one holds the claim:** refused, nothing posted; or posted, as
+   under `each`, with the claim only advisory.
+4. **The time a claim holds when the role sets none:** five minutes (the collected multicast's
+   deadline); or no limit unless set.
+5. **Nobody claims:** nothing happens; or the owner (or a multicast's sender) is told after a
+   while; or it falls back to `each`.
+6. **What the owner sees:** the `@all` recipients line edited ("Claimed by X.", "Answered by
+   X."); or a separate quiet post; or nothing beyond the attributed answer. An `all` dispatch and
+   a multicast's sender get no claim notice now.
+7. **Who may claim:** the main session only; or its subagents and delegates too.
 
 The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262) and in the
 review of [#280](https://github.com/zmij/teleclaude/pull/280).

@@ -118,6 +118,8 @@
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
 //   node ctl.mjs all-watch --session <id> [--bot <name>] [--action=list|add|remove] [--chat=<id>]
 //       (the groups where the owner's @all fans out; add and remove name a group; owner-only)
+//   node ctl.mjs claim --session <id> [--bot <name>] --target=<fo-…|mc-…> [--action=claim|release]
+//       (a message under a role's `one` response policy: the first claim answers it)
 //   node ctl.mjs extensions --session <id> [--bot <name>]   (the bot's extensions' tools,
 //       skill text and names; docs/design/extensions.md)
 //   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
@@ -689,6 +691,14 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.target !== undefined && { target: values.target }),
         ...(values.who !== undefined && { who: values.who }),
         ...(values.scope !== undefined && { scope: values.scope }),
+      } as RequestBody;
+    case "claim":
+      // A message under the `one` response policy (fan-out step 6); the sidecar validates it.
+      return {
+        type: "claim",
+        sessionId,
+        target: values.target ?? "",
+        action: values.action ?? "claim",
       } as RequestBody;
     case "all-watch": {
       // The sidecar validates the values.

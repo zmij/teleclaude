@@ -61,6 +61,8 @@ import {
   FRONT_DESK_ROLE,
   GENERIC_ROLE,
   type InstructionsSource,
+  MAX_CLAIM_MS,
+  MIN_CLAIM_MS,
   PICK_DEADLINE_MS,
   ROLE_DISPATCHES,
   ROLE_NAME,
@@ -4369,6 +4371,7 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         "require",
         "prefer",
         "response",
+        "claim",
       ],
       at,
     );
@@ -4383,17 +4386,22 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
     }
     const response = fields.response;
-    if (response === "one") {
-      throw new ConfigError(
-        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`,
-      );
-    }
     if (
       response !== undefined &&
       response !== null &&
       (typeof response !== "string" || !(ROLE_RESPONSES as readonly string[]).includes(response))
     ) {
-      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
+      throw new ConfigError(`${at}: response must be one of ${ROLE_RESPONSES.join(", ")}`);
+    }
+    let claim: number | undefined;
+    if (fields.claim !== undefined && fields.claim !== null) {
+      if (response !== "one") {
+        throw new ConfigError(`${at}.claim: only a role with response: one has one`);
+      }
+      claim = parseShortDuration(fields.claim, `${at}.claim`);
+      if (claim < MIN_CLAIM_MS || claim > MAX_CLAIM_MS) {
+        throw new ConfigError(`${at}.claim must be from 1s to 24h`);
+      }
     }
     const offline = fields.offline;
     if (
@@ -4430,6 +4438,8 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       ...(require !== undefined && { require }),
       ...(prefer !== undefined && { prefer }),
       ...(response === "collect" && { response: "collect" as const }),
+      ...(response === "one" && { response: "one" as const }),
+      ...(claim !== undefined && { claim }),
       ...(offline !== undefined && { offline: offline as RoleOffline }),
       ...(pick !== undefined && { pick }),
       ...(instructions !== undefined && { instructions }),

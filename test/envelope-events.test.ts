@@ -3,6 +3,7 @@ import {
   adminEvent,
   appRequestEvent,
   buttonPressEvent,
+  claimEvent,
   commandRequestEvent,
   type EventTools,
   frontDeskEvent,
@@ -373,6 +374,17 @@ const KINDS: [string, ModelEvent][] = [
       sentAt: NOW,
       excerpt: EVIL,
       resetsAt: NOW + 3_600_000,
+    }),
+  ],
+  [
+    "claim",
+    claimEvent("tcldbot", {
+      id: "fo-0123456789ab",
+      state: "open",
+      by: EVIL,
+      reason: "expired",
+      yours: true,
+      role: "reviewer",
     }),
   ],
   [
@@ -755,6 +767,66 @@ describe("a multicast between sessions (docs/design/fan-out.md, step 3)", () => 
     expect(comment).toMatch(/Its role collects its holders' answers/);
     expect(comment).toContain("an empty text passes");
     expect(JSON.parse(json).multicast.response).toBe("collect");
+  });
+
+  it("tells a multicast's recipient when one holder answers, through a claim", () => {
+    const { comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          {
+            from,
+            text: "review?",
+            sentAt: NOW,
+            multicast: {
+              id: "mc-0123456789ab",
+              target: "role:reviewer",
+              recipients: ["alpha", "beta"],
+              skipped: [],
+              response: "one",
+              claimFor: 90_000,
+            },
+            role: "reviewer",
+          },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(comment).toMatch(/one of them answers it: the first to claim it/);
+    expect(comment).toMatch(/within 90 seconds of claiming it/);
+    expect(comment).toContain('Claim it first (mcp__teleclaude__claim, id "mc-0123456789ab")');
+    expect(JSON.parse(json).multicast).toMatchObject({ response: "one", claim_for: "90 seconds" });
+  });
+
+  it("tells the others who claimed it, and everyone when a claim lapses", () => {
+    const taken = parts(
+      renderEnvelope(
+        claimEvent("tcldbot", {
+          id: "fo-0123456789ab",
+          state: "claimed",
+          by: "beta",
+          role: "reviewer",
+        }),
+        "agent",
+      ),
+    );
+    expect(taken.comment).toMatch(/claimed fo-0123456789ab: it answers. Stay silent/);
+    expect(JSON.parse(taken.json)).toEqual({ by: "beta" });
+    const lapsed = parts(
+      renderEnvelope(
+        claimEvent("tcldbot", {
+          id: "fo-0123456789ab",
+          state: "open",
+          by: "beta",
+          reason: "expired",
+          yours: true,
+          role: "reviewer",
+        }),
+        "agent",
+      ),
+    );
+    expect(lapsed.comment).toMatch(/Your claim on fo-0123456789ab lapsed \(it was not answered/);
   });
 
   it("marks the collected answers to this session's multicast", () => {

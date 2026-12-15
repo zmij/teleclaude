@@ -343,17 +343,31 @@ ${extra}`);
     expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
   });
 
-  it("reads a role's response policy: each (the default) or collect; one is not built", () => {
+  it("reads a role's response policy: each (the default), collect or one with its claim", () => {
     const roles = bot(
       "    roles:\n      reviewer: { dispatch: all, response: collect }\n      coder: { dispatch: all, response: each }",
     )?.roles;
     expect(roles?.defined.get("reviewer")).toEqual({ dispatch: "all", response: "collect" });
     expect(roles?.defined.get("coder")).toEqual({ dispatch: "all" });
-    expect(() => bot("    roles:\n      qa: { dispatch: all, response: one }")).toThrow(
-      /roles\.qa: response: one is not built yet/,
+    expect(
+      bot("    roles:\n      qa: { dispatch: all, response: one }")?.roles?.defined.get("qa"),
+    ).toEqual({ dispatch: "all", response: "one" });
+    expect(
+      bot("    roles:\n      qa: { dispatch: all, response: one, claim: 10m }")?.roles?.defined.get(
+        "qa",
+      ),
+    ).toEqual({ dispatch: "all", response: "one", claim: 600_000 });
+    expect(() => bot("    roles:\n      qa: { dispatch: all, claim: 10m }")).toThrow(
+      /roles\.qa\.claim: only a role with response: one has one/,
+    );
+    expect(() => bot("    roles:\n      qa: { dispatch: all, response: one, claim: 2d }")).toThrow(
+      /roles\.qa\.claim must be a duration/,
+    );
+    expect(() => bot("    roles:\n      qa: { dispatch: all, response: one, claim: 25h }")).toThrow(
+      /roles\.qa\.claim must be from 1s to 24h/,
     );
     expect(() => bot("    roles:\n      qa: { dispatch: all, response: all }")).toThrow(
-      /roles\.qa: response must be each or collect/,
+      /roles\.qa: response must be one of each, collect, one/,
     );
   });
 
