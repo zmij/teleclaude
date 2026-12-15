@@ -170,8 +170,13 @@ session follows it as any request.
 - **`session_send`** multicasts: `to` takes a role (`"role:<name>"`, or `"role:<a>,<b>"`) or a
   list of sessions (`["coder", "design"]`, names or identities, each resolved as a single `to` is
   today). It sends one message to every recipient (the sender excluded) under the same
-  [recipients](#recipients) rule: available ones get it, the rest are skipped, and the tool's
-  answer is the [recipients line](#the-recipients-line).
+  [recipients](#recipients) rule, except that **it holds for the rest** (the owner's decision,
+  after step 3): available ones get it now, and it is held for the away ones (until they attach
+  again) and the out-of-usage ones (until they have usage again), as a single `session_send`
+  holds; `hold: false` skips them instead. The tool's answer is the
+  [recipients line](#the-recipients-line), with who it is held for
+  (`Sent to 2: alpha, beta. Held for: qa (away).`). An away session counts as a role's holder by
+  the roles stored for it.
 - **Any attached session may multicast.** There is no gate
   ([#258](https://github.com/zmij/teleclaude/issues/258)).
 - Each recipient gets a `session-message` as today, plus the multicast's id, the target (`role:…`
@@ -240,9 +245,11 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
    _Built:_ `src/sidecar/multicast.ts` (the ids and the records, in memory for a week, at most
    1000) and `#multicast` and `#multicastAnswer` in `src/sidecar/server.ts`. Recipients follow
-   the fan-out rule (`fanOutRecipients`); the sender is excluded, away and out-of-usage sessions
-   are skipped, not held. Files make one hand-off for all the recipients, removed once each has
-   fetched every file. An answer names the multicast (`replyTo`) and goes to its sender only,
+   the fan-out rule (`fanOutRecipients`); the sender is excluded. Away and out-of-usage sessions
+   were skipped at first; now the message is held for them (`hold: false` skips them): an away
+   one gets it when it attaches again, an attached one out of usage once it has usage again.
+   Files make one hand-off for all the recipients, held ones included, removed once each has
+   fetched every file (or after a week). An answer names the multicast (`replyTo`) and goes to its sender only,
    whatever its `to`, from its recipients only. The record keeps the roles named, for step 4.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
    `@all:<role>` and multicast to a role.

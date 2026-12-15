@@ -102,6 +102,15 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     });
   }
 
+  async function withUsage(sessionId: string): Promise<void> {
+    await ctl({
+      type: "limits",
+      sessionId,
+      windows: [{ kind: "five_hour", percentUsed: 10, resetsAt: Date.now() + 60_000 }],
+      limited: false,
+    });
+  }
+
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-multicast-"));
     socketPath = path.join(dir, "bot.sock");
@@ -144,12 +153,12 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     expect(none.sessions?.map((s) => s.name)).toEqual(["beta"]);
   });
 
-  it("multicasts to a role's holders, the sender excluded, skipping those out of usage", async () => {
+  it("multicasts to a role's holders, the sender excluded, holding it for those out of usage", async () => {
     const a = await attach("a", "lead", ["coder"]);
     const b = await attach("b", "alpha", ["coder"]);
     const c = await attach("c", "beta", ["coder"]);
     const d = await attach("d", "gamma", ["design"]);
-    await attach("e", "delta", ["coder"]);
+    const e = await attach("e", "delta", ["coder"]);
     await outOfUsage("e");
     const sent = await ctl({
       type: "session-send",
@@ -162,8 +171,9 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     expect(multicast?.id).toMatch(/^mc-[0-9a-f]{12}$/);
     expect(multicast?.target).toBe("role:coder");
     expect(multicast?.recipients).toEqual(["alpha", "beta"]);
-    expect(multicast?.skipped[0]).toMatch(/^delta \(out of usage until /);
-    expect(multicast?.line).toMatch(/^Sent to 2: alpha, beta\. Skipped: delta \(out of usage/);
+    expect(multicast?.held?.[0]).toMatch(/^delta \(out of usage until /);
+    expect(multicast?.skipped).toEqual([]);
+    expect(multicast?.line).toMatch(/^Sent to 2: alpha, beta\. Held for: delta \(out of usage/);
     for (const s of [b, c]) {
       await vi.waitFor(() => expect(messages(s)).toHaveLength(1));
       expect(messages(s)[0]).toMatchObject({
@@ -175,6 +185,102 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     }
     expect(messages(a)).toEqual([]);
     expect(messages(d)).toEqual([]);
+    // Out of usage: nothing yet; it comes once the session has usage again.
+    expect(messages(e)).toEqual([]);
+    await withUsage("e");
+    await vi.waitFor(() => expect(messages(e)).toHaveLength(1));
+    expect(messages(e)[0]).toMatchObject({
+      text: "who has the auth bug?",
+      held: true,
+      role: "coder",
+      multicast: { id: multicast?.id, recipients: ["alpha", "beta"] },
+    });
+    // Its answer goes back to the sender.
+    const answer = await ctl({
+      type: "session-send",
+      sessionId: "e",
+      replyTo: multicast?.id ?? "",
+      text: "mine",
+    });
+    expect(answer.sessionSend).toMatchObject({ status: "delivered", replyTo: multicast?.id });
+    await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+  });
+
+  it("skips the recipients out of usage instead with hold false", async () => {
+    await attach("a", "lead", ["coder"]);
+    const b = await attach("b", "alpha", ["coder"]);
+    const e = await attach("e", "delta", ["coder"]);
+    await outOfUsage("e");
+    const sent = await ctl({
+      type: "session-send",
+      sessionId: "a",
+      to: { roles: ["coder"] },
+      text: "now or never",
+      hold: false,
+    });
+    const multicast = sent.sessionSend?.multicast;
+    expect(multicast?.held).toBeUndefined();
+    expect(multicast?.skipped[0]).toMatch(/^delta \(out of usage until /);
+    expect(multicast?.line).toMatch(/^Sent to 1: alpha\. Skipped: delta \(out of usage/);
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+    await withUsage("e");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(messages(e)).toEqual([]);
+  });
+
+  it("holds a role multicast for an away holder with its own topic, by its stored roles", async () => {
+    // Sessions with their own topics: the away ones are known.
+    await server.close();
+    const topics = new Map<string, number>();
+    server = new SidecarServer({
+      messenger: new Quiet(),
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+      roles: ROLES,
+      handOffsDir: path.join(dir, "hand-offs"),
+      sessionTopics: {
+        enable: async () => true,
+        ensure: async (identity) => {
+          const thread = topics.get(identity) ?? 100 + topics.size;
+          topics.set(identity, thread);
+          return thread;
+        },
+        known: (identity) => topics.get(identity),
+        identityOf: (threadId) => [...topics].find(([, thread]) => thread === threadId)?.[0],
+        status: async () => undefined,
+        adopt: (identity, threadId) => {
+          topics.set(identity, threadId);
+        },
+      },
+    });
+    await server.listen(socketPath);
+    const a = await attach("a", "lead");
+    await attach("b", "alpha", ["coder"]);
+    const c = await attach("c", "beta", ["coder"]);
+    const d = await attach("d", "gamma", ["design"]);
+    await vi.waitFor(() => expect(topics.size).toBe(4));
+    c.bridge.close();
+    d.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(2));
+    const sent = await ctl({
+      type: "session-send",
+      sessionId: "a",
+      to: { roles: ["coder"] },
+      text: "review please",
+    });
+    // beta holds coder (stored): held for it; gamma does not: not named.
+    expect(sent.sessionSend?.multicast).toMatchObject({
+      recipients: ["alpha"],
+      held: ["beta (away)"],
+      skipped: [],
+    });
+    const back = await attach("c2", "beta", undefined, c.identity);
+    await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
+    expect(messages(back)[0]).toMatchObject({ text: "review please", held: true, role: "coder" });
+    expect(messages(a)).toEqual([]);
   });
 
   it("multicasts to several roles and to generic sessions, each session once and with no role", async () => {
@@ -204,7 +310,7 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     expect(refused.message).toContain("coder");
   });
 
-  it("multicasts to a list of sessions, skipping an away one instead of holding it", async () => {
+  it("multicasts to a list of sessions, holding it for an away one until it attaches again", async () => {
     const a = await attach("a", "lead");
     const b = await attach("b", "alpha");
     const c = await attach("c", "beta");
@@ -216,15 +322,42 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
       to: { sessions: ["alpha", c.identity, "lead"] },
       text: "sync up",
     });
+    const id = sent.sessionSend?.multicast?.id ?? "";
     expect(sent.sessionSend?.multicast).toMatchObject({
       target: "alpha, beta, lead",
       recipients: ["alpha"],
+      held: ["beta (away)"],
+      skipped: [],
+      line: "Sent to 1: alpha. Held for: beta (away).",
+    });
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+    expect(messages(b)[0]?.multicast).toMatchObject({
+      recipients: ["alpha"],
+      held: ["beta (away)"],
+    });
+    expect(messages(a)).toEqual([]);
+    // Away: held, delivered when it attaches again; its answer goes to the sender.
+    const back = await attach("c2", "beta", undefined, c.identity);
+    await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
+    expect(messages(back)[0]).toMatchObject({ text: "sync up", held: true, multicast: { id } });
+    await ctl({ type: "session-send", sessionId: "c2", replyTo: id, text: "on it" });
+    await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+    expect(messages(a)[0]).toMatchObject({ text: "on it", replyTo: id });
+
+    // With hold false, an away one is skipped, as before.
+    back.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(2));
+    const skipped = await ctl({
+      type: "session-send",
+      sessionId: "a",
+      to: { sessions: ["alpha", c.identity] },
+      text: "now only",
+      hold: false,
+    });
+    expect(skipped.sessionSend?.multicast).toMatchObject({
       skipped: ["beta (away)"],
       line: "Sent to 1: alpha. Skipped: beta (away).",
     });
-    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
-    expect(messages(a)).toEqual([]);
-    // Away: skipped, not held. It gets nothing when it comes back.
     expect(store.sessions.takeHeld(c.identity)).toEqual([]);
 
     const unknown = await refusal(
@@ -338,6 +471,42 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     await fetchInto(b, "b", "alpha-again");
     expect((await stat(path.join(dir, "hand-offs", handOff))).isDirectory()).toBe(true);
     await fetchInto(c, "c", "beta");
+    await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();
+  });
+
+  it("keeps the files for a recipient it is held for until that one fetched them", async () => {
+    await attach("a", "lead");
+    const b = await attach("b", "alpha");
+    const c = await attach("c", "beta");
+    c.bridge.close();
+    await vi.waitFor(() => expect(server.sessions).toBe(2));
+    const notes = path.join(dir, "notes.md");
+    await writeFile(notes, "the plan");
+    await ctl({
+      type: "session-send",
+      sessionId: "a",
+      to: { sessions: ["alpha", c.identity] },
+      text: "read this",
+      files: [{ path: notes }],
+    });
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+    const handOff = messages(b)[0]?.handOff ?? "";
+    const fetchInto = async (session: Session, sessionId: string, name: string) => {
+      const listed = await ctl({ type: "hand-off", sessionId, handOff });
+      return fetchHandOff(
+        session.bridge,
+        sessionId,
+        listed.handOff ?? { id: "", files: [] },
+        path.join(dir, name, "inbox"),
+      );
+    };
+    await fetchInto(b, "b", "alpha");
+    // The held recipient has not fetched it yet: still there.
+    expect((await stat(path.join(dir, "hand-offs", handOff))).isDirectory()).toBe(true);
+    const back = await attach("c2", "beta", undefined, c.identity);
+    await vi.waitFor(() => expect(messages(back)).toHaveLength(1));
+    expect(messages(back)[0]?.handOff).toBe(handOff);
+    await fetchInto(back, "c2", "beta");
     await expect(stat(path.join(dir, "hand-offs", handOff))).rejects.toThrow();
   });
 });

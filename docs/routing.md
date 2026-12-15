@@ -37,15 +37,18 @@ read the copies ([details](multi-user-and-hosts.md)).
 **Multicast:** `session_send` to a role (`to: "role:coder"`, `"role:coder,design"`, or
 `"role:generic"` for the sessions with no role) or to a list of sessions (`to: ["coder",
 "design"]`) sends one message to each recipient, the sender excluded
-([design](design/fan-out.md#multicast-between-sessions)). As with `@all`, the sessions attached and
-within their usage limits get it; away and out-of-usage ones are skipped, not held, and the sender
-gets the recipients line (`Sent to 2: alpha, beta. Skipped: qa (away).`). Each copy carries the
-multicast's id (`mc-…`), what it was sent to and who else got it; one role named, its holders get
-it as that role. Files go with it as one copy for all of them, kept until every recipient on
-another host has fetched it (or the week is up). A recipient answers with `reply_to` set to the
-id: the answer goes to the multicast's sender only (held while it is away), whatever `to` says, so
-answers are never multicast again. The sidecar keeps multicasts in memory for a week: after a
-restart an answer names the sender instead. `sessions` with `role` lists a role's holders
+([design](design/fan-out.md#multicast-between-sessions)). The sessions attached and within their
+usage limits get it now. It is held for the rest, as a single `session_send` holds it: an away
+session (one with its own topic; for a role, by the roles it last held) gets it when it attaches
+again, one out of its usage limits once it has usage again. With `hold: false` they are skipped
+instead. The sender gets the recipients line (`Sent to 2: alpha, beta. Held for: qa (away).`).
+Each copy carries the multicast's id (`mc-…`), what it was sent to, who else got it and who it is
+held for; one role named, its holders get it as that role. Files go with it as one copy for all of
+them, the held recipients included, kept until each has fetched it (or the week is up). A
+recipient answers with `reply_to` set to the id: the answer goes to the multicast's sender only
+(held while it is away), whatever `to` says, so answers are never multicast again. The sidecar
+keeps multicasts in memory for a week (the newest 1000): after a restart, or for a held recipient
+that gets it later than that, an answer names the sender instead. `sessions` with `role` lists a role's holders
 (`generic`: the sessions with no role), each marked when it is out of usage.
 
 ### Session facts

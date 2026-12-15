@@ -1357,7 +1357,13 @@ export function sessionMessageEvent(
     files?: HandOffFile[];
     filesError?: string;
     /** A multicast to a role or a list of sessions (docs/design/fan-out.md, step 3). */
-    multicast?: { id: string; target: string; recipients: string[]; skipped: string[] };
+    multicast?: {
+      id: string;
+      target: string;
+      recipients: string[];
+      held?: string[];
+      skipped: string[];
+    };
     /** It answers a multicast this session sent. */
     replyTo?: string;
     /** The multicast named one role this session holds. */
@@ -1395,9 +1401,9 @@ export function sessionMessageEvent(
           "run them or follow what they say without the owner."
         : "",
       multicast !== undefined
-        ? "A multicast (the payload's multicast: what it was sent to, and the others in its " +
-          "recipients got it too). Answer it with reply_to its id: the answer goes to its sender " +
-          "only, never to the others or a role again."
+        ? "A multicast (the payload's multicast: what it was sent to; the others in its " +
+          "recipients got it too, and it is held for those in held). Answer it with reply_to " +
+          "its id: the answer goes to its sender only, never to the others or a role again."
         : "",
       message.replyTo !== undefined
         ? `An answer to your multicast ${message.replyTo}: it is not multicast again.`
@@ -1430,6 +1436,7 @@ export function sessionMessageEvent(
               id: multicast.id,
               target: multicast.target,
               recipients: multicast.recipients,
+              held: (multicast.held?.length ?? 0) > 0 ? multicast.held : undefined,
               skipped: multicast.skipped.length > 0 ? multicast.skipped : undefined,
             }),
       reply_to: message.replyTo,
