@@ -50427,7 +50427,7 @@ function fanOutRecipients(target, candidates2, definedRoles) {
       (role) => role !== GENERIC_ROLE && (!ROLE_NAME.test(role) || !defined2.has(role))
     );
     if (unknownRoles.length > 0) {
-      return { recipients: [], skipped: [], unknownRoles };
+      return { recipients: [], skipped: [], unavailable: [], unknownRoles };
     }
   }
   const matches2 = /* @__PURE__ */ __name((candidate) => {
@@ -50440,6 +50440,7 @@ function fanOutRecipients(target, candidates2, definedRoles) {
   }, "matches");
   const recipients = [];
   const skipped2 = [];
+  const unavailable = [];
   const seen = /* @__PURE__ */ new Set();
   for (const candidate of candidates2) {
     if (seen.has(candidate.sessionId) || !matches2(candidate)) {
@@ -50448,7 +50449,9 @@ function fanOutRecipients(target, candidates2, definedRoles) {
     seen.add(candidate.sessionId);
     if (!candidate.attached) {
       skipped2.push({ name: candidate.name, reason: "away" });
+      unavailable.push(candidate);
     } else if (!candidate.headroom) {
+      unavailable.push(candidate);
       skipped2.push({
         name: candidate.name,
         reason: "out-of-usage",
@@ -50458,7 +50461,7 @@ function fanOutRecipients(target, candidates2, definedRoles) {
       recipients.push(candidate);
     }
   }
-  return { recipients, skipped: skipped2, unknownRoles: [] };
+  return { recipients, skipped: skipped2, unavailable, unknownRoles: [] };
 }
 __name(fanOutRecipients, "fanOutRecipients");
 function skipText(skip) {
@@ -50770,6 +50773,16 @@ function namedRole(roles) {
   return roles.length === 1 && roles[0] !== GENERIC_ROLE ? roles[0] : void 0;
 }
 __name(namedRole, "namedRole");
+function multicastLine(sent, held, skipped2) {
+  const heldPart = held.length === 0 ? "" : ` Held for: ${held.map(skipText).join(", ")}.`;
+  const skippedPart = skipped2.length === 0 ? "" : ` Skipped: ${skipped2.map(skipText).join(", ")}.`;
+  if (sent.length === 0 && held.length === 0) {
+    return `Sent to nobody: no session matches it.${skippedPart}`;
+  }
+  const now = sent.length === 0 ? "Sent to nobody now." : `Sent to ${sent.length}: ${sent.join(", ")}.`;
+  return `${now}${heldPart}${skippedPart}`;
+}
+__name(multicastLine, "multicastLine");
 var Multicasts = class {
   static {
     __name(this, "Multicasts");
@@ -51499,6 +51512,11 @@ var SidecarServer = class {
   #fanOuts;
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   #multicasts = new Multicasts();
+  /**
+   * Identities of attached sessions a multicast was held for while they were
+   * out of usage: what is held for them is delivered once they have usage again.
+   */
+  #heldUntilHeadroom = /* @__PURE__ */ new Set();
   /** The guidance last sent to each attached session (#255), as JSON. */
   #sentGuidance = /* @__PURE__ */ new Map();
   /** Looks for edited role instruction files (#255). */
@@ -53020,6 +53038,24 @@ var SidecarServer = class {
     this.#log(`${held.length} message(s) kept for the front desk delivered`);
   }
   /**
+   * What multicasts held for attached sessions out of usage goes to them once
+   * they have usage again; one that detached gets it when it attaches again,
+   * as anything held for it.
+   */
+  #releaseHeadroomHeld() {
+    for (const identity of this.#heldUntilHeadroom) {
+      const session = this.#attachments.attachedAll().find((attached) => this.#identities.get(attached.sessionId)?.id === identity);
+      if (session === void 0) {
+        this.#heldUntilHeadroom.delete(identity);
+        continue;
+      }
+      if (this.#attachments.hasHeadroom(session.sessionId)) {
+        this.#heldUntilHeadroom.delete(identity);
+        this.#deliverHeld(identity, session);
+      }
+    }
+  }
+  /**
    * The work kept for other roles (none of their holders was available)
    * goes to a holder once one is (#261, answer 3): attached, within limits.
    */
@@ -54331,6 +54367,7 @@ var SidecarServer = class {
     this.#moveRoleQueues();
     this.#releaseLimitHeld();
     this.#releaseRoleKept();
+    this.#releaseHeadroomHeld();
     this.#announceKept();
     this.#reviewRoleLeads();
     this.#armResetTimer();
@@ -56973,13 +57010,34 @@ var SidecarServer = class {
         ...limit !== void 0 && { until: limit.until }
       };
     }, "candidate");
+    const identities = /* @__PURE__ */ new Map();
     let target;
     if ("roles" in to) {
       target = roleTargetLabel(to.roles);
+      const live = /* @__PURE__ */ new Set();
       for (const session of this.#attachments.attachedAll()) {
+        const identity = this.#identities.get(session.sessionId)?.id;
+        if (identity !== void 0) {
+          live.add(identity);
+          identities.set(session.sessionId, identity);
+        }
         if (!this.#isSelf(sessionId, { sessionId: session.sessionId })) {
           candidates2.push(candidate(session));
         }
+      }
+      for (const [identity, topic] of this.#ownTopics) {
+        if (live.has(identity) || this.#isSelf(sessionId, { identity })) {
+          continue;
+        }
+        const away = `identity:${identity}`;
+        identities.set(away, identity);
+        candidates2.push({
+          sessionId: away,
+          name: this.#identityName(identity) ?? topic.name,
+          roles: effectiveRoles(this.#storedRoles(identity)?.roles, this.#rolesConfig),
+          attached: false,
+          headroom: true
+        });
       }
     } else {
       const names = [];
@@ -57002,6 +57060,10 @@ var SidecarServer = class {
           continue;
         }
         const live = found.kind === "attached" ? this.#attachments.attachedSession(found.target.sessionId) : void 0;
+        const identity = found.target.identity;
+        if (identity !== void 0) {
+          identities.set(live !== void 0 ? live.sessionId : `identity:${identity}`, identity);
+        }
         candidates2.push(
           live !== void 0 ? candidate(live) : {
             sessionId: `identity:${found.target.identity ?? found.target.name}`,
@@ -57023,15 +57085,34 @@ var SidecarServer = class {
       fail(recipientsLine(chosen, defined2));
       return;
     }
+    const hold = request.hold !== false;
+    const heldFor = [];
+    const skipped2 = [];
+    chosen.skipped.forEach((skip, index) => {
+      const unavailable = chosen.unavailable[index];
+      const identity = unavailable === void 0 ? void 0 : identities.get(unavailable.sessionId);
+      if (hold && unavailable !== void 0 && identity !== void 0) {
+        heldFor.push({ candidate: unavailable, identity, skip });
+      } else {
+        skipped2.push(skip);
+      }
+    });
     const multicastId = newMulticastId();
+    const sent = chosen.recipients.map((recipient) => recipient.name);
     const result = {
       id: multicastId,
       target,
-      recipients: chosen.recipients.map((recipient) => recipient.name),
-      skipped: chosen.skipped.map(skipText),
-      line: recipientsLine(chosen, defined2)
+      recipients: sent,
+      ...heldFor.length > 0 && { held: heldFor.map((held) => skipText(held.skip)) },
+      skipped: skipped2.map(skipText),
+      line: multicastLine(
+        sent,
+        heldFor.map((held) => held.skip),
+        skipped2
+      )
     };
-    if (chosen.recipients.length === 0) {
+    const reached = chosen.recipients.length + heldFor.length;
+    if (reached === 0) {
       this.#log(`multicast (${target}): no recipient`);
       this.#write(connection, {
         type: "response",
@@ -57041,7 +57122,7 @@ var SidecarServer = class {
       });
       return;
     }
-    const handOff = await this.#handOffFor(connection, request, chosen.recipients.length, fail);
+    const handOff = await this.#handOffFor(connection, request, reached, fail);
     if (handOff === null) {
       return;
     }
@@ -57051,6 +57132,12 @@ var SidecarServer = class {
       const identity = this.#identities.get(recipient.sessionId)?.id;
       if (identity !== void 0) {
         received.add(identity);
+      }
+    }
+    for (const held of heldFor) {
+      received.add(held.identity);
+      if (held.candidate.attached) {
+        received.add(held.candidate.sessionId);
       }
     }
     const sender = this.#peerSender(sessionId, connection);
@@ -57067,30 +57154,37 @@ var SidecarServer = class {
     });
     const role = "roles" in to ? namedRole(to.roles) : void 0;
     const sentAt = Date.now();
+    const eventFor = /* @__PURE__ */ __name((recipient) => ({
+      type: "session-message",
+      from: sender,
+      text: request.text,
+      sentAt,
+      ...handOff,
+      multicast: {
+        id: multicastId,
+        target,
+        recipients: result.recipients,
+        ...result.held !== void 0 && { held: result.held },
+        skipped: result.skipped
+      },
+      ...role !== void 0 && recipient.roles.includes(role) && { role }
+    }), "eventFor");
     for (const recipient of chosen.recipients) {
       const session = this.#attachments.attachedSession(recipient.sessionId);
       if (session === void 0) {
         continue;
       }
-      this.#write(session.connection, {
-        type: "event",
-        event: {
-          type: "session-message",
-          from: sender,
-          text: request.text,
-          sentAt,
-          ...handOff,
-          multicast: {
-            id: multicastId,
-            target,
-            recipients: result.recipients,
-            skipped: result.skipped
-          },
-          ...role !== void 0 && recipient.roles.includes(role) && { role }
-        }
-      });
+      this.#write(session.connection, { type: "event", event: eventFor(recipient) });
     }
-    this.#log(`multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s)`);
+    for (const held of heldFor) {
+      this.#hold(held.identity, { heldEvent: { ...eventFor(held.candidate), held: true } });
+      if (held.candidate.attached) {
+        this.#heldUntilHeadroom.add(held.identity);
+      }
+    }
+    this.#log(
+      `multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s), held for ${heldFor.length}`
+    );
     this.#write(connection, {
       type: "response",
       id,
