@@ -64,7 +64,7 @@ project file that names one has none of its commands loaded).
 | Command                            | Who            | What it does                                                                                                               |
 | ---------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `/help`                            | anyone allowed | What the bot does and how to use it                                                                                        |
-| `/status`                          | anyone allowed | Whether a Claude session is connected, and which                                                                           |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                       |
 | `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                          |
 | `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                 |
 | `/users`                           | you            | Who has access                                                                                                             |

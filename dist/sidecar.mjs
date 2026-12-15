@@ -56731,6 +56731,36 @@ var SidecarServer = class {
     }
     this.#setTopicStatus(threadId, name, state?.wanted ?? (own?.online ? "online" : "offline"));
   }
+  /**
+   * What `/status` says in the owner's chat, in the own topic of a session
+   * that is away: that it is offline, when it was last seen, and where a
+   * message written there goes (its offline rule). Undefined while attached.
+   */
+  offlineTopicStatus(identity, now = Date.now()) {
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id === identity && this.#attachments.attachedSession(sessionId) !== void 0) {
+        return void 0;
+      }
+    }
+    const name = this.#currentName(identity) ?? "This session";
+    let seen;
+    try {
+      seen = this.#options.sessions?.identity?.(identity)?.lastSeenAt;
+    } catch (error2) {
+      this.#log(
+        `reading when session ${identity} was last seen failed: ${error2.message}`
+      );
+    }
+    let held = 0;
+    try {
+      held = this.#options.sessions?.heldCount?.(identity) ?? 0;
+    } catch (error2) {
+      this.#log(`counting the messages held for ${identity} failed: ${error2.message}`);
+    }
+    const when2 = seen === void 0 ? "" : `, last seen ${ago2(now - seen)} ago`;
+    const where = this.#offlineRule(identity) === "front-desk" ? "Messages written here go to the front desk, marked as meant for it." : `Messages written here are held and reach it when it attaches again${held > 0 ? ` (${held} held now)` : ""}.`;
+    return `${name} is offline${when2}. ${where}`;
+  }
   /** The name a session goes by, by its identity (#231). */
   sessionName(identity) {
     return this.#currentName(identity);
@@ -66612,11 +66642,17 @@ async function startSidecar(deps) {
     }
   }, "roleCommand");
   const withSessionFacts = /* @__PURE__ */ __name((command, message, reply) => {
-    if (command !== "info" || message.chat.id !== bot.ownerId) {
+    if (command !== "info" && command !== "status" || message.chat.id !== bot.ownerId) {
       return reply;
     }
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
+    if (command === "status") {
+      const offline = identity2 === void 0 ? void 0 : server.offlineTopicStatus(identity2);
+      return offline === void 0 ? reply : `${offline}
+
+${reply}`;
+    }
     const known = identity2 === void 0 ? void 0 : server.identityFacts(identity2);
     if (known === void 0) {
       return reply;
