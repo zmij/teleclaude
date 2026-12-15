@@ -30,7 +30,7 @@ Sessions message each other with `session_send`, and **files** can go with a mes
 1 to 10 absolute paths, at most 50 MB each; tar a folder first). The sidecar copies them when the
 message is sent, so the sender may change or delete its own; the recipient's message lists a path
 it can open: the copy on the sidecar's host, or, for a session on another host, the copy fetched
-into its project's `.teleclaude/inbox/<id>/`. A copy is kept a week, or until a session on another
+into its project's `.teleclaude/inbox/<id>/` (the inbox has a `.gitignore` of its own, so received files stay out of git). A copy is kept a week, or until a session on another
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
 
