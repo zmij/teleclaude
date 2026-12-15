@@ -160,6 +160,7 @@ import { attributionLine, withAttributionPlain } from "./attribution.js";
 import {
   type FanOutCandidate,
   type FanOutPrefix,
+  type FanOutSkip,
   FanOuts,
   fanOutRecipients,
   newFanOutId,
@@ -176,7 +177,13 @@ import {
 } from "./hand-offs.js";
 import { ago } from "./health.js";
 import { readingOf, untilText } from "./limits.js";
-import { Multicasts, namedRole, newMulticastId, roleTargetLabel } from "./multicast.js";
+import {
+  Multicasts,
+  multicastLine,
+  namedRole,
+  newMulticastId,
+  roleTargetLabel,
+} from "./multicast.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
@@ -1093,6 +1100,11 @@ export class SidecarServer {
   readonly #fanOuts: FanOutKeeper;
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   readonly #multicasts = new Multicasts();
+  /**
+   * Identities of attached sessions a multicast was held for while they were
+   * out of usage: what is held for them is delivered once they have usage again.
+   */
+  readonly #heldUntilHeadroom = new Set<string>();
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -2911,6 +2923,27 @@ export class SidecarServer {
   }
 
   /**
+   * What multicasts held for attached sessions out of usage goes to them once
+   * they have usage again; one that detached gets it when it attaches again,
+   * as anything held for it.
+   */
+  #releaseHeadroomHeld(): void {
+    for (const identity of this.#heldUntilHeadroom) {
+      const session = this.#attachments
+        .attachedAll()
+        .find((attached) => this.#identities.get(attached.sessionId)?.id === identity);
+      if (session === undefined) {
+        this.#heldUntilHeadroom.delete(identity);
+        continue;
+      }
+      if (this.#attachments.hasHeadroom(session.sessionId)) {
+        this.#heldUntilHeadroom.delete(identity);
+        this.#deliverHeld(identity, session);
+      }
+    }
+  }
+
+  /**
    * The work kept for other roles (none of their holders was available)
    * goes to a holder once one is (#261, answer 3): attached, within limits.
    */
@@ -4403,6 +4436,7 @@ export class SidecarServer {
     this.#moveRoleQueues();
     this.#releaseLimitHeld();
     this.#releaseRoleKept();
+    this.#releaseHeadroomHeld();
     this.#announceKept();
     this.#reviewRoleLeads();
     this.#armResetTimer();
@@ -7321,13 +7355,37 @@ export class SidecarServer {
         ...(limit !== undefined && { until: limit.until }),
       };
     };
+    /** The identity each candidate is held under, by its candidate session id. */
+    const identities = new Map<string, string>();
     let target: string;
     if ("roles" in to) {
       target = roleTargetLabel(to.roles);
+      const live = new Set<string>();
       for (const session of this.#attachments.attachedAll()) {
+        const identity = this.#identities.get(session.sessionId)?.id;
+        if (identity !== undefined) {
+          live.add(identity);
+          identities.set(session.sessionId, identity);
+        }
         if (!this.#isSelf(sessionId, { sessionId: session.sessionId })) {
           candidates.push(candidate(session));
         }
+      }
+      // Sessions with their own topic that are away: their stored roles say
+      // whether the role is theirs (the message is held for them).
+      for (const [identity, topic] of this.#ownTopics) {
+        if (live.has(identity) || this.#isSelf(sessionId, { identity })) {
+          continue;
+        }
+        const away = `identity:${identity}`;
+        identities.set(away, identity);
+        candidates.push({
+          sessionId: away,
+          name: this.#identityName(identity) ?? topic.name,
+          roles: effectiveRoles(this.#storedRoles(identity)?.roles, this.#rolesConfig),
+          attached: false,
+          headroom: true,
+        });
       }
     } else {
       const names: string[] = [];
@@ -7353,6 +7411,10 @@ export class SidecarServer {
           found.kind === "attached"
             ? this.#attachments.attachedSession(found.target.sessionId)
             : undefined;
+        const identity = found.target.identity;
+        if (identity !== undefined) {
+          identities.set(live !== undefined ? live.sessionId : `identity:${identity}`, identity);
+        }
         candidates.push(
           live !== undefined
             ? candidate(live)
@@ -7376,15 +7438,38 @@ export class SidecarServer {
       fail(recipientsLine(chosen, defined));
       return;
     }
+    // Away and out-of-usage recipients: the message is held for them, as a
+    // direct session_send holds it, unless `hold` is false (then skipped).
+    // One without an identity cannot be held: it is skipped.
+    const hold = request.hold !== false;
+    const heldFor: { candidate: FanOutCandidate; identity: string; skip: FanOutSkip }[] = [];
+    const skipped: FanOutSkip[] = [];
+    chosen.skipped.forEach((skip, index) => {
+      const unavailable = chosen.unavailable[index];
+      const identity =
+        unavailable === undefined ? undefined : identities.get(unavailable.sessionId);
+      if (hold && unavailable !== undefined && identity !== undefined) {
+        heldFor.push({ candidate: unavailable, identity, skip });
+      } else {
+        skipped.push(skip);
+      }
+    });
     const multicastId = newMulticastId();
+    const sent = chosen.recipients.map((recipient) => recipient.name);
     const result = {
       id: multicastId,
       target,
-      recipients: chosen.recipients.map((recipient) => recipient.name),
-      skipped: chosen.skipped.map(skipText),
-      line: recipientsLine(chosen, defined),
+      recipients: sent,
+      ...(heldFor.length > 0 && { held: heldFor.map((held) => skipText(held.skip)) }),
+      skipped: skipped.map(skipText),
+      line: multicastLine(
+        sent,
+        heldFor.map((held) => held.skip),
+        skipped,
+      ),
     };
-    if (chosen.recipients.length === 0) {
+    const reached = chosen.recipients.length + heldFor.length;
+    if (reached === 0) {
       this.#log(`multicast (${target}): no recipient`);
       this.#write(connection, {
         type: "response",
@@ -7394,7 +7479,9 @@ export class SidecarServer {
       });
       return;
     }
-    const handOff = await this.#handOffFor(connection, request, chosen.recipients.length, fail);
+    // One hand-off for all of them: kept until each (the held ones too) has
+    // fetched every file, or it expires.
+    const handOff = await this.#handOffFor(connection, request, reached, fail);
     if (handOff === null) {
       return;
     }
@@ -7404,6 +7491,12 @@ export class SidecarServer {
       const identity = this.#identities.get(recipient.sessionId)?.id;
       if (identity !== undefined) {
         received.add(identity);
+      }
+    }
+    for (const held of heldFor) {
+      received.add(held.identity);
+      if (held.candidate.attached) {
+        received.add(held.candidate.sessionId);
       }
     }
     const sender = this.#peerSender(sessionId, connection);
@@ -7420,30 +7513,40 @@ export class SidecarServer {
     });
     const role = "roles" in to ? namedRole(to.roles) : undefined;
     const sentAt = Date.now();
+    const eventFor = (
+      recipient: FanOutCandidate,
+    ): Extract<SessionEvent, { type: "session-message" }> => ({
+      type: "session-message",
+      from: sender,
+      text: request.text,
+      sentAt,
+      ...handOff,
+      multicast: {
+        id: multicastId,
+        target,
+        recipients: result.recipients,
+        ...(result.held !== undefined && { held: result.held }),
+        skipped: result.skipped,
+      },
+      ...(role !== undefined && recipient.roles.includes(role) && { role }),
+    });
     for (const recipient of chosen.recipients) {
       const session = this.#attachments.attachedSession(recipient.sessionId);
       if (session === undefined) {
         continue;
       }
-      this.#write(session.connection, {
-        type: "event",
-        event: {
-          type: "session-message",
-          from: sender,
-          text: request.text,
-          sentAt,
-          ...handOff,
-          multicast: {
-            id: multicastId,
-            target,
-            recipients: result.recipients,
-            skipped: result.skipped,
-          },
-          ...(role !== undefined && recipient.roles.includes(role) && { role }),
-        },
-      });
+      this.#write(session.connection, { type: "event", event: eventFor(recipient) });
     }
-    this.#log(`multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s)`);
+    for (const held of heldFor) {
+      this.#hold(held.identity, { heldEvent: { ...eventFor(held.candidate), held: true } });
+      if (held.candidate.attached) {
+        // Attached but out of usage: it gets the message once it has usage again.
+        this.#heldUntilHeadroom.add(held.identity);
+      }
+    }
+    this.#log(
+      `multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s), held for ${heldFor.length}`,
+    );
     this.#write(connection, {
       type: "response",
       id,

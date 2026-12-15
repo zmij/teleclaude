@@ -84,6 +84,8 @@ export interface FanOutSkip {
 export interface FanOutRecipients {
   recipients: FanOutCandidate[];
   skipped: FanOutSkip[];
+  /** The candidates skipped, in the order of `skipped` (a multicast holds the message for them). */
+  unavailable: FanOutCandidate[];
   /** Roles the prefix named that the bot config doesn't define (then nobody gets it). */
   unknownRoles: string[];
 }
@@ -106,7 +108,7 @@ export function fanOutRecipients(
       (role) => role !== GENERIC_ROLE && (!ROLE_NAME.test(role) || !defined.has(role)),
     );
     if (unknownRoles.length > 0) {
-      return { recipients: [], skipped: [], unknownRoles };
+      return { recipients: [], skipped: [], unavailable: [], unknownRoles };
     }
   }
   const matches = (candidate: FanOutCandidate): boolean => {
@@ -119,6 +121,7 @@ export function fanOutRecipients(
   };
   const recipients: FanOutCandidate[] = [];
   const skipped: FanOutSkip[] = [];
+  const unavailable: FanOutCandidate[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
     if (seen.has(candidate.sessionId) || !matches(candidate)) {
@@ -127,7 +130,9 @@ export function fanOutRecipients(
     seen.add(candidate.sessionId);
     if (!candidate.attached) {
       skipped.push({ name: candidate.name, reason: "away" });
+      unavailable.push(candidate);
     } else if (!candidate.headroom) {
+      unavailable.push(candidate);
       skipped.push({
         name: candidate.name,
         reason: "out-of-usage",
@@ -137,7 +142,7 @@ export function fanOutRecipients(
       recipients.push(candidate);
     }
   }
-  return { recipients, skipped, unknownRoles: [] };
+  return { recipients, skipped, unavailable, unknownRoles: [] };
 }
 
 /** "review (away)", "qa (out of usage until 14:00)". */
