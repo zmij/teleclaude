@@ -22,10 +22,12 @@
 // Add data-issues="https://github.com/<owner>/<repo>/issues/" to the <ol> to link #123.
 // Multi-line text keeps its line breaks.
 // kind "topic" draws a divider naming a forum topic (text is its name).
-// Text is set as text, never as HTML. Messages appear one by one; all at once when motion is
-// reduced or the list is static.
+// Text is set as text, never as HTML. Messages appear one by one and the chat plays again after
+// a pause while it stays in view; all at once when motion is reduced or the list is static.
 (() => {
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const HOLD = 6000; // how long a played chat stays whole before it plays again
+  const CLEAR = 700; // the pause between clearing it and the first message
 
   // `code` becomes <code>; with an issue base, #123 becomes a link to that issue.
   let issueBase = "";
@@ -123,29 +125,48 @@
     list.append(...items);
     if (reduce || "static" in list.dataset) continue;
     list.classList.add("animate");
-    // Reveal when the chat scrolls into view, not all at page load.
+    // Reveal when the chat scrolls into view, not all at page load; once it has played, hold it
+    // for a while, clear it and play it again, for as long as it stays in view.
+    let visible = false;
+    let timer = 0;
+    const later = (fn, ms) => {
+      timer = setTimeout(fn, ms);
+    };
     const play = () => {
       let i = 0;
       const step = () => {
         if (i < items.length) {
           items[i++].classList.add("on");
-          setTimeout(step, i === 1 ? 300 : 900);
+          later(step, i === 1 ? 300 : 900);
+        } else {
+          later(restart, HOLD);
         }
       };
       step();
     };
+    const restart = () => {
+      timer = 0;
+      if (!visible) return; // plays again when it comes back into view
+      for (const item of items) item.classList.remove("on");
+      later(play, CLEAR);
+    };
     if ("IntersectionObserver" in window) {
+      let started = false;
       const io = new IntersectionObserver(
         (entries) => {
-          if (entries.some((e) => e.isIntersecting)) {
-            io.disconnect();
+          visible = entries.some((e) => e.isIntersecting);
+          if (visible && !started) {
+            started = true;
             play();
+          } else if (visible && timer === 0) {
+            restart();
           }
         },
         { threshold: 0.25 },
       );
       io.observe(list);
     } else {
+      visible = true;
       play();
     }
   }
