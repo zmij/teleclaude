@@ -25001,7 +25001,7 @@ var require_jpeg_js = __commonJS({
 
 // src/sidecar/main.ts
 import { readFileSync as readFileSync6, statSync as statSync3 } from "node:fs";
-import { rm as rm12 } from "node:fs/promises";
+import { rm as rm13 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
@@ -32319,7 +32319,8 @@ function encodeSpanLine(span, resource, scope2) {
 __name(encodeSpanLine, "encodeSpanLine");
 
 // src/sidecar/app.ts
-import { stat as stat14 } from "node:fs/promises";
+import { mkdtemp as mkdtemp4, readFile as readFile11, rm as rm12, stat as stat14 } from "node:fs/promises";
+import { tmpdir as tmpdir6 } from "node:os";
 import path24 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -46976,6 +46977,8 @@ var ExtensionHost = class {
   #routeTypes = /* @__PURE__ */ new Map();
   #sources = /* @__PURE__ */ new Set();
   #pages = /* @__PURE__ */ new Map();
+  /** Documents extensions wait for from the owner (takeOwnerDocument). */
+  #claims = /* @__PURE__ */ new Set();
   constructor(deps) {
     this.#deps = deps;
   }
@@ -47076,7 +47079,9 @@ var ExtensionHost = class {
       bot: {
         name: deps.bot.name,
         ownerId: deps.bot.ownerId,
-        hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess")
+        hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess"),
+        ...deps.bot.publicUrl !== void 0 && { publicUrl: deps.bot.publicUrl },
+        ...deps.bot.config !== void 0 && { config: deps.bot.config }
       },
       config,
       log: {
@@ -47185,7 +47190,14 @@ var ExtensionHost = class {
       },
       telegram: {
         send: /* @__PURE__ */ __name((chatId, text5, options = {}) => deps.telegram.send(chatId, text5, { ...options, ...withButtons(name, options) }), "send"),
-        owner: /* @__PURE__ */ __name((text5, options = {}) => deps.telegram.send(deps.bot.ownerId, text5, { ...options, ...withButtons(name, options) }), "owner")
+        owner: /* @__PURE__ */ __name((text5, options = {}) => deps.telegram.send(deps.bot.ownerId, text5, { ...options, ...withButtons(name, options) }), "owner"),
+        ownerFile: /* @__PURE__ */ __name(async (file, caption) => {
+          if (deps.telegram.sendFile === void 0) {
+            throw new Error("this bot can't send files to extensions' owners");
+          }
+          return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
+        }, "ownerFile"),
+        takeOwnerDocument: /* @__PURE__ */ __name((claim) => host.#claim(name, claim), "takeOwnerDocument")
       },
       status: /* @__PURE__ */ __name((report) => {
         loaded.status = report;
@@ -47287,7 +47299,88 @@ var ExtensionHost = class {
       queue: /* @__PURE__ */ __name((target) => this.#deps.router.queueCounts(sourceName).get(target) ?? { queued: 0, dropped: 0 }, "queue")
     };
   }
+  #claim(extension, claim) {
+    let settle;
+    const document2 = new Promise((resolve2, reject) => {
+      settle = /* @__PURE__ */ __name((taken, error2) => {
+        clearTimeout(pending3.timer);
+        this.#claims.delete(pending3);
+        if (error2 !== void 0) {
+          reject(error2);
+        } else {
+          resolve2(taken);
+        }
+      }, "settle");
+    });
+    const pending3 = {
+      extension,
+      claim,
+      settle: /* @__PURE__ */ __name((taken, error2) => settle(taken, error2), "settle"),
+      timer: setTimeout(() => settle(void 0), claim.timeoutMs)
+    };
+    pending3.timer.unref?.();
+    this.#claims.add(pending3);
+    return { document: document2, cancel: /* @__PURE__ */ __name(() => settle(void 0), "cancel") };
+  }
   // What the sidecar asks.
+  /**
+   * Takes a message that an extension is waiting for (takeOwnerDocument): a
+   * document from the owner in their private chat. True when taken: the
+   * sidecar then neither stores nor routes it. The message is deleted from
+   * Telegram first, then its file is read into memory for the extension.
+   */
+  async takeDocument(message) {
+    if (this.#claims.size === 0 || message.document === void 0 || message.chat.type !== "private" || message.from?.id !== this.#deps.bot.ownerId) {
+      return false;
+    }
+    const document2 = message.document;
+    const pending3 = [...this.#claims].find((claim) => claim.claim.accepts(document2.file_name));
+    if (pending3 === void 0) {
+      return false;
+    }
+    let deleted = false;
+    try {
+      if (this.#deps.telegram.deleteMessage === void 0) {
+        throw new Error("no way to delete messages");
+      }
+      await this.#deps.telegram.deleteMessage(message.chat.id, message.message_id);
+      deleted = true;
+    } catch (error2) {
+      this.#deps.events.warn(
+        "extension.document_not_deleted",
+        "couldn't delete a claimed document",
+        {
+          extension: pending3.extension,
+          error: error2.message
+        }
+      );
+    }
+    if (document2.file_size !== void 0 && document2.file_size > pending3.claim.maxBytes) {
+      pending3.settle(
+        void 0,
+        new Error(`the file is larger than ${pending3.claim.maxBytes} bytes`)
+      );
+      return true;
+    }
+    try {
+      if (this.#deps.telegram.download === void 0) {
+        throw new Error("no way to download files");
+      }
+      const bytes2 = await this.#deps.telegram.download(document2.file_id);
+      if (bytes2.length > pending3.claim.maxBytes) {
+        throw new Error(`the file is larger than ${pending3.claim.maxBytes} bytes`);
+      }
+      pending3.settle({
+        bytes: bytes2,
+        ...document2.file_name !== void 0 && { fileName: document2.file_name },
+        ...message.caption !== void 0 && { caption: message.caption },
+        deleted
+      });
+    } catch (error2) {
+      pending3.settle(void 0, error2);
+    }
+    return true;
+  }
   /** The endpoint at a path under the base path, if an extension declared one. */
   endpoint(subPath) {
     return this.#endpoints.get(subPath)?.definition;
@@ -55391,6 +55484,11 @@ var SidecarServer = class {
             name: this.#identities.get(sessionId)?.name
           },
           roles: this.rolesOf(identity).held,
+          // The owner's own sessions (this OS user's, or a trusted one's): owner-only tools ask.
+          owner: (() => {
+            const principal = this.#principalOf(connection);
+            return principal.kind === "local" || principal.kind === "shared" && this.#isTrusted(principal);
+          })(),
           maySendTo: /* @__PURE__ */ __name((chatId) => this.#options.canSendTo(chatId), "maySendTo")
         };
         const extensionAnswer = hosted === void 0 ? { text: "this bot has no extensions", error: true } : request.type === "extension-call" ? await hosted.call(request.tool, request.input, caller) : { text: await hosted.command(request.extension, request.line, caller) };
@@ -68682,6 +68780,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (bot.setupMode) {
       return handleSetup(received);
     }
+    if (await extensions.takeDocument(received)) {
+      return;
+    }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
     const message = await moveTagged(withMovedReply(received));
@@ -69510,8 +69611,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "post"),
     now
   });
+  const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
   const extensions = new ExtensionHost({
-    bot: { name: bot.name, ownerId: bot.ownerId, fileKey: bot.fileKey },
+    bot: {
+      name: bot.name,
+      ownerId: bot.ownerId,
+      fileKey: bot.fileKey,
+      ...bot.webhooks !== void 0 && bot.apps !== void 0 && { publicUrl: bot.apps.publicUrl },
+      // Where its section is written, for an extension that adds to it (a GitHub App it created).
+      ...bot.managedBy === void 0 && configSection !== void 0 && {
+        config: {
+          file: deps.configFile ?? defaultConfigPath(),
+          section: [configSection, bot.configName]
+        }
+      }
+    },
     hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),
     storeFile: store.file,
     sections: bot.extensions ?? [],
@@ -69537,6 +69651,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           id: app.id,
           title: app.title,
           isolation: app.spec.isolation,
+          ...apps !== void 0 && { url: apps.url(app) },
           discarded: app.discardedAt !== void 0,
           routes: Object.entries(app.spec.routes).flatMap(
             ([name, route2]) => route2.handler.type === "extension" ? [{ name, type: route2.handler.routeType, params: route2.handler.params }] : []
@@ -69571,7 +69686,30 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           by: "sidecar"
         });
         return messageIds;
-      }, "send")
+      }, "send"),
+      sendFile: /* @__PURE__ */ __name(async (chatId, file, caption) => {
+        const messageIds = await telegram.sendMedia(chatId, [{ path: file, kind: "document" }], {
+          ...caption !== void 0 && { caption },
+          silent: true
+        });
+        recordSent({ chatId, threadId: void 0, messageIds, text: caption ?? "", by: "sidecar" });
+        return messageIds;
+      }, "sendFile"),
+      // A claimed document (a key the owner hands over): read through a private
+      // temporary folder, never into the store's media folder.
+      download: /* @__PURE__ */ __name(async (fileId) => {
+        const dir = await mkdtemp4(path24.join(tmpdir6(), "teleclaude-claim-"));
+        try {
+          const file = path24.join(dir, "document");
+          await telegram.downloadFile(fileId, file);
+          return await readFile11(file);
+        } finally {
+          await rm12(dir, { recursive: true, force: true });
+        }
+      }, "download"),
+      deleteMessage: /* @__PURE__ */ __name(async (chatId, messageId) => {
+        await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+      }, "deleteMessage")
     }
   });
   const topicQueue = new TopicQueue({
@@ -71090,7 +71228,7 @@ async function main() {
     return 0;
   }
   try {
-    await rm12(paths.socket, { force: true });
+    await rm13(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.fileKey));
     let shutdown = /* @__PURE__ */ __name(() => {
     }, "shutdown");
@@ -71143,7 +71281,7 @@ async function main() {
     await sidecar.stop();
     metrics.close();
     store.close();
-    await rm12(paths.socket, { force: true });
+    await rm13(paths.socket, { force: true });
     return 0;
   } finally {
     await lock.release();

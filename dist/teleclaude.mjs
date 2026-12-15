@@ -14646,6 +14646,13 @@ var USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
+  teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
+                    [--mode exposed|local|manual] [--sign-in-apps <id,...>] [--no-wait]
+      Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
+      GitHub extension: it saves the App's key, adds the App to the bot's config and
+      tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
+  teleclaude github-app status --flow <id> [--bot <name>]
+      Where a started flow is.
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
@@ -14784,6 +14791,56 @@ function parseCredentialArgs(command, rest) {
   return { kind: command, credential };
 }
 __name(parseCredentialArgs, "parseCredentialArgs");
+function parseGithubAppArgs(rest) {
+  const [action, ...more] = rest;
+  if (action !== "create" && action !== "status") {
+    return { kind: "error", message: "github-app takes create or status" };
+  }
+  const args = { action };
+  const lists = /* @__PURE__ */ __name((value) => value.split(",").filter((item) => item !== ""), "lists");
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index];
+    if (arg === "--no-wait") {
+      args.noWait = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    const known2 = [
+      "--bot",
+      "--session",
+      "--name",
+      "--preset",
+      "--org",
+      "--mode",
+      "--sign-in-apps",
+      "--flow"
+    ];
+    if (!arg.startsWith("--") || !known2.includes(name)) {
+      return { kind: "error", message: `github-app: unknown option "${arg}"` };
+    }
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: `github-app: ${name} needs a value` };
+    }
+    if (name === "--bot") args.bot = value;
+    else if (name === "--session") args.session = value;
+    else if (name === "--name") args.name = value;
+    else if (name === "--preset") args.presets = lists(value);
+    else if (name === "--org") args.org = value;
+    else if (name === "--mode") args.mode = value;
+    else if (name === "--sign-in-apps") args.signInApps = lists(value);
+    else args.flow = value;
+  }
+  if (action === "create" && args.name === void 0) {
+    return { kind: "error", message: "github-app create: --name names the App" };
+  }
+  if (action === "status" && args.flow === void 0) {
+    return { kind: "error", message: "github-app status: --flow names the flow" };
+  }
+  return { kind: "github-app", githubApp: args };
+}
+__name(parseGithubAppArgs, "parseGithubAppArgs");
 function parseServiceArgs(rest) {
   const [action, ...more] = rest;
   const help = /* @__PURE__ */ __name((arg) => arg === "--help" || arg === "-h" || arg === "help", "help");
@@ -14933,6 +14990,9 @@ function parseArgs(argv) {
   }
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
+  }
+  if (command === "github-app") {
+    return parseGithubAppArgs(rest);
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);
@@ -18162,6 +18222,67 @@ async function githubToken(args, deps) {
 }
 __name(githubToken, "githubToken");
 
+// src/wrapper/github-app.ts
+var APP_CREATE_TOOL = "github_app_create";
+var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired"]);
+async function githubApp(args, deps) {
+  const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
+  if (sessionId === void 0 || sessionId === "") {
+    deps.err(
+      "teleclaude github-app: no session: run it in a Claude Code session attached to the bot (or name one with --session)"
+    );
+    return 1;
+  }
+  const ask = /* @__PURE__ */ __name(async (input) => {
+    try {
+      const answer = await deps.ask(args.bot, sessionId, APP_CREATE_TOOL, input);
+      if (answer.error === true) {
+        deps.err(`teleclaude github-app: ${answer.text}`);
+        return void 0;
+      }
+      return answer;
+    } catch (error) {
+      deps.err(`teleclaude github-app: ${error.message}`);
+      return void 0;
+    }
+  }, "ask");
+  let flow = args.flow;
+  if (args.action === "create") {
+    const started = await ask({
+      name: args.name,
+      ...args.presets !== void 0 && { presets: args.presets },
+      ...args.org !== void 0 && { org: args.org },
+      ...args.mode !== void 0 && { mode: args.mode },
+      ...args.signInApps !== void 0 && { sign_in_apps: args.signInApps }
+    });
+    if (started === void 0) {
+      return 1;
+    }
+    deps.out(started.text);
+    flow = typeof started.data?.flow === "string" ? started.data.flow : void 0;
+    if (flow === void 0 || args.noWait === true) {
+      return 0;
+    }
+  }
+  let last = "";
+  for (; ; ) {
+    const answer = await ask({ flow });
+    if (answer === void 0) {
+      return 1;
+    }
+    const status2 = answer.data?.status;
+    if (answer.text !== last && (args.action === "status" || status2 !== "waiting")) {
+      deps.out(answer.text);
+      last = answer.text;
+    }
+    if (args.action === "status" || typeof status2 === "string" && DONE.has(status2)) {
+      return status2 === "failed" || status2 === "expired" ? 1 : 0;
+    }
+    await deps.sleep(deps.pollMs ?? 3e3);
+  }
+}
+__name(githubApp, "githubApp");
+
 // src/wrapper/link.ts
 function formatOf(options) {
   return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
@@ -20459,6 +20580,16 @@ ${parsed.usage ?? USAGE}
       return gitCredential(parsed.credential, credentialDeps());
     case "github-token":
       return githubToken(parsed.credential, credentialDeps());
+    case "github-app":
+      return githubApp(parsed.githubApp, {
+        env: process.env,
+        out: /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
+`), "out"),
+        err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
+`), "err"),
+        ask: callExtensionTool,
+        sleep: /* @__PURE__ */ __name((ms) => new Promise((resolve) => setTimeout(resolve, ms)), "sleep")
+      });
     case "service":
       return service(parsed.service, serviceDeps());
     case "proxy":
@@ -20724,32 +20855,29 @@ function credentialDeps() {
     out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err"),
-    ask: /* @__PURE__ */ __name(async (bot, sessionId, input) => {
-      const target = await resolveTarget(void 0, bot);
-      let connection;
-      try {
-        connection = await connectToBot(target.bot);
-      } catch (error) {
-        if (error instanceof SidecarError) {
-          throw error;
-        }
-        throw new Error(`no sidecar is running for bot ${target.bot.name}`);
-      }
-      try {
-        const reply = await connection.request({
-          type: "extension-call",
-          sessionId,
-          tool: TOKEN_TOOL,
-          input
-        });
-        return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
-      } finally {
-        connection.close();
-      }
-    }, "ask")
+    ask: /* @__PURE__ */ __name((bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input), "ask")
   };
 }
 __name(credentialDeps, "credentialDeps");
+async function callExtensionTool(bot, sessionId, tool, input) {
+  const target = await resolveTarget(void 0, bot);
+  let connection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      throw error;
+    }
+    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
+    return reply.extensionAnswer ?? { text: "the bot gave no answer", error: true };
+  } finally {
+    connection.close();
+  }
+}
+__name(callExtensionTool, "callExtensionTool");
 async function shareDeps() {
   const configFile = defaultConfigPath();
   return {
