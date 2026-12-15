@@ -15,7 +15,8 @@
 
 /** How the `claude plugin` CLI is run: arguments only, never a shell. */
 export interface PluginCli {
-  run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** `input`, when given, is written to its stdin (secrets go there, never in the arguments). */
+  run(args: string[], input?: string): Promise<{ code: number; stdout: string; stderr: string }>;
 }
 
 /** An installed plugin, as `claude plugin list --json` reports it. */
@@ -25,6 +26,8 @@ export interface InstalledPlugin {
   version: string;
   enabled: boolean;
   scope: string;
+  /** It declares options (`userConfig`): `claude plugin configure` sets them. */
+  hasOptions?: boolean;
 }
 
 /** A configured marketplace, or one the CLI offers plugins from without listing it. */
@@ -202,7 +205,7 @@ export const HARNESS_USAGE = [
   "/plugin update [name|all]: update from their marketplaces",
   "/plugin enable <name>, /plugin disable <name>",
   "/plugin search <words>: the marketplaces' plugins that match, to install",
-  "/plugin install <name[@marketplace]> [user|project|local]: install one (user by default)",
+  "/plugin install <name[@marketplace]> [user|project|local]: install one (user by default), then set its options",
   "/plugin marketplace [list]: the marketplaces",
   "/plugin marketplace add <owner/repo|url|path>",
   "/plugin marketplace remove <name>",
@@ -235,6 +238,7 @@ export async function listPlugins(cli: PluginCli): Promise<InstalledPlugin[]> {
       version: typeof value.version === "string" ? value.version : "unknown",
       enabled: value.enabled === true,
       scope: typeof value.scope === "string" ? value.scope : "user",
+      ...(value.hasUserConfig === true && { hasOptions: true }),
     });
   }
   return plugins;
@@ -470,19 +474,91 @@ export function searchAvailable(plugins: AvailablePlugin[], query: string): Avai
 }
 
 /**
+ * The command a marketplace declares to install a plugin (a command source,
+ * or the headersHelper that fetches its archive), as `claude plugin install
+ * --json` shows it. Accepting it takes a person: the CLI runs it only with
+ * `--accept-command` naming this `sha256`, for exactly this command and
+ * catalog.
+ */
+export interface ShownCommand {
+  kind: string;
+  command: string;
+  mode?: string;
+  sha256: string;
+}
+
+export interface InstallResult {
+  text: string;
+  changed: boolean;
+  /** The plugin's id: installed now, already, or waiting for its command to be accepted. */
+  id?: string;
+  /** The command the marketplace declares, waiting for the owner to accept it. */
+  shown?: ShownCommand;
+  /** With `accept`: the command changed since it was shown, and `shown` is the new one. */
+  commandChanged?: boolean;
+  /** How many of its options are not set after an install. */
+  unsetOptions?: number;
+}
+
+/** What `claude plugin install --json` printed: its last line that is a JSON object. */
+function installJson(stdout: string): Record<string, unknown> | undefined {
+  const lines = stdout.split("\n").reverse();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Not the result line.
+    }
+  }
+  return undefined;
+}
+
+function shownCommand(value: unknown): ShownCommand | undefined {
+  const shown = value as Record<string, unknown> | null | undefined;
+  if (
+    shown === null ||
+    typeof shown !== "object" ||
+    typeof shown.command !== "string" ||
+    typeof shown.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(shown.sha256)
+  ) {
+    return undefined;
+  }
+  return {
+    kind: typeof shown.kind === "string" ? shown.kind : "command",
+    command: shown.command,
+    ...(typeof shown.mode === "string" && { mode: shown.mode }),
+    sha256: shown.sha256,
+  };
+}
+
+/**
  * Installs a plugin the marketplaces offer, in a scope (Claude Code's
  * default, user, when none is named). The name is checked against what is
- * on offer first. A marketplace-declared install command is not accepted
- * from here (no `-y`): the CLI refuses it without a person at a terminal,
- * and the answer gives its reason.
+ * on offer first. A plugin whose marketplace declares a command to install
+ * it comes back with that command (`shown`) and nothing run: the owner sees
+ * it and may accept it, and only then is the install run again with
+ * `accept`, its sha256, which the CLI takes for exactly that command. Never
+ * `-y`.
  */
 export async function installPlugin(
   cli: PluginCli,
   name: string,
   scope: InstallScope = "user",
-): Promise<{ text: string; changed: boolean; id?: string }> {
+  accept?: string,
+): Promise<InstallResult> {
   if (!PLUGIN_NAME.test(name)) {
     return { text: `${name} isn't a plugin's name.`, changed: false };
+  }
+  if (accept !== undefined && !/^[0-9a-f]{64}$/.test(accept)) {
+    return { text: "That isn't a command's sha256.", changed: false };
   }
   const installed = findPlugin(await listPlugins(cli), name);
   if (installed !== undefined) {
@@ -509,11 +585,52 @@ export async function installPlugin(
       changed: false,
     };
   }
-  const result = await cli.run(["plugin", "install", plugin.id, "--scope", scope]);
-  if (result.code !== 0) {
-    return { text: `⚠️ ${plugin.id}: ${failure("install", result)}`, changed: false };
+  const result = await cli.run([
+    "plugin",
+    "install",
+    plugin.id,
+    "--scope",
+    scope,
+    "--json",
+    ...(accept === undefined ? [] : ["--accept-command", accept]),
+  ]);
+  const json = installJson(result.stdout);
+  if (result.code === 0 && (json === undefined || json.outcome === "ok")) {
+    const unset = typeof json?.unsetOptionCount === "number" ? json.unsetOptionCount : undefined;
+    return {
+      text: `✓ ${plugin.id} installed (${scope}).`,
+      changed: true,
+      id: plugin.id,
+      ...(unset !== undefined && { unsetOptions: unset }),
+    };
   }
-  return { text: `✓ ${plugin.id} installed (${scope}).`, changed: true, id: plugin.id };
+  const shown = shownCommand(json?.shownCommand);
+  const said = typeof json?.message === "string" ? json.message : undefined;
+  if (shown !== undefined) {
+    const matched = (json?.shownCommand as { acceptCommandMatched?: unknown } | undefined)
+      ?.acceptCommandMatched;
+    if (accept !== undefined && matched === true) {
+      // Accepted, and still not run: the CLI says why (inside a Claude Code session, say).
+      return {
+        text: `⚠️ ${plugin.id}: install failed (exit ${result.code})${said === undefined ? "" : `: ${firstLine(said)}`}`,
+        changed: false,
+      };
+    }
+    return {
+      text: said ?? `${plugin.id} is installed by running a command on this machine.`,
+      changed: false,
+      id: plugin.id,
+      shown,
+      ...(accept !== undefined && { commandChanged: true }),
+    };
+  }
+  if (said !== undefined) {
+    return {
+      text: `⚠️ ${plugin.id}: install failed (exit ${result.code}): ${firstLine(said)}`,
+      changed: false,
+    };
+  }
+  return { text: `⚠️ ${plugin.id}: ${failure("install", result)}`, changed: false };
 }
 
 /** The marketplaces as the chat shows them. */
@@ -585,11 +702,14 @@ function parseJson(text: string, what: string): unknown {
   }
 }
 
-function firstLine(text: string): string {
+export function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
 }
 
-function failure(what: string, result: { code: number; stdout: string; stderr: string }): string {
+export function failure(
+  what: string,
+  result: { code: number; stdout: string; stderr: string },
+): string {
   const said = firstLine(result.stderr) || firstLine(result.stdout);
   return `${what} failed (exit ${result.code})${said === "" ? "" : `: ${said}`}`;
 }

@@ -660,6 +660,12 @@ export interface SidecarServerOptions {
    */
   onWrapperCommandsChange?: (offered: boolean) => void;
   /**
+   * Deletes the owner's message in their private chat (in a topic, when
+   * `threadId`) from Telegram and blanks its text in the store: it held a
+   * secret (`wrap-redact`). Resolves false when it isn't such a message.
+   */
+  redactOwnerMessage?: (messageId: number, threadId: number | undefined) => Promise<boolean>;
+  /**
    * Called when the front desk (the oldest attached session) changes: its
    * label and session id, or undefined when none is attached.
    */
@@ -5552,6 +5558,34 @@ export class SidecarServer {
             attached: this.#attachments.canSend(sessionId),
           },
         });
+        return;
+      }
+      case "wrap-redact": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper redacts");
+          return;
+        }
+        const redact = this.#options.redactOwnerMessage;
+        if (redact === undefined) {
+          this.#respond(connection, id, "bad-request", "this sidecar can't redact messages");
+          return;
+        }
+        try {
+          if (!(await redact(request.messageId, wrapper.threadId))) {
+            this.#respond(
+              connection,
+              id,
+              "bad-request",
+              "not one of the owner's messages in this session's chat",
+            );
+            return;
+          }
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", (error as Error).message);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "wrap-check": {

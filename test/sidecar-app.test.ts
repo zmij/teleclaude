@@ -1653,6 +1653,54 @@ describe("sidecar with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).not.toContain("reload_plugins"));
   });
 
+  it("deletes the owner's message with a secret for the session's wrapper, and blanks it in the store", async () => {
+    await attachedSession("a");
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    const wrapped: SessionEvent[] = [];
+    wrapper.onEvent((event) => wrapped.push(event));
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    const secret = dm(OWNER, "sk-FAKE-secret");
+    await telegram.receive(secret);
+    await vi.waitFor(() =>
+      expect(wrapped.some((e) => e.type === "message" && e.text === "sk-FAKE-secret")).toBe(true),
+    );
+    const text = () => {
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      try {
+        return db
+          .prepare("SELECT text, deleted_at FROM messages WHERE chat_id = ? AND message_id = ?")
+          .get(OWNER, secret.message_id) as { text: string | null; deleted_at: number | null };
+      } finally {
+        db.close();
+      }
+    };
+    expect(text().text).toBe("sk-FAKE-secret");
+
+    // Only the session's wrapper, only the owner's messages.
+    await expect(
+      request({ type: "wrap-redact", sessionId: "a", messageId: secret.message_id }),
+    ).rejects.toThrow(/only the session's wrapper/);
+    const other = dm(FRIEND, "not the owner's");
+    await telegram.receive(other);
+    await expect(
+      wrapper.request({ type: "wrap-redact", sessionId: "a", messageId: other.message_id }),
+    ).rejects.toThrow(/not one of the owner's messages/);
+
+    await wrapper.request({ type: "wrap-redact", sessionId: "a", messageId: secret.message_id });
+    expect(telegram.apiCalls).toContainEqual({
+      method: "deleteMessage",
+      params: { chat_id: OWNER, message_id: secret.message_id },
+    });
+    expect(text().text).toBeNull();
+    expect(text().deleted_at).not.toBeNull();
+    expect(
+      store
+        .history({ chatId: OWNER, range: { kind: "last", count: 20 }, limit: 20 })
+        .messages.some((m) => m.text?.includes("sk-FAKE-secret")),
+    ).toBe(false);
+  });
+
   it("refuses project commands that clash with teleclaude's own", async () => {
     await attachedSession("a");
     await expect(

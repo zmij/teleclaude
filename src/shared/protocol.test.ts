@@ -28,6 +28,7 @@ describe("parseRequest", () => {
     { id: 11, type: "wrap", sessionId: "s", name: "project" },
     { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
     { id: 17, type: "wrap", sessionId: "s", name: "project", harness: true },
+    { id: 18, type: "wrap-redact", sessionId: "s", messageId: 42 },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
     { id: 15, type: "wrap-check", sessionId: "s" },
     { id: 16, type: "wrap-check", sessionId: "s", notify: true },
@@ -168,6 +169,9 @@ describe("parseRequest", () => {
     expect(() =>
       parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "p", harness: "yes" }),
     ).toThrow(/harness/);
+    expect(() =>
+      parseRequest({ id: 1, type: "wrap-redact", sessionId: "s", messageId: -1 }),
+    ).toThrow(/messageId/);
   });
 
   it("takes only a spawn lifetime as a wrapper's spawn default", () => {

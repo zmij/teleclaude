@@ -369,14 +369,48 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
   topic, and only the wrapped session's topic takes them.
 - The wrapper runs `claude plugin ...` itself, the same `claude` it runs the session with and its
   environment, with `execFile` (no shell), one command at a time, and names checked against
-  `claude plugin list --json`. It never passes `-y` (nor `--accept-command`): an install or update
-  that needs a marketplace-declared command confirmed fails with the CLI's reason, for a person at a
-  terminal. teleclaude is never disabled or uninstalled from the chat it carries, nor the
+  `claude plugin list --json`. It never passes `-y`. teleclaude is never disabled or uninstalled
+  from the chat it carries, nor the
   marketplace it comes from removed, and Claude Code's own plugins (`@builtin`, synced) are not
   updated or removed. A plugin change applies once the session reloads its
   plugins; a teleclaude update also restarts the wrapper itself between turns, as any update does.
-- Not yet: a plugin's `userConfig` options at install (`--config`; `claude plugin configure`
-  sets them in a terminal), other harness commands, and the session's skills as commands.
+- **A command the marketplace declares:** a plugin whose marketplace installs it by running a
+  command (a command source) or fetches its archive through one (a headersHelper) isn't installed
+  until a person accepts that command. The wrapper runs `claude plugin install <id> --scope <scope>
+  --json`; such an install fails without running anything and reports `shownCommand` (`kind`,
+  `command`, `mode`, `sha256`; checked with Claude Code 2.1.341). The menu shows the command
+  exactly as reported, with Accept and install and Cancel; Accept runs the install again with
+  `--accept-command <sha256>`, which the CLI takes for exactly that command and that catalog. The
+  hash stays in the menu's memory (a button's data is too short for it, and carries only the menu's
+  number). If the marketplace changed the command meanwhile, the CLI refuses
+  (`acceptCommandMatched: false`) and runs nothing; the menu says so and shows the new command. A
+  command over 3,000 characters isn't shown (it wouldn't fit a message whole): it is left to a
+  terminal. The CLI ignores `--accept-command` inside a Claude Code session (it says so; the menu
+  shows its words and doesn't ask again). A wrapper run as a service or from a terminal is outside
+  one; one started from inside a Claude Code session (its environment says so) is not, and there
+  accepting is left to a terminal. An update still never accepts a changed command.
+- **Plugin options:** a plugin declares options in its manifest's `userConfig` (`type` string,
+  number, boolean, directory or file; `title`, `description`, `required`, `default`, `sensitive`,
+  `multiple`, `options` for a string's choices, `min` and `max` for a number). Claude Code keeps the
+  values itself: non-sensitive ones under `pluginConfigs.<id>.options` in the user settings,
+  sensitive ones in its secure storage (on Linux, the credentials file in its config folder). The
+  wrapper never writes either. `claude plugin configure <id> --json` gives the schema, the values
+  (a sensitive one always blank), `choices`, `configured` and `unconfigured`; `claude plugin
+  configure <id> --values-stdin --json` takes a JSON object of single-line strings on stdin, checks
+  each against the schema and stores it as `/plugin configure` does, or answers `refused` with
+  the option and the reason. (`claude plugin install --config key=value` would put a value in
+  the arguments, where a process list shows it, so the wrapper doesn't use it.) After an install
+  with options unset (`unsetOptionCount`), the menu asks for each in turn: the prompt says what it
+  takes and its default, with buttons for its choices, the default and Skip (not for a required
+  one); a value typed as a message is checked (one line, a number in range, a choice), saved
+  through the CLI one option at a time, and asked again with the reason when refused. While an
+  option waits (ten minutes at most, until another button is pressed), the owner's next message
+  without a command is its value and never reaches claude. A sensitive one's message is deleted at
+  once (`wrap-redact`: the sidecar blanks its text in the store, then deletes it from Telegram;
+  only the session's wrapper, only the owner's messages in its chat or topic), and the value goes
+  only to the CLI's stdin: never logged, shown or kept. A plugin's page has Options (when `claude
+  plugin list --json` says `hasUserConfig`) to see and change them.
+- Not yet: other harness commands, and the session's skills as commands.
 
 ## Phases
 

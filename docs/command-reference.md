@@ -124,8 +124,22 @@ most installed first, and a plugin's page shows its description and installs it 
 for the project (`project`, in its `.claude/settings.json`) or only for you in the project
 (`local`). teleclaude itself is never disabled or uninstalled from there, nor its marketplace
 removed (that could cut the chat off), and Claude Code's own plugins are listed but not updated or
-removed. An install or update never accepts a marketplace-declared install command for you: it
+removed.
+
+When a plugin's marketplace declares a command that installs it (or fetches it), the menu shows
+you that exact command, as Claude Code reports it, with Accept and install and Cancel. Only your
+press accepts it, and only that command: if the marketplace changes it before you press, nothing
+runs and the new command is shown instead. An update never accepts a changed command for you: it
 fails with the CLI's reason, to be confirmed in a terminal.
+
+After an install, the menu asks for the plugin's options (its `userConfig`) that aren't set, one at
+a time: its description, what it takes and its default, with buttons for its choices, its default
+and Skip (not for a required one). Send any other value as a message. A secret's message (an option
+marked `sensitive`) is deleted from the chat at once and from the bot's history; only Claude Code
+gets it, which keeps it in its secure storage, and the session never sees it. An option waits ten
+minutes for its message, and any other button stops it; after that your messages go to the session
+again. A plugin's page has Options to see what each is set to (a secret only as set) and change
+one. Options apply once the session's plugins are reloaded.
 
 ## Your own Telegram commands
 

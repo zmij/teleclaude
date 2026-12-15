@@ -17,7 +17,6 @@ import {
   HARNESS_USAGE,
   type HarnessCommand,
   harnessCommand,
-  installPlugin,
   listMarketplaces,
   listPlugins,
   marketplaceListText,
@@ -59,6 +58,11 @@ export interface TelegramOut extends AskOut {
   draft(draftId: number, text: string): Promise<boolean>;
   /** The transcript of a voice message, when transcription is set up. */
   transcribe(messageId: number): Promise<string | undefined>;
+  /**
+   * Deletes one of the owner's messages that held a secret from the chat and
+   * from the sidecar's store; resolves false when that failed.
+   */
+  redact?(messageId: number): Promise<boolean>;
 }
 
 export interface Timer {
@@ -775,6 +779,7 @@ export class Conversation {
             buttons === undefined ? { removeButtons: true } : { buttons },
           ),
         reload: () => this.#take(reloadPrompt("plugins")),
+        now: () => deps.now(),
       });
     }
     this.#progress = options.progress;
@@ -1094,6 +1099,20 @@ export class Conversation {
       this.#stop();
       return;
     }
+    if (
+      message.command === undefined &&
+      message.media === undefined &&
+      this.#pluginMenu?.asking === true
+    ) {
+      // The answer to a plugin's option the menu asks for: never claude's.
+      const taken = this.#pluginMenu.takeText(message.text);
+      if (taken === "secret") {
+        this.#redact(message.messageId);
+      }
+      if (taken !== undefined) {
+        return;
+      }
+    }
     const harness = harnessCommand(message);
     if (harness !== undefined) {
       this.#harness(harness);
@@ -1119,6 +1138,25 @@ export class Conversation {
       return;
     }
     this.#take(prompt);
+  }
+
+  /**
+   * Deletes the owner's message that held a plugin option's secret, at once;
+   * tells the owner when it couldn't, so they delete it themselves.
+   */
+  #redact(messageId: number | undefined): void {
+    const redact = this.#deps.out.redact?.bind(this.#deps.out);
+    void (async () => {
+      const done = messageId !== undefined && redact !== undefined && (await redact(messageId));
+      if (!done) {
+        this.#enqueue(async () => {
+          await this.#deps.out.send(
+            "⚠️ The message with the secret could not be deleted from the chat: delete it yourself.",
+            { silent: true },
+          );
+        });
+      }
+    })();
   }
 
   /** A prompt for claude: queued, and written once it is free. */
@@ -1194,13 +1232,17 @@ export class Conversation {
       });
       return;
     }
-    if (command.kind === "menu" || command.kind === "search") {
+    if (command.kind === "menu" || command.kind === "search" || command.kind === "install") {
       const menu = this.#pluginMenu;
-      void (command.kind === "menu" ? menu?.open() : menu?.search(command.query))?.catch(
-        (error: unknown) => {
-          this.#deps.log(`the plugin menu failed: ${(error as Error).message}`);
-        },
-      );
+      void (
+        command.kind === "menu"
+          ? menu?.open()
+          : command.kind === "search"
+            ? menu?.search(command.query)
+            : menu?.install(command.name, command.scope)
+      )?.catch((error: unknown) => {
+        this.#deps.log(`the plugin menu failed: ${(error as Error).message}`);
+      });
       return;
     }
     this.#pluginOps = this.#pluginOps.then(async () => {
@@ -1215,12 +1257,6 @@ export class Conversation {
             const result = await updatePlugins(cli, command.name);
             text = result.text;
             offerReload = result.updated;
-            break;
-          }
-          case "install": {
-            const result = await installPlugin(cli, command.name, command.scope);
-            text = result.text;
-            offerReload = result.changed;
             break;
           }
           case "marketplaces":

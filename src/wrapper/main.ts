@@ -175,7 +175,8 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
 
 /**
  * The `claude plugin` CLI for the owner's plugin commands: the wrapper's own
- * claude, with the session's environment, its arguments as given (no shell).
+ * claude, with the session's environment, its arguments as given (no shell),
+ * and its input, when there is one, on stdin.
  */
 function pluginCli(
   claude: string,
@@ -183,9 +184,9 @@ function pluginCli(
   env: Record<string, string | undefined> | undefined,
 ): PluginCli {
   return {
-    run: (args) =>
+    run: (args, input) =>
       new Promise((resolve) => {
-        execFile(
+        const child = execFile(
           claude,
           args,
           {
@@ -209,6 +210,10 @@ function pluginCli(
             });
           },
         );
+        // A value (a secret, maybe) goes on stdin, never in the arguments; no input closes it,
+        // so the CLI never waits on it.
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(input ?? "");
       }),
   };
 }

@@ -1556,6 +1556,28 @@ export class MessageStore {
     }
   }
 
+  /**
+   * Blanks the text of a person's message and marks it deleted: it held a
+   * secret (a plugin option's value the wrapper took, `wrap-redact`), and no
+   * history may show it. Only a message `senderId` sent in that chat and
+   * thread (none: outside any topic); false when there is none.
+   */
+  eraseText(
+    chatId: number,
+    messageId: number,
+    senderId: number,
+    threadId: number | undefined,
+    at = Date.now(),
+  ): boolean {
+    const result = this.#db
+      .prepare(
+        `UPDATE messages SET text = NULL, deleted_at = COALESCE(deleted_at, ?)
+         WHERE chat_id = ? AND message_id = ? AND sender_id = ? AND thread_id IS ? AND action != 'sent'`,
+      )
+      .run(at, chatId, messageId, senderId, threadId ?? null);
+    return Number(result.changes) > 0;
+  }
+
   /** Records a press of a callback button. */
   recordPress(
     button: StoredButton,

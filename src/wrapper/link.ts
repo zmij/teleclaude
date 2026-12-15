@@ -309,6 +309,30 @@ export class SidecarLink implements TelegramOut {
     }
   }
 
+  /**
+   * Deletes one of the owner's messages that held a secret from the chat,
+   * and its text from the sidecar's store; false when that failed.
+   */
+  async redact(messageId: number): Promise<boolean> {
+    const wrapped = await this.#ready();
+    if (wrapped === undefined) {
+      return false;
+    }
+    try {
+      await wrapped.connection.request({
+        type: "wrap-redact",
+        sessionId: wrapped.sessionId,
+        messageId,
+      });
+      return true;
+    } catch (error) {
+      this.#deps.log(
+        `deleting the owner's message ${messageId} failed: ${(error as Error).message}`,
+      );
+      return false;
+    }
+  }
+
   async edit(
     messageId: number,
     text: string,

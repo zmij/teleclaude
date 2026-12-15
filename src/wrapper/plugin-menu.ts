@@ -7,7 +7,15 @@
  * Marketplaces lists the configured marketplaces: each one's page browses
  * the plugins it offers (a page at a time) to install one, and updates or
  * removes it (after a confirmation). `/plugin search <words>` opens the menu
- * at the plugins on offer that match.
+ * at the plugins on offer that match, `/plugin install <name>` at the
+ * install's outcome.
+ *
+ * A plugin whose marketplace declares a command to install it shows that
+ * command, exactly as the CLI reported it, with Accept and install and
+ * Cancel: only the owner's press accepts it, by its sha256, for exactly that
+ * command. After an install, the options the plugin declares (`userConfig`)
+ * and that aren't set are asked for one at a time (plugin-options.ts); a
+ * plugin's page has Options to see and change them later.
  *
  * Buttons carry the menu's number and a place in the list the menu last
  * showed, never a name: a press under an earlier menu is ignored, and every
@@ -16,6 +24,7 @@
 import type { AskButton } from "./asks.js";
 import {
   type AvailablePlugin,
+  firstLine,
   INSTALL_SCOPES,
   type InstalledPlugin,
   type InstallScope,
@@ -29,12 +38,21 @@ import {
   marketplaceKept,
   type PluginCli,
   removeMarketplace,
+  type ShownCommand,
   searchAvailable,
   setPluginEnabled,
   uninstallPlugin,
   updateMarketplaces,
   updatePlugins,
 } from "./harness-commands.js";
+import {
+  optionProblem,
+  optionPrompt,
+  type PluginOption,
+  type PluginOptions,
+  readOptions,
+  saveOption,
+} from "./plugin-options.js";
 
 export interface PluginMenuDeps {
   cli: PluginCli;
@@ -43,6 +61,8 @@ export interface PluginMenuDeps {
   edit(messageId: number, text: string, buttons: AskButton[][] | undefined): Promise<void>;
   /** Reloads the session's plugins (written to claude like a message). */
   reload(): void;
+  /** The time, in ms (for how long an option waits for its answer). */
+  now?(): number;
 }
 
 /** The prefix of the menu's button labels. */
@@ -53,6 +73,13 @@ export const BROWSE_PAGE = 8;
 const MAX_DESCRIPTION = 600;
 /** The longest plugin name a button shows. */
 const MAX_BUTTON_NAME = 40;
+/** The longest command shown to accept: Telegram takes 4096 characters a message, with the rest. */
+export const MAX_SHOWN_COMMAND = 3_000;
+/**
+ * How long an option waits for its answer as a message: after it, the
+ * owner's next message is theirs to claude again, not the option's.
+ */
+export const OPTION_WAIT_MS = 10 * 60_000;
 
 type Page =
   | { kind: "top" }
@@ -62,7 +89,31 @@ type Page =
   | { kind: "market"; name: string }
   | { kind: "confirm-remove"; name: string }
   | { kind: "browse"; page: number }
-  | { kind: "offer"; index: number };
+  | { kind: "offer"; index: number }
+  | { kind: "accept" }
+  | { kind: "options"; id: string }
+  | { kind: "option" };
+
+/** An install waiting for the owner to accept the command its marketplace declares. */
+interface PendingAccept {
+  id: string;
+  scope: InstallScope;
+  shown: ShownCommand;
+  /** Where Cancel goes. */
+  back: Page;
+}
+
+/** Options being asked for: a walk through the unset ones after an install, or one picked. */
+interface Asking {
+  options: PluginOptions;
+  /** The keys to ask, in order. */
+  keys: string[];
+  at: number;
+  /** After an install (walk on to the next), or one picked from the options' page. */
+  walk: boolean;
+  /** When the current option was asked (it waits OPTION_WAIT_MS for a message). */
+  since: number;
+}
 
 /** What a list of plugins on offer shows: a marketplace's, or a search's. */
 interface Browse {
@@ -85,6 +136,10 @@ export class PluginMenu {
   #plugins: InstalledPlugin[] = [];
   #markets: Marketplace[] = [];
   #browse: Browse | undefined;
+  #pending: PendingAccept | undefined;
+  #asking: Asking | undefined;
+  /** The options' page's plugin, and its options as last read. */
+  #options: PluginOptions | undefined;
   /** One action at a time. */
   #busy: Promise<void> = Promise.resolve();
 
@@ -106,11 +161,58 @@ export class PluginMenu {
     });
   }
 
+  /**
+   * Opens a new menu at an install's outcome: the plugin's page (and its
+   * options), or the command its marketplace declares, to accept.
+   */
+  install(name: string, scope: InstallScope = "user"): Promise<void> {
+    return this.#start(async () => {
+      const step = await this.#install(name, scope, { kind: "top" });
+      return this.#view(step.page, step.note);
+    });
+  }
+
+  /**
+   * The owner's message while an option waits for its answer: taken as the
+   * value (it never reaches claude). "secret" when the option is sensitive:
+   * the caller deletes the message from the chat at once. Undefined when no
+   * option waits (or it waited too long).
+   */
+  takeText(text: string): "secret" | "plain" | undefined {
+    const asking = this.#asking;
+    const option = asking === undefined ? undefined : this.#current(asking);
+    if (asking === undefined || option === undefined || this.#messageId === undefined) {
+      return undefined;
+    }
+    if (this.#now() - asking.since > OPTION_WAIT_MS) {
+      this.#asking = undefined;
+      return undefined;
+    }
+    void this.#serial(() =>
+      this.#answer(asking, option, text, true).catch(async (error: unknown) => {
+        await this.#show(this.#failed(error), true);
+      }),
+    );
+    return option.sensitive ? "secret" : "plain";
+  }
+
+  /** Whether an option waits for its answer as a message. */
+  get asking(): boolean {
+    const asking = this.#asking;
+    return asking !== undefined && this.#now() - asking.since <= OPTION_WAIT_MS;
+  }
+
+  #now(): number {
+    return this.#deps.now?.() ?? Date.now();
+  }
+
   #start(view: () => Promise<View>): Promise<void> {
     return this.#serial(async () => {
       this.#n += 1;
       this.#messageId = undefined;
       this.#browse = undefined;
+      this.#pending = undefined;
+      this.#asking = undefined;
       let shown: View;
       try {
         shown = await view();
@@ -151,8 +253,14 @@ export class PluginMenu {
     }
     if (action === "close") {
       this.#n += 1;
+      this.#pending = undefined;
+      this.#asking = undefined;
       await this.#deps.edit(messageId, "Plugins: closed.", undefined);
       return;
+    }
+    if (!action.startsWith("opt-")) {
+      // Any other press leaves the option that waited for a message.
+      this.#asking = undefined;
     }
     const step = await this.#step(action, index);
     if (step === undefined) {
@@ -215,20 +323,210 @@ export class PluginMenu {
           return { page: { kind: "top" } };
         }
         const scope = action.slice("inst-".length) as InstallScope;
-        const result = await installPlugin(cli, offer.id, scope);
-        if (!result.changed) {
-          return { page: { kind: "offer", index: index ?? 0 }, note: result.text };
+        return this.#install(offer.id, scope, { kind: "offer", index: index ?? 0 });
+      }
+      case "acc": {
+        const pending = this.#pending;
+        if (pending === undefined) {
+          return { page: { kind: "top" } };
         }
-        // It is installed now: off the list on offer, onto its own page.
-        this.#browse?.items.splice(index ?? 0, 1);
-        return {
-          page: { kind: "plugin", id: result.id ?? offer.id },
-          note: `${result.text}\nThe session uses it once its plugins are reloaded.`,
+        return this.#install(pending.id, pending.scope, pending.back, pending.shown.sha256);
+      }
+      case "acc-no": {
+        const back = this.#pending?.back ?? { kind: "top" };
+        this.#pending = undefined;
+        return { page: back, note: "Not installed: the command was not accepted." };
+      }
+      case "options":
+        return plugin === undefined
+          ? { page: { kind: "top" } }
+          : { page: { kind: "options", id: plugin.id } };
+      case "opt": {
+        const options = this.#options;
+        const option = index === undefined ? undefined : options?.options[index];
+        if (options === undefined || option === undefined) {
+          return { page: { kind: "top" } };
+        }
+        this.#asking = {
+          options,
+          keys: [option.key],
+          at: 0,
+          walk: false,
+          since: this.#now(),
         };
+        return { page: { kind: "option" } };
+      }
+      case "opt-pick":
+      case "opt-default":
+      case "opt-skip": {
+        const asking = this.#asking;
+        const option = asking === undefined ? undefined : this.#current(asking);
+        if (asking === undefined || option === undefined) {
+          return { page: { kind: "top" } };
+        }
+        if (action === "opt-skip") {
+          return this.#next(asking, `${option.title}: left as it was.`);
+        }
+        const value =
+          action === "opt-default"
+            ? option.default
+            : index === undefined
+              ? undefined
+              : option.choices?.[index];
+        if (value === undefined) {
+          return { page: { kind: "option" } };
+        }
+        await this.#answer(asking, option, value, false);
+        return undefined;
+      }
+      case "opt-done": {
+        const id = this.#asking?.options.id ?? this.#options?.id;
+        this.#asking = undefined;
+        return { page: id === undefined ? { kind: "top" } : { kind: "plugin", id } };
       }
       default:
         return undefined;
     }
+  }
+
+  /**
+   * Runs an install (with `accept`, the sha256 of the command the owner
+   * accepted): the plugin's page after it, its unset options asked for, or
+   * the command its marketplace declares, to accept.
+   */
+  async #install(
+    name: string,
+    scope: InstallScope,
+    back: Page,
+    accept?: string,
+  ): Promise<{ page: Page; note?: string }> {
+    const cli = this.#deps.cli;
+    const result = await installPlugin(cli, name, scope, accept);
+    this.#pending = undefined;
+    if (result.shown !== undefined && result.id !== undefined) {
+      if (result.shown.command.length > MAX_SHOWN_COMMAND) {
+        return {
+          page: back,
+          note: `${result.id} is installed by running a command too long to show here (${result.shown.command.length} characters): install it in a terminal, where Claude Code shows it in full.`,
+        };
+      }
+      this.#pending = { id: result.id, scope, shown: result.shown, back };
+      return {
+        page: { kind: "accept" },
+        ...(result.commandChanged === true && {
+          note: "⚠️ The marketplace's command changed since it was shown, so nothing was run. This is the command it declares now.",
+        }),
+      };
+    }
+    if (!result.changed || result.id === undefined) {
+      return { page: back, note: result.text };
+    }
+    // It is installed now: off the list on offer, onto its own page.
+    const offered = this.#browse?.items.findIndex((plugin) => plugin.id === result.id) ?? -1;
+    if (offered >= 0) {
+      this.#browse?.items.splice(offered, 1);
+    }
+    const note = `${result.text}\nThe session uses it once its plugins are reloaded.`;
+    if (result.unsetOptions === 0) {
+      return { page: { kind: "plugin", id: result.id }, note };
+    }
+    let options: PluginOptions;
+    try {
+      options = await readOptions(cli, result.id);
+    } catch (error) {
+      return {
+        page: { kind: "plugin", id: result.id },
+        note: `${note}\n⚠️ ${(error as Error).message}`,
+      };
+    }
+    const keys = options.options
+      .filter((option) => !options.configured.has(option.key))
+      .map((option) => option.key);
+    if (keys.length === 0) {
+      return { page: { kind: "plugin", id: result.id }, note };
+    }
+    this.#asking = { options, keys, at: 0, walk: true, since: this.#now() };
+    return {
+      page: { kind: "option" },
+      note: `${note}\nIt has ${keys.length} option${keys.length === 1 ? "" : "s"} to set.`,
+    };
+  }
+
+  #current(asking: Asking): PluginOption | undefined {
+    const key = asking.keys[asking.at];
+    return asking.options.options.find((option) => option.key === key);
+  }
+
+  /** After an option: the next one of a walk, else the options' page. */
+  #next(asking: Asking, note: string): { page: Page; note?: string } {
+    if (asking.walk && asking.at + 1 < asking.keys.length) {
+      this.#asking = { ...asking, at: asking.at + 1, since: this.#now() };
+      return { page: { kind: "option" }, note };
+    }
+    this.#asking = undefined;
+    return asking.walk
+      ? {
+          page: { kind: "plugin", id: asking.options.id },
+          note: `${note}\nThe options apply once the session's plugins are reloaded.`,
+        }
+      : { page: { kind: "options", id: asking.options.id }, note };
+  }
+
+  /**
+   * An answer to the option asked: checked, then saved through the CLI, and
+   * the menu moves on (or asks again, saying why). A secret is never shown,
+   * logged or kept: only the CLI gets it, on its stdin.
+   */
+  async #answer(
+    asking: Asking,
+    option: PluginOption,
+    value: string,
+    typed: boolean,
+  ): Promise<void> {
+    if (this.#asking !== asking) {
+      return;
+    }
+    const problem = optionProblem(option, value);
+    let step: { page: Page; note?: string };
+    if (problem !== undefined) {
+      this.#asking = { ...asking, since: this.#now() };
+      step = { page: { kind: "option" }, note: `⚠️ Not saved: ${problem}` };
+    } else {
+      const saved = await saveOption(
+        this.#deps.cli,
+        asking.options.id,
+        option.key,
+        option.type === "number" || option.type === "boolean" ? value.trim() : value,
+        option.sensitive,
+      );
+      if (!saved.saved) {
+        this.#asking = { ...asking, since: this.#now() };
+        step = { page: { kind: "option" }, note: `⚠️ Not saved: ${saved.refused ?? "refused"}` };
+      } else {
+        asking.options.configured.add(option.key);
+        if (!option.sensitive) {
+          asking.options.values.set(option.key, value);
+        }
+        step = this.#next(asking, `✓ ${option.title} saved.`);
+      }
+    }
+    const view = await this.#view(step.page, step.note);
+    // A typed answer sits below the menu's message: the menu goes on below it.
+    await this.#show(view, typed);
+  }
+
+  /** Shows a view: an edit of the menu's message, or (`below`) a new one after it. */
+  async #show(view: View, below = false): Promise<void> {
+    const messageId = this.#messageId;
+    if (messageId === undefined) {
+      return;
+    }
+    if (!below) {
+      await this.#deps.edit(messageId, view.text, view.buttons);
+      return;
+    }
+    await this.#deps.edit(messageId, "Plugins: continued below.", undefined);
+    this.#messageId = await this.#deps.send(view.text, view.buttons ?? []);
   }
 
   async #onPlugin(action: string, plugin: InstalledPlugin): Promise<{ page: Page; note?: string }> {
@@ -300,6 +598,12 @@ export class PluginMenu {
           return this.#browseView(page.page, head);
         case "offer":
           return this.#offerView(page.index, head);
+        case "accept":
+          return this.#acceptView(head);
+        case "options":
+          return await this.#optionsView(page.id, head);
+        case "option":
+          return this.#optionView(head);
         default:
           return await this.#pluginView(page, head);
       }
@@ -336,6 +640,9 @@ export class PluginMenu {
     }
     if (kept === undefined) {
       actions.push(this.#button("Uninstall", "uninstall", index));
+    }
+    if (plugin.hasOptions === true && !managedElsewhere(plugin)) {
+      actions.push(this.#button("Options", "options", index));
     }
     const lines = [
       `${head}${plugin.id}`,
@@ -487,6 +794,101 @@ export class PluginMenu {
       buttons: [
         INSTALL_SCOPES.map((scope) => this.#button(`Install: ${scope}`, `inst-${scope}`, index)),
         [this.#button("Back", "page", Math.floor(index / BROWSE_PAGE))],
+      ],
+    };
+  }
+
+  /** The command a marketplace declares to install a plugin, exactly as the CLI showed it. */
+  #acceptView(head: string): View {
+    const pending = this.#pending;
+    if (pending === undefined) {
+      return {
+        text: `${head}Nothing waits to be installed.`,
+        buttons: [[this.#button("Back", "top")]],
+      };
+    }
+    const what =
+      pending.shown.kind === "command_source"
+        ? "is installed by running this command"
+        : `is fetched with this command (${pending.shown.kind})`;
+    const lines = [
+      `${head}${pending.id} ${what}, declared by its marketplace, on this machine:`,
+      "",
+      pending.shown.command,
+      ...(pending.shown.mode === undefined ? [] : ["", `(mode: ${pending.shown.mode})`]),
+      "",
+      `Accept it and install ${pending.id} (${pending.scope})? Only this exact command is accepted (sha256 ${pending.shown.sha256.slice(0, 12)}…); if the marketplace changes it, it is shown again.`,
+    ];
+    return {
+      text: lines.join("\n"),
+      buttons: [[this.#button("Accept and install", "acc"), this.#button("Cancel", "acc-no")]],
+    };
+  }
+
+  /** A plugin's options: what each is set to (never a secret's value), to change one. */
+  async #optionsView(id: string, head: string): Promise<View> {
+    const options = await readOptions(this.#deps.cli, id);
+    this.#options = options;
+    this.#plugins = await listPlugins(this.#deps.cli);
+    const index = this.#plugins.findIndex((plugin) => plugin.id === id);
+    const back = index < 0 ? this.#button("Back", "top") : this.#button("Back", "open", index);
+    if (options.options.length === 0) {
+      return { text: `${head}${id} has no options.`, buttons: [[back]] };
+    }
+    const lines = options.options.map((option) => {
+      const value = option.sensitive
+        ? options.configured.has(option.key)
+          ? "🔒 set"
+          : "🔒 not set"
+        : options.configured.has(option.key)
+          ? (options.values.get(option.key) ?? "set")
+          : `not set${option.default === undefined ? "" : ` (default ${option.default})`}`;
+      return `• ${option.title}${option.required ? " (required)" : ""}: ${value}`;
+    });
+    return {
+      text: `${head}${id}: options\n${lines.join("\n")}\n\nPick one to set it.`,
+      buttons: [
+        ...options.options.map((option, at) => [
+          this.#button(`${option.sensitive ? "🔒 " : ""}${option.title}`, "opt", at),
+        ]),
+        [back],
+      ],
+    };
+  }
+
+  /** The option asked for: its prompt, with its choices, default and Skip as buttons. */
+  #optionView(head: string): View {
+    const asking = this.#asking;
+    const option = asking === undefined ? undefined : this.#current(asking);
+    if (asking === undefined || option === undefined) {
+      return { text: `${head}No option is asked for.`, buttons: [[this.#button("Back", "top")]] };
+    }
+    const step = asking.walk ? { at: asking.at + 1, of: asking.keys.length } : undefined;
+    const current =
+      !option.sensitive && asking.options.configured.has(option.key)
+        ? asking.options.values.get(option.key)
+        : undefined;
+    const choices = (option.choices ?? []).map((choice, at) =>
+      this.#button(choice, "opt-pick", at),
+    );
+    const rows: AskButton[][] = [];
+    for (let at = 0; at < choices.length; at += 4) {
+      rows.push(choices.slice(at, at + 4));
+    }
+    const actions = [
+      ...(option.default !== undefined && option.choices === undefined
+        ? [this.#button(`Default: ${firstLine(option.default).slice(0, 30)}`, "opt-default")]
+        : []),
+      ...(!option.required || asking.options.configured.has(option.key)
+        ? [this.#button(asking.walk ? "Skip" : "Keep as it is", "opt-skip")]
+        : []),
+    ];
+    return {
+      text: `${head}${asking.options.id}\n${optionPrompt(option, step)}${current === undefined ? "" : `\nNow: ${current}`}`,
+      buttons: [
+        ...rows,
+        ...(actions.length === 0 ? [] : [actions]),
+        [this.#button(asking.walk ? "Stop asking" : "Back", "opt-done")],
       ],
     };
   }

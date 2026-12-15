@@ -5362,6 +5362,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
       updateMenus();
     },
+    redactOwnerMessage: async (messageId, threadId) => {
+      // The store first: once its text is blank, no history shows it, even if Telegram refuses.
+      if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {
+        return false;
+      }
+      await telegram.callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId });
+      log(`deleted the owner's message ${messageId}: it held a secret for the wrapper`);
+      return true;
+    },
     onWrapperCommandsChange: (offered) => {
       log(
         `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`,

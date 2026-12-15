@@ -213,9 +213,23 @@ describe("plugin CLI operations: installing and marketplaces", () => {
       changed: true,
       id: "tool2@acme",
     });
-    expect(cli.calls).toContainEqual(["plugin", "install", "tool2@acme", "--scope", "user"]);
+    expect(cli.calls).toContainEqual([
+      "plugin",
+      "install",
+      "tool2@acme",
+      "--scope",
+      "user",
+      "--json",
+    ]);
     expect((await installPlugin(cli, "lint@hosted", "local")).changed).toBe(true);
-    expect(cli.calls).toContainEqual(["plugin", "install", "lint@hosted", "--scope", "local"]);
+    expect(cli.calls).toContainEqual([
+      "plugin",
+      "install",
+      "lint@hosted",
+      "--scope",
+      "local",
+      "--json",
+    ]);
     // Never -y: a marketplace-declared command is left to a person at a terminal.
     expect(cli.calls.flat()).not.toContain("-y");
   });

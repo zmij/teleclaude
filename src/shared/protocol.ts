@@ -883,6 +883,14 @@ type RequestKind =
    * Only the session's wrapper.
    */
   | { id: number; type: "wrap-check"; sessionId: string; notify?: boolean }
+  /**
+   * The owner's message in the wrapped session's chat (or topic) held a
+   * secret (a plugin's sensitive option, which the wrapper hands only to
+   * Claude Code's CLI): the sidecar deletes it from Telegram and blanks its
+   * text in the store, so no history shows it. Only the session's wrapper,
+   * only the owner's messages in its own chat or topic.
+   */
+  | { id: number; type: "wrap-redact"; sessionId: string; messageId: number }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /**
@@ -2970,6 +2978,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
         ...(record.harness === true && { harness: true }),
       };
+    }
+    case "wrap-redact": {
+      const { messageId } = record;
+      if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+        throw new ProtocolError("messageId must be a positive whole number");
+      }
+      return { id, type, sessionId, messageId };
     }
     case "wrap-check": {
       const { notify } = record;
