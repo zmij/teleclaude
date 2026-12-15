@@ -65,6 +65,7 @@ import {
   ROLE_DISPATCHES,
   ROLE_NAME,
   ROLE_OFFLINES,
+  ROLE_RESPONSES,
   type RoleDefinition,
   type RoleDispatch,
   type RoleOffline,
@@ -4328,6 +4329,7 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
         "tools",
         "require",
         "prefer",
+        "response",
       ],
       at,
     );
@@ -4340,6 +4342,19 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       !(ROLE_DISPATCHES as readonly string[]).includes(dispatch)
     ) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const response = fields.response;
+    if (response === "one") {
+      throw new ConfigError(
+        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`,
+      );
+    }
+    if (
+      response !== undefined &&
+      response !== null &&
+      (typeof response !== "string" || !(ROLE_RESPONSES as readonly string[]).includes(response))
+    ) {
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
     }
     const offline = fields.offline;
     if (
@@ -4375,6 +4390,7 @@ function parseRoles(value: unknown, where: string, baseDir: string | undefined):
       dispatch: dispatch as RoleDispatch,
       ...(require !== undefined && { require }),
       ...(prefer !== undefined && { prefer }),
+      ...(response === "collect" && { response: "collect" as const }),
       ...(offline !== undefined && { offline: offline as RoleOffline }),
       ...(pick !== undefined && { pick }),
       ...(instructions !== undefined && { instructions }),

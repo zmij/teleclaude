@@ -717,4 +717,54 @@ describe("a multicast between sessions (docs/design/fan-out.md, step 3)", () => 
     expect(comment).toMatch(/An answer to your multicast mc-0123456789ab/);
     expect(JSON.parse(json).reply_to).toBe("mc-0123456789ab");
   });
+
+  it("tells a holder of a collect role that its answer is collected and an empty one passes", () => {
+    const { comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          {
+            from,
+            text: "review?",
+            sentAt: NOW,
+            multicast: {
+              id: "mc-0123456789ab",
+              target: "role:reviewer",
+              recipients: ["alpha", "beta"],
+              skipped: [],
+              response: "collect",
+            },
+            role: "reviewer",
+          },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(comment).toMatch(/Its role collects its holders' answers/);
+    expect(comment).toContain("an empty text passes");
+    expect(JSON.parse(json).multicast.response).toBe("collect");
+  });
+
+  it("marks the collected answers to this session's multicast", () => {
+    const { comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          {
+            from: { name: "role:reviewer" },
+            text: "alpha\nok\n\nAll 1 answered.",
+            sentAt: NOW,
+            replyTo: "mc-0123456789ab",
+            collected: { role: "reviewer", line: "All 1 answered." },
+          },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(comment).toMatch(/The collected answers of the reviewer role's holders/);
+    expect(comment).not.toMatch(/it is not multicast again/);
+    expect(JSON.parse(json).collected).toEqual({ role: "reviewer", line: "All 1 answered." });
+  });
 });

@@ -357,6 +357,14 @@ the owner's own; files follow the same rule.
   elsewhere too ("in your own thread"), send there as well. Answers are ordinary messages, never
   fanned out again; the other sessions don't see yours unless you `session_send` them. The text
   is the owner's, handled like any message from them.
+- A role can **collect** its holders' answers (`response: collect`): then the payload's `fan_out`
+  (or `multicast`) says `response: collect`, and so does the guidance. This also comes with a
+  message the role's `all` dispatch gave every holder (`fan_out` target `role:<name>`). Answer
+  with `send` and `fan_out` (or `session_send` and `reply_to`) as usual: your answer is kept and
+  posted with the others' as one reply (the sender of a multicast gets one message), so answer
+  for yourself only. With nothing to add, send an empty text with the same id: a pass, so the
+  others aren't kept waiting on you. The tool's result says it was kept, and who has answered
+  so far. A collected multicast answer is text only.
 - Outside your own topic in the owner's chat (General, another session's topic), the sidecar
   starts your post with an italic line naming you and your model (_name · model reply_), so the
   owner sees who wrote it: don't sign your posts or open them with your own name.

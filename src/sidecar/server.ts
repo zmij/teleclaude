@@ -157,6 +157,7 @@ import {
   type Registration,
 } from "./attachment.js";
 import { attributionLine, withAttributionPlain } from "./attribution.js";
+import { Collection, type CollectRecipient } from "./collect.js";
 import {
   type FanOutCandidate,
   type FanOutPrefix,
@@ -964,6 +965,36 @@ interface SpawnWrapper {
   identity: string | undefined;
 }
 
+/** How long a collection is kept, and the most kept at once (the oldest go first). */
+const COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_COLLECTIONS = 1000;
+
+/**
+ * A collection whose combined reply goes to a chat: where the message came
+ * from, and the messages posted so far (edited in place as answers come).
+ */
+interface ChatCollection {
+  collection: Collection;
+  chatId: number;
+  threadId?: number;
+  /** The message it answers: the owner's `@all`, or the role's message. */
+  replyTo?: number;
+  /** Posted with the styled sender (HTML, the attribution lines in italics). */
+  styled: boolean;
+  posted: { messageId: number; text: string }[];
+  /** Posts and edits, one at a time. */
+  chain: Promise<void>;
+  at: number;
+}
+
+/** A collection of a multicast's answers, for its sender. */
+interface MulticastCollection {
+  collection: Collection;
+  multicastId: string;
+  to: { sessionId: string; identity?: string; name: string };
+  at: number;
+}
+
 export class SidecarServer {
   readonly #attachments: Attachments;
   readonly #connections = new Map<ConnectionId, Socket>();
@@ -1101,6 +1132,14 @@ export class SidecarServer {
    * out of usage: what is held for them is delivered once they have usage again.
    */
   readonly #heldUntilHeadroom = new Set<string>();
+  /**
+   * The `collect` response policy's collections (docs/design/fan-out.md,
+   * Response policies), in memory: a sidecar restart ends them. By fan-out
+   * id: the answers posted as one reply where the message came from.
+   */
+  readonly #collections = new Map<string, ChatCollection>();
+  /** By multicast id: the answers sent to the multicast's sender as one message. */
+  readonly #multicastCollections = new Map<string, MulticastCollection>();
   /** The guidance last sent to each attached session (#255), as JSON. */
   readonly #sentGuidance = new Map<string, string>();
   /** Looks for edited role instruction files (#255). */
@@ -1521,12 +1560,6 @@ export class SidecarServer {
         ...(message.messageId !== undefined && { messageId: message.messageId }),
         recipients: new Set(result.recipients.map((recipient) => recipient.sessionId)),
       });
-      const delivery: FanOutDelivery = {
-        id,
-        label: prefix.label,
-        recipients: result.recipients.map((recipient) => recipient.name),
-        skipped: result.skipped.map(skipText),
-      };
       // One held role named: the copy works as that role.
       const named =
         prefix.target.kind === "roles" &&
@@ -1534,6 +1567,23 @@ export class SidecarServer {
         prefix.target.roles[0] !== GENERIC_ROLE
           ? prefix.target.roles[0]
           : undefined;
+      // Its response policy applies: under collect, the answers come as one reply.
+      const collect = named !== undefined && this.#collects(named);
+      const delivery: FanOutDelivery = {
+        id,
+        label: prefix.label,
+        recipients: result.recipients.map((recipient) => recipient.name),
+        skipped: result.skipped.map(skipText),
+        ...(collect && { response: "collect" as const }),
+      };
+      if (collect && named !== undefined) {
+        this.#startChatCollection(
+          id,
+          named,
+          result.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+          { chatId: message.chat.id, threadId, replyTo: message.messageId },
+        );
+      }
       for (const recipient of result.recipients) {
         const session = this.#attachments.bySession(recipient.sessionId);
         if (session === undefined) {
@@ -1592,10 +1642,15 @@ export class SidecarServer {
       ...(decision.role !== undefined && { role: decision.role }),
     };
     if (decision.session !== undefined) {
-      for (const session of [decision.session, ...(decision.also ?? [])]) {
-        this.#write(this.#connectionFor(session, routed), {
+      const sessions = [decision.session, ...(decision.also ?? [])];
+      const copy =
+        sessions.length > 1 && decision.role !== undefined && this.#collects(decision.role)
+          ? this.#collectAll(routed, decision.role, sessions)
+          : routed;
+      for (const session of sessions) {
+        this.#write(this.#connectionFor(session, copy), {
           type: "event",
-          event: { type: "message", ...routed },
+          event: { type: "message", ...copy },
         });
       }
       return true;
@@ -4419,6 +4474,7 @@ export class SidecarServer {
     this.#releaseLimitHeld();
     this.#releaseRoleKept();
     this.#releaseHeadroomHeld();
+    this.#sweepCollections();
     this.#announceKept();
     this.#reviewRoleLeads();
     this.#armResetTimer();
@@ -6604,6 +6660,47 @@ export class SidecarServer {
         const toOrigin =
           fanOut !== undefined &&
           (request.chatId === undefined || request.chatId === fanOut.chatId);
+        // Under the collect policy an answer to the fan-out where it came from
+        // is kept for the combined reply (an empty one is a pass).
+        const collecting =
+          fanOut !== undefined && toOrigin && request.toUserId === undefined
+            ? this.#collections.get(fanOut.id)
+            : undefined;
+        if (collecting !== undefined) {
+          const outcome = collecting.collection.answer(
+            this.#collectAnswerer(sessionId),
+            request.text,
+          );
+          if (outcome === "not-a-recipient") {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `fan-out ${request.fanOut} was not sent to this session`,
+            );
+            return;
+          }
+          this.#answeredIn(sessionId, collecting.chatId);
+          this.#takeDelivered(sessionId, collecting.chatId, collecting.threadId);
+          this.#postCollection(collecting);
+          const sent: SendOutcome = {
+            messageIds: [],
+            collected: collecting.collection.progressLine(),
+          };
+          this.#write(connection, { type: "response", id, ok: true, sent });
+          return;
+        }
+        if (request.text.trim() === "") {
+          this.#respond(
+            connection,
+            id,
+            "send-failed",
+            fanOut === undefined || !toOrigin
+              ? "text must not be empty"
+              : `an empty answer is a pass, only while the answers to fan-out ${fanOut.id} are collected; send text`,
+          );
+          return;
+        }
         const chatId = toOrigin ? fanOut.chatId : (request.chatId ?? this.#options.ownerChatId);
         if (!this.#options.canSendTo(chatId)) {
           this.#respond(
@@ -7494,6 +7591,37 @@ export class SidecarServer {
       ...("roles" in to && { roles: to.roles }),
     });
     const role = "roles" in to ? namedRole(to.roles) : undefined;
+    // One role named whose answers are collected, and someone to answer now:
+    // the sender gets one combined answer. Those it is held for count as
+    // skipped (an answer of theirs still counts while the others are awaited).
+    const collect = role !== undefined && this.#collects(role) && chosen.recipients.length > 0;
+    if (collect) {
+      const collection = new Collection(multicastId, role, [
+        ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+        ...heldFor.map((held) => ({
+          sessionId: held.candidate.sessionId,
+          identity: held.identity,
+          name: held.candidate.name,
+        })),
+      ]);
+      for (const held of heldFor) {
+        collection.skip(
+          held.candidate.sessionId,
+          held.skip.reason === "away" ? "away" : "out of usage",
+        );
+      }
+      this.#keepCollection(this.#multicastCollections, multicastId, {
+        collection,
+        multicastId,
+        to: {
+          sessionId,
+          ...(sender.identity !== undefined && { identity: sender.identity }),
+          name: sender.name,
+        },
+        at: Date.now(),
+      });
+      result.line += ` The ${role} role collects its answers: you get them as one message.`;
+    }
     const sentAt = Date.now();
     const eventFor = (
       recipient: FanOutCandidate,
@@ -7509,6 +7637,7 @@ export class SidecarServer {
         recipients: result.recipients,
         ...(result.held !== undefined && { held: result.held }),
         skipped: result.skipped,
+        ...(collect && { response: "collect" as const }),
       },
       ...(role !== undefined && recipient.roles.includes(role) && { role }),
     });
@@ -7561,6 +7690,37 @@ export class SidecarServer {
       fail(`multicast ${replyTo} was not sent to this session`);
       return;
     }
+    const collecting = this.#multicastCollections.get(replyTo);
+    if (
+      collecting !== undefined &&
+      collecting.collection.recipientOf(sessionId, self) !== undefined
+    ) {
+      // Kept for the sender's one combined answer (an empty one is a pass).
+      if (request.files !== undefined) {
+        fail(
+          `the ${collecting.collection.role} role collects the answers to ${replyTo} as text: send the files to its sender by name, then answer here`,
+        );
+        return;
+      }
+      collecting.collection.answer(this.#collectAnswerer(sessionId), request.text);
+      const collected = collecting.collection.progressLine();
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionSend: { status: "collected", replyTo, collected },
+      });
+      if (collecting.collection.complete) {
+        this.#finishMulticastCollection(collecting);
+      }
+      return;
+    }
+    if (request.text.trim() === "") {
+      fail(
+        `an empty answer is a pass, only while the answers to ${replyTo} are collected; send text`,
+      );
+      return;
+    }
     const handOff = await this.#handOffFor(connection, request, 1, fail);
     if (handOff === null) {
       return;
@@ -7586,6 +7746,239 @@ export class SidecarServer {
       fail,
       replyTo,
     );
+  }
+
+  /** Whether a role's holders' answers are collected (its `response: collect`). */
+  #collects(role: string): boolean {
+    return this.roleDefinition(role)?.response === "collect";
+  }
+
+  /** An attached session as a collection waits on it: its session, identity and name. */
+  #collectRecipient(sessionId: string): CollectRecipient {
+    const identity = this.#identities.get(sessionId)?.id;
+    return {
+      sessionId,
+      ...(identity !== undefined && { identity }),
+      name: this.#sessionName(sessionId),
+    };
+  }
+
+  /** A session answering a collection: its session, identity and model (for its attribution). */
+  #collectAnswerer(sessionId: string): { sessionId: string; identity?: string; model?: string } {
+    const identity = this.#identities.get(sessionId)?.id;
+    const model = this.#models.get(sessionId);
+    return {
+      sessionId,
+      ...(identity !== undefined && { identity }),
+      ...(model !== undefined && { model }),
+    };
+  }
+
+  /** Keeps a collection, dropping the expired ones and the oldest past the most kept. */
+  #keepCollection<T extends { at: number }>(map: Map<string, T>, id: string, value: T): void {
+    const now = Date.now();
+    for (const [key, kept] of map) {
+      if (now - kept.at >= COLLECTION_TTL_MS) {
+        map.delete(key);
+      }
+    }
+    map.set(id, value);
+    while (map.size > MAX_COLLECTIONS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      map.delete(oldest);
+    }
+  }
+
+  /** Starts collecting the answers to a fan-out, for one reply where it came from. */
+  #startChatCollection(
+    id: string,
+    role: string,
+    recipients: CollectRecipient[],
+    origin: { chatId: number; threadId: number | undefined; replyTo: number | undefined },
+  ): void {
+    this.#keepCollection(this.#collections, id, {
+      collection: new Collection(id, role, recipients),
+      chatId: origin.chatId,
+      ...(origin.threadId !== undefined && { threadId: origin.threadId }),
+      ...(origin.replyTo !== undefined && { replyTo: origin.replyTo }),
+      styled: this.#options.messenger.sendStyled !== undefined,
+      posted: [],
+      chain: Promise.resolve(),
+      at: Date.now(),
+    });
+    this.#log(`collecting the answers of role ${role} to ${id}: ${recipients.length} holder(s)`);
+  }
+
+  /**
+   * A message an `all` role's dispatch gives every holder, under the collect
+   * policy: made a fan-out (kept like the owner's `@all`, so its answers name
+   * it), its answers collected into one reply where it came from.
+   */
+  #collectAll(message: IncomingMessage, role: string, sessions: Registration[]): IncomingMessage {
+    const id = newFanOutId();
+    const threadId = message.chat.threadId;
+    this.#fanOuts.add({
+      id,
+      chatId: message.chat.id,
+      ...(threadId !== undefined && { threadId }),
+      ...(message.messageId !== undefined && { messageId: message.messageId }),
+      recipients: new Set(sessions.map((session) => session.sessionId)),
+    });
+    const recipients = sessions.map((session) => this.#collectRecipient(session.sessionId));
+    this.#startChatCollection(id, role, recipients, {
+      chatId: message.chat.id,
+      threadId,
+      replyTo: message.messageId,
+    });
+    return {
+      ...message,
+      fanOut: {
+        id,
+        label: `role:${role}`,
+        recipients: recipients.map((recipient) => recipient.name),
+        skipped: [],
+        response: "collect",
+      },
+    };
+  }
+
+  /** Posts or edits a chat collection's combined reply, after what is already under way. */
+  #postCollection(collecting: ChatCollection): void {
+    collecting.chain = collecting.chain
+      .then(() => this.#renderChatCollection(collecting))
+      .catch((error: unknown) => {
+        this.#log(
+          `posting the collected answers to ${collecting.collection.id} failed: ${(error as Error).message}`,
+        );
+      });
+  }
+
+  /**
+   * The combined reply as it stands: nothing before the first answer (unless
+   * every holder passed or was skipped); then one message, edited in place,
+   * continued in another past Telegram's length.
+   */
+  async #renderChatCollection(collecting: ChatCollection): Promise<void> {
+    const { collection, chatId, threadId } = collecting;
+    if (!collection.answered && !collection.complete) {
+      return;
+    }
+    const messenger = this.#options.messenger;
+    const chunks = collection.render();
+    for (const [index, chunk] of chunks.entries()) {
+      const text = collecting.styled ? chunk.html : chunk.plain;
+      const posted = collecting.posted[index];
+      if (posted === undefined) {
+        const extras = {
+          ...(collecting.replyTo !== undefined && { replyTo: collecting.replyTo }),
+        };
+        const messageIds =
+          collecting.styled && messenger.sendStyled !== undefined
+            ? (await messenger.sendStyled(chatId, text, threadId, { ...extras, format: "html" }))
+                .messageIds
+            : await messenger.send(chatId, text, threadId, "sidecar", extras);
+        const [messageId] = messageIds;
+        if (messageId === undefined) {
+          return;
+        }
+        collecting.posted.push({ messageId, text });
+        continue;
+      }
+      if (posted.text === text) {
+        continue;
+      }
+      const own = this.#options.ownMessages;
+      if (own === undefined) {
+        // No edits here: what was posted stays as it was.
+        continue;
+      }
+      await own.edit(chatId, {
+        id: 0,
+        type: "edit",
+        sessionId: "sidecar",
+        chatId,
+        messageId: posted.messageId,
+        text,
+        ...(collecting.styled && { format: "html" as const }),
+      });
+      posted.text = text;
+    }
+  }
+
+  /**
+   * Sends a multicast's collected answers to its sender as one message (held
+   * while it is away), once every holder answered, passed or was skipped.
+   * Answers that come later go to the sender on their own.
+   */
+  #finishMulticastCollection(collecting: MulticastCollection): void {
+    this.#multicastCollections.delete(collecting.multicastId);
+    const { collection, to } = collecting;
+    const event: Extract<SessionEvent, { type: "session-message" }> = {
+      type: "session-message",
+      from: { name: `role:${collection.role}` },
+      text: collection.text(),
+      sentAt: Date.now(),
+      replyTo: collecting.multicastId,
+      collected: { role: collection.role, line: collection.progressLine() },
+    };
+    const live =
+      this.#attachments.attachedSession(to.sessionId) ??
+      (to.identity === undefined
+        ? undefined
+        : this.#attachments
+            .attachedAll()
+            .find((session) => this.#identities.get(session.sessionId)?.id === to.identity));
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event });
+    } else if (to.identity !== undefined) {
+      this.#hold(to.identity, { heldEvent: { ...event, held: true } });
+    } else {
+      this.#log(
+        `the collected answers to ${collecting.multicastId} were dropped: ${to.name} is gone`,
+      );
+      return;
+    }
+    this.#log(`the collected answers to ${collecting.multicastId} went to ${to.name}`);
+  }
+
+  /**
+   * Counts the holders a collection still waits on that detached or ran out
+   * of their usage limits as skipped; posts or sends what that changed.
+   */
+  #sweepCollections(): void {
+    const skipGone = (collection: Collection): boolean => {
+      let changed = false;
+      for (const recipient of collection.waiting) {
+        const live =
+          this.#attachments.attachedSession(recipient.sessionId) ??
+          (recipient.identity === undefined
+            ? undefined
+            : this.#attachments
+                .attachedAll()
+                .find(
+                  (session) => this.#identities.get(session.sessionId)?.id === recipient.identity,
+                ));
+        if (live === undefined) {
+          changed = collection.skip(recipient.sessionId, "detached") || changed;
+        } else if (!this.#attachments.hasHeadroom(live.sessionId)) {
+          changed = collection.skip(recipient.sessionId, "out of usage") || changed;
+        }
+      }
+      return changed;
+    };
+    for (const collecting of this.#collections.values()) {
+      if (skipGone(collecting.collection)) {
+        this.#postCollection(collecting);
+      }
+    }
+    for (const collecting of [...this.#multicastCollections.values()]) {
+      if (skipGone(collecting.collection) && collecting.collection.complete) {
+        this.#finishMulticastCollection(collecting);
+      }
+    }
   }
 
   /**

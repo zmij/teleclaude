@@ -292,15 +292,19 @@ export interface HandoffResult {
 export interface SessionSendResult {
   /**
    * `delivered` or `held` for one session (a single `to`, or an answer to a
-   * multicast, which goes to its sender); `multicast` for a role or a list.
+   * multicast, which goes to its sender); `multicast` for a role or a list;
+   * `collected` for an answer to a multicast to a `collect` role, kept for
+   * the sender's one combined answer.
    */
-  status: "delivered" | "held" | "multicast";
+  status: "delivered" | "held" | "multicast" | "collected";
   /** The one session it went to (not for a multicast). */
   to?: { identity?: string; name: string };
   /** A multicast: its id, who got it and who was skipped, and the recipients line. */
   multicast?: MulticastResult;
   /** An answer to a multicast: the multicast it answers (it went to its sender only). */
   replyTo?: string;
+  /** `collected`: the collection's count so far ("2 of 3 answered; waiting for qa."). */
+  collected?: string;
 }
 
 /** What a multicast did (docs/design/fan-out.md, Multicast between sessions). */
@@ -333,6 +337,12 @@ export interface MulticastDelivery {
   /** The sessions it is held for (away or out of usage), and why: they get it later. */
   held?: string[];
   skipped: string[];
+  /**
+   * `collect`: it went to one role whose answers are collected
+   * (docs/design/fan-out.md, Response policies): the sender gets one combined
+   * answer; an empty answer is a pass.
+   */
+  response?: "collect";
 }
 
 /**
@@ -414,6 +424,12 @@ export interface FanOutDelivery {
   recipients: string[];
   /** The matching sessions that did not, with why: `review (away)`. */
   skipped: string[];
+  /**
+   * `collect`: it reached one role whose answers are collected
+   * (docs/design/fan-out.md, Response policies): answers with `fanOut` are
+   * kept and posted as one combined reply; an empty answer is a pass.
+   */
+  response?: "collect";
 }
 
 /**
@@ -479,6 +495,12 @@ export type SessionEvent =
       replyTo?: string;
       /** The multicast named one role, which this session holds: it works as that role. */
       role?: string;
+      /**
+       * The collected answers of a `collect` role's holders to this session's
+       * multicast (`replyTo`), in one message: the role, and the last line
+       * counting who answered, passed and was skipped.
+       */
+      collected?: { role: string; line: string };
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -1552,6 +1574,11 @@ export interface SendOutcome {
   /** Whether the first message was pinned, when asked; the reason when it was not. */
   pinned?: true;
   pinFailed?: string;
+  /**
+   * An answer to a fan-out whose role collects its answers: kept for the
+   * combined reply (nothing was posted on its own), with the count so far.
+   */
+  collected?: string;
 }
 
 /** Which stored messages a history request wants. Telegram message ids; times in ms since epoch. */
@@ -2885,7 +2912,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       const to =
         record.to === undefined && replyTo !== undefined ? undefined : parseSendTarget(record.to);
-      if (typeof text !== "string" || text.trim() === "") {
+      // An answer to a multicast may be empty: a pass, under the collect policy.
+      if (typeof text !== "string" || (text.trim() === "" && replyTo === undefined)) {
         throw new ProtocolError("text is required");
       }
       if (text.length > MAX_SESSION_MESSAGE) {
@@ -3525,7 +3553,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "logs":
       return { id, type, sessionId, query: parseLogsQuery(record.query) };
     case "send": {
-      const text = field(record, "text", LIMITS.text);
+      // An answer to a fan-out may be empty: a pass, under the collect policy.
+      const text =
+        record.fanOut !== undefined && record.text === "" ? "" : field(record, "text", LIMITS.text);
       const chatId = optionalInteger(record, "chatId");
       const threadId = optionalInteger(record, "threadId");
       return {

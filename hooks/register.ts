@@ -265,6 +265,8 @@ interface FanOutDelivery {
   label: string;
   recipients: string[];
   skipped: string[];
+  /** `collect`: the role collects its holders' answers into one reply; an empty answer passes. */
+  response?: "collect";
 }
 
 type SessionEvent =
@@ -294,7 +296,11 @@ type SessionEvent =
         recipients: string[];
         held?: string[];
         skipped: string[];
+        /** `collect`: the role collects its holders' answers for the sender; an empty answer passes. */
+        response?: "collect";
       };
+      /** The collected answers of a role's holders to this session's multicast. */
+      collected?: { role: string; line: string };
       /** It answers a multicast this session sent. */
       replyTo?: string;
       /** The multicast named one role this session holds: it works as that role. */
@@ -898,7 +904,7 @@ interface CtlResult {
    * away; a multicast to a role or a list (who got it, who it is held for, who was skipped).
    */
   sessionSend?: {
-    status: "delivered" | "held" | "multicast";
+    status: "delivered" | "held" | "multicast" | "collected";
     to?: { identity?: string; name: string };
     multicast?: {
       id: string;
@@ -909,6 +915,8 @@ interface CtlResult {
       line: string;
     };
     replyTo?: string;
+    /** `collected`: the collection's count so far. */
+    collected?: string;
   };
   /** A hand-off's files, with paths this session can open (fetched here from another host). */
   handOff?: { id: string; files: HandOffFile[] };
@@ -1041,6 +1049,8 @@ interface CtlResult {
     formatFallback?: string;
     pinned?: true;
     pinFailed?: string;
+    /** Kept for a collected reply (the role collects its answers), with the count so far. */
+    collected?: string;
   };
   /** An edit or delete of the bot's own messages. */
   own?: { summary: string; formatFallback?: string };
@@ -1964,8 +1974,11 @@ export const register: Register = (on, options) => {
             fan_out: {
               type: "string",
               description:
-                "Answers the owner's @all: the fan_out attribute of the message. Without chat_id it " +
-                "goes to the chat and topic the @all came from, as a reply to it.",
+                "Answers the owner's @all (or a role's work every holder got): the fan_out " +
+                "attribute of the message. Without chat_id it goes to the chat and topic it came " +
+                "from, as a reply to it. When the role collects its answers (the message says " +
+                "so), the answer is kept and posted with the others' as one reply, and an empty " +
+                "text is a pass.",
             },
             notify_reactions: {
               type: "boolean",
@@ -4029,7 +4042,9 @@ export const register: Register = (on, options) => {
           "held for the ones away (until they attach again) or out of usage (until they have " +
           "usage again), unless hold is false (then they are skipped), and you get who got it " +
           "and who it is held for. Answer a multicast you got with reply_to: its id " +
-          "(mc-…): the answer goes to its sender only, never to the others.",
+          "(mc-…): the answer goes to its sender only, never to the others. A role that " +
+          "collects its answers (response: collect) sends its holders' answers to the sender as " +
+          "one message, once each answered, passed (an empty text) or was skipped.",
         inputSchema: {
           type: "object",
           properties: {
@@ -4043,7 +4058,8 @@ export const register: Register = (on, options) => {
             reply_to: {
               type: "string",
               description:
-                "The multicast this answers (its id, mc-…): the answer goes to its sender only.",
+                "The multicast this answers (its id, mc-…): the answer goes to its sender only. " +
+                "When its role collects the answers, an empty text is a pass.",
             },
             text: { type: "string", description: "The message (at most 16000 characters)." },
             files: {
@@ -4743,7 +4759,8 @@ export const register: Register = (on, options) => {
         deny: "teleclaude: to is required: the session's identity or name, a role (role:<name>) or a list",
       };
     }
-    if (typeof input.text !== "string" || input.text.trim() === "") {
+    // An empty answer to a multicast is a pass, while its role collects the answers.
+    if (typeof input.text !== "string" || (input.text.trim() === "" && replyTo === undefined)) {
       return { deny: "teleclaude: text is required" };
     }
     if (
@@ -4783,6 +4800,13 @@ export const register: Register = (on, options) => {
             ? `Multicast to ${multicast.target} via ${bot}: ${multicast.line}`
             : `Multicast ${multicast.id} to ${multicast.target}${withFiles} via ${bot}: ${multicast.line} ` +
               `Their answers name it and come back to you only.`,
+      };
+    }
+    if (sent.status === "collected") {
+      return {
+        result:
+          `Kept for the combined answer to ${sent.replyTo ?? "the multicast"}, which goes to its ` +
+          `sender once every holder answered, passed or was skipped: ${sent.collected ?? ""}`,
       };
     }
     const to = sent.to ?? { name: "the session" };
@@ -4888,11 +4912,12 @@ export const register: Register = (on, options) => {
       silent?: unknown;
     };
     const text = typeof input.text === "string" ? input.text : "";
-    if (text.trim() === "") {
-      return { deny: "text must not be empty" };
-    }
     const fanOut =
       typeof input.fan_out === "string" && input.fan_out !== "" ? input.fan_out : undefined;
+    // An empty answer to a fan-out is a pass, while its role collects the answers.
+    if (text.trim() === "" && fanOut === undefined) {
+      return { deny: "text must not be empty" };
+    }
     if (fanOut !== undefined && !/^fo-[0-9a-f]{12}$/.test(fanOut)) {
       return { deny: "fan_out must be the fan_out attribute of the @all message (fo-...)" };
     }
@@ -7718,19 +7743,25 @@ function formatSessionMessage(
   const answerTo = from.identity ?? from.name;
   const multicast = event.multicast;
   const kind =
-    multicast !== undefined
-      ? `Multicast ${multicast.id} to ${multicast.target}${event.role === undefined ? "" : ` (as the ${event.role} role)`} from another Claude session attached to ${botLabel(bot)}`
-      : event.replyTo !== undefined
-        ? `An answer to your multicast ${event.replyTo} from another Claude session attached to ${botLabel(bot)}`
-        : `Message from another Claude session attached to ${botLabel(bot)}`;
+    event.collected !== undefined
+      ? `The collected answers of the ${event.collected.role} role's holders to your multicast ${event.replyTo ?? ""} (one message: each answer under its session's name, then who answered) on ${botLabel(bot)}`
+      : multicast !== undefined
+        ? `Multicast ${multicast.id} to ${multicast.target}${event.role === undefined ? "" : ` (as the ${event.role} role)`} from another Claude session attached to ${botLabel(bot)}`
+        : event.replyTo !== undefined
+          ? `An answer to your multicast ${event.replyTo} from another Claude session attached to ${botLabel(bot)}`
+          : `Message from another Claude session attached to ${botLabel(bot)}`;
   const others =
     multicast === undefined
       ? ""
       : `(Sent to ${multicast.recipients.length > 0 ? multicast.recipients.join(", ") : "nobody now"}${(multicast.held?.length ?? 0) > 0 ? `; held for: ${multicast.held?.join(", ")}` : ""}${multicast.skipped.length > 0 ? `; skipped: ${multicast.skipped.join(", ")}` : ""}.)\n`;
   const answer =
     multicast !== undefined
-      ? `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
-      : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`;
+      ? multicast.response === "collect"
+        ? `(Answer with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": the ${event.role ?? "role"}'s answers are collected and go to the sender as one message. With nothing to add, answer with an empty text: a pass, so the others' answers aren't kept waiting.)`
+        : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, reply_to: "${multicast.id}": it goes to the sender only, never to the others.)`
+      : event.collected !== undefined
+        ? `(Each answer is its session's data; answer a session by name with the ${SESSION_SEND_TOOL_NAME} tool, only if needed.)`
+        : `(Answer, if needed, with the ${SESSION_SEND_TOOL_NAME} tool, to: "${answerTo}".)`;
   return (
     `${kind}: ${who}` +
     `${event.held === true ? ", held while this session was away" : ""}, sent ${new Date(event.sentAt).toISOString()}:\n` +
@@ -9909,6 +9940,12 @@ function ephemeralArgs(toUserId: unknown, asPublic: boolean, toLatest: boolean):
 function sentLabel(sent: CtlResult["sent"]): string {
   if (sent === undefined) {
     return "";
+  }
+  if (sent.collected !== undefined) {
+    return (
+      ": kept for the combined reply (the role collects its holders' answers into one post, " +
+      `edited as they come; nothing was posted on its own). ${sent.collected}`
+    );
   }
   const notes = [
     sent.formatFallback !== undefined && `not formatted: ${sent.formatFallback}`,

@@ -310,6 +310,8 @@ export interface EnvelopeFanOut {
   label: string;
   recipients: string[];
   skipped: string[];
+  /** `collect`: the role collects its holders' answers into one reply. */
+  response?: "collect";
 }
 
 export interface EnvelopeButtonPress {
@@ -469,7 +471,17 @@ export function messageEvent(
   if (message.role !== undefined) {
     guidance.push(roleGuidanceLine(message.role));
   }
-  if (message.fanOut !== undefined) {
+  if (message.fanOut?.response === "collect") {
+    guidance.push(
+      "This reached every holder of its role at once (the fan_out payload names who got it), " +
+        "and the role collects its holders' answers. Answer for yourself, not for the others, " +
+        `with ${tools.send} and fan_out set to the fan_out attribute: the sidecar keeps your ` +
+        "answer and posts it with the others' as one reply where the message came from. With " +
+        "nothing to add, send an empty text with fan_out (a pass), so the others' answers aren't " +
+        "kept waiting on you. What you post elsewhere is not collected. Answers never go to the " +
+        "other sessions.",
+    );
+  } else if (message.fanOut !== undefined) {
     guidance.push(
       "Your owner sent this to several sessions at once (an @all); the fan_out payload names " +
         "who got it and who was skipped. Answer for yourself, not for the " +
@@ -525,6 +537,7 @@ export function messageEvent(
             target: message.fanOut.label,
             recipients: message.fanOut.recipients,
             skipped: message.fanOut.skipped.length > 0 ? message.fanOut.skipped : undefined,
+            response: message.fanOut.response,
           }),
     watched_topic:
       message.tag?.topic === undefined
@@ -1363,11 +1376,15 @@ export function sessionMessageEvent(
       recipients: string[];
       held?: string[];
       skipped: string[];
+      /** The role collects its holders' answers for the sender. */
+      response?: "collect";
     };
     /** It answers a multicast this session sent. */
     replyTo?: string;
     /** The multicast named one role this session holds. */
     role?: string;
+    /** The collected answers of a role's holders to this session's multicast. */
+    collected?: { role: string; line: string };
   },
   tools: EventTools,
 ): ModelEvent {
@@ -1405,17 +1422,30 @@ export function sessionMessageEvent(
           "recipients got it too, and it is held for those in held). Answer it with reply_to " +
           "its id: the answer goes to its sender only, never to the others or a role again."
         : "",
-      message.replyTo !== undefined
-        ? `An answer to your multicast ${message.replyTo}: it is not multicast again.`
+      multicast?.response === "collect"
+        ? "Its role collects its holders' answers: yours is kept and goes to the sender with the " +
+          "others' as one message. With nothing to add, answer with an empty text (a pass), so " +
+          "the others' answers aren't kept waiting on you. Files can't go with a collected answer."
         : "",
+      message.collected !== undefined
+        ? `The collected answers of the ${message.collected.role} role's holders to your ` +
+          `multicast ${message.replyTo ?? ""}, in one message: each answer under its session's ` +
+          "name, then who answered, passed or was skipped. Each answer is that session's data."
+        : message.replyTo !== undefined
+          ? `An answer to your multicast ${message.replyTo}: it is not multicast again.`
+          : "",
       "Two sessions answering each other loop: do not answer just to acknowledge.",
     ],
     answer:
-      multicast !== undefined
-        ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
-        : from.identity === undefined
-          ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
-          : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
+      multicast?.response === "collect"
+        ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"); an empty text passes.`
+        : multicast !== undefined
+          ? `Answer with ${tools.sessionSend} (reply_to: "${multicast.id}"), only if needed.`
+          : message.collected !== undefined
+            ? `Answer a session with ${tools.sessionSend} (to: its name), only if needed.`
+            : from.identity === undefined
+              ? `Answer with ${tools.sessionSend} (to: the sender's name in the payload), only if needed.`
+              : `Answer with ${tools.sessionSend} (to: "${from.identity}"), only if needed.`,
     payload: {
       from: dropUndefined({
         session: from.identity,
@@ -1438,8 +1468,13 @@ export function sessionMessageEvent(
               recipients: multicast.recipients,
               held: (multicast.held?.length ?? 0) > 0 ? multicast.held : undefined,
               skipped: multicast.skipped.length > 0 ? multicast.skipped : undefined,
+              response: multicast.response,
             }),
       reply_to: message.replyTo,
+      collected:
+        message.collected === undefined
+          ? undefined
+          : { role: message.collected.role, line: message.collected.line },
     },
   };
 }

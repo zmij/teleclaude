@@ -343,6 +343,20 @@ ${extra}`);
     expect([...(plain?.defined.keys() ?? [])]).toEqual(["front-desk", "coder"]);
   });
 
+  it("reads a role's response policy: each (the default) or collect; one is not built", () => {
+    const roles = bot(
+      "    roles:\n      reviewer: { dispatch: all, response: collect }\n      coder: { dispatch: all, response: each }",
+    )?.roles;
+    expect(roles?.defined.get("reviewer")).toEqual({ dispatch: "all", response: "collect" });
+    expect(roles?.defined.get("coder")).toEqual({ dispatch: "all" });
+    expect(() => bot("    roles:\n      qa: { dispatch: all, response: one }")).toThrow(
+      /roles\.qa: response: one is not built yet/,
+    );
+    expect(() => bot("    roles:\n      qa: { dispatch: all, response: all }")).toThrow(
+      /roles\.qa: response must be each or collect/,
+    );
+  });
+
   it("reads instructions and tool rules for sessions and roles (#255)", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-instructions-"));
     try {

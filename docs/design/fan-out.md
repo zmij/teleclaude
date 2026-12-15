@@ -1,7 +1,7 @@
 # Fan-out, multicast and response policies: design
 
-Status: steps 1 to 3 built (fan-out in the owner's private chat, attribution, multicast between
-sessions); steps 4 to 6 designed, not built
+Status: steps 1 to 4 built (fan-out in the owner's private chat, attribution, multicast between
+sessions, the `each` and `collect` response policies); steps 5 and 6 designed, not built
 ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
@@ -252,11 +252,28 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    fetched every file (or after a week). An answer names the multicast (`replyTo`) and goes to its sender only,
    whatever its `to`, from its recipients only. The record keeps the roles named, for step 4.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
-   `@all:<role>` and multicast to a role.
+   `@all:<role>` and multicast to a role. _Built:_ `response: each|collect` on roles (`one` is
+   refused until step 6); `src/sidecar/collect.ts` (a collection: the answers in the order they
+   came, passes, skips, the count line, and the reply split at Telegram's length, as HTML with
+   the attribution lines in italics); in `src/sidecar/server.ts`, `#fanOut` (one collect role
+   named), `#collectAll` (an `all` dispatch to two or more holders: the message becomes a fan-out,
+   kept like an `@all`, so answers name it) and the `send` handler (an answer to a collected
+   fan-out is kept; the first posts the reply, later ones edit it through `ownMessages`), and
+   `#multicast` and `#multicastAnswer` (the sender gets one `session-message` with `collected`
+   once every holder answered, passed or was skipped; the recipients it was held for start out
+   skipped; files are refused). `#sweepCollections` counts holders that detached or ran out of
+   usage as skipped. Collections are kept in memory, for a week and at most 1000 of each kind.
+   An empty `send` or `session_send` text is a pass, and allowed only with a fan-out or `reply_to`.
+   A multicast collection has no time limit: one holder that stays attached and never answers
+   keeps the sender waiting (see the open questions).
 5. **The group watch:** the `watch.all` key and the `all_watch` tool.
 6. **Later:** `one` with `claim`.
 
 ## Open questions
 
-None at the moment. The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262)
-and in the review of [#280](https://github.com/zmij/teleclaude/pull/280).
+- **A time limit for a collected multicast:** the sender's combined answer waits for every holder
+  to answer, pass or be skipped (detached, out of usage). Should it also go after a time the
+  owner sets, with the holders still awaited named as such?
+
+The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262) and in the
+review of [#280](https://github.com/zmij/teleclaude/pull/280).

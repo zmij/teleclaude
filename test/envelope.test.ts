@@ -66,6 +66,37 @@ describe("a fan-out copy of the owner's @all (docs/design/fan-out.md)", () => {
       skipped: ["gamma (away)"],
     });
   });
+
+  it("says when the role collects its holders' answers, and that an empty answer passes", () => {
+    const { comment, payload } = parts(
+      messageEnvelope(
+        "tcldbot",
+        {
+          text: "review this",
+          chat: { id: -500, type: "supergroup" },
+          from: { id: 1001, access: "owner" },
+          messageId: 42,
+          fanOut: {
+            id: "fo-0123456789ab",
+            label: "role:reviewer",
+            recipients: ["alpha", "beta"],
+            skipped: [],
+            response: "collect",
+          },
+          role: "reviewer",
+        },
+        TOOLS,
+      ),
+    );
+    expect(comment).toMatch(/the role collects its holders' answers/);
+    expect(comment).toMatch(/empty text with fan_out \(a pass\)/);
+    expect(comment).not.toMatch(/an @all/);
+    expect(payload.fan_out).toEqual({
+      target: "role:reviewer",
+      recipients: ["alpha", "beta"],
+      response: "collect",
+    });
+  });
 });
 
 describe("the front desk's note on what was meant for another session (#225)", () => {
