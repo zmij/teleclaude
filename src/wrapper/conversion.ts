@@ -656,6 +656,8 @@ interface Turn {
   /** The turn's draft: its id, the text being written (not sent yet), its timers. */
   draftId: number;
   streamText: string;
+  /** The last answer text sent for the turn, to tell a result that repeats it. */
+  lastText?: string;
   /** No more drafts this turn: refused, or the owner pressed Stop. */
   draftsOff: boolean;
   draftAt: number;
@@ -1359,6 +1361,7 @@ export class Conversation {
       // Text that was being written when the turn ended (stopped): keep it.
       const left = turn.streamText;
       turn.streamText = "";
+      turn.lastText = left;
       this.#enqueue(async () => {
         await this.#deps.out.send(left, { markdown: true });
       });
@@ -1376,12 +1379,12 @@ export class Conversation {
       } else {
         this.#recovered();
         if (failed) {
-          const subtype = typeof record.subtype === "string" ? record.subtype : "error";
-          this.#enqueue(async () => {
-            await this.#deps.out.send(`⚠️ The turn ended with an error (${subtype}).`, {
-              silent: true,
+          const text = turnErrorText(record, turn.lastText);
+          if (text !== undefined) {
+            this.#enqueue(async () => {
+              await this.#deps.out.send(text, { silent: true });
             });
-          });
+          }
         }
       }
     }
@@ -1539,6 +1542,9 @@ export class Conversation {
   }
 
   #sendText(text: string): void {
+    if (this.#turn !== undefined) {
+      this.#turn.lastText = text;
+    }
     this.#enqueue(async () => {
       await this.#deps.out.send(text, { markdown: true });
       const turn = this.#turn;
@@ -2135,4 +2141,34 @@ function contentBlocks(record: Record<string, unknown>): ContentBlock[] {
   return content.filter(
     (block): block is ContentBlock => block !== null && typeof block === "object",
   );
+}
+
+/** Longest error text from a result shown in Telegram. */
+const MAX_TURN_ERROR = 500;
+
+/**
+ * What the owner is told about a turn that ended with an error: its subtype,
+ * or, for one claude marks `success` but an error (`is_error`), the error's own
+ * text from `result`. Claude Code also marks a turn that finished with its
+ * answer that way after a tool call failed (auto mode's classifier timing
+ * out): its `result` is then that answer, already sent, and nothing more is
+ * said (undefined); the turn's summary still shows the error.
+ */
+export function turnErrorText(
+  record: Record<string, unknown>,
+  lastText?: string,
+): string | undefined {
+  const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+  if (subtype !== "success") {
+    return `⚠️ The turn ended with an error (${subtype}).`;
+  }
+  const result = typeof record.result === "string" ? record.result.trim() : "";
+  if (result === "") {
+    return "⚠️ The turn ended with an error.";
+  }
+  if (lastText !== undefined && lastText.trim() === result) {
+    return undefined;
+  }
+  const shown = result.length > MAX_TURN_ERROR ? `${result.slice(0, MAX_TURN_ERROR)}…` : result;
+  return `⚠️ The turn ended with an error: ${shown}`;
 }
