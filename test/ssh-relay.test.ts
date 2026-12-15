@@ -272,6 +272,18 @@ describe("a session on another host, through teleclaude relay", () => {
         owner.request({ type: "send-media", sessionId: "o1", files: [{ path: "/etc/passwd" }] }),
       ),
     ).toBe("not-shared");
+    // So would a file handed to another session: it uploads the contents instead.
+    expect(
+      await refusal(
+        owner.request({
+          type: "session-send",
+          sessionId: "o1",
+          to: "anyone",
+          text: "x",
+          files: [{ path: "/etc/passwd" }],
+        }),
+      ),
+    ).toBe("not-shared");
     const { sessions } = await ownerView();
     const own = sessions?.find((session) => session.label === "owner-laptop");
     expect(own?.viaSsh).toBe(true);

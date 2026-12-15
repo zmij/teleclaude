@@ -294,6 +294,29 @@ export interface SessionSendResult {
   to: { identity?: string; name: string };
 }
 
+/**
+ * A file handed to another session with a `session-send` (docs/design/multi-session.md,
+ * step 11, Files): the sidecar's copy, in the bot's hand-off folder.
+ * `path` is that copy on the sidecar's host; a session on another host
+ * fetches the contents instead (`hand-off-fetch`).
+ */
+export interface HandOffFile {
+  /** The file's name, made safe (no folders, no leading dot). */
+  name: string;
+  size: number;
+  /** The copy on the sidecar's host. */
+  path: string;
+}
+
+/** A hand-off's files, as `hand-off` returns them. */
+export interface HandOffInfo {
+  id: string;
+  files: HandOffFile[];
+}
+
+/** A file a `session-send` hands over: a path the sidecar copies, or an upload's id. */
+export type SessionSendFile = { path: string } | { upload: string };
+
 /** Events the sidecar pushes to a session's bridge. */
 /** A session that held or holds the front desk, in a front-desk event. */
 export interface FrontDeskHolder {
@@ -400,7 +423,16 @@ export type SessionEvent =
    * data, never the owner's instructions. `held`: it waited while this
    * session was away.
    */
-  | { type: "session-message"; from: PeerSender; text: string; sentAt: number; held?: boolean }
+  | {
+      type: "session-message";
+      from: PeerSender;
+      text: string;
+      sentAt: number;
+      held?: boolean;
+      /** Files handed over with it: the hand-off's id and its files (the sender's data too). */
+      handOff?: string;
+      files?: HandOffFile[];
+    }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
@@ -782,6 +814,19 @@ type RequestKind =
       to: string;
       text: string;
       hold?: boolean;
+      /** Files to hand over: copied by the sidecar into the bot's hand-off folder. */
+      files?: SessionSendFile[];
+    }
+  /** A hand-off's files (`handOff` from a session-message), for an attached session. */
+  | { id: number; type: "hand-off"; sessionId: string; handOff: string }
+  /** A chunk of a hand-off's file (by its index), for a session on another host. */
+  | {
+      id: number;
+      type: "hand-off-fetch";
+      sessionId: string;
+      handOff: string;
+      file: number;
+      offset: number;
     }
   /**
    * Start a new session (docs/design/spawning.md): carried to a wrapper,
@@ -1650,6 +1695,10 @@ export interface HistoryResult {
 export const MAX_SESSION_COMMANDS = 50;
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
+/** The most files one session-send hands over. */
+export const MAX_SESSION_FILES = 10;
+/** The longest path a session-send names. */
+const MAX_SESSION_FILE_PATH = 4096;
 
 /** The largest runtime settings a session may record, as JSON. */
 export const MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
@@ -2190,6 +2239,8 @@ export type Response =
       sessions?: AttachedSessionInfo[];
       /** On a session-send: delivered or held. */
       sessionSend?: SessionSendResult;
+      /** On a hand-off request: its files. */
+      handOff?: HandOffInfo;
       handoff?: HandoffResult;
       /** On a spawn: what the wrapper started. */
       spawn?: SpawnResult;
@@ -2258,6 +2309,41 @@ export interface BotDefaults {
     delegate?: { instructions?: string; model?: string };
   };
   widgets?: unknown;
+}
+
+/** A session-send's files: absent, or 1 to {@link MAX_SESSION_FILES} paths or uploads. */
+function parseSessionFiles(files: unknown): SessionSendFile[] | undefined {
+  if (files === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(files) || files.length < 1 || files.length > MAX_SESSION_FILES) {
+    throw new ProtocolError(`files must list 1 to ${MAX_SESSION_FILES} files`);
+  }
+  return files.map((file: unknown): SessionSendFile => {
+    if (file === null || typeof file !== "object" || Array.isArray(file)) {
+      throw new ProtocolError("each file must be an object with a path or an upload");
+    }
+    const entry = file as Record<string, unknown>;
+    if ((entry.path === undefined) === (entry.upload === undefined)) {
+      throw new ProtocolError("each file gives either a path or an upload");
+    }
+    if (entry.upload !== undefined) {
+      if (typeof entry.upload !== "string" || !TRANSFER_ID.test(entry.upload)) {
+        throw new ProtocolError("upload must be an upload id");
+      }
+      return { upload: entry.upload };
+    }
+    const filePath = entry.path;
+    if (
+      typeof filePath !== "string" ||
+      !filePath.startsWith("/") ||
+      filePath.length > MAX_SESSION_FILE_PATH ||
+      filePath.includes("\0")
+    ) {
+      throw new ProtocolError("each file's path must be absolute");
+    }
+    return { path: filePath };
+  });
 }
 
 /** The largest raw chunk of an upload or fetch: its base64 fits an IPC line. */
@@ -2739,7 +2825,42 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (hold !== undefined && typeof hold !== "boolean") {
         throw new ProtocolError("hold must be a boolean");
       }
-      return { id, type, sessionId, to: to.trim(), text, ...(hold === false && { hold }) };
+      const files = parseSessionFiles(record.files);
+      return {
+        id,
+        type,
+        sessionId,
+        to: to.trim(),
+        text,
+        ...(hold === false && { hold }),
+        ...(files !== undefined && { files }),
+      };
+    }
+    case "hand-off": {
+      const handOff = record.handOff;
+      if (typeof handOff !== "string" || !TRANSFER_ID.test(handOff)) {
+        throw new ProtocolError("handOff must be a hand-off id");
+      }
+      return { id, type, sessionId, handOff };
+    }
+    case "hand-off-fetch": {
+      const handOff = record.handOff;
+      if (typeof handOff !== "string" || !TRANSFER_ID.test(handOff)) {
+        throw new ProtocolError("handOff must be a hand-off id");
+      }
+      const { file, offset } = record;
+      if (
+        typeof file !== "number" ||
+        !Number.isSafeInteger(file) ||
+        file < 0 ||
+        file >= MAX_SESSION_FILES
+      ) {
+        throw new ProtocolError(`file must be a file's index, 0 to ${MAX_SESSION_FILES - 1}`);
+      }
+      if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+        throw new ProtocolError("offset must be a whole number from 0");
+      }
+      return { id, type, sessionId, handOff, file, offset };
     }
     case "spawn": {
       const { wrapper } = record;

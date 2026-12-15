@@ -385,6 +385,20 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   [
+    "session-message",
+    sessionMessageEvent(
+      "tcldbot",
+      {
+        from: { identity: "0195f3a0-0000-7000-8000-00000000000a", name: EVIL },
+        text: EVIL,
+        sentAt: NOW,
+        files: [{ name: EVIL, size: 3, path: `/inbox/${EVIL}` }],
+        filesError: EVIL,
+      },
+      TOOLS,
+    ),
+  ],
+  [
     "admin-result",
     adminEvent(
       "tcldbot",

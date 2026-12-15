@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, chown, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { hostname, userInfo } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { Caller } from "../extension-sdk/index.js";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
@@ -46,6 +46,7 @@ import {
   type ExtensionsResult,
   type FanOutDelivery,
   type FormattingOption,
+  type HandOffFile,
   type HealthReport,
   type HistoryMessage,
   type HistoryRange,
@@ -161,6 +162,12 @@ import {
   skipText,
 } from "./fan-out.js";
 import type { FanOutKeeper } from "./fan-out-store.js";
+import {
+  HAND_OFF_SWEEP_MS,
+  type HandOffFolder,
+  type HandOffSource,
+  HandOffs,
+} from "./hand-offs.js";
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
@@ -361,6 +368,12 @@ export interface SidecarServerOptions {
   botSettings?: () => BotDefaults;
   /** Where uploads and downloads that travel as contents are kept (tests give a temp dir). */
   transfersDir?: string;
+  /**
+   * Where files handed between sessions are kept while the bot is not shared
+   * (private to the sidecar's user); a shared bot keeps them next to its
+   * shared socket, readable by the group.
+   */
+  handOffsDir?: string;
   /** More for status replies: build, uptime, Telegram activity, queues (merged in). */
   statusExtras?: () => Promise<Partial<StatusResult>>;
   /** Answers health requests. */
@@ -945,13 +958,16 @@ export class SidecarServer {
    */
   readonly #sessionOwners = new Map<string, string>();
   /** The shared socket, when the bot shares its sidecar. */
-  #shared: { server: Server; config: ShareConfig; deps: ShareDeps } | undefined;
+  #shared: { server: Server; config: ShareConfig; deps: ShareDeps; gid: number } | undefined;
   /**
    * The configured shared socket while it is not open: why the last try
    * failed, and the retry timer (see {@link startShared}).
    */
   #shareWanted: ShareWanted | undefined;
   readonly #transfers: Transfers;
+  /** Files handed between sessions with a session-send (see hand-offs.ts). */
+  readonly #handOffs: HandOffs;
+  readonly #handOffSweep: NodeJS.Timeout;
   /** An OS user's group ids, for the paths their sessions name (cached). */
   readonly #groupsOf: (user: string) => Promise<number[]>;
   /** The outcome of the request being handled, for metrics (ok, or the error code). */
@@ -1130,6 +1146,9 @@ export class SidecarServer {
     });
     this.#server = createServer((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
+    this.#handOffs = new HandOffs(() => this.#handOffFolder());
+    this.#handOffSweep = setInterval(() => this.#sweepHandOffs(), HAND_OFF_SWEEP_MS);
+    this.#handOffSweep.unref();
     this.#groupsOf = cachedGroups(options.groupsOf);
     this.#sweepRoles();
     this.#reportPickRoles();
@@ -1182,7 +1201,39 @@ export class SidecarServer {
         `share: could not give the socket to ${config.group}: ${(error as Error).message}`,
       );
     }
-    this.#shared = { server, config, deps };
+    this.#shared = { server, config, deps, gid };
+  }
+
+  /**
+   * Where handed-over files go: next to a shared bot's socket, for its
+   * group, else the sidecar's private folder.
+   */
+  #handOffFolder(): HandOffFolder {
+    const shared = this.#shared;
+    if (shared !== undefined) {
+      const socket = shared.config.socket;
+      return {
+        dir: path.join(path.dirname(socket), `${path.basename(socket, ".sock")}.hand-offs`),
+        gid: shared.gid,
+      };
+    }
+    return {
+      dir:
+        this.#options.handOffsDir ??
+        path.join(tmpdir(), `teleclaude-hand-offs-${process.getuid?.() ?? "user"}`),
+    };
+  }
+
+  /** Removes the expired hand-offs (hourly). */
+  #sweepHandOffs(): void {
+    this.#handOffs.sweep().then(
+      (removed) => {
+        if (removed > 0) {
+          this.#log(`removed ${removed} expired hand-off(s)`);
+        }
+      },
+      (error: unknown) => this.#log(`sweeping hand-offs failed: ${(error as Error).message}`),
+    );
   }
 
   /** The shared socket, while the sidecar listens on one. */
@@ -1296,6 +1347,7 @@ export class SidecarServer {
       await rm(shared.config.socket, { force: true }).catch(() => undefined);
     }
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
+    clearInterval(this.#handOffSweep);
     await this.#transfers.close();
   }
 
@@ -4532,6 +4584,12 @@ export class SidecarServer {
           files.push(file.path);
         }
       }
+    } else if (request.type === "session-send") {
+      for (const file of request.files ?? []) {
+        if ("path" in file) {
+          files.push(file.path);
+        }
+      }
     } else if (request.type === "stickers") {
       const { action } = request;
       if (action.kind === "create") {
@@ -5234,7 +5292,11 @@ export class SidecarServer {
         return;
       }
       case "session-send":
-        this.#sessionSend(connection, request);
+        await this.#sessionSend(connection, request);
+        return;
+      case "hand-off":
+      case "hand-off-fetch":
+        await this.#handOffRequest(connection, request);
         return;
       case "spawn":
         await this.#spawn(connection, request);
@@ -6963,10 +7025,10 @@ export class SidecarServer {
    * for no hold. Every sender has a small sliding window, so two sessions
    * answering each other can't loop for long.
    */
-  #sessionSend(
+  async #sessionSend(
     connection: ConnectionId,
     request: Extract<Request, { type: "session-send" }>,
-  ): void {
+  ): Promise<void> {
     const { id, sessionId } = request;
     if (!this.#attachments.canSend(sessionId)) {
       this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
@@ -7013,11 +7075,29 @@ export class SidecarServer {
       fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
+    let handOff: { handOff: string; files: HandOffFile[] } | undefined;
+    if (request.files !== undefined) {
+      try {
+        // Copied now: the sender may change or delete its files once this returns.
+        const sources: HandOffSource[] = request.files.map((file) => {
+          if ("upload" in file) {
+            return this.#transfers.uploadedFile(connection, file.upload);
+          }
+          return { file: file.path, name: path.basename(file.path) };
+        });
+        const made = await this.#handOffs.create(sources);
+        handOff = { handOff: made.id, files: made.files };
+      } catch (error) {
+        fail(`the files were not handed over: ${(error as Error).message}`);
+        return;
+      }
+    }
     const event: SessionEvent = {
       type: "session-message",
       from: this.#peerSender(sessionId, connection),
       text: request.text,
       sentAt: Date.now(),
+      ...handOff,
     };
     const to = {
       ...(found.target.identity !== undefined && { identity: found.target.identity }),
@@ -7056,6 +7136,33 @@ export class SidecarServer {
       ok: true,
       sessionSend: { status: "held", to },
     });
+  }
+
+  /**
+   * A hand-off's files, or a chunk of one, for an attached session. The id
+   * is the capability: it reaches only the session the files were sent to
+   * (or the one its held messages were handed to).
+   */
+  async #handOffRequest(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "hand-off" | "hand-off-fetch" }>,
+  ): Promise<void> {
+    const { id, sessionId } = request;
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    try {
+      if (request.type === "hand-off") {
+        const handOff = await this.#handOffs.list(request.handOff);
+        this.#write(connection, { type: "response", id, ok: true, handOff });
+        return;
+      }
+      const chunk = await this.#handOffs.fetch(request.handOff, request.file, request.offset);
+      this.#write(connection, { type: "response", id, ok: true, chunk });
+    } catch (error) {
+      this.#respond(connection, id, "transfer-failed", error as Error);
+    }
   }
 
   /** Who a session-send comes from: the sending session's identity and what it says of itself. */

@@ -152,7 +152,14 @@ import {
   parseDuration,
   resolveBot,
 } from "../shared/config.js";
-import { checkDownloadDir, fetchDownload, othersMayRead, uploadFile } from "../shared/contents.js";
+import {
+  checkDownloadDir,
+  fetchDownload,
+  fetchHandOff,
+  othersMayRead,
+  sessionFiles,
+  uploadFile,
+} from "../shared/contents.js";
 import { doctorExitCode, runDoctor, type SidecarAnswers } from "../shared/doctor.js";
 import {
   type LinkPreview,
@@ -302,6 +309,10 @@ const options = {
   leads: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
+  // session-send: the files handed over with it, a JSON array of absolute paths.
+  files: { type: "string" },
+  // hand-off: the hand-off a session-message named (its files; fetched here from another host).
+  "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
   // absolute path) and whether it is revived (persistent or transient); --name, --roles too.
   wrapper: { type: "string" },
@@ -987,13 +998,23 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       if (values.target === undefined || values.target.trim() === "") {
         throw new Error("--target is required: the session's identity or name");
       }
+      const files = values.files === undefined ? undefined : await sessionFiles(values.files);
       return {
         type: "session-send",
         sessionId,
         to: values.target,
         text,
         ...(values.hold === false && { hold: false }),
+        ...(files !== undefined && { files: files.map((file) => ({ path: file })) }),
       };
+    }
+    case "hand-off": {
+      // A hand-off's files (see hand-offs.ts); from another host, fetched below.
+      const handOff = values["hand-off"];
+      if (handOff === undefined || !/^[0-9a-f]{32}$/.test(handOff)) {
+        throw new Error("--hand-off is required: the hand-off's id from the message");
+      }
+      return { type: "hand-off", sessionId, handOff };
     }
     case "spawn": {
       // A new session, started by a wrapper (docs/design/spawning.md); its first message on stdin.
@@ -1639,7 +1660,7 @@ async function main(): Promise<number> {
       // A path the sidecar wouldn't open (its own user can't read it, say): send the bytes.
       if (
         !sameHost ||
-        body.type !== "send-media" ||
+        (body.type !== "send-media" && body.type !== "session-send") ||
         !(error instanceof SidecarError) ||
         error.code !== "not-shared"
       ) {
@@ -1658,6 +1679,15 @@ async function main(): Promise<number> {
         ...download,
         path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path),
       };
+    }
+    if (target.bot.remote?.ssh !== undefined && reply.handOff !== undefined) {
+      // The sidecar's copies are on another host: their contents come here, into the project's inbox.
+      reply.handOff = await fetchHandOff(
+        connection,
+        body.sessionId,
+        reply.handOff,
+        path.join(sessionProject(), ".teleclaude", "inbox"),
+      );
     }
     if (body.type === "attach" && reply.identity !== undefined) {
       const claimed = body.identity?.id;
@@ -1744,6 +1774,17 @@ async function asContents(
       }
       const upload = await uploadFile(connection, body.sessionId, file.path);
       files.push({ upload, ...(file.kind !== undefined && { kind: file.kind }) });
+    }
+    return { ...body, files };
+  }
+  if (body.type === "session-send" && body.files !== undefined) {
+    const files = [];
+    for (const file of body.files) {
+      if (!("path" in file) || (sameHost && (await othersMayRead(file.path)))) {
+        files.push(file);
+        continue;
+      }
+      files.push({ upload: await uploadFile(connection, body.sessionId, file.path) });
     }
     return { ...body, files };
   }
