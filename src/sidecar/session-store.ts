@@ -202,6 +202,21 @@ export const ROLE_LEADS_SCHEMA = `
 `;
 
 /**
+ * 52 → 53: the role conditions (`require:`) the owner was warned an identity
+ * doesn't meet, one row each (its key: role, kind and condition), so the
+ * warning isn't repeated after a restart: only when it changes. A condition
+ * met again is dropped, so not meeting it later is told again.
+ */
+export const ROLE_WARNINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS role_warnings (
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    warning    TEXT    NOT NULL,      -- role, kind and condition
+    warned_at  INTEGER NOT NULL,
+    PRIMARY KEY (identity, warning)
+  );
+`;
+
+/**
  * 48 → 49: the roles some attached session ever held (#261, answer 3): the
  * evidence that a role had holders. A role nobody ever held has its work
  * taken by a stand-in; a role that had holders, none available now, has it
@@ -475,6 +490,9 @@ export class SessionStore {
   readonly #setRoles;
   readonly #setFacts;
   readonly #facts;
+  readonly #roleWarnings;
+  readonly #addRoleWarning;
+  readonly #forgetRoleWarnings;
   readonly #everyRoles;
   readonly #unlinkIdentity;
   readonly #roleLead;
@@ -562,6 +580,13 @@ export class SessionStore {
     this.#facts = db.prepare(
       "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL",
     );
+    this.#roleWarnings = db.prepare(
+      "SELECT warning FROM role_warnings WHERE identity = ? ORDER BY warning",
+    );
+    this.#addRoleWarning = db.prepare(
+      "INSERT OR IGNORE INTO role_warnings (identity, warning, warned_at) VALUES (?, ?, ?)",
+    );
+    this.#forgetRoleWarnings = db.prepare("DELETE FROM role_warnings WHERE identity = ?");
     this.#everyRoles = db.prepare(
       "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL",
     );
@@ -765,6 +790,22 @@ export class SessionStore {
     this.#setFacts.run(JSON.stringify(facts), at, id);
   }
 
+  /** The role conditions the owner was warned an identity doesn't meet (their keys). */
+  roleWarnings(id: string): string[] {
+    return (this.#roleWarnings.all(id) as { warning: string }[]).map((row) => row.warning);
+  }
+
+  /**
+   * Replaces what the owner was warned an identity doesn't meet: the ones not
+   * in `warnings` are dropped (met now, or no longer asked for), new ones added.
+   */
+  setRoleWarnings(id: string, warnings: readonly string[], at = Date.now()): void {
+    this.#forgetRoleWarnings.run(id);
+    for (const warning of warnings) {
+      this.#addRoleWarning.run(id, warning, at);
+    }
+  }
+
   /** An identity's latest facts, if it reported any. */
   facts(id: string): SessionFacts | undefined {
     const row = this.#facts.get(id) as { facts: string } | undefined;
@@ -808,6 +849,7 @@ export class SessionStore {
     this.#forgetMade.run(id);
     this.#forgetHeld.run(id);
     this.#forgetLeads.run(id);
+    this.#forgetRoleWarnings.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }

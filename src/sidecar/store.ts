@@ -57,6 +57,7 @@ import {
   IDENTITY_SETTINGS_SCHEMA,
   MADE_BY_SCHEMA,
   ROLE_LEADS_SCHEMA,
+  ROLE_WARNINGS_SCHEMA,
   ROLES_HELD_SCHEMA,
   SESSION_IDENTITIES_SCHEMA,
   SESSION_SETTINGS_SCHEMA,
@@ -107,7 +108,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 52;
+const SCHEMA_VERSION = 53;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -818,6 +819,10 @@ export class MessageStore {
           ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
         `);
       }
+    }
+    if (version < 53) {
+      // 52 → 53: the role conditions the owner was warned of (session-store.ts).
+      db.exec(ROLE_WARNINGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

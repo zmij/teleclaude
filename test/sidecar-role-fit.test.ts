@@ -77,11 +77,7 @@ describe("sidecar: roles' require: and prefer: (docs/design/session-metadata.md)
       .map((sent) => sent.text);
   }
 
-  beforeEach(async () => {
-    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-role-fit-"));
-    socketPath = path.join(dir, "bot.sock");
-    store = MessageStore.open(path.join(dir, "bot.sqlite"));
-    messenger = new RecordingMessenger();
+  async function start(roles: RolesConfig): Promise<void> {
     server = new SidecarServer({
       messenger,
       ownerChatId: OWNER_CHAT,
@@ -89,9 +85,26 @@ describe("sidecar: roles' require: and prefer: (docs/design/session-metadata.md)
       idleTimeoutMs: 60_000,
       onIdle: () => {},
       sessions: store.sessions,
-      roles: ROLES,
+      roles,
     });
     await server.listen(socketPath);
+  }
+
+  /** A sidecar restart on the same store, with these roles. */
+  async function restart(roles: RolesConfig): Promise<void> {
+    for (const connection of open.splice(0)) {
+      connection.close();
+    }
+    await server.close();
+    await start(roles);
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-role-fit-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    messenger = new RecordingMessenger();
+    await start(ROLES);
   });
 
   afterEach(async () => {
@@ -109,8 +122,7 @@ describe("sidecar: roles' require: and prefer: (docs/design/session-metadata.md)
     expect(await warnings()).toEqual([
       "⚠️ mac holds a role without what it requires:\n" +
         "• dev requires os=linux (it reports os darwin)\n" +
-        "• dev prefers capability=codex (it declares xcode)\n" +
-        "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't.",
+        "It still gets the role's work; give the role to another session, or change its require:, if it shouldn't.",
     ]);
     const listed = (await ctl({ type: "sessions", sessionId: "mac" })).sessions?.[0];
     expect(listed?.roleFit).toEqual([
@@ -126,7 +138,7 @@ describe("sidecar: roles' require: and prefer: (docs/design/session-metadata.md)
     expect(await warnings()).toHaveLength(1);
   });
 
-  it("says nothing about a holder that fits, and only prefers what it prefers", async () => {
+  it("says nothing about a holder that fits, and shows an unmet prefer: only with the session", async () => {
     await bridge("linux");
     await attach("linux", LINUX);
     expect(await warnings()).toEqual([]);
@@ -135,11 +147,49 @@ describe("sidecar: roles' require: and prefer: (docs/design/session-metadata.md)
     );
     await bridge("plain");
     await attach("plain", { os: "linux" });
-    expect(await warnings()).toEqual([
-      "plain holds a role without what it prefers:\n" +
-        "• dev prefers capability=codex (it declares no capabilities)\n" +
-        "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't.",
-    ]);
+    // prefer: never goes to Telegram: only the sessions list and status show it.
+    expect(await warnings()).toEqual([]);
+    const plain = (await ctl({ type: "sessions", sessionId: "plain" })).sessions?.find(
+      (session) => session.name === "plain",
+    );
+    expect(plain?.roleFit).toEqual(["dev prefers capability=codex (it declares no capabilities)"]);
+  });
+
+  it("doesn't tell again after a restart, only when the require: or the facts change", async () => {
+    await bridge("mac");
+    const identity = await attach("mac", MAC);
+    expect(await warnings()).toHaveLength(1);
+    expect(store.sessions.roleWarnings(identity)).toEqual(["dev require os=linux"]);
+
+    // A restart: the same session, the same facts, nothing new.
+    await restart(ROLES);
+    await bridge("mac");
+    await attach("mac", MAC, identity);
+    expect(await warnings()).toHaveLength(1);
+
+    // The role's require: changed: the new condition is told, the old one forgotten.
+    const changed: RolesConfig = {
+      default: "generic",
+      defined: new Map([
+        [FRONT_DESK_ROLE, FRONT_DESK_DEFINITION],
+        ["dev", { dispatch: "pick", require: [{ key: "arch", values: ["x64"] }] }],
+      ]),
+    };
+    await restart(changed);
+    await bridge("mac");
+    await attach("mac", MAC, identity);
+    expect((await warnings()).at(-1)).toBe(
+      "⚠️ mac holds a role without what it requires:\n" +
+        "• dev requires arch=x64 (it reports arch arm64)\n" +
+        "It still gets the role's work; give the role to another session, or change its require:, if it shouldn't.",
+    );
+    expect(await warnings()).toHaveLength(2);
+    expect(store.sessions.roleWarnings(identity)).toEqual(["dev require arch=x64"]);
+
+    // Met now: its record goes, so not meeting it later is told again.
+    await ctl({ type: "detach", sessionId: "mac" });
+    await attach("mac", { ...MAC, arch: "x64" }, identity);
+    expect(store.sessions.roleWarnings(identity)).toEqual([]);
   });
 
   it("tells again once a condition met in between isn't met any more", async () => {

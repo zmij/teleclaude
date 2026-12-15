@@ -174,7 +174,7 @@ telegram:
           allow: [Read, "Bash(git status:*)"] # called without asking (where the session would ask)
           deny: [WebFetch, "Bash(git push:*)"] # never called
         require: os=darwin # optional: what its holders must have: conditions on their facts and capabilities (a holder without them: you are told)
-        prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (told too, as a preference)
+        prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (shown in status, not told)
       critic:
         dispatch: all
         response: collect # optional: how its holders answer what reaches all of them (its all dispatch, @all:critic, a multicast to it): each (every holder answers) or collect (one combined reply); default each
@@ -215,10 +215,12 @@ claim) is designed, not built: it is refused.
 `harness` (its name, `claude-code`, or with its version), `mode`, `service`, `model` and
 `capability`; alternatives separated by `|` (`os=linux|darwin`), several conditions in a list or
 separated by commas (all of them count). The sidecar checks each holder whenever its roles, facts
-or model change, without a model: one that doesn't meet them is a warning to you in Telegram, once
-per session, role and condition while the sidecar runs (and again only after it met it in
-between, or after a sidecar restart), and a `⚠` line under it in `sessions` and `/teleclaude
-status`. Who gets the role's work doesn't change: give the role to another session, or change the
+or model change, without a model. One that doesn't meet a `require:` is a warning to you in
+Telegram, once per session, role and condition, kept in the bot's store so a sidecar restart
+doesn't repeat it: you are told again only when something changes (it met the condition in
+between, the `require:` changed, or its facts leave another condition unmet). An unmet `prefer:`
+is never sent to Telegram. Both show as a `⚠` line under the session in `sessions` and
+`/teleclaude status`. Who gets the role's work doesn't change: give the role to another session, or change the
 conditions.
 A route names a session or a role, never both. The details are in
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions

@@ -114,7 +114,9 @@ role (`roles.default`, generic unless set). On a bot with one session, roles cha
 Choosing among a role's holders by what each session runs on, has and is for (OS, Codex, a tag) is
 proposed in [session facts, capabilities and tags](design/session-metadata.md). A role's
 `require:` and `prefer:` ([configuration](configuration.md#roles)) say what its holders must or
-should have; a holder that doesn't is a warning to the owner, never a change to who gets the work.
+should have; a holder without a `require:` is a warning to the owner (once, until something
+changes), one without a `prefer:` only a line in `sessions` and `/teleclaude status`, and neither
+changes who gets the work.
 
 - **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
   its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`

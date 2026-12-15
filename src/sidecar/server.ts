@@ -692,6 +692,10 @@ export interface SessionRecorder {
   setFacts?(identity: string, facts: SessionFacts, at: number): void;
   /** An identity's latest stored facts, if any. */
   facts?(identity: string): SessionFacts | undefined;
+  /** The role conditions the owner was warned an identity doesn't meet (their keys). */
+  roleWarnings?(identity: string): string[];
+  /** Replaces the role conditions the owner was warned an identity doesn't meet. */
+  setRoleWarnings?(identity: string, warnings: readonly string[]): void;
   /** Every identity with roles stored. */
   everyRoles?(): { id: string; stored: StoredRoles }[];
   /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
@@ -1040,9 +1044,9 @@ export class SidecarServer {
    */
   readonly #reportedFacts = new Map<string, SessionFacts>();
   /**
-   * The role conditions (`require:`, `prefer:`) each session was last found not to meet, by
-   * its identity (else its harness session id): the owner is told of each once while this
-   * sidecar runs, and again only after it was met in between.
+   * The role `require:` conditions each session was last found not to meet, by its identity
+   * (else its harness session id), when no store keeps them (tests, or a session without an
+   * identity): the owner is told of each once, and again only after it was met in between.
    */
   readonly #fitWarned = new Map<string, Set<string>>();
   /** The periodic facts each registered session's bridge last measured, by harness session id. */
@@ -1976,31 +1980,45 @@ export class SidecarServer {
   }
 
   /**
-   * Checks an attached session against its roles' conditions, deterministically, after its
-   * roles, facts or model changed: what it newly doesn't meet is told to the owner, once.
+   * Checks an attached session against its roles' `require:` conditions, deterministically,
+   * after its roles, facts or model changed: what it newly doesn't meet is told to the owner,
+   * once. What was told is kept in the store under its identity, so a restart doesn't tell it
+   * again: only a change does (a condition met in between, a changed `require:`, other facts).
+   * An unmet `prefer:` is never told: it shows in status and the sessions list only.
    */
   #checkRoleFit(sessionId: string): void {
     if (!this.#attachments.canSend(sessionId)) {
       return;
     }
-    const key = this.#identities.get(sessionId)?.id ?? sessionId;
-    const issues = this.#roleFitIssues(sessionId);
-    const warned = this.#fitWarned.get(key) ?? new Set<string>();
-    const fresh = issues.filter((issue) => !warned.has(roleFitKey(issue)));
+    const identity = this.#identities.get(sessionId)?.id;
+    const key = identity ?? sessionId;
+    const required = this.#roleFitIssues(sessionId).filter((issue) => issue.kind === "require");
+    const keys = required.map(roleFitKey);
+    const store = this.#options.sessions;
+    const kept =
+      identity !== undefined &&
+      store?.roleWarnings !== undefined &&
+      store.setRoleWarnings !== undefined;
+    const warned = new Set(
+      kept ? (store?.roleWarnings?.(key) ?? []) : (this.#fitWarned.get(key) ?? []),
+    );
+    const fresh = required.filter((issue) => !warned.has(roleFitKey(issue)));
     // Met ones are forgotten: not meeting one again is told again.
-    this.#fitWarned.set(key, new Set(issues.map(roleFitKey)));
+    if (kept) {
+      if (fresh.length > 0 || keys.length !== warned.size) {
+        store?.setRoleWarnings?.(key, keys);
+      }
+    } else {
+      this.#fitWarned.set(key, new Set(keys));
+    }
     if (fresh.length === 0) {
       return;
     }
     const name = this.#sessionName(sessionId);
-    const required = fresh.filter((issue) => issue.kind === "require");
-    const preferred = fresh.filter((issue) => issue.kind === "prefer");
     const lines = [
-      required.length > 0
-        ? `⚠️ ${name} holds a role without what it requires:`
-        : `${name} holds a role without what it prefers:`,
-      ...[...required, ...preferred].map((issue) => `• ${roleFitText(issue)}`),
-      "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't.",
+      `⚠️ ${name} holds a role without what it requires:`,
+      ...fresh.map((issue) => `• ${roleFitText(issue)}`),
+      "It still gets the role's work; give the role to another session, or change its require:, if it shouldn't.",
     ];
     this.#log(`session ${sessionId} doesn't meet ${fresh.map(roleFitKey).join("; ")}`);
     void this.#notice("roles", this.#options.ownerChatId, lines.join("\n"));
