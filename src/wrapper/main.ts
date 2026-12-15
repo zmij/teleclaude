@@ -47,6 +47,7 @@ import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.j
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
+import type { PluginCli } from "./harness-commands.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
@@ -167,6 +168,45 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
       child.kill(signal);
     },
     pid: child.pid,
+  };
+}
+
+/**
+ * The `claude plugin` CLI for the owner's plugin commands: the wrapper's own
+ * claude, with the session's environment, its arguments as given (no shell).
+ */
+function pluginCli(
+  claude: string,
+  cwd: string,
+  env: Record<string, string | undefined> | undefined,
+): PluginCli {
+  return {
+    run: (args) =>
+      new Promise((resolve) => {
+        execFile(
+          claude,
+          args,
+          {
+            cwd,
+            env: { ...process.env, ...env },
+            timeout: 5 * 60_000,
+            maxBuffer: 4 * 1024 * 1024,
+          },
+          (error, stdout, stderr) => {
+            const code =
+              error === null
+                ? 0
+                : typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number"
+                  ? (error as unknown as { code: number }).code
+                  : 1;
+            resolve({
+              code,
+              stdout: String(stdout),
+              stderr: error !== null && String(stderr) === "" ? error.message : String(stderr),
+            });
+          },
+        );
+      }),
   };
 }
 
@@ -754,6 +794,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       processes: claudeProcesses(),
+      plugins: pluginCli(common.claude, spec.cwd, common.env),
     },
     {
       progress: common.progress,

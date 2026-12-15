@@ -12,6 +12,18 @@ import { clockText } from "../shared/clock.js";
 import type { WrapperProgress } from "../shared/config.js";
 import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
+import {
+  HARNESS_USAGE,
+  type HarnessCommand,
+  harnessCommand,
+  listPlugins,
+  type PluginCli,
+  pluginListText,
+  reloadPrompt,
+  setPluginEnabled,
+  updatePlugins,
+} from "./harness-commands.js";
+import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
@@ -66,6 +78,8 @@ export interface ConversionDeps {
     find(claudePid: number, command: string): Promise<ToolMatch["kind"]>;
     kill(claudePid: number, command: string): Promise<KillOutcome>;
   };
+  /** The `claude plugin` CLI, for the owner's plugin commands (harness-commands.ts). */
+  plugins?: PluginCli;
 }
 
 /**
@@ -743,6 +757,20 @@ export class Conversation {
   ) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
+    const cli = deps.plugins;
+    if (cli !== undefined) {
+      this.#pluginMenu = new PluginMenu({
+        cli,
+        send: async (text, buttons) => (await deps.out.send(text, { silent: true, buttons }))?.[0],
+        edit: (messageId, text, buttons) =>
+          deps.out.edit(
+            messageId,
+            text,
+            buttons === undefined ? { removeButtons: true } : { buttons },
+          ),
+        reload: () => this.#take(reloadPrompt("plugins")),
+      });
+    }
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
     this.#asks = new Asks({
@@ -1024,6 +1052,14 @@ export class Conversation {
       this.#resolveCut(recover[2] === "continue" ? "continue" : "drop");
       return;
     }
+    if (this.#pluginMenu?.onPress(event.label) === true) {
+      return;
+    }
+    const reload = /^harness:reload-(plugins|skills)$/.exec(event.label);
+    if (reload !== null) {
+      this.#take(reloadPrompt(reload[1] === "skills" ? "skills" : "plugins"));
+      return;
+    }
     const stop = /^stop:(\d+)$/.exec(event.label);
     if (stop !== null) {
       const turn = this.#turn;
@@ -1052,6 +1088,11 @@ export class Conversation {
       this.#stop();
       return;
     }
+    const harness = harnessCommand(message);
+    if (harness !== undefined) {
+      this.#harness(harness);
+      return;
+    }
     let transcript: string | undefined;
     const media = message.media;
     if (
@@ -1071,6 +1112,11 @@ export class Conversation {
       // The answer to the question waiting for the owner.
       return;
     }
+    this.#take(prompt);
+  }
+
+  /** A prompt for claude: queued, and written once it is free. */
+  #take(prompt: string): void {
     if (this.#queue.length >= MAX_QUEUED) {
       this.#enqueue(async () => {
         await this.#deps.out.send(
@@ -1109,6 +1155,79 @@ export class Conversation {
     }
     this.#pump();
   }
+
+  /**
+   * A harness command of the owner's (harness-commands.ts): a reload goes to
+   * claude like a message (after the current turn, when one runs), plugin
+   * management runs the CLI, one command at a time.
+   */
+  #harness(command: HarnessCommand): void {
+    if (command.kind === "reload") {
+      if (this.busy) {
+        this.#enqueue(async () => {
+          await this.#deps.out.send(`Reloading ${command.what} after the current turn.`, {
+            silent: true,
+          });
+        });
+      }
+      this.#take(reloadPrompt(command.what));
+      return;
+    }
+    if (command.kind === "usage") {
+      this.#enqueue(async () => {
+        await this.#deps.out.send(HARNESS_USAGE, { silent: true });
+      });
+      return;
+    }
+    const cli = this.#deps.plugins;
+    if (cli === undefined) {
+      this.#enqueue(async () => {
+        await this.#deps.out.send("Plugin commands aren't available in this session.", {
+          silent: true,
+        });
+      });
+      return;
+    }
+    if (command.kind === "menu") {
+      void this.#pluginMenu?.open().catch((error: unknown) => {
+        this.#deps.log(`the plugin menu failed: ${(error as Error).message}`);
+      });
+      return;
+    }
+    this.#pluginOps = this.#pluginOps.then(async () => {
+      let text: string;
+      let offerReload = false;
+      try {
+        if (command.kind === "list") {
+          text = pluginListText(await listPlugins(cli));
+        } else if (command.kind === "update") {
+          const result = await updatePlugins(cli, command.name);
+          text = result.text;
+          offerReload = result.updated;
+        } else {
+          const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
+          text = result.text;
+          offerReload = result.changed;
+        }
+      } catch (error) {
+        text = `⚠️ ${(error as Error).message}`;
+      }
+      const buttons = offerReload
+        ? [[{ text: "Reload plugins", label: "harness:reload-plugins" }]]
+        : undefined;
+      this.#enqueue(async () => {
+        await this.#deps.out.send(
+          offerReload ? `${text}\nThe session uses it once its plugins are reloaded.` : text,
+          { silent: true, ...(buttons !== undefined && { buttons }) },
+        );
+      });
+    });
+  }
+
+  /** Plugin commands, one at a time. */
+  #pluginOps: Promise<void> = Promise.resolve();
+  /** `/plugin`'s menu, when the session may manage plugins. */
+  #pluginMenu: PluginMenu | undefined;
 
   /** Writes the next queued message when claude is free. */
   #pump(): void {
