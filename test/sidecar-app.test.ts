@@ -5457,6 +5457,47 @@ lines.on("line", async (line) => {
       expect(telegram.sent.at(-1)?.text).toContain("@test_bot (900)");
     });
 
+    it("says in /status that a session is offline in its own topic while it is away", async () => {
+      await restartWith();
+      const bridge = await SidecarConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      const reply = await bridge.request({
+        type: "attach",
+        sessionId: "a",
+        identity: { name: "mac" },
+      });
+      const identity = reply.identity?.id ?? "";
+      const other = await SidecarConnection.connect(socketPath);
+      connections.push(other);
+      await other.request({ type: "register", sessionId: "b", label: "b" });
+      await other.request({ type: "attach", sessionId: "b", identity: { name: "linux" } });
+      await telegram.receive(dm(OWNER, "hello"));
+      await vi.waitFor(() =>
+        expect(store.dmTopics.get(OWNER, `session:${identity}`)).toBeDefined(),
+      );
+      const thread = store.dmTopics.get(OWNER, `session:${identity}`);
+      const status = (): TgMessage => ({
+        ...dm(OWNER, "/status"),
+        message_thread_id: thread,
+        is_topic_message: true,
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      });
+      // Attached: /status as it is.
+      const before = telegram.sent.length;
+      await telegram.receive(status());
+      await vi.waitFor(() => expect(telegram.sent.length).toBeGreaterThan(before));
+      expect(telegram.sent.at(-1)?.text).not.toContain("offline");
+      // Away: it says so, when it was last seen, and that messages here are held.
+      await bridge.request({ type: "detach", sessionId: "a" });
+      await telegram.receive(status());
+      await vi.waitFor(() =>
+        expect(telegram.sent.at(-1)?.text).toMatch(
+          /^mac is offline, last seen \d+s ago\. Messages written here are held and reach it when it attaches again\.\n\n/,
+        ),
+      );
+    });
+
     it("handles /frontdesk in a wrapped session's own topic itself, never handing it to the wrapper", async () => {
       await restartWith();
       const attachAs = async (id: string) => {

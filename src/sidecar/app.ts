@@ -1706,15 +1706,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   /**
    * `/info` in a session's own topic of the owner's private chat adds that
-   * session's facts (docs/design/session-metadata.md); anywhere else it stays
-   * as it is.
+   * session's facts (docs/design/session-metadata.md), and `/status` there,
+   * while that session is away, says it is offline; anywhere else they stay
+   * as they are.
    */
   const withSessionFacts = (command: string, message: TgMessage, reply: string): string => {
-    if (command !== "info" || message.chat.id !== bot.ownerId) {
+    if ((command !== "info" && command !== "status") || message.chat.id !== bot.ownerId) {
       return reply;
     }
     const threadId = threadOf(message);
     const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (command === "status") {
+      // In the topic of a session that is away, /status says so first (where its messages go).
+      const offline = identity === undefined ? undefined : server.offlineTopicStatus(identity);
+      return offline === undefined ? reply : `${offline}\n\n${reply}`;
+    }
     const known = identity === undefined ? undefined : server.identityFacts(identity);
     if (known === undefined) {
       return reply;

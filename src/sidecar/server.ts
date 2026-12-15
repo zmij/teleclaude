@@ -168,6 +168,7 @@ import {
   type HandOffSource,
   HandOffs,
 } from "./hand-offs.js";
+import { ago } from "./health.js";
 import { readingOf, untilText } from "./limits.js";
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
@@ -636,7 +637,9 @@ export interface SessionRecorder {
   /** Drops an identity and what it holds; false when it was unknown. */
   forgetIdentity(id: string): boolean;
   /** What a stored identity says about its session (for the sessions list). */
-  identity?(id: string): (IdentityDetails & { name?: string; named?: true }) | undefined;
+  identity?(
+    id: string,
+  ): (IdentityDetails & { name?: string; named?: true; lastSeenAt?: number }) | undefined;
   /** Names an identity on purpose (#231); false when it is unknown. */
   renameIdentity?(id: string, name: string): boolean;
   /** The stored identities going by a name (case-insensitive), most recently seen first. */
@@ -7369,6 +7372,42 @@ export class SidecarServer {
       state.shown = title;
     }
     this.#setTopicStatus(threadId, name, state?.wanted ?? (own?.online ? "online" : "offline"));
+  }
+
+  /**
+   * What `/status` says in the owner's chat, in the own topic of a session
+   * that is away: that it is offline, when it was last seen, and where a
+   * message written there goes (its offline rule). Undefined while attached.
+   */
+  offlineTopicStatus(identity: string, now = Date.now()): string | undefined {
+    for (const [sessionId, known] of this.#identities) {
+      if (known.id === identity && this.#attachments.attachedSession(sessionId) !== undefined) {
+        return undefined;
+      }
+    }
+    const name = this.#currentName(identity) ?? "This session";
+    let seen: number | undefined;
+    try {
+      seen = this.#options.sessions?.identity?.(identity)?.lastSeenAt;
+    } catch (error) {
+      this.#log(
+        `reading when session ${identity} was last seen failed: ${(error as Error).message}`,
+      );
+    }
+    let held = 0;
+    try {
+      held = this.#options.sessions?.heldCount?.(identity) ?? 0;
+    } catch (error) {
+      this.#log(`counting the messages held for ${identity} failed: ${(error as Error).message}`);
+    }
+    const when = seen === undefined ? "" : `, last seen ${ago(now - seen)} ago`;
+    const where =
+      this.#offlineRule(identity) === "front-desk"
+        ? "Messages written here go to the front desk, marked as meant for it."
+        : `Messages written here are held and reach it when it attaches again${
+            held > 0 ? ` (${held} held now)` : ""
+          }.`;
+    return `${name} is offline${when}. ${where}`;
   }
 
   /** The name a session goes by, by its identity (#231). */
