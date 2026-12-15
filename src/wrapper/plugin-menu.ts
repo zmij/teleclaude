@@ -63,6 +63,8 @@ export interface PluginMenuDeps {
   reload(): void;
   /** The time, in ms (for how long an option waits for its answer). */
   now?(): number;
+  /** Runs `run` after `ms`, unless cancelled (an option's wait); setTimeout when not given. */
+  setTimer?(ms: number, run: () => void): { cancel(): void };
 }
 
 /** The prefix of the menu's button labels. */
@@ -76,8 +78,9 @@ const MAX_BUTTON_NAME = 40;
 /** The longest command shown to accept: Telegram takes 4096 characters a message, with the rest. */
 export const MAX_SHOWN_COMMAND = 3_000;
 /**
- * How long an option waits for its answer as a message: after it, the
- * owner's next message is theirs to claude again, not the option's.
+ * How long an option waits for its answer: after it, the asking stops (the
+ * rest of a walk too), the owner is told which options are left unset, and
+ * their next message is claude's again.
  */
 export const OPTION_WAIT_MS = 10 * 60_000;
 
@@ -137,7 +140,9 @@ export class PluginMenu {
   #markets: Marketplace[] = [];
   #browse: Browse | undefined;
   #pending: PendingAccept | undefined;
-  #asking: Asking | undefined;
+  #askingNow: Asking | undefined;
+  /** The current option's wait: its end stops the asking. */
+  #askingTimer: { cancel(): void } | undefined;
   /** The options' page's plugin, and its options as last read. */
   #options: PluginOptions | undefined;
   /** One action at a time. */
@@ -204,6 +209,56 @@ export class PluginMenu {
 
   #now(): number {
     return this.#deps.now?.() ?? Date.now();
+  }
+
+  /** The option asked for, if any; setting it (re)starts its wait. */
+  get #asking(): Asking | undefined {
+    return this.#askingNow;
+  }
+
+  set #asking(asking: Asking | undefined) {
+    this.#askingTimer?.cancel();
+    this.#askingTimer = undefined;
+    this.#askingNow = asking;
+    if (asking === undefined) {
+      return;
+    }
+    const run = () => {
+      void this.#serial(() => this.#timedOut(asking));
+    };
+    const setTimer = this.#deps.setTimer;
+    if (setTimer !== undefined) {
+      this.#askingTimer = setTimer(OPTION_WAIT_MS, run);
+    } else {
+      const timer = setTimeout(run, OPTION_WAIT_MS);
+      timer.unref?.();
+      this.#askingTimer = { cancel: () => clearTimeout(timer) };
+    }
+  }
+
+  /**
+   * No answer in OPTION_WAIT_MS: the asking stops, the rest of a walk with
+   * it, and the menu says which options are left unset.
+   */
+  async #timedOut(asking: Asking): Promise<void> {
+    if (this.#askingNow !== asking) {
+      return;
+    }
+    this.#asking = undefined;
+    const left = asking.keys
+      .slice(asking.at)
+      .map((key) => asking.options.options.find((option) => option.key === key))
+      .filter(
+        (option): option is PluginOption =>
+          option !== undefined && !asking.options.configured.has(option.key),
+      )
+      .map((option) => option.title);
+    const minutes = Math.round(OPTION_WAIT_MS / 60_000);
+    const note = `⏱ No answer in ${minutes} minutes, so the options stopped. ${
+      left.length === 0 ? "Nothing is left unset." : `Left unset: ${left.join(", ")}.`
+    } The plugin's Options button sets them later.`;
+    const view = await this.#view({ kind: "plugin", id: asking.options.id }, note);
+    await this.#show(view);
   }
 
   #start(view: () => Promise<View>): Promise<void> {

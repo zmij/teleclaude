@@ -385,10 +385,29 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
   number). If the marketplace changed the command meanwhile, the CLI refuses
   (`acceptCommandMatched: false`) and runs nothing; the menu says so and shows the new command. A
   command over 3,000 characters isn't shown (it wouldn't fit a message whole): it is left to a
-  terminal. The CLI ignores `--accept-command` inside a Claude Code session (it says so; the menu
-  shows its words and doesn't ask again). A wrapper run as a service or from a terminal is outside
-  one; one started from inside a Claude Code session (its environment says so) is not, and there
-  accepting is left to a terminal. An update still never accepts a changed command.
+  terminal. An update still never accepts a changed command.
+- **The CLI as the owner's tool:** the CLI ignores `--accept-command` inside a Claude Code session
+  ("--accept-command is ignored inside a Claude Code session: run this in your own terminal"), so
+  that the model can't accept an install command by itself: a session's shell, and anything started
+  from it, could otherwise accept whatever it was shown. In the wrapper the acceptance is the
+  owner's own press in Telegram, which reaches it only through the sidecar's owner-only buttons:
+  the same kind of human approval the permission relay gives a tool call. So the wrapper runs its
+  `claude plugin …` calls as the owner's tool, not as something inside the session
+  (`src/wrapper/plugin-cli.ts`): their environment leaves out the variables Claude Code puts in a
+  session's shell (`SESSION_MARKERS`). Claude Code 2.1.341 sets `CLAUDECODE=1` and
+  `CLAUDE_CODE_CHILD_SESSION` there (the binary names the latter when it ignores an offer "started
+  from a Claude Code session's shell (CLAUDE_CODE_CHILD_SESSION is set in its environment)"), and
+  ties the shell to its session with `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ID`,
+  `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_ENVIRONMENT_KIND`, the
+  messaging socket and token, the bridge's and worker's variables, `CLAUDE_PID` and
+  `CLAUDE_EFFORT`; all of them are left out. Which of them the install check reads can't be told
+  from the compiled binary, so the list is every marker a session's shell carries; configuration
+  (`CLAUDE_CONFIG_DIR`, the providers' and the account's variables) stays. A wrapper run as a
+  service has none of them anyway; one started from a session's shell would. Only these calls
+  drop the markers: they run only on the owner's commands and presses, and nothing the model runs
+  goes through them. Should the CLI still refuse an accepted command, the menu shows its words and
+  doesn't ask again. Tested with a fake runner (the child's environment has no marker); a real
+  accepted install was not run from inside a session, where it is rightly blocked.
 - **Plugin options:** a plugin declares options in its manifest's `userConfig` (`type` string,
   number, boolean, directory or file; `title`, `description`, `required`, `default`, `sensitive`,
   `multiple`, `options` for a string's choices, `min` and `max` for a number). Claude Code keeps the
@@ -403,9 +422,11 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
   with options unset (`unsetOptionCount`), the menu asks for each in turn: the prompt says what it
   takes and its default, with buttons for its choices, the default and Skip (not for a required
   one); a value typed as a message is checked (one line, a number in range, a choice), saved
-  through the CLI one option at a time, and asked again with the reason when refused. While an
-  option waits (ten minutes at most, until another button is pressed), the owner's next message
-  without a command is its value and never reaches claude. A sensitive one's message is deleted at
+  through the CLI one option at a time, and asked again with the reason when refused. Each option
+  waits ten minutes for its answer (`OPTION_WAIT_MS`); then the asking stops, the rest of the walk
+  with it, and the menu names the options left unset and points to the plugin's Options button.
+  Another button stops it too. While an option waits, the owner's next message without a command
+  is its value and never reaches claude. A sensitive one's message is deleted at
   once (`wrap-redact`: the sidecar blanks its text in the store, then deletes it from Telegram;
   only the session's wrapper, only the owner's messages in its chat or topic), and the value goes
   only to the CLI's stdin: never logged, shown or kept. A plugin's page has Options (when `claude

@@ -136,9 +136,10 @@ After an install, the menu asks for the plugin's options (its `userConfig`) that
 a time: its description, what it takes and its default, with buttons for its choices, its default
 and Skip (not for a required one). Send any other value as a message. A secret's message (an option
 marked `sensitive`) is deleted from the chat at once and from the bot's history; only Claude Code
-gets it, which keeps it in its secure storage, and the session never sees it. An option waits ten
-minutes for its message, and any other button stops it; after that your messages go to the session
-again. A plugin's page has Options to see what each is set to (a secret only as set) and change
+gets it, which keeps it in its secure storage, and the session never sees it. Each option waits ten
+minutes for its answer; then the asking stops (the options after it too), and the menu says which
+are left unset: the plugin's Options button sets them later. Any other button stops it as well;
+after that your messages go to the session again. A plugin's page has Options to see what each is set to (a secret only as set) and change
 one. Options apply once the session's plugins are reloaded.
 
 ## Your own Telegram commands

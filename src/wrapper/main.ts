@@ -49,8 +49,8 @@ import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
 import { githubApp } from "./github-app.js";
-import type { PluginCli } from "./harness-commands.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
+import { pluginCli } from "./plugin-cli.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
   codexEnv,
@@ -170,51 +170,6 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
       child.kill(signal);
     },
     pid: child.pid,
-  };
-}
-
-/**
- * The `claude plugin` CLI for the owner's plugin commands: the wrapper's own
- * claude, with the session's environment, its arguments as given (no shell),
- * and its input, when there is one, on stdin.
- */
-function pluginCli(
-  claude: string,
-  cwd: string,
-  env: Record<string, string | undefined> | undefined,
-): PluginCli {
-  return {
-    run: (args, input) =>
-      new Promise((resolve) => {
-        const child = execFile(
-          claude,
-          args,
-          {
-            cwd,
-            env: { ...process.env, ...env },
-            timeout: 5 * 60_000,
-            // The plugins on offer (`list --available`) run to megabytes.
-            maxBuffer: 32 * 1024 * 1024,
-          },
-          (error, stdout, stderr) => {
-            const code =
-              error === null
-                ? 0
-                : typeof (error as NodeJS.ErrnoException & { code?: unknown }).code === "number"
-                  ? (error as unknown as { code: number }).code
-                  : 1;
-            resolve({
-              code,
-              stdout: String(stdout),
-              stderr: error !== null && String(stderr) === "" ? error.message : String(stderr),
-            });
-          },
-        );
-        // A value (a secret, maybe) goes on stdin, never in the arguments; no input closes it,
-        // so the CLI never waits on it.
-        child.stdin?.on("error", () => {});
-        child.stdin?.end(input ?? "");
-      }),
   };
 }
 

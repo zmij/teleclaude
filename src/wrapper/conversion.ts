@@ -780,6 +780,7 @@ export class Conversation {
           ),
         reload: () => this.#take(reloadPrompt("plugins")),
         now: () => deps.now(),
+        setTimer: (ms, run) => deps.setTimer(ms, run),
       });
     }
     this.#progress = options.progress;

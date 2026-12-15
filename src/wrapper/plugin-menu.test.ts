@@ -12,6 +12,7 @@ import { MAX_SHOWN_COMMAND, OPTION_WAIT_MS, PluginMenu } from "./plugin-menu.js"
 function setup(offers?: FakeOffer[]) {
   const cli = new FakeCli(PLUGINS, offers);
   const clock = { now: 0 };
+  const timers: { ms: number; run: () => void; cancelled: boolean }[] = [];
   const screens: { id: number; text: string; buttons: AskButton[][] | undefined }[] = [];
   let reloads = 0;
   const menu = new PluginMenu({
@@ -27,6 +28,15 @@ function setup(offers?: FakeOffer[]) {
       reloads += 1;
     },
     now: () => clock.now,
+    setTimer: (ms, run) => {
+      const timer = { ms, run, cancelled: false };
+      timers.push(timer);
+      return {
+        cancel: () => {
+          timer.cancelled = true;
+        },
+      };
+    },
   });
   const last = () => {
     const screen = screens.at(-1);
@@ -51,7 +61,7 @@ function setup(offers?: FakeOffer[]) {
     last()
       .buttons?.flat()
       .map((button) => button.text) ?? [];
-  return { cli, menu, screens, last, press, texts, reloads: () => reloads, clock };
+  return { cli, menu, screens, last, press, texts, reloads: () => reloads, clock, timers };
 }
 
 describe("PluginMenu", () => {
@@ -402,19 +412,35 @@ describe("PluginMenu", () => {
       expect(last().text).toContain("• Region: eu");
     });
 
-    it("stops taking messages as an answer once the option waited too long, or another button is pressed", async () => {
-      const { menu, clock } = setup(offers());
+    it("stops the asking after ten minutes without an answer, and says what is left unset", async () => {
+      const { menu, last, texts, clock, timers } = setup(offers());
       await menu.install("svc");
+      // The first option (the API key) waits for its answer.
       expect(menu.asking).toBe(true);
-      clock.now = OPTION_WAIT_MS + 1;
+      const live = timers.filter((timer) => !timer.cancelled);
+      expect(live.map((timer) => timer.ms)).toEqual([OPTION_WAIT_MS]);
+      clock.now = OPTION_WAIT_MS;
+      live[0]?.run();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(last().text).toMatch(
+        /^⏱ No answer in 10 minutes, so the options stopped\. Left unset: API key, Region, Retries\. The plugin's Options button sets them later\.\n\nsvc@acme\nVersion/,
+      );
+      expect(texts()).toContain("Options");
       expect(menu.asking).toBe(false);
       expect(menu.takeText(SECRET)).toBeUndefined();
+    });
 
-      const other = setup(offers());
-      await other.menu.install("svc");
-      await other.press("Stop asking");
-      expect(other.menu.takeText(SECRET)).toBeUndefined();
-      expect(other.cli.calls.some((call) => call.includes("--values-stdin"))).toBe(false);
+    it("waits ten minutes for each option afresh, and stops on another button", async () => {
+      const { menu, timers, press, cli } = setup(offers());
+      await menu.install("svc");
+      menu.takeText(SECRET);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The first wait ended with the answer; the next option has its own.
+      expect(timers.map((timer) => timer.cancelled)).toEqual([true, false]);
+      await press("Stop asking");
+      expect(timers.every((timer) => timer.cancelled)).toBe(true);
+      expect(menu.takeText("us")).toBeUndefined();
+      expect(cli.calls.filter((call) => call.includes("--values-stdin"))).toHaveLength(1);
     });
   });
 });
