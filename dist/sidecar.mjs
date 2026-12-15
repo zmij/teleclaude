@@ -897,7 +897,7 @@ var require_Collection = __commonJS({
     }
     __name(collectionFromPath, "collectionFromPath");
     var isEmptyPath = /* @__PURE__ */ __name((path25) => path25 == null || typeof path25 === "object" && !!path25[Symbol.iterator]().next().done, "isEmptyPath");
-    var Collection = class extends Node.NodeBase {
+    var Collection2 = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
       }
@@ -1007,7 +1007,7 @@ var require_Collection = __commonJS({
         }
       }
     };
-    exports.Collection = Collection;
+    exports.Collection = Collection2;
     exports.collectionFromPath = collectionFromPath;
     exports.isEmptyPath = isEmptyPath;
   }
@@ -2079,7 +2079,7 @@ var require_YAMLMap = __commonJS({
     "use strict";
     var stringifyCollection = require_stringifyCollection();
     var addPairToJSMap = require_addPairToJSMap();
-    var Collection = require_Collection();
+    var Collection2 = require_Collection();
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap = class extends Collection.Collection {
+    var YAMLMap = class extends Collection2.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2249,11 +2249,11 @@ var require_YAMLSeq = __commonJS({
     "use strict";
     var createNode = require_createNode();
     var stringifyCollection = require_stringifyCollection();
-    var Collection = require_Collection();
+    var Collection2 = require_Collection();
     var identity = require_identity();
     var Scalar = require_Scalar();
     var toJS = require_toJS();
-    var YAMLSeq = class extends Collection.Collection {
+    var YAMLSeq = class extends Collection2.Collection {
       static {
         __name(this, "YAMLSeq");
       }
@@ -3494,7 +3494,7 @@ var require_Document = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/doc/Document.js"(exports) {
     "use strict";
     var Alias = require_Alias();
-    var Collection = require_Collection();
+    var Collection2 = require_Collection();
     var identity = require_identity();
     var Pair = require_Pair();
     var toJS = require_toJS();
@@ -3648,7 +3648,7 @@ var require_Document = __commonJS({
        * @returns `true` if the item was found and removed.
        */
       deleteIn(path25) {
-        if (Collection.isEmptyPath(path25)) {
+        if (Collection2.isEmptyPath(path25)) {
           if (this.contents == null)
             return false;
           this.contents = null;
@@ -3670,7 +3670,7 @@ var require_Document = __commonJS({
        * `true` (collections are always returned intact).
        */
       getIn(path25, keepScalar) {
-        if (Collection.isEmptyPath(path25))
+        if (Collection2.isEmptyPath(path25))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
         return identity.isCollection(this.contents) ? this.contents.getIn(path25, keepScalar) : void 0;
       }
@@ -3684,7 +3684,7 @@ var require_Document = __commonJS({
        * Checks if the document includes a value at `path`.
        */
       hasIn(path25) {
-        if (Collection.isEmptyPath(path25))
+        if (Collection2.isEmptyPath(path25))
           return this.contents !== void 0;
         return identity.isCollection(this.contents) ? this.contents.hasIn(path25) : false;
       }
@@ -3694,7 +3694,7 @@ var require_Document = __commonJS({
        */
       set(key, value) {
         if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, [key], value);
+          this.contents = Collection2.collectionFromPath(this.schema, [key], value);
         } else if (assertCollection(this.contents)) {
           this.contents.set(key, value);
         }
@@ -3704,10 +3704,10 @@ var require_Document = __commonJS({
        * boolean to add/remove the item from the set.
        */
       setIn(path25, value) {
-        if (Collection.isEmptyPath(path25)) {
+        if (Collection2.isEmptyPath(path25)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path25), value);
+          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path25), value);
         } else if (assertCollection(this.contents)) {
           this.contents.setIn(path25, value);
         }
@@ -25059,6 +25059,7 @@ var ROLE_DISPATCHES = [
 var ROLE_OFFLINES = ["hold", "front-desk"];
 var PICK_DEADLINE_MS = 1e4;
 var PICK_TRIAGE_DEADLINE_MS = 3e4;
+var ROLE_RESPONSES = ["each", "collect"];
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
 function guidanceFor(held, roles, read) {
   const problems = [];
@@ -31395,7 +31396,8 @@ function parseRoles(value, where, baseDir) {
         "instructions-file",
         "tools",
         "require",
-        "prefer"
+        "prefer",
+        "response"
       ],
       at
     );
@@ -31405,6 +31407,15 @@ function parseRoles(value, where, baseDir) {
     }
     if (typeof dispatch !== "string" || !ROLE_DISPATCHES.includes(dispatch)) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const response = fields.response;
+    if (response === "one") {
+      throw new ConfigError(
+        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`
+      );
+    }
+    if (response !== void 0 && response !== null && (typeof response !== "string" || !ROLE_RESPONSES.includes(response))) {
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
     }
     const offline = fields.offline;
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
@@ -31433,6 +31444,7 @@ function parseRoles(value, where, baseDir) {
       dispatch,
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
+      ...response === "collect" && { response: "collect" },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -34201,6 +34213,9 @@ var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
 var MAX_SESSION_MESSAGE = 16e3;
+var MIN_SESSION_DEADLINE_MS = 1e3;
+var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1e3;
 var MAX_SESSION_FILES = 10;
 var MAX_SESSION_FILE_PATH = 4096;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
@@ -34559,7 +34574,7 @@ function parseRequestKind(record2) {
         throw new ProtocolError("replyTo must be a multicast id such as mc-0123456789ab");
       }
       const to = record2.to === void 0 && replyTo !== void 0 ? void 0 : parseSendTarget(record2.to);
-      if (typeof text5 !== "string" || text5.trim() === "") {
+      if (typeof text5 !== "string" || text5.trim() === "" && replyTo === void 0) {
         throw new ProtocolError("text is required");
       }
       if (text5.length > MAX_SESSION_MESSAGE) {
@@ -34569,6 +34584,13 @@ function parseRequestKind(record2) {
         throw new ProtocolError("hold must be a boolean");
       }
       const files = parseSessionFiles(record2.files);
+      const deadline = record2.deadline;
+      if (deadline !== void 0 && (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline < MIN_SESSION_DEADLINE_MS || deadline > MAX_SESSION_DEADLINE_MS)) {
+        throw new ProtocolError("deadline must be a duration from 1s to 24h, in milliseconds");
+      }
+      if (deadline !== void 0 && replyTo !== void 0) {
+        throw new ProtocolError("an answer to a multicast takes no deadline");
+      }
       return {
         id,
         type,
@@ -34577,7 +34599,8 @@ function parseRequestKind(record2) {
         text: text5,
         ...hold === false && { hold },
         ...replyTo !== void 0 && { replyTo },
-        ...files !== void 0 && { files }
+        ...files !== void 0 && { files },
+        ...deadline !== void 0 && { deadline }
       };
     }
     case "hand-off": {
@@ -34967,7 +34990,8 @@ function parseRequestKind(record2) {
         },
         ...notifyReactions(record2) && { notifyReactions: true },
         ...ephemeralTarget(record2),
-        ...buttonsOption(record2)
+        ...buttonsOption(record2),
+        ...fanOutOption(record2)
       };
     }
     case "poll-create":
@@ -35162,7 +35186,7 @@ function parseRequestKind(record2) {
     case "logs":
       return { id, type, sessionId, query: parseLogsQuery(record2.query) };
     case "send": {
-      const text5 = field(record2, "text", LIMITS.text);
+      const text5 = record2.fanOut !== void 0 && record2.text === "" ? "" : field(record2, "text", LIMITS.text);
       const chatId = optionalInteger2(record2, "chatId");
       const threadId = optionalInteger2(record2, "threadId");
       return {
@@ -50886,6 +50910,288 @@ var BudgetAlerts = class {
   }
 };
 
+// src/sidecar/collect.ts
+var TELEGRAM_TEXT_LIMIT = 4096;
+function answerText(source, format) {
+  try {
+    const parsed = formatText(source, format);
+    return { text: parsed.text, entities: parsed.entities };
+  } catch (error2) {
+    if (error2 instanceof FormatError) {
+      return { text: format === "html" ? stripHtml(source) : source, entities: [] };
+    }
+    throw error2;
+  }
+}
+__name(answerText, "answerText");
+function joinFormatted(first, between, second) {
+  if (first.text === "") {
+    return second;
+  }
+  if (second.text === "") {
+    return first;
+  }
+  const shift = first.text.length + between.length;
+  return {
+    text: `${first.text}${between}${second.text}`,
+    entities: [
+      ...first.entities,
+      ...second.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
+    ]
+  };
+}
+__name(joinFormatted, "joinFormatted");
+function trimFormatted(formatted) {
+  const start = formatted.text.length - formatted.text.trimStart().length;
+  const end = formatted.text.trimEnd().length;
+  if (start === 0 && end === formatted.text.length) {
+    return formatted;
+  }
+  return slice(formatted, start, Math.max(start, end));
+}
+__name(trimFormatted, "trimFormatted");
+function slice(formatted, start, end) {
+  return {
+    text: formatted.text.slice(start, end),
+    entities: formatted.entities.flatMap((entity) => {
+      const from = Math.max(entity.offset, start);
+      const to = Math.min(entity.offset + entity.length, end);
+      return to > from ? [{ ...entity, offset: from - start, length: to - from }] : [];
+    })
+  };
+}
+__name(slice, "slice");
+var Collection = class {
+  static {
+    __name(this, "Collection");
+  }
+  id;
+  role;
+  #recipients;
+  #answers = /* @__PURE__ */ new Map();
+  #passed = /* @__PURE__ */ new Set();
+  #skipped = /* @__PURE__ */ new Map();
+  #late = /* @__PURE__ */ new Set();
+  constructor(id, role, recipients) {
+    this.id = id;
+    this.role = role;
+    this.#recipients = [...recipients];
+  }
+  /** The recipient a session is, by its harness session or identity. */
+  recipientOf(sessionId, identity) {
+    return this.#recipients.find((recipient) => recipient.sessionId === sessionId) ?? (identity === void 0 ? void 0 : this.#recipients.find((recipient) => recipient.identity === identity));
+  }
+  /** The recipients still waited on. */
+  get waiting() {
+    return this.#recipients.filter(
+      (recipient) => !this.#answers.has(recipient.sessionId) && !this.#passed.has(recipient.sessionId) && !this.#skipped.has(recipient.sessionId) && !this.#late.has(recipient.sessionId)
+    );
+  }
+  /** Whether any holder answered with text or files. */
+  get answered() {
+    return this.#answers.size > 0;
+  }
+  /** Whether every recipient answered, passed or was skipped, or the deadline passed. */
+  get complete() {
+    return this.waiting.length === 0;
+  }
+  /**
+   * A holder's answer: kept, or a pass when it has neither text nor files. A
+   * second answer from the same holder adds to its first; a pass after an
+   * answer changes nothing. An answer from a holder counted as skipped (it
+   * came back) is kept.
+   */
+  answer(session, content) {
+    const recipient = this.recipientOf(session.sessionId, session.identity);
+    if (recipient === void 0) {
+      return "not-a-recipient";
+    }
+    const key = recipient.sessionId;
+    const formatted = trimFormatted(content.formatted);
+    const files = [...content.files ?? []];
+    const earlier = this.#answers.get(key);
+    if (formatted.text === "" && files.length === 0) {
+      if (earlier === void 0) {
+        this.#passed.add(key);
+        this.#skipped.delete(key);
+      }
+      return "passed";
+    }
+    this.#passed.delete(key);
+    this.#skipped.delete(key);
+    if (earlier !== void 0) {
+      this.#answers.delete(key);
+    }
+    const model = session.model ?? earlier?.model;
+    this.#answers.set(key, {
+      name: recipient.name,
+      ...model !== void 0 && { model },
+      formatted: earlier === void 0 ? formatted : joinFormatted(earlier.formatted, "\n\n", formatted),
+      files: [...earlier?.files ?? [], ...files]
+    });
+    return "kept";
+  }
+  /** Replaces the names of a holder's files (as the sender gets them). */
+  renameFiles(sessionId, names) {
+    const answer2 = this.#answers.get(this.recipientOf(sessionId)?.sessionId ?? "");
+    if (answer2 !== void 0) {
+      answer2.files = [...names];
+    }
+  }
+  /**
+   * A holder that can no longer answer (it detached, or ran out of its usage
+   * limits) before it did: counted as skipped. True when that changed anything.
+   */
+  skip(sessionId, reason) {
+    const recipient = this.recipientOf(sessionId);
+    if (recipient === void 0 || this.#answers.has(recipient.sessionId) || this.#passed.has(recipient.sessionId) || this.#skipped.has(recipient.sessionId) || this.#late.has(recipient.sessionId)) {
+      return false;
+    }
+    this.#skipped.set(recipient.sessionId, reason);
+    return true;
+  }
+  /** The deadline passed: the holders still awaited did not answer in time. Their names. */
+  expire() {
+    const late = this.waiting;
+    for (const recipient of late) {
+      this.#late.add(recipient.sessionId);
+    }
+    return late.map((recipient) => recipient.name);
+  }
+  /**
+   * The last line: "2 of 3 answered; beta passed; waiting for qa; dev
+   * skipped (away)", or with the deadline passed "…; qa did not answer in time".
+   */
+  progressLine() {
+    const total = this.#recipients.length;
+    const done = this.#answers.size + this.#passed.size;
+    const named3 = /* @__PURE__ */ __name((keys) => this.#recipients.filter((recipient) => keys.has(recipient.sessionId)).map((recipient) => recipient.name), "named");
+    const parts = [
+      done === total && total > 0 ? `All ${total} answered` : `${done} of ${total} answered`
+    ];
+    const passed = named3(this.#passed);
+    if (passed.length > 0) {
+      parts.push(`${passed.join(", ")} passed`);
+    }
+    const waiting = this.waiting.map((recipient) => recipient.name);
+    if (waiting.length > 0) {
+      parts.push(`waiting for ${waiting.join(", ")}`);
+    }
+    const late = named3(this.#late);
+    if (late.length > 0) {
+      parts.push(`${late.join(", ")} did not answer in time`);
+    }
+    const skipped2 = this.#recipients.filter((recipient) => this.#skipped.has(recipient.sessionId)).map((recipient) => `${recipient.name} skipped (${this.#skipped.get(recipient.sessionId)})`);
+    parts.push(...skipped2);
+    return `${parts.join("; ")}.`;
+  }
+  /** The combined text as one plain string (for a session: no length limit). */
+  text() {
+    return this.#blocks().map((block) => block.text).join("\n\n");
+  }
+  /**
+   * The combined reply in messages of at most `limit` characters, as text
+   * and entities: each answer under its holder's attribution line (in
+   * italics), with its files named, in the order they came, then the
+   * progress line. An answer too long for one message goes on in the next,
+   * split where no entity is cut (only an entity longer than a message is,
+   * into two that both keep its formatting).
+   */
+  render(limit = TELEGRAM_TEXT_LIMIT) {
+    const chunks = [];
+    let current;
+    for (const block of this.#blocks()) {
+      if (current !== void 0 && current.text.length + 2 + block.text.length <= limit) {
+        current = joinFormatted(current, "\n\n", block);
+        continue;
+      }
+      if (current !== void 0) {
+        chunks.push(current);
+        current = void 0;
+      }
+      if (block.text.length <= limit) {
+        current = block;
+        continue;
+      }
+      const parts = splitKeepingEntities(block, limit);
+      chunks.push(...parts.slice(0, -1));
+      current = parts.at(-1);
+    }
+    if (current !== void 0) {
+      chunks.push(current);
+    }
+    return chunks;
+  }
+  /** Each answer (attribution, text, files), then the progress line. */
+  #blocks() {
+    const blocks = [];
+    for (const answer2 of this.#answers.values()) {
+      const files = answer2.files.length === 0 ? answer2.formatted : joinFormatted(answer2.formatted, "\n", {
+        text: `Files: ${answer2.files.join(", ")}`,
+        entities: []
+      });
+      blocks.push(
+        withAttribution(
+          files.text === "" ? { text: "", entities: [] } : files,
+          attributionLine(answer2.name, answer2.model, false)
+        )
+      );
+    }
+    blocks.push({ text: this.progressLine(), entities: [] });
+    return blocks;
+  }
+};
+function insideEntity(entities, at) {
+  return entities.some((entity) => entity.offset < at && at < entity.offset + entity.length);
+}
+__name(insideEntity, "insideEntity");
+function insidePair(text5, at) {
+  const code = text5.charCodeAt(at - 1);
+  return code >= 55296 && code <= 56319;
+}
+__name(insidePair, "insidePair");
+function splitKeepingEntities(formatted, max) {
+  const { text: text5, entities } = formatted;
+  const parts = [];
+  let start = 0;
+  while (text5.length - start > max) {
+    const end = start + max;
+    const fits = /* @__PURE__ */ __name((at) => at > start && !insideEntity(entities, at) && !insidePair(text5, at), "fits");
+    let cut = -1;
+    for (const separator of ["\n", " "]) {
+      for (let at = text5.lastIndexOf(separator, end); at > start; at = text5.lastIndexOf(separator, at - 1)) {
+        if (fits(at)) {
+          cut = at;
+          break;
+        }
+      }
+      if (cut > start + max / 4) {
+        break;
+      }
+      cut = -1;
+    }
+    if (cut < 0) {
+      for (let at = end; at > start; at--) {
+        if (fits(at)) {
+          cut = at;
+          break;
+        }
+      }
+    }
+    if (cut <= start) {
+      cut = insidePair(text5, end) ? end - 1 : end;
+    }
+    parts.push(slice(formatted, start, cut));
+    start = cut;
+    if (text5[start] === "\n" || text5[start] === " ") {
+      start++;
+    }
+  }
+  parts.push(slice(formatted, start, text5.length));
+  return parts;
+}
+__name(splitKeepingEntities, "splitKeepingEntities");
+
 // src/sidecar/fan-out.ts
 import { randomBytes as randomBytes13 } from "node:crypto";
 function parseFanOut(text5) {
@@ -51156,6 +51462,13 @@ var HandOffs = class {
     } else {
       await writeFile(path16.join(dir, RECORD), JSON.stringify(record2), { mode: 384 });
     }
+  }
+  /** Removes a hand-off now (its files were handed on in another); one already gone is fine. */
+  async discard(id) {
+    if (!ID.test(id)) {
+      return;
+    }
+    await rm6(path16.join(this.#locate().dir, id), { recursive: true, force: true });
   }
   /** Removes the expired hand-offs; returns how many went. */
   async sweep() {
@@ -51876,6 +52189,8 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "inline",
   "handoff"
 ]);
+var COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var MAX_COLLECTIONS = 1e3;
 var SidecarServer = class {
   static {
     __name(this, "SidecarServer");
@@ -52012,6 +52327,14 @@ var SidecarServer = class {
    * out of usage: what is held for them is delivered once they have usage again.
    */
   #heldUntilHeadroom = /* @__PURE__ */ new Set();
+  /**
+   * The `collect` response policy's collections (docs/design/fan-out.md,
+   * Response policies), in memory: a sidecar restart ends them. By fan-out
+   * id: the answers posted as one reply where the message came from.
+   */
+  #collections = /* @__PURE__ */ new Map();
+  /** By multicast id: the answers sent to the multicast's sender as one message. */
+  #multicastCollections = /* @__PURE__ */ new Map();
   /** The guidance last sent to each attached session (#255), as JSON. */
   #sentGuidance = /* @__PURE__ */ new Map();
   /** Looks for edited role instruction files (#255). */
@@ -52229,6 +52552,10 @@ var SidecarServer = class {
     this.#guidanceTimer = void 0;
     clearTimeout(this.#resetTimer?.timer);
     this.#resetTimer = void 0;
+    for (const collecting of this.#multicastCollections.values()) {
+      clearTimeout(collecting.timer);
+      collecting.timer = void 0;
+    }
     this.#closing = true;
     for (const pending3 of [...this.#pickRequests.values()]) {
       pending3.settle({ error: "the sidecar stops" });
@@ -52379,13 +52706,23 @@ var SidecarServer = class {
         ...message.messageId !== void 0 && { messageId: message.messageId },
         recipients: new Set(result.recipients.map((recipient) => recipient.sessionId))
       });
+      const named3 = prefix2.target.kind === "roles" && prefix2.target.roles.length === 1 && prefix2.target.roles[0] !== GENERIC_ROLE ? prefix2.target.roles[0] : void 0;
+      const collect = named3 !== void 0 && this.#collects(named3);
       const delivery = {
         id,
         label: prefix2.label,
         recipients: result.recipients.map((recipient) => recipient.name),
-        skipped: result.skipped.map(skipText)
+        skipped: result.skipped.map(skipText),
+        ...collect && { response: "collect" }
       };
-      const named3 = prefix2.target.kind === "roles" && prefix2.target.roles.length === 1 && prefix2.target.roles[0] !== GENERIC_ROLE ? prefix2.target.roles[0] : void 0;
+      if (collect && named3 !== void 0) {
+        this.#startChatCollection(
+          id,
+          named3,
+          result.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+          { chatId: message.chat.id, threadId, replyTo: message.messageId }
+        );
+      }
       for (const recipient of result.recipients) {
         const session = this.#attachments.bySession(recipient.sessionId);
         if (session === void 0) {
@@ -52440,10 +52777,12 @@ var SidecarServer = class {
       ...decision.role !== void 0 && { role: decision.role }
     };
     if (decision.session !== void 0) {
-      for (const session of [decision.session, ...decision.also ?? []]) {
-        this.#write(this.#connectionFor(session, routed), {
+      const sessions = [decision.session, ...decision.also ?? []];
+      const copy = sessions.length > 1 && decision.role !== void 0 && this.#collects(decision.role) ? this.#collectAll(routed, decision.role, sessions) : routed;
+      for (const session of sessions) {
+        this.#write(this.#connectionFor(session, copy), {
           type: "event",
-          event: { type: "message", ...routed }
+          event: { type: "message", ...copy }
         });
       }
       return true;
@@ -54863,6 +55202,7 @@ var SidecarServer = class {
     this.#releaseLimitHeld();
     this.#releaseRoleKept();
     this.#releaseHeadroomHeld();
+    this.#sweepCollections();
     this.#announceKept();
     this.#reviewRoleLeads();
     this.#armResetTimer();
@@ -56540,7 +56880,30 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const chatId = request.chatId ?? this.#options.ownerChatId;
+        const fanOutId = request.type === "send-media" ? request.fanOut : void 0;
+        const fanOut = fanOutId === void 0 ? void 0 : this.#fanOuts.get(fanOutId);
+        if (fanOutId !== void 0) {
+          if (fanOut === void 0) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `no fan-out ${fanOutId} is known (they go with the bot's retention); send to the chat itself`
+            );
+            return;
+          }
+          if (!fanOut.recipients.has(sessionId)) {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `fan-out ${fanOutId} was not sent to this session`
+            );
+            return;
+          }
+        }
+        const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
+        const chatId = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
         if (!this.#options.canSendTo(chatId)) {
           this.#respond(
             connection,
@@ -56577,7 +56940,33 @@ var SidecarServer = class {
         }
         try {
           this.#answeredIn(sessionId, chatId);
-          const threadId = this.#ownThread(sessionId, chatId, request);
+          const collecting = toOrigin && request.toUserId === void 0 ? this.#collections.get(fanOut.id) : void 0;
+          let collected;
+          let replyTo;
+          if (collecting !== void 0) {
+            const outcome = collecting.collection.answer(this.#collectAnswerer(sessionId), {
+              formatted: answerText(request.caption ?? "", request.format),
+              files: request.files.map(
+                (file) => file.path !== void 0 ? path19.basename(file.path) : `upload ${file.upload ?? ""}`
+              )
+            });
+            if (outcome === "not-a-recipient") {
+              this.#respond(
+                connection,
+                id,
+                "send-failed",
+                `fan-out ${fanOut?.id ?? ""} was not sent to this session`
+              );
+              return;
+            }
+            this.#takeDelivered(sessionId, collecting.chatId, collecting.threadId);
+            await this.#postCollection(collecting);
+            collected = collecting.collection.progressLine();
+            replyTo = collecting.posted[0]?.messageId;
+          } else if (toOrigin && request.toUserId === void 0) {
+            replyTo = fanOut.messageId;
+          }
+          const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId, request);
           const files = request.files.map(
             (file) => file.upload === void 0 ? file : {
               path: this.#transfers.uploaded(connection, file.upload),
@@ -56585,16 +56974,21 @@ var SidecarServer = class {
             }
           );
           const attribution = this.#attributionFor(sessionId, chatId, threadId, {
-            answersFanOut: false,
+            answersFanOut: toOrigin,
             ephemeral: request.toUserId !== void 0
           });
+          const { caption: _inCombined, fanOut: _answered, ...rest } = request;
           const sent = await media.send({
-            ...request,
+            ...collecting === void 0 ? request : rest,
             files,
             chatId,
             ...threadId !== void 0 && { threadId },
+            ...replyTo !== void 0 && { replyTo },
             ...attribution !== void 0 && { attribution }
           });
+          if (collected !== void 0) {
+            sent.collected = collected;
+          }
           this.#noteAttributed(chatId, sent.messageIds, attribution);
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
@@ -56929,6 +57323,39 @@ var SidecarServer = class {
           }
         }
         const toOrigin = fanOut !== void 0 && (request.chatId === void 0 || request.chatId === fanOut.chatId);
+        const collecting = fanOut !== void 0 && toOrigin && request.toUserId === void 0 ? this.#collections.get(fanOut.id) : void 0;
+        if (collecting !== void 0) {
+          const outcome = collecting.collection.answer(this.#collectAnswerer(sessionId), {
+            formatted: answerText(request.text, request.format)
+          });
+          if (outcome === "not-a-recipient") {
+            this.#respond(
+              connection,
+              id,
+              "send-failed",
+              `fan-out ${request.fanOut} was not sent to this session`
+            );
+            return;
+          }
+          this.#answeredIn(sessionId, collecting.chatId);
+          this.#takeDelivered(sessionId, collecting.chatId, collecting.threadId);
+          this.#postCollection(collecting);
+          const sent2 = {
+            messageIds: [],
+            collected: collecting.collection.progressLine()
+          };
+          this.#write(connection, { type: "response", id, ok: true, sent: sent2 });
+          return;
+        }
+        if (request.text.trim() === "") {
+          this.#respond(
+            connection,
+            id,
+            "send-failed",
+            fanOut === void 0 || !toOrigin ? "text must not be empty" : `an empty answer is a pass, only while the answers to fan-out ${fanOut.id} are collected; send text`
+          );
+          return;
+        }
         const chatId = toOrigin ? fanOut.chatId : request.chatId ?? this.#options.ownerChatId;
         if (!this.#options.canSendTo(chatId)) {
           this.#respond(
@@ -57409,6 +57836,10 @@ var SidecarServer = class {
       await this.#multicast(connection, request, to, fail);
       return;
     }
+    if (request.deadline !== void 0) {
+      fail("a deadline is for a multicast (a role or a list of sessions), not one session");
+      return;
+    }
     const found = this.#findPeer(to);
     if (found.kind === "unknown") {
       fail(
@@ -57693,7 +58124,39 @@ var SidecarServer = class {
       ..."roles" in to && { roles: to.roles }
     });
     const role = "roles" in to ? namedRole(to.roles) : void 0;
+    const collect = role !== void 0 && this.#collects(role) && chosen.recipients.length > 0;
     const sentAt = Date.now();
+    const deadlineMs = request.deadline ?? (collect ? DEFAULT_COLLECT_DEADLINE_MS : void 0);
+    const deadline = deadlineMs === void 0 ? void 0 : sentAt + deadlineMs;
+    if (deadline !== void 0) {
+      Object.assign(result, { deadline });
+      result.line += ` Answers are due by ${clockText(deadline, sentAt, this.#options.timeZone)}.`;
+    }
+    if (collect) {
+      this.#startMulticastCollection(
+        multicastId,
+        role,
+        [
+          ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+          ...heldFor.map((held) => ({
+            sessionId: held.candidate.sessionId,
+            identity: held.identity,
+            name: held.candidate.name
+          }))
+        ],
+        heldFor.map((held) => ({
+          sessionId: held.candidate.sessionId,
+          reason: held.skip.reason === "away" ? "away" : "out of usage"
+        })),
+        {
+          sessionId,
+          ...sender.identity !== void 0 && { identity: sender.identity },
+          name: sender.name
+        },
+        deadline
+      );
+      result.line += ` The ${role} role collects its answers: you get them as one message${deadline === void 0 ? "" : ", at the deadline at the latest"}.`;
+    }
     const eventFor = /* @__PURE__ */ __name((recipient) => ({
       type: "session-message",
       from: sender,
@@ -57705,9 +58168,11 @@ var SidecarServer = class {
         target,
         recipients: result.recipients,
         ...result.held !== void 0 && { held: result.held },
-        skipped: result.skipped
+        skipped: result.skipped,
+        ...collect && { response: "collect" }
       },
-      ...role !== void 0 && recipient.roles.includes(role) && { role }
+      ...role !== void 0 && recipient.roles.includes(role) && { role },
+      ...deadline !== void 0 && { deadline }
     }), "eventFor");
     for (const recipient of chosen.recipients) {
       const session = this.#attachments.attachedSession(recipient.sessionId);
@@ -57751,7 +58216,46 @@ var SidecarServer = class {
       fail(`multicast ${replyTo} was not sent to this session`);
       return;
     }
-    const handOff = await this.#handOffFor(connection, request, 1, fail);
+    const collecting = this.#multicastCollections.get(replyTo);
+    let copied;
+    if (collecting !== void 0 && !collecting.finished && collecting.collection.recipientOf(sessionId, self) !== void 0) {
+      if (request.files !== void 0) {
+        copied = await this.#handOffFor(connection, request, 1, fail);
+        if (copied === null) {
+          return;
+        }
+      }
+      if (!collecting.finished) {
+        let names;
+        if (copied?.handOff !== void 0) {
+          collecting.handOffs.push({ sessionId, handOff: copied.handOff });
+          names = (copied.files ?? []).map((file) => file.name);
+        }
+        collecting.collection.answer(this.#collectAnswerer(sessionId), {
+          formatted: { text: request.text, entities: [] },
+          ...names !== void 0 && { files: names }
+        });
+        const collected = collecting.collection.progressLine();
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessionSend: { status: "collected", replyTo, collected }
+        });
+        if (collecting.collection.complete) {
+          await this.#finishMulticastCollection(collecting);
+        }
+        return;
+      }
+    }
+    const late = collecting?.deadline !== void 0 && collecting.finished && Date.now() >= collecting.deadline;
+    if (request.text.trim() === "" && copied === void 0 && request.files === void 0) {
+      fail(
+        `an empty answer is a pass, only while the answers to ${replyTo} are collected; send text`
+      );
+      return;
+    }
+    const handOff = copied ?? await this.#handOffFor(connection, request, 1, fail);
     if (handOff === null) {
       return;
     }
@@ -57761,7 +58265,8 @@ var SidecarServer = class {
       text: request.text,
       sentAt: Date.now(),
       ...handOff,
-      replyTo
+      replyTo,
+      ...late && { late: true }
     };
     this.#deliverToPeer(
       connection,
@@ -57776,6 +58281,298 @@ var SidecarServer = class {
       fail,
       replyTo
     );
+  }
+  /** Whether a role's holders' answers are collected (its `response: collect`). */
+  #collects(role) {
+    return this.roleDefinition(role)?.response === "collect";
+  }
+  /** An attached session as a collection waits on it: its session, identity and name. */
+  #collectRecipient(sessionId) {
+    const identity = this.#identities.get(sessionId)?.id;
+    return {
+      sessionId,
+      ...identity !== void 0 && { identity },
+      name: this.#sessionName(sessionId)
+    };
+  }
+  /** A session answering a collection: its session, identity and model (for its attribution). */
+  #collectAnswerer(sessionId) {
+    const identity = this.#identities.get(sessionId)?.id;
+    const model = this.#models.get(sessionId);
+    return {
+      sessionId,
+      ...identity !== void 0 && { identity },
+      ...model !== void 0 && { model }
+    };
+  }
+  /** Keeps a collection, dropping the expired ones and the oldest past the most kept. */
+  #keepCollection(map, id, value) {
+    const now = Date.now();
+    for (const [key, kept] of map) {
+      if (now - kept.at >= COLLECTION_TTL_MS) {
+        map.delete(key);
+      }
+    }
+    map.set(id, value);
+    while (map.size > MAX_COLLECTIONS) {
+      const oldest = map.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      map.delete(oldest);
+    }
+  }
+  /** Starts collecting the answers to a fan-out, for one reply where it came from. */
+  #startChatCollection(id, role, recipients, origin) {
+    this.#keepCollection(this.#collections, id, {
+      collection: new Collection(id, role, recipients),
+      chatId: origin.chatId,
+      ...origin.threadId !== void 0 && { threadId: origin.threadId },
+      ...origin.replyTo !== void 0 && { replyTo: origin.replyTo },
+      posted: [],
+      chain: Promise.resolve(),
+      at: Date.now()
+    });
+    this.#log(`collecting the answers of role ${role} to ${id}: ${recipients.length} holder(s)`);
+  }
+  /**
+   * A message an `all` role's dispatch gives every holder, under the collect
+   * policy: made a fan-out (kept like the owner's `@all`, so its answers name
+   * it), its answers collected into one reply where it came from.
+   */
+  #collectAll(message, role, sessions) {
+    const id = newFanOutId();
+    const threadId = message.chat.threadId;
+    this.#fanOuts.add({
+      id,
+      chatId: message.chat.id,
+      ...threadId !== void 0 && { threadId },
+      ...message.messageId !== void 0 && { messageId: message.messageId },
+      recipients: new Set(sessions.map((session) => session.sessionId))
+    });
+    const recipients = sessions.map((session) => this.#collectRecipient(session.sessionId));
+    this.#startChatCollection(id, role, recipients, {
+      chatId: message.chat.id,
+      threadId,
+      replyTo: message.messageId
+    });
+    return {
+      ...message,
+      fanOut: {
+        id,
+        label: `role:${role}`,
+        recipients: recipients.map((recipient) => recipient.name),
+        skipped: [],
+        response: "collect"
+      }
+    };
+  }
+  /**
+   * Posts or edits a chat collection's combined reply, after what is already
+   * under way; the promise settles once this post is done (it never rejects).
+   */
+  #postCollection(collecting) {
+    collecting.chain = collecting.chain.then(() => this.#renderChatCollection(collecting)).catch((error2) => {
+      this.#log(
+        `posting the collected answers to ${collecting.collection.id} failed: ${error2.message}`
+      );
+    });
+    return collecting.chain;
+  }
+  /**
+   * The combined reply as it stands: nothing before the first answer (unless
+   * every holder passed or was skipped); then one message, edited in place,
+   * continued in another past Telegram's length. Each answer keeps its own
+   * formatting: the reply goes as text and entities, put together by
+   * {@link Collection.render}, never parsed again.
+   */
+  async #renderChatCollection(collecting) {
+    const { collection, chatId, threadId } = collecting;
+    if (!collection.answered && !collection.complete) {
+      return;
+    }
+    const messenger = this.#options.messenger;
+    const chunks = collection.render();
+    for (const [index, chunk2] of chunks.entries()) {
+      const shown = JSON.stringify(chunk2);
+      const posted = collecting.posted[index];
+      if (posted === void 0) {
+        const extras = {
+          ...collecting.replyTo !== void 0 && { replyTo: collecting.replyTo }
+        };
+        const messageIds = messenger.sendStyled !== void 0 ? (await messenger.sendStyled(chatId, chunk2.text, threadId, {
+          ...extras,
+          formatted: chunk2
+        })).messageIds : await messenger.send(chatId, chunk2.text, threadId, "sidecar", extras);
+        const [messageId] = messageIds;
+        if (messageId === void 0) {
+          return;
+        }
+        collecting.posted.push({ messageId, text: shown });
+        continue;
+      }
+      if (posted.text === shown) {
+        continue;
+      }
+      const own = this.#options.ownMessages;
+      if (own === void 0) {
+        continue;
+      }
+      await own.edit(chatId, {
+        id: 0,
+        type: "edit",
+        sessionId: "sidecar",
+        chatId,
+        messageId: posted.messageId,
+        text: chunk2.text,
+        formatted: chunk2
+      });
+      posted.text = shown;
+    }
+  }
+  /**
+   * Starts collecting a multicast's answers for its sender. Those it was
+   * held for start out skipped (an answer of theirs still counts while the
+   * collection is open). At its deadline the collection is finished, the
+   * holders still awaited named as not answering in time.
+   */
+  #startMulticastCollection(multicastId, role, recipients, held, to, deadline) {
+    const collection = new Collection(multicastId, role, recipients);
+    for (const skipped2 of held) {
+      collection.skip(skipped2.sessionId, skipped2.reason);
+    }
+    const collecting = {
+      collection,
+      multicastId,
+      to,
+      handOffs: [],
+      finished: false,
+      ...deadline !== void 0 && { deadline },
+      at: Date.now()
+    };
+    if (deadline !== void 0) {
+      collecting.timer = setTimeout(
+        () => {
+          collecting.timer = void 0;
+          if (!collecting.finished) {
+            const late = collection.expire();
+            this.#log(
+              `the deadline of ${multicastId} passed${late.length > 0 ? `: no answer from ${late.join(", ")}` : ""}`
+            );
+            void this.#finishMulticastCollection(collecting);
+          }
+        },
+        Math.max(0, deadline - Date.now())
+      );
+      collecting.timer.unref?.();
+    }
+    this.#keepCollection(this.#multicastCollections, multicastId, collecting);
+  }
+  /**
+   * Sends a multicast's collected answers to its sender as one message (held
+   * while it is away), once every holder answered, passed or was skipped, or
+   * its deadline passed. The answers' files go with it, as one hand-off, named
+   * under each session's entry. Answers that come later go to the sender on
+   * their own (marked late past the deadline).
+   */
+  async #finishMulticastCollection(collecting) {
+    if (collecting.finished) {
+      return;
+    }
+    collecting.finished = true;
+    clearTimeout(collecting.timer);
+    collecting.timer = void 0;
+    const { collection, to } = collecting;
+    let handOff = {};
+    if (collecting.handOffs.length > 0) {
+      try {
+        const listed = await Promise.all(
+          collecting.handOffs.map(async (kept) => ({
+            sessionId: kept.sessionId,
+            files: (await this.#handOffs.list(kept.handOff)).files
+          }))
+        );
+        const made = await this.#handOffs.create(
+          listed.flatMap(
+            (kept) => kept.files.map((file) => ({ file: file.path, name: file.name }))
+          ),
+          1
+        );
+        let index = 0;
+        for (const kept of listed) {
+          const names = made.files.slice(index, index + kept.files.length).map((file) => file.name);
+          index += kept.files.length;
+          collection.renameFiles(kept.sessionId, names);
+        }
+        handOff = { handOff: made.id, files: made.files };
+        for (const kept of collecting.handOffs) {
+          await this.#handOffs.discard(kept.handOff);
+        }
+      } catch (error2) {
+        this.#log(
+          `the files of the answers to ${collecting.multicastId} were not handed over: ${error2.message}`
+        );
+      }
+    }
+    const event = {
+      type: "session-message",
+      from: { name: `role:${collection.role}` },
+      text: collection.text(),
+      sentAt: Date.now(),
+      ...handOff,
+      replyTo: collecting.multicastId,
+      collected: { role: collection.role, line: collection.progressLine() }
+    };
+    if (this.#deliverToSender(collecting.to, event)) {
+      this.#log(`the collected answers to ${collecting.multicastId} went to ${to.name}`);
+    } else {
+      this.#log(
+        `the collected answers to ${collecting.multicastId} were dropped: ${to.name} is gone`
+      );
+    }
+  }
+  /** Gives a multicast's sender a session-message: now, or held while it is away. */
+  #deliverToSender(to, event) {
+    const live = this.#attachments.attachedSession(to.sessionId) ?? (to.identity === void 0 ? void 0 : this.#attachments.attachedAll().find((session) => this.#identities.get(session.sessionId)?.id === to.identity));
+    if (live !== void 0) {
+      this.#write(live.connection, { type: "event", event });
+      return true;
+    }
+    if (to.identity !== void 0) {
+      this.#hold(to.identity, { heldEvent: { ...event, held: true } });
+      return true;
+    }
+    return false;
+  }
+  /**
+   * Counts the holders a collection still waits on that detached or ran out
+   * of their usage limits as skipped; posts or sends what that changed.
+   */
+  #sweepCollections() {
+    const skipGone = /* @__PURE__ */ __name((collection) => {
+      let changed = false;
+      for (const recipient of collection.waiting) {
+        const live = this.#attachments.attachedSession(recipient.sessionId) ?? (recipient.identity === void 0 ? void 0 : this.#attachments.attachedAll().find(
+          (session) => this.#identities.get(session.sessionId)?.id === recipient.identity
+        ));
+        if (live === void 0) {
+          changed = collection.skip(recipient.sessionId, "detached") || changed;
+        } else if (!this.#attachments.hasHeadroom(live.sessionId)) {
+          changed = collection.skip(recipient.sessionId, "out of usage") || changed;
+        }
+      }
+      return changed;
+    }, "skipGone");
+    for (const collecting of this.#collections.values()) {
+      if (skipGone(collecting.collection)) {
+        this.#postCollection(collecting);
+      }
+    }
+    for (const collecting of [...this.#multicastCollections.values()]) {
+      if (!collecting.finished && skipGone(collecting.collection) && collecting.collection.complete) {
+        void this.#finishMulticastCollection(collecting);
+      }
+    }
   }
   /**
    * A hand-off's files, or a chunk of one, for an attached session. The id
@@ -67389,7 +68186,7 @@ async function startSidecar(deps) {
     }
   }, "withEntities");
   const sendStyled = /* @__PURE__ */ __name(async (chatId, text5, threadId, by, extras, target) => {
-    const plain3 = formatFor(text5, extras?.format);
+    const plain3 = extras?.formatted !== void 0 ? { formatted: extras.formatted } : formatFor(text5, extras?.format);
     const styled = { ...plain3, formatted: withAttribution(plain3.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
@@ -67532,7 +68329,7 @@ async function startSidecar(deps) {
       ephemeral_message_id: own.ephemeralId
     } : { chat_id: chatId, message_id: own.messageId };
     const source = request.text ?? request.caption;
-    const formatted = source === void 0 ? void 0 : formatFor(source, request.format);
+    const formatted = request.formatted !== void 0 ? { formatted: request.formatted } : source === void 0 ? void 0 : formatFor(source, request.format);
     const styled = formatted === void 0 ? void 0 : { ...formatted, formatted: withAttribution(formatted.formatted, request.attribution) };
     let formatFallback = styled?.fallback;
     if (request.text !== void 0 && (styled?.formatted.text.length ?? 0) > 4096) {

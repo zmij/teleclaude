@@ -22895,6 +22895,7 @@ var ROLE_DISPATCHES = [
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
 var PICK_DEADLINE_MS = 1e4;
+var ROLE_RESPONSES = ["each", "collect"];
 var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
 var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
@@ -27958,7 +27959,8 @@ function parseRoles(value, where, baseDir) {
         "instructions-file",
         "tools",
         "require",
-        "prefer"
+        "prefer",
+        "response"
       ],
       at
     );
@@ -27968,6 +27970,15 @@ function parseRoles(value, where, baseDir) {
     }
     if (typeof dispatch !== "string" || !ROLE_DISPATCHES.includes(dispatch)) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const response = fields.response;
+    if (response === "one") {
+      throw new ConfigError(
+        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`
+      );
+    }
+    if (response !== void 0 && response !== null && (typeof response !== "string" || !ROLE_RESPONSES.includes(response))) {
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
     }
     const offline = fields.offline;
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
@@ -27996,6 +28007,7 @@ function parseRoles(value, where, baseDir) {
       dispatch,
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
+      ...response === "collect" && { response: "collect" },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -29905,6 +29917,8 @@ var LIMITS = {
 };
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
+var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1e3;
 var MAX_SESSION_FILES = 10;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var METER_ROUTES = ["agent", "triage", "delegate"];
@@ -32728,6 +32742,8 @@ var options = {
   targets: { type: "string" },
   // session-send: the multicast it answers (mc-…): it goes to that multicast's sender only.
   "reply-to": { type: "string" },
+  // session-send: a multicast's deadline (90s, 5m, 1h; at most 24h): when its answers are due.
+  deadline: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -33391,6 +33407,7 @@ async function request(verb, sessionId) {
         );
       }
       const files = values.files === void 0 ? void 0 : await sessionFiles(values.files);
+      const deadline = values.deadline === void 0 || values.deadline.trim() === "" ? void 0 : parseShortDuration(values.deadline, "--deadline");
       return {
         type: "session-send",
         sessionId,
@@ -33398,7 +33415,8 @@ async function request(verb, sessionId) {
         text: text4,
         ...values.hold === false && { hold: false },
         ...replyTo !== void 0 && { replyTo },
-        ...files !== void 0 && { files: files.map((file) => ({ path: file })) }
+        ...files !== void 0 && { files: files.map((file) => ({ path: file })) },
+        ...deadline !== void 0 && { deadline }
       };
     }
     case "hand-off": {

@@ -7643,6 +7643,7 @@ var ROLE_DISPATCHES = [
 ];
 var ROLE_OFFLINES = ["hold", "front-desk"];
 var PICK_DEADLINE_MS = 1e4;
+var ROLE_RESPONSES = ["each", "collect"];
 var FRONT_DESK_DEFINITION = { dispatch: "one-active" };
 var DEFAULT_ROLES = {
   default: GENERIC_ROLE,
@@ -12074,7 +12075,8 @@ function parseRoles(value, where, baseDir) {
         "instructions-file",
         "tools",
         "require",
-        "prefer"
+        "prefer",
+        "response"
       ],
       at
     );
@@ -12084,6 +12086,15 @@ function parseRoles(value, where, baseDir) {
     }
     if (typeof dispatch !== "string" || !ROLE_DISPATCHES.includes(dispatch)) {
       throw new ConfigError(`${at}: dispatch must be one of ${ROLE_DISPATCHES.join(", ")}`);
+    }
+    const response = fields.response;
+    if (response === "one") {
+      throw new ConfigError(
+        `${at}: response: one is not built yet (${ROLE_RESPONSES.join(" or ")})`
+      );
+    }
+    if (response !== void 0 && response !== null && (typeof response !== "string" || !ROLE_RESPONSES.includes(response))) {
+      throw new ConfigError(`${at}: response must be ${ROLE_RESPONSES.join(" or ")}`);
     }
     const offline = fields.offline;
     if (offline !== void 0 && (typeof offline !== "string" || !ROLE_OFFLINES.includes(offline))) {
@@ -12112,6 +12123,7 @@ function parseRoles(value, where, baseDir) {
       dispatch,
       ...require2 !== void 0 && { require: require2 },
       ...prefer !== void 0 && { prefer },
+      ...response === "collect" && { response: "collect" },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -12701,6 +12713,8 @@ var LIMITS = {
   /** Telegram checks the real limit; this only keeps requests sane. */
   inlinePlaceholder: 256
 };
+var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
+var DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1e3;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
 var MAX_EXTENSION_INPUT = 256 * 1024;
 var TRANSFER_CHUNK_BYTES = 512 * 1024;

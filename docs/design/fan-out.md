@@ -1,7 +1,7 @@
 # Fan-out, multicast and response policies: design
 
-Status: steps 1 to 3 built (fan-out in the owner's private chat, attribution, multicast between
-sessions); steps 4 to 6 designed, not built
+Status: steps 1 to 4 built (fan-out in the owner's private chat, attribution, multicast between
+sessions, the `each` and `collect` response policies); steps 5 and 6 designed, not built
 ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
@@ -145,10 +145,16 @@ roles:
     sidecar keeps that answer instead of posting it. A holder with nothing to add says so with an
     empty answer (a pass), so the others' answers aren't kept waiting on it.
   - The combined reply is posted with the first answer and edited in place as more come, each part
-    under its session's [attribution](#attribution), with a last line counting who has answered
-    ("2 of 3 answered; waiting for qa"). A holder that detaches or runs out of its limits before
-    answering is counted as skipped. Past Telegram's message length, the reply continues in a
-    second message.
+    under its session's [attribution](#attribution) and with its own formatting (the owner's
+    decision on [#331](https://github.com/zmij/teleclaude/pull/331): each answer is parsed as it
+    would be posted, into text and entities, and the reply is assembled from those, so nothing is
+    escaped twice), with a last line counting who has answered ("2 of 3 answered; waiting for
+    qa"). A holder that detaches or runs out of its limits before answering is counted as
+    skipped. Past Telegram's message length, the reply continues in a second message, split
+    where no entity is cut (one longer than a message is the exception).
+  - Files count as an answer (the owner's decision on #331): `send_media` with `fan_out` is kept as
+    the holder's answer, its caption the text and its files listed under its entry; the files are
+    sent as a reply to the combined reply.
   - What a holder posts on its own (in its own topic, or where the text asked) is not collected.
   - **Kept in memory,** the simpler of the two options (the owner had no strong preference): no
     schema change. A sidecar restart ends the collections: the combined reply keeps what it had,
@@ -184,6 +190,13 @@ session follows it as any request.
   any inter-session message is.
 - A role's response policy applies to a multicast to it: under `collect` the sender gets one
   combined answer as a `session-message`, built as above.
+- **A multicast carries a deadline** (the owner's decision on
+  [#331](https://github.com/zmij/teleclaude/pull/331)): `session_send` `deadline` (`90s`, `5m`,
+  `1h`; at most `24h`), five minutes by default for a multicast whose role collects. Each
+  recipient's message carries it, held copies too, with what is left of it. At the deadline the
+  collection is finished: the combined answer goes, its last line naming who did not answer in
+  time. An answer after that goes to the sender on its own, marked late. Answers' files go with
+  the combined answer as one hand-off, listed under each session's entry.
 
 ## Loop guard
 
@@ -252,11 +265,29 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    fetched every file (or after a week). An answer names the multicast (`replyTo`) and goes to its sender only,
    whatever its `to`, from its recipients only. The record keeps the roles named, for step 4.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
-   `@all:<role>` and multicast to a role.
+   `@all:<role>` and multicast to a role. _Built:_ `response: each|collect` on roles (`one` is
+   refused until step 6); `src/sidecar/collect.ts` (a collection: the answers in the order they
+   came, passes, skips, late holders, the count line, each answer kept as text and entities with
+   the attribution line in italics in front, and the reply split at Telegram's length without
+   cutting an entity); in `src/sidecar/server.ts`, `#fanOut` (one collect role
+   named), `#collectAll` (an `all` dispatch to two or more holders: the message becomes a fan-out,
+   kept like an `@all`, so answers name it), the `send` and `send-media` handlers (an answer to a
+   collected fan-out is kept; the first posts the reply, later ones edit it through
+   `ownMessages`, both with the formatted text; files are sent as a reply to it), and
+   `#multicast` and `#multicastAnswer` (the sender gets one `session-message` with `collected`
+   once every holder answered, passed or was skipped, or at the deadline; the recipients it was
+   held for start out skipped; each answer's files are copied into a hand-off when it comes, and
+   merged into one for the sender; later answers go on their own, `late` past the deadline). `#sweepCollections` counts holders that detached or ran out of
+   usage as skipped. Collections are kept in memory, for a week and at most 1000 of each kind.
+   An empty `send` or `session_send` text is a pass, and allowed only with a fan-out or `reply_to`.
+   A multicast's `deadline` (1s to 24h; 5m by default when it is collected) is on its request,
+   its result and each recipient's `session-message`.
 5. **The group watch:** the `watch.all` key and the `all_watch` tool.
 6. **Later:** `one` with `claim`.
 
 ## Open questions
 
-None at the moment. The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262)
-and in the review of [#280](https://github.com/zmij/teleclaude/pull/280).
+None.
+
+The decisions are recorded on [#262](https://github.com/zmij/teleclaude/issues/262) and in the
+review of [#280](https://github.com/zmij/teleclaude/pull/280).

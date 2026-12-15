@@ -150,6 +150,8 @@ changes who gets the work.
     left. Moves are logged.
   - `all`: every holder gets a copy (messages and watch events; a request that needs one answer,
     such as a widget request, an app request, a welcome or a guard request, goes to the first).
+    With `response: collect`, their answers to a message come as one reply
+    ([collected answers](#collected-answers)).
   - `first-available`: the first holder (in the order they attached) with usage left.
   - `round-robin`: the holders with usage left take turns.
   - `pick`: the role's `pick:` says where the holder is chosen among those with usage left:
@@ -433,7 +435,51 @@ sessions at once ([design](design/fan-out.md)):
 - **Answers** come as replies to your `@all`, where you wrote it (the chat and topic), unless your
   text asks for them elsewhere. They are ordinary messages from the bot, never fanned out again.
   The sidecar keeps each fan-out once, in its store, for the bot's retention, so answers find
-  their way back after a restart too.
+  their way back after a restart too. `@all:<role>` naming one role with `response: collect`
+  gets one combined reply instead ([collected answers](#collected-answers)).
+
+### Collected answers
+
+A role with `response: collect` ([configuration](configuration.md#roles)) has its holders'
+answers gathered into one reply, for what reaches all of them: a message its `all` dispatch gives
+every holder (two or more), your `@all:<role>` naming it alone, and a multicast to it alone
+([design](design/fan-out.md#response-policies)).
+
+- Each holder gets the message with a fan-out id (`fan_out`, or the multicast's id) and is told
+  the role collects. It answers by sending to that id; the sidecar keeps the answer instead of
+  posting it. An empty answer is a pass: the holder has nothing to add, and the others' answers
+  aren't kept waiting on it.
+- The first answer posts the combined reply where the message came from, as a reply to it; each
+  later answer edits it in place. Each answer comes under its session's name and model (in
+  italics), in the order they came, with its own formatting (an answer sent as markdown or HTML
+  keeps its bold, links and code), and the last line counts:
+  `2 of 3 answered; beta passed; waiting for qa.` Past Telegram's length, the reply goes on in
+  another message, never cutting a link or other formatted span in two unless it alone is longer
+  than a message.
+- Files answer too: `send_media` with `fan_out` counts as the holder's answer (its caption is the
+  text), the combined reply lists them under its entry (`Files: shot.png`), and the files are
+  sent as a reply to the combined reply.
+- A holder that detaches or runs out of its usage limits before answering is counted as skipped
+  (`qa skipped (detached)`); if it comes back and answers, the answer still counts.
+- What a holder posts elsewhere (its own topic, a chat the text asked for) is not collected.
+- **A multicast** to a collect role: the sender gets one `session-message` with the answers, once
+  every holder answered, passed or was skipped, or at the multicast's **deadline**, whichever
+  comes first. The deadline is the sender's (`session_send` `deadline`: `90s`, `5m`, `1h`; at most
+  `24h`), five minutes by default; each recipient's message carries it (`answer_by`), held copies
+  too, with how much of it is left. At the deadline the last line names who did not answer in
+  time (`1 of 3 answered; qa did not answer in time.`). Recipients the multicast is held for
+  (away, out of usage) count as skipped; an answer of theirs counts while the collection is open.
+  An answer after the combined one went goes to the sender on its own, marked late if the deadline
+  had passed. An answer's files count (files with no text are an answer, not a pass): they are
+  copied when the answer comes, go to the sender as one hand-off with the combined answer, and are
+  listed under the session's entry. A multicast to a role that does not collect, or to a list,
+  may carry a deadline too: its recipients are told, nothing else.
+- The collections are kept in memory (a week, at most 1000 of each kind). A sidecar restart ends
+  them: the combined reply keeps what it had, and an answer naming a fan-out the sidecar no longer
+  collects is posted on its own, where the message came from, with its attribution.
+- Bare `@all`, `@all:<a>,<b>` (several roles) and a multicast to a list of sessions answer as
+  `each`: there is no one role whose policy applies. A message an `all` role gives one holder only,
+  or that was kept and released later, is answered as usual.
 
 ### Who wrote it
 
@@ -476,9 +522,8 @@ telegram:
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
 - **Fan-out, beyond your private chat:** `@all` in groups (the group watch) and the attribution of
-  its answers there, and a role's `response:` (`each` or `collect`) for its `all` dispatch,
-  `@all:<role>` and a multicast to it ([design](design/fan-out.md);
-  [#262](https://github.com/zmij/teleclaude/issues/262)).
+  its answers there, and the `one` response policy (one holder answers, by a claim)
+  ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.
