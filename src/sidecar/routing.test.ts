@@ -616,6 +616,18 @@ describe("route: replies that continue a conversation with the bot", () => {
     });
   });
 
+  it("does not address the bot for a reply to the owner's @all, even one that mentioned it", () => {
+    const fanOut = (chatId: number, messageId: number) =>
+      chatId === chat.id && (messageId === 20 || messageId === 21);
+    const withStore: Access = { ...access, wasAddressed: delivered([21]), ownerFanOut: fanOut };
+    for (const target of [plain, mentioning()]) {
+      expect(route(replyTo(FRIEND, target), bot, withStore)).toEqual({
+        action: "ignore",
+        reason: "not-addressed",
+      });
+    }
+  });
+
   it("does not follow a reply to a message that never reached the session through this bot", () => {
     // Ignored here (or delivered only through another bot, whose store this isn't).
     const withStore: Access = { ...access, wasAddressed: delivered([]) };

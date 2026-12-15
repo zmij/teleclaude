@@ -2191,6 +2191,8 @@ export interface StatusResult {
   tags?: { watches: string[]; changed: boolean };
   /** The watched forum topics in force, one line each (config and the attached session's). */
   topicWatches?: string[];
+  /** The group watch: the groups where the owner's `@all` fans out, and configured ones off. */
+  allWatch?: AllWatchReport;
   /** The bot's watches (`watch:`), one line each, with how each is doing. */
   watches?: string[];
   /** The bot's extensions (`extensions:`): each on or why off, with its own status lines. */
@@ -2269,6 +2271,11 @@ export interface AllWatchGroup {
   title?: string;
   /** Where it comes from: the config's `watch: all:`, or the owner's `all_watch`. */
   source: "config" | "tool";
+  /**
+   * A watched group whose messages the bot can't read (privacy mode on, and
+   * not an administrator there): only an `@all` that addresses it reaches it.
+   */
+  unreadable?: true;
 }
 
 /** The group watch: the groups where the owner's `@all` fans out, and configured ones turned off. */

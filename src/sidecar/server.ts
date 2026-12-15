@@ -29,6 +29,7 @@ import type { PollSpec, PollState, PollSummary } from "../shared/polls.js";
 import {
   type AccessAsk,
   type AccessOutcome,
+  type AllWatchReport,
   type AttachedSessionInfo,
   type BotDefaults,
   type BotsAsk,
@@ -152,7 +153,12 @@ import {
 import { isGithubItemEvent } from "../shared/watch.js";
 import type { WelcomeOutcome } from "../shared/welcome.js";
 import type { WidgetAction, WidgetOutcome, WidgetsConfig } from "../shared/widgets.js";
-import { AllWatch, type AllWatchKeeper, MemoryAllWatches } from "./all-watch.js";
+import {
+  ALL_WATCH_UNREADABLE_FIX,
+  AllWatch,
+  type AllWatchKeeper,
+  MemoryAllWatches,
+} from "./all-watch.js";
 import {
   Attachments,
   type ConnectionId,
@@ -518,6 +524,17 @@ export interface SidecarServerOptions {
   allWatch?: { config?: readonly number[]; keeper?: AllWatchKeeper };
   /** A group's title, as the bot last saw it (for the group watch's list). */
   groupTitle?: (chatId: number) => string | undefined;
+  /**
+   * Whether the bot reads each of these groups' messages (privacy mode off, or
+   * an administrator there), for the group watch: a group left out is not
+   * known. Rejects when it can't be told at all.
+   */
+  readsGroups?: (chatIds: readonly number[]) => Promise<ReadonlyMap<number, boolean>>;
+  /**
+   * The watched groups the owner was told the bot can't read, kept so a
+   * restart doesn't tell them again (the store); in memory when not given.
+   */
+  allWatchUnreadableTold?: { get(): number[]; set(chatIds: readonly number[]): void };
   /**
    * Threaded DMs per session (#225, step 3): each attached session's own
    * topic in the owner's chat, by identity, and the standing topics there.
@@ -1195,6 +1212,16 @@ export class SidecarServer {
   readonly #fanOuts: FanOutKeeper;
   /** The groups where the owner's `@all` fans out (the group watch). */
   readonly #allWatch: AllWatch;
+  /** The watched groups told of as unreadable, when no store keeps them. */
+  readonly #allWatchUnreadableTold = (() => {
+    let told: number[] = [];
+    return {
+      get: () => told,
+      set: (chatIds: readonly number[]) => {
+        told = [...chatIds];
+      },
+    };
+  })();
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   readonly #multicasts = new Multicasts();
   /**
@@ -1568,6 +1595,64 @@ export class SidecarServer {
   /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
   watchesAll(chatId: number): boolean {
     return chatId < 0 && this.#allWatch.watches(chatId);
+  }
+
+  /**
+   * The group watch, each watched group marked when the bot can't read its
+   * messages (privacy mode on and not an administrator there: only an `@all`
+   * that addresses the bot reaches it); and the owner told of such a group
+   * once, until something changes (the bot can read it again, or the group's
+   * watch is turned off and on again). The fix is the owner's: make the bot an
+   * administrator, or turn privacy mode off in BotFather.
+   */
+  async allWatchReport(): Promise<AllWatchReport> {
+    const report = this.#allWatch.report(this.#options.groupTitle);
+    const ask = this.#options.readsGroups;
+    const keeper = this.#options.allWatchUnreadableTold ?? this.#allWatchUnreadableTold;
+    if (ask === undefined || (report.watched.length === 0 && keeper.get().length === 0)) {
+      // Nothing watched, nothing told: no need to ask Telegram.
+      return report;
+    }
+    let reads: ReadonlyMap<number, boolean>;
+    try {
+      reads = await ask(report.watched.map((group) => group.chatId));
+    } catch (error) {
+      this.#log(
+        `checking whether the bot reads its watched groups failed: ${(error as Error).message}`,
+      );
+      return report;
+    }
+    const told = new Set(keeper.get());
+    // Unknown groups keep what was told of them.
+    const unreadable = report.watched.filter((group) =>
+      reads.has(group.chatId) ? reads.get(group.chatId) === false : told.has(group.chatId),
+    );
+    const fresh = unreadable.filter((group) => !told.has(group.chatId));
+    if (fresh.length > 0 || unreadable.length !== told.size) {
+      keeper.set(unreadable.map((group) => group.chatId));
+    }
+    if (fresh.length > 0) {
+      const names = fresh
+        .map((group) => `${group.title === undefined ? "" : `${group.title} `}(${group.chatId})`)
+        .join(", ");
+      this.#log(
+        `group watch on where the bot can't read: ${fresh.map((g) => g.chatId).join(", ")}`,
+      );
+      void this.#notice(
+        "all-watch",
+        this.#options.ownerChatId,
+        `⚠️ Your @all fans out in ${names}, but the bot can't read ${fresh.length === 1 ? "that group's" : "those groups'"} ` +
+          "messages: there it sees only an @all that addresses it (one that replies to its " +
+          `message). ${ALL_WATCH_UNREADABLE_FIX}`,
+      );
+    }
+    const hidden = new Set(unreadable.map((group) => group.chatId));
+    return {
+      ...report,
+      watched: report.watched.map((group) =>
+        hidden.has(group.chatId) ? { ...group, unreadable: true as const } : group,
+      ),
+    };
   }
 
   /**
@@ -5807,6 +5892,7 @@ export class SidecarServer {
         const unknownTargets = this.unknownTargets();
         const transcription = await this.#options.transcription?.();
         const extras = (await this.#options.statusExtras?.()) ?? {};
+        const allWatch = await this.allWatchReport();
         this.#write(connection, {
           type: "response",
           id,
@@ -5860,6 +5946,7 @@ export class SidecarServer {
             ...(this.topicWatches.length > 0 && {
               topicWatches: this.topicWatches.map((watch) => describeTopicWatch(watch)),
             }),
+            ...(allWatch.watched.length + allWatch.off.length > 0 && { allWatch }),
             ...(transcription !== undefined && { transcription }),
             connections: this.#connections.size,
             sessions: this.#attachments.size,
@@ -6808,12 +6895,11 @@ export class SidecarServer {
           }
           this.#log(`group watch ${request.action === "add" ? "on" : "off"} in ${request.chatId}`);
         }
-        const title = this.#options.groupTitle;
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          allWatch: this.#allWatch.report(title),
+          allWatch: await this.allWatchReport(),
         });
         return;
       }

@@ -155,6 +155,12 @@ export interface Access {
    * Absent: only the replied-to message itself is checked.
    */
   wasAddressed?: ((chatId: number, messageId: number) => boolean) | undefined;
+  /**
+   * Whether a stored message is the owner's `@all` that fanned out
+   * (docs/design/fan-out.md): a reply to it addresses nobody by replying,
+   * even when the `@all` mentioned the bot; the sessions answer it.
+   */
+  ownerFanOut?: ((chatId: number, messageId: number) => boolean) | undefined;
 }
 
 export type IgnoreReason =
@@ -510,7 +516,7 @@ export function repliesToBot(message: TgMessage, bot: BotIdentity): boolean {
  */
 export function repliesToAddressed(message: TgMessage, bot: BotIdentity, access: Access): boolean {
   const target = replyTarget(message);
-  if (target === undefined) {
+  if (target === undefined || access.ownerFanOut?.(message.chat.id, target.message_id) === true) {
     return false;
   }
   return (

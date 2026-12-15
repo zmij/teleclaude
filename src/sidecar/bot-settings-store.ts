@@ -39,6 +39,30 @@ export class BotSettingsStore {
     this.#set("budget-alert", on ? "on" : "off", now);
   }
 
+  /**
+   * The watched groups the owner was told the bot can't read (the group
+   * watch, server.ts), so a restart doesn't tell them again.
+   */
+  allWatchUnreadableTold(): number[] {
+    const value = this.#get("all-watch-unreadable-told");
+    if (value === undefined) {
+      return [];
+    }
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed)
+        ? parsed.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
+        : [];
+    } catch {
+      // A value this version can't read: told again, at worst.
+      return [];
+    }
+  }
+
+  setAllWatchUnreadableTold(chatIds: readonly number[], now = Date.now()): void {
+    this.#set("all-watch-unreadable-told", JSON.stringify(chatIds), now);
+  }
+
   #get(key: string): string | undefined {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key) as
       | { value: string }
