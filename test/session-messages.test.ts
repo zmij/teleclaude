@@ -181,6 +181,101 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
     expect(store.sessions.takeHeld(b.identity)).toEqual([]);
   });
 
+  describe("a recipient out of usage limits", () => {
+    type Failed = Extract<SessionEvent, { type: "session-message-failed" }>;
+    const failures = (session: Session) =>
+      session.events.filter((event): event is Failed => event.type === "session-message-failed");
+
+    async function outOfUsage(sessionId: string, resetsAt?: number): Promise<void> {
+      await ctl({
+        type: "limits",
+        sessionId,
+        windows: [
+          {
+            kind: "five_hour",
+            percentUsed: 100,
+            ...(resetsAt !== undefined && { resetsAt }),
+          },
+        ],
+        limited: true,
+        ...(resetsAt !== undefined && { resetsAt }),
+      });
+    }
+
+    it("refuses a message to it, saying when it resets, and delivers nothing", async () => {
+      await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      await outOfUsage("b", Date.now() + 2 * 60 * 60 * 1000);
+      const refused = await refusal(
+        ctl({ type: "session-send", sessionId: "a", to: "poc", text: "are you there?" }),
+      );
+      expect(refused.code).toBe("session-send-failed");
+      expect(refused.message).toMatch(
+        /^poc is out of usage limits until (\w{3} )?\d\d:\d\d; it can't answer\./,
+      );
+      // Not held for it either, whatever hold says.
+      const held = await refusal(
+        ctl({ type: "session-send", sessionId: "a", to: "poc", text: "x", hold: true }),
+      );
+      expect(held.code).toBe("session-send-failed");
+      expect(messages(b)).toEqual([]);
+    });
+
+    it("says when the reset time is unknown", async () => {
+      await attach("a", "teleclaude");
+      await attach("b", "poc");
+      await outOfUsage("b");
+      const refused = await refusal(
+        ctl({ type: "session-send", sessionId: "a", to: "poc", text: "x" }),
+      );
+      expect(refused.message).toMatch(/^poc is out of usage limits \(reset time unknown\);/);
+    });
+
+    it("tells the sender when it runs out before it answers, once", async () => {
+      const a = await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      await ctl({
+        type: "session-send",
+        sessionId: "a",
+        to: "poc",
+        text: "please review\nthe   plan for the release",
+      });
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+      const sentAt = messages(b)[0]?.sentAt;
+      const resetsAt = Date.now() + 2 * 60 * 60 * 1000;
+      await outOfUsage("b", resetsAt);
+      await vi.waitFor(() => expect(failures(a)).toHaveLength(1));
+      expect(failures(a)[0]).toMatchObject({
+        reason: "out-of-usage",
+        to: { identity: b.identity, name: "poc" },
+        sentAt,
+        excerpt: "please review the plan for the release",
+        resetsAt,
+      });
+      expect(failures(a)[0]?.until).toMatch(/^ until (\w{3} )?\d\d:\d\d$/);
+      // The same limit reported again tells nothing new.
+      await outOfUsage("b", resetsAt);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(failures(a)).toHaveLength(1);
+    });
+
+    it("tells nothing about a message it answered", async () => {
+      const a = await attach("a", "teleclaude");
+      const b = await attach("b", "poc");
+      const c = await attach("c", "qa");
+      await ctl({ type: "session-send", sessionId: "a", to: "poc", text: "question one" });
+      await ctl({ type: "session-send", sessionId: "c", to: "poc", text: "question two" });
+      await vi.waitFor(() => expect(messages(b)).toHaveLength(2));
+      // poc answers teleclaude, not qa.
+      await ctl({ type: "session-send", sessionId: "b", to: a.identity, text: "answer one" });
+      await outOfUsage("b", Date.now() + 60 * 60 * 1000);
+      await vi.waitFor(() => expect(failures(c)).toHaveLength(1));
+      expect(failures(c)[0]?.excerpt).toBe("question two");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(failures(a)).toEqual([]);
+    });
+  });
+
   describe("files between sessions", () => {
     async function source(name: string, contents: string | Buffer): Promise<string> {
       const at = path.join(dir, name);

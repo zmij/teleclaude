@@ -19,6 +19,7 @@ import {
   renderEnvelope,
   roleLeadEvent,
   sessionMessageEvent,
+  sessionMessageFailedEvent,
   telegramBacklogEvent,
   topicChangeEvent,
   welcomeRequestEvent,
@@ -362,6 +363,16 @@ const KINDS: [string, ModelEvent][] = [
       reason: EVIL,
       from: { session: "0195f3a0-0000-7000-8000-00000000000a", name: EVIL },
       to: { session: "0195f3a0-0000-7000-8000-00000000000b", name: EVIL },
+    }),
+  ],
+  [
+    "session-message-failed",
+    sessionMessageFailedEvent("tcldbot", {
+      reason: "out-of-usage",
+      to: { identity: "0195f3a0-0000-7000-8000-00000000000b", name: EVIL },
+      sentAt: NOW,
+      excerpt: EVIL,
+      resetsAt: NOW + 3_600_000,
     }),
   ],
   [

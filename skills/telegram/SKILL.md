@@ -296,6 +296,14 @@ the owner's own; files follow the same rule.
   `via_ssh` means it runs on another host (its files are not on this machine).
   Answer with `session_send` to the sender's identity, only when there is something to say:
   two sessions acknowledging each other loop.
+- A session out of its usage limits can't answer. A `session_send` to one such session fails
+  (`session-send-failed`, saying when its limits reset) and delivers nothing. If it runs out
+  after it got your message and before it answered, teleclaude tells you
+  (`kind="session-message-failed"`, or "teleclaude: session … ran out of usage limits"): which
+  session, your message's time and first words, and when its limits reset. Either way, don't
+  wait for that answer: ask another session (`sessions` shows who is available), or send it
+  again once its limits reset. Nothing is retried, held or forwarded for you. It is
+  teleclaude's notice, not a message: nothing to answer.
 - To reach several sessions at once, multicast: `session_send` with `to` a role
   (`"role:coder"`, `"role:coder,design"`, `"role:generic"`) or a list of sessions
   (`["coder", "design"]`). Sessions attached and within their usage limits get it now, you
