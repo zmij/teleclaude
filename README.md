@@ -65,6 +65,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   [Sharing a sidecar](docs/multi-user-and-hosts.md).
 - **Running around the clock:** with remote control, or headless with `teleclaude run`, where your
   private chat is the session's terminal. [Running as a service](docs/running-as-a-service.md).
+- **Codex models** in a wrapped session, through your ChatGPT account and a local proxy.
+  [Codex models](docs/codex.md).
 
 ### Conversations
 

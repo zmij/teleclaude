@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path13) {
-      const ctrl = callVisitor(key, node, visitor, path13);
+    function visit_(key, node, visitor, path14) {
+      const ctrl = callVisitor(key, node, visitor, path14);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path13, ctrl);
-        return visit_(key, ctrl, visitor, path13);
+        replaceNode(key, path14, ctrl);
+        return visit_(key, ctrl, visitor, path14);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path13 = Object.freeze(path13.concat(node));
+          path14 = Object.freeze(path14.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path13);
+            const ci = visit_(i, node.items[i], visitor, path14);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path13 = Object.freeze(path13.concat(node));
-          const ck = visit_("key", node.key, visitor, path13);
+          path14 = Object.freeze(path14.concat(node));
+          const ck = visit_("key", node.key, visitor, path14);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path13);
+          const cv = visit_("value", node.value, visitor, path14);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path13) {
-      const ctrl = await callVisitor(key, node, visitor, path13);
+    async function visitAsync_(key, node, visitor, path14) {
+      const ctrl = await callVisitor(key, node, visitor, path14);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path13, ctrl);
-        return visitAsync_(key, ctrl, visitor, path13);
+        replaceNode(key, path14, ctrl);
+        return visitAsync_(key, ctrl, visitor, path14);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path13 = Object.freeze(path13.concat(node));
+          path14 = Object.freeze(path14.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path13);
+            const ci = await visitAsync_(i, node.items[i], visitor, path14);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path13 = Object.freeze(path13.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path13);
+          path14 = Object.freeze(path14.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path14);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path13);
+          const cv = await visitAsync_("value", node.value, visitor, path14);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path13) {
+    function callVisitor(key, node, visitor, path14) {
       if (typeof visitor === "function")
-        return visitor(key, node, path13);
+        return visitor(key, node, path14);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path13);
+        return visitor.Map?.(key, node, path14);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path13);
+        return visitor.Seq?.(key, node, path14);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path13);
+        return visitor.Pair?.(key, node, path14);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path13);
+        return visitor.Scalar?.(key, node, path14);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path13);
+        return visitor.Alias?.(key, node, path14);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path13, node) {
-      const parent = path13[path13.length - 1];
+    function replaceNode(key, path14, node) {
+      const parent = path14[path14.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path13, value) {
+    function collectionFromPath(schema, path14, value) {
       let v = value;
-      for (let i = path13.length - 1; i >= 0; --i) {
-        const k = path13[i];
+      for (let i = path14.length - 1; i >= 0; --i) {
+        const k = path14[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path13) => path13 == null || typeof path13 === "object" && !!path13[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path14) => path14 == null || typeof path14 === "object" && !!path14[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path13, value) {
-        if (isEmptyPath(path13))
+      addIn(path14, value) {
+        if (isEmptyPath(path14))
           this.add(value);
         else {
-          const [key, ...rest] = path13;
+          const [key, ...rest] = path14;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path13) {
-        const [key, ...rest] = path13;
+      deleteIn(path14) {
+        const [key, ...rest] = path14;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path13, keepScalar) {
-        const [key, ...rest] = path13;
+      getIn(path14, keepScalar) {
+        const [key, ...rest] = path14;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path13) {
-        const [key, ...rest] = path13;
+      hasIn(path14) {
+        const [key, ...rest] = path14;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path13, value) {
-        const [key, ...rest] = path13;
+      setIn(path14, value) {
+        const [key, ...rest] = path14;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path13, value) {
+      addIn(path14, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path13, value);
+          this.contents.addIn(path14, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path13) {
-        if (Collection.isEmptyPath(path13)) {
+      deleteIn(path14) {
+        if (Collection.isEmptyPath(path14)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path13) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path14) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path13, keepScalar) {
-        if (Collection.isEmptyPath(path13))
+      getIn(path14, keepScalar) {
+        if (Collection.isEmptyPath(path14))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path13, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path14, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path13) {
-        if (Collection.isEmptyPath(path13))
+      hasIn(path14) {
+        if (Collection.isEmptyPath(path14))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path13) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path14) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path13, value) {
-        if (Collection.isEmptyPath(path13)) {
+      setIn(path14, value) {
+        if (Collection.isEmptyPath(path14)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path13), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path14), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path13, value);
+          this.contents.setIn(path14, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path13) => {
+    visit.itemAtPath = (cst, path14) => {
       let item = cst;
-      for (const [field, index] of path13) {
+      for (const [field, index] of path14) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path13) => {
-      const parent = visit.itemAtPath(cst, path13.slice(0, -1));
-      const field = path13[path13.length - 1][0];
+    visit.parentCollection = (cst, path14) => {
+      const parent = visit.itemAtPath(cst, path14.slice(0, -1));
+      const field = path14[path14.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path13, item, visitor) {
-      let ctrl = visitor(item, path13);
+    function _visit(path14, item, visitor) {
+      let ctrl = visitor(item, path14);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path13.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path14.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path13);
+            ctrl = ctrl(item, path14);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path13) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path14) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7541,9 +7541,10 @@ var require_dist = __commonJS({
 
 // src/wrapper/main.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash2, randomBytes } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
 import {
+  chmod as chmod4,
   lstat as lstat3,
   mkdir as mkdir4,
   open as open4,
@@ -7555,7 +7556,7 @@ import {
   writeFile as writeFile2
 } from "node:fs/promises";
 import { homedir as homedir2, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path12 from "node:path";
+import path13 from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay2 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -13281,9 +13282,13 @@ function withoutFlags(args, drop) {
 }
 __name(withoutFlags, "withoutFlags");
 
+// src/wrapper/proxy.ts
+import path8 from "node:path";
+
 // src/wrapper/service.ts
 import path7 from "node:path";
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
+var PROXY_SERVICE_NAME = "proxy";
 var SERVICE_MARKER = "written by teleclaude service install";
 var PLIST_MARKER_KEY = "TeleclaudeService";
 var UNIT_MARKER_KEY = "X-Teleclaude-Service";
@@ -13589,6 +13594,7 @@ async function buildSpec(args, manager, deps) {
   let command;
   let name = args.name;
   let description;
+  let codexInConfig = false;
   if (args.remoteControl) {
     if (args.config !== void 0) {
       return { ok: false, message: "--remote-control runs claude, not the wrapper: no --config" };
@@ -13617,7 +13623,9 @@ async function buildSpec(args, manager, deps) {
     const configFile = path7.resolve(deps.cwd, args.config);
     let configDir;
     try {
-      configDir = deps.loadConfig(configFile).dir;
+      const loaded = deps.loadConfig(configFile);
+      configDir = loaded.dir;
+      codexInConfig = loaded.provider === "codex";
     } catch (error) {
       return { ok: false, message: error.message };
     }
@@ -13642,6 +13650,12 @@ async function buildSpec(args, manager, deps) {
       message: `"${name}" can't be a service name: letters, digits, ".", "_" and "-", starting with a letter or digit`
     };
   }
+  if (name === PROXY_SERVICE_NAME) {
+    return {
+      ok: false,
+      message: `"${name}" is the Codex proxy's service; give the session another --name`
+    };
+  }
   const spec = {
     name,
     description,
@@ -13653,7 +13667,7 @@ async function buildSpec(args, manager, deps) {
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
   }
-  return { ok: true, spec };
+  return { ok: true, spec, codexInConfig };
 }
 __name(buildSpec, "buildSpec");
 async function step(deps, dryRun, program, args, options = {}) {
@@ -13672,6 +13686,7 @@ async function step(deps, dryRun, program, args, options = {}) {
   return result;
 }
 __name(step, "step");
+var CODEX_QUESTION = "Use Codex (OpenAI) models for this session, through a local CLIProxyAPI proxy signed in to your ChatGPT account? [y/N] ";
 async function install(args, manager, deps) {
   const built = await buildSpec(args, manager, deps);
   if (!built.ok) {
@@ -13679,16 +13694,43 @@ async function install(args, manager, deps) {
     return 2;
   }
   const { spec } = built;
+  if (args.remoteControl && args.codex === true) {
+    deps.err("teleclaude service install: Codex models need the wrapper: --codex takes --config");
+    return 2;
+  }
+  let codex = args.codex ?? (built.codexInConfig ? true : void 0);
+  if (codex === void 0 && !args.remoteControl && deps.ask !== void 0) {
+    codex = await deps.ask(CODEX_QUESTION);
+  }
+  if (codex === true) {
+    if (!await deps.setUpCodex(args.dryRun)) {
+      deps.err(
+        "teleclaude service install: the Codex proxy could not be set up (above); the session isn't installed"
+      );
+      return 1;
+    }
+    if (!built.codexInConfig) {
+      const dashes = spec.command.indexOf("--");
+      spec.command.splice(dashes === -1 ? spec.command.length : dashes, 0, "--codex");
+    }
+  }
+  if (!await writeService(spec, manager, deps, args.dryRun)) {
+    return 1;
+  }
+  return 0;
+}
+__name(install, "install");
+async function writeService(spec, manager, deps, dryRun) {
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
   if (existing !== void 0 && !isOurs(manager, spec.name, existing)) {
     deps.err(
       `teleclaude service install: ${file} exists. ${notOurs(manager, spec.name, file, deps.uid)}`
     );
-    return 1;
+    return false;
   }
   const text2 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
-  if (args.dryRun) {
+  if (dryRun) {
     deps.out(`would write ${file}:
 
 ${text2}
@@ -13698,9 +13740,9 @@ ${text2}
     deps.out(`wrote ${file}
 `);
   }
-  const ok = manager === "systemd" ? await installSystemd(spec, deps, args.dryRun) : await installLaunchd(spec, file, deps, args.dryRun);
+  const ok = manager === "systemd" ? await installSystemd(spec, deps, dryRun) : await installLaunchd(spec, file, deps, dryRun);
   if (!ok) {
-    return 1;
+    return false;
   }
   deps.out(`
 files: ${file}
@@ -13710,12 +13752,12 @@ files: ${file}
   deps.out(`logs: ${logsHint(spec.name, manager, deps.home)}
 `);
   deps.out(
-    `${args.dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it
+    `${dryRun ? "would install" : "installed"} ${spec.name}; \`teleclaude service status ${spec.name}\` shows it
 `
   );
-  return 0;
+  return true;
 }
-__name(install, "install");
+__name(writeService, "writeService");
 function pathOf(spec) {
   return spec.env.find(([key]) => key === "PATH")?.[1] ?? "";
 }
@@ -13942,6 +13984,487 @@ async function uninstall(name, file, manager, deps, dryRun) {
 }
 __name(uninstall, "uninstall");
 
+// src/wrapper/proxy.ts
+var PROXY_PORT = 8317;
+var PINNED_RELEASE = {
+  version: "8.1.27",
+  sha256: {
+    amd64: "ea650c0354225ad82502e95175d5c78eb03cb5ab50136b196b06cbaa3ee5a549",
+    aarch64: "95752c449c7dc7d7c25ffd32ec1930e6e693b906db568c04920ab6134edc56d9"
+  }
+};
+var BREW_BINARY = "cliproxyapi";
+var RELEASE_BINARY = "cli-proxy-api";
+var CODEX_DEFAULTS = {
+  main: "gpt-6.3-astra",
+  opus: "gpt-6.3-astra",
+  sonnet: "gpt-6.2-sol",
+  haiku: "gpt-6-luna"
+};
+function proxyPaths(home) {
+  const dir = path8.join(home, ".config", "teleclaude", "proxy");
+  return {
+    dir,
+    config: path8.join(dir, "config.yaml"),
+    settings: path8.join(dir, "proxy.json"),
+    auth: path8.join(dir, "auth"),
+    install: path8.join(home, ".local", "share", "teleclaude", "proxy")
+  };
+}
+__name(proxyPaths, "proxyPaths");
+function parseProxySettings(text2) {
+  let value;
+  try {
+    value = JSON.parse(text2);
+  } catch {
+    return void 0;
+  }
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const { binary, port, key } = value;
+  if (typeof binary !== "string" || !path8.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
+    return void 0;
+  }
+  return { binary, port, key };
+}
+__name(parseProxySettings, "parseProxySettings");
+function yamlString(value) {
+  return JSON.stringify(value);
+}
+__name(yamlString, "yamlString");
+function proxyConfigText(options) {
+  return [
+    "# written by teleclaude proxy install (docs/codex.md); installing again rewrites it",
+    "config-version: 8",
+    "server:",
+    '  host: "127.0.0.1"',
+    `  port: ${options.port}`,
+    "management:",
+    "  allow-remote: false",
+    '  secret-key: ""',
+    "  disable-control-panel: true",
+    "access:",
+    "  api-keys:",
+    `    - ${yamlString(options.key)}`,
+    "client:",
+    "  claude:",
+    "    show-codex-commentary: true",
+    "multimedia:",
+    '  disable-image-generation: "passthrough"',
+    "oauth:",
+    `  auth-dir: ${yamlString(options.auth)}`,
+    "observability:",
+    "  logs:",
+    "    debug: false",
+    "    logging-to-file: false",
+    "    request-log: false",
+    ""
+  ].join("\n");
+}
+__name(proxyConfigText, "proxyConfigText");
+function releaseAsset(platform, arch) {
+  if (platform !== "linux") {
+    return void 0;
+  }
+  const machine = arch === "x64" ? "amd64" : arch === "arm64" ? "aarch64" : void 0;
+  if (machine === void 0) {
+    return void 0;
+  }
+  const { version } = PINNED_RELEASE;
+  const name = `CLIProxyAPI_${version}_linux_${machine}.tar.gz`;
+  return {
+    name,
+    url: `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${version}/${name}`,
+    sha256: PINNED_RELEASE.sha256[machine]
+  };
+}
+__name(releaseAsset, "releaseAsset");
+function codexModels(model, tiers) {
+  return {
+    main: model ?? CODEX_DEFAULTS.main,
+    opus: tiers?.opus ?? CODEX_DEFAULTS.opus,
+    sonnet: tiers?.sonnet ?? CODEX_DEFAULTS.sonnet,
+    haiku: tiers?.haiku ?? CODEX_DEFAULTS.haiku
+  };
+}
+__name(codexModels, "codexModels");
+function codexEnv(settings, models) {
+  return {
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${settings.port}`,
+    ANTHROPIC_AUTH_TOKEN: settings.key,
+    ANTHROPIC_API_KEY: void 0,
+    ANTHROPIC_MODEL: models.main,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: models.opus,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: models.sonnet,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: models.haiku,
+    CLAUDE_CODE_SUBAGENT_MODEL: models.sonnet
+  };
+}
+__name(codexEnv, "codexEnv");
+var DEVICE_CODE_HINT = "If ChatGPT refuses the code, turn on device code sign-in for Codex in your ChatGPT account's security settings first: it is off by default.";
+function parseLoginLine(line) {
+  const url = /device URL:\s*(https:\/\/\S+)/i.exec(line)?.[1];
+  if (url !== void 0) {
+    return { url };
+  }
+  const code = /device code:\s*([A-Z0-9-]{4,})/i.exec(line)?.[1];
+  if (code !== void 0) {
+    return { code };
+  }
+  if (/device authentication successful/i.test(line)) {
+    return { done: true };
+  }
+  return void 0;
+}
+__name(parseLoginLine, "parseLoginLine");
+function isCodexSignIn(file) {
+  return /^codex-.+\.json$/.test(file);
+}
+__name(isCodexSignIn, "isCodexSignIn");
+async function readProxySettings(deps, paths) {
+  const text2 = await deps.readFile(paths.settings);
+  return text2 === void 0 ? void 0 : parseProxySettings(text2);
+}
+__name(readProxySettings, "readProxySettings");
+async function proxyHealth(deps, paths) {
+  const settings = await readProxySettings(deps, paths);
+  if (settings === void 0) {
+    return { state: "not-installed" };
+  }
+  const probe = await deps.probe(settings.port, settings.key);
+  if (!probe.ok) {
+    return { state: "down", why: probe.why };
+  }
+  const signedIn = (await deps.listDir(paths.auth)).some(isCodexSignIn);
+  return signedIn ? { state: "ready" } : { state: "signed-out" };
+}
+__name(proxyHealth, "proxyHealth");
+async function ensureBinary(deps, paths, dryRun) {
+  const found = deps.findProgram(BREW_BINARY) ?? deps.findProgram(RELEASE_BINARY);
+  if (found !== void 0) {
+    deps.out(`CLIProxyAPI: ${found}
+`);
+    return found;
+  }
+  if (deps.platform === "darwin") {
+    const brew = deps.findProgram("brew");
+    if (brew === void 0) {
+      deps.err(
+        "teleclaude proxy: CLIProxyAPI isn't installed and Homebrew isn't either; install Homebrew (https://brew.sh) or put cliproxyapi on PATH"
+      );
+      return void 0;
+    }
+    deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([brew, "install", BREW_BINARY])}
+`);
+    if (dryRun) {
+      return path8.join(path8.dirname(brew), BREW_BINARY);
+    }
+    const result = await deps.runLong(brew, ["install", BREW_BINARY]);
+    const installed = deps.findProgram(BREW_BINARY);
+    if (result.code !== 0 || installed === void 0) {
+      deps.err(`teleclaude proxy: brew install ${BREW_BINARY} failed (exit ${result.code})`);
+      return void 0;
+    }
+    return installed;
+  }
+  const asset = releaseAsset(deps.platform, deps.arch);
+  if (asset === void 0) {
+    deps.err(
+      `teleclaude proxy: no CLIProxyAPI release is pinned for ${deps.platform} ${deps.arch}; put cliproxyapi on PATH`
+    );
+    return void 0;
+  }
+  const dir = path8.join(paths.install, PINNED_RELEASE.version);
+  const binary = path8.join(dir, RELEASE_BINARY);
+  if (await deps.exists(binary)) {
+    deps.out(`CLIProxyAPI: ${binary}
+`);
+    return binary;
+  }
+  deps.out(`${dryRun ? "would download" : "downloading"} ${asset.url}
+`);
+  if (dryRun) {
+    return binary;
+  }
+  await deps.makeDir(dir);
+  const tarball = path8.join(dir, asset.name);
+  try {
+    await deps.download(asset.url, tarball);
+    const sum = await deps.sha256(tarball);
+    if (sum !== asset.sha256) {
+      deps.err(
+        `teleclaude proxy: ${asset.name} doesn't match its pinned checksum (got ${sum}); not installed`
+      );
+      return void 0;
+    }
+    const untar = await deps.run("tar", ["-xzf", tarball, "-C", dir, RELEASE_BINARY]);
+    if (untar.code !== 0) {
+      deps.err(`teleclaude proxy: unpacking ${asset.name} failed: ${untar.stderr.trim()}`);
+      return void 0;
+    }
+    await deps.chmod(binary, 493);
+  } catch (error) {
+    deps.err(`teleclaude proxy: downloading CLIProxyAPI failed: ${error.message}`);
+    return void 0;
+  } finally {
+    await deps.removeFile(tarball).catch(() => void 0);
+  }
+  deps.out(`installed CLIProxyAPI ${PINNED_RELEASE.version}: ${binary}
+`);
+  return binary;
+}
+__name(ensureBinary, "ensureBinary");
+async function proxyServiceSpec(deps, manager, paths, binary) {
+  const existing = /* @__PURE__ */ new Set();
+  for (const dir of servicePathCandidates(deps.home, deps.platform)) {
+    if (await deps.exists(dir)) {
+      existing.add(dir);
+    }
+  }
+  const spec = {
+    name: PROXY_SERVICE_NAME,
+    description: "teleclaude: the Codex proxy (CLIProxyAPI)",
+    workingDir: paths.dir,
+    command: [binary, "-config", paths.config],
+    env: [
+      [
+        "PATH",
+        servicePath({
+          home: deps.home,
+          platform: deps.platform,
+          nodeDir: void 0,
+          claudeDir: void 0,
+          exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
+        })
+      ]
+    ],
+    restart: "always"
+  };
+  if (manager === "launchd") {
+    spec.logs = launchdLogs(deps.home, PROXY_SERVICE_NAME);
+  }
+  return spec;
+}
+__name(proxyServiceSpec, "proxyServiceSpec");
+var UP_TRIES = 20;
+var UP_PAUSE_MS = 500;
+async function installProxy(deps, dryRun) {
+  const manager = managerOf(deps.platform);
+  if (manager === void 0) {
+    deps.err(`teleclaude proxy: ${deps.platform} isn't supported (Linux and macOS are)`);
+    return false;
+  }
+  const paths = proxyPaths(deps.home);
+  const binary = await ensureBinary(deps, paths, dryRun);
+  if (binary === void 0) {
+    return false;
+  }
+  const previous = await readProxySettings(deps, paths);
+  const settings = {
+    binary,
+    port: previous?.port ?? PROXY_PORT,
+    key: previous?.key ?? deps.randomKey()
+  };
+  if (dryRun) {
+    deps.out(`would write ${paths.config} and ${paths.settings} (readable by you only)
+`);
+  } else {
+    await deps.makePrivateDir(paths.dir);
+    await deps.makePrivateDir(paths.auth);
+    await deps.writePrivate(paths.config, proxyConfigText({ ...settings, auth: paths.auth }));
+    await deps.writePrivate(paths.settings, `${JSON.stringify(settings, null, 2)}
+`);
+    deps.out(`wrote ${paths.config} and ${paths.settings}
+`);
+  }
+  const spec = await proxyServiceSpec(deps, manager, paths, binary);
+  if (!await writeService(spec, manager, deps, dryRun)) {
+    return false;
+  }
+  if (dryRun) {
+    return true;
+  }
+  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
+    const probe = await deps.probe(settings.port, settings.key);
+    if (probe.ok) {
+      deps.out(`the Codex proxy answers on 127.0.0.1:${settings.port}
+`);
+      return true;
+    }
+    await deps.sleep(UP_PAUSE_MS);
+  }
+  deps.err(
+    `teleclaude proxy: the service started, but nothing answers on 127.0.0.1:${settings.port} yet; \`teleclaude proxy status\` shows its logs`
+  );
+  return false;
+}
+__name(installProxy, "installProxy");
+async function signInCodex(deps, progress, signal) {
+  const paths = proxyPaths(deps.home);
+  const settings = await readProxySettings(deps, paths);
+  if (settings === void 0) {
+    return { ok: false, why: "the Codex proxy isn't installed (teleclaude proxy install)" };
+  }
+  let url;
+  let code;
+  let told = false;
+  let done = false;
+  const last = [];
+  let exit;
+  try {
+    exit = await deps.login(
+      settings.binary,
+      paths.config,
+      (line) => {
+        const parsed = parseLoginLine(line);
+        if (parsed === void 0) {
+          if (line.trim() !== "") {
+            last.push(line.trim());
+            last.splice(0, Math.max(0, last.length - 3));
+          }
+          return;
+        }
+        if ("url" in parsed) {
+          url = parsed.url;
+        } else if ("code" in parsed) {
+          code = parsed.code;
+        } else {
+          done = true;
+        }
+        if (!told && url !== void 0 && code !== void 0) {
+          told = true;
+          progress.onCode(url, code);
+        }
+      },
+      signal
+    );
+  } catch (error) {
+    return { ok: false, why: error.message };
+  }
+  if (exit === 0 && done) {
+    return { ok: true };
+  }
+  const detail = last.at(-1);
+  return {
+    ok: false,
+    why: `the sign-in ended (exit ${exit})${detail === void 0 ? "" : `: ${detail}`}`
+  };
+}
+__name(signInCodex, "signInCodex");
+var PROXY_ACTIONS = ["install", "login", "status", "uninstall"];
+async function proxy(action, dryRun, deps) {
+  switch (action) {
+    case "install": {
+      if (!await installProxy(deps, dryRun)) {
+        return 1;
+      }
+      if (!dryRun) {
+        await loginOnTerminal(deps);
+      }
+      return 0;
+    }
+    case "login":
+      return await loginOnTerminal(deps, true) ? 0 : 1;
+    case "status":
+      return proxyStatus(deps);
+    case "uninstall": {
+      const code = await service(
+        {
+          action: "uninstall",
+          name: PROXY_SERVICE_NAME,
+          remoteControl: false,
+          dryRun,
+          extraArgs: []
+        },
+        deps
+      );
+      const paths = proxyPaths(deps.home);
+      deps.out(
+        `its config and ChatGPT sign-in stay in ${paths.dir}; delete that folder to forget them
+`
+      );
+      return code;
+    }
+  }
+}
+__name(proxy, "proxy");
+async function loginOnTerminal(deps, again = false) {
+  const paths = proxyPaths(deps.home);
+  if (!again && (await deps.listDir(paths.auth)).some(isCodexSignIn)) {
+    deps.out(
+      "the Codex proxy is already signed in to ChatGPT (teleclaude proxy login signs in again)\n"
+    );
+    return true;
+  }
+  if (!again && !deps.terminal) {
+    deps.err(
+      "warning: the Codex proxy isn't signed in to ChatGPT, and there is no terminal here to do it: a session using Codex will ask you to sign in through Telegram; or run teleclaude proxy login"
+    );
+    return false;
+  }
+  deps.out("Signing the Codex proxy in to your ChatGPT account:\n");
+  const result = await signInCodex(deps, {
+    onCode: /* @__PURE__ */ __name((url, code) => deps.out(`  open ${url}
+  and enter the code ${code}
+  (${DEVICE_CODE_HINT})
+`), "onCode")
+  });
+  if (result.ok) {
+    deps.out("signed in to ChatGPT\n");
+    return true;
+  }
+  deps.err(
+    `warning: the Codex sign-in didn't complete (${result.why}). A session using Codex will ask you to sign in through Telegram; or run teleclaude proxy login`
+  );
+  return false;
+}
+__name(loginOnTerminal, "loginOnTerminal");
+async function proxyStatus(deps) {
+  const paths = proxyPaths(deps.home);
+  const settings = await readProxySettings(deps, paths);
+  if (settings === void 0) {
+    deps.out(`the Codex proxy isn't installed (no ${paths.settings}): teleclaude proxy install
+`);
+    return 1;
+  }
+  deps.out(`CLIProxyAPI: ${settings.binary}
+`);
+  deps.out(`address: http://127.0.0.1:${settings.port}
+`);
+  deps.out(`config: ${paths.config}
+`);
+  const health = await proxyHealth(deps, paths);
+  deps.out(
+    `state: ${health.state === "ready" ? "answering, signed in to ChatGPT" : health.state === "signed-out" ? "answering, not signed in (teleclaude proxy login)" : health.state === "down" ? `not answering (${health.why})` : "not installed"}
+
+`
+  );
+  return service(
+    {
+      action: "status",
+      name: PROXY_SERVICE_NAME,
+      remoteControl: false,
+      dryRun: false,
+      extraArgs: []
+    },
+    deps
+  );
+}
+__name(proxyStatus, "proxyStatus");
+async function setUpCodex(deps, dryRun) {
+  deps.out("Setting up the Codex proxy (teleclaude proxy install):\n");
+  if (!await installProxy(deps, dryRun)) {
+    return false;
+  }
+  if (!dryRun) {
+    await loginOnTerminal(deps);
+  }
+  deps.out("\n");
+  return true;
+}
+__name(setUpCodex, "setUpCodex");
+
 // src/wrapper/args.ts
 var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
@@ -13971,6 +14494,9 @@ var USAGE = `Usage:
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
+  teleclaude proxy install|login|status|uninstall [--dry-run]
+      The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
+      through your ChatGPT account, as a service; teleclaude proxy --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -14005,6 +14531,8 @@ Options of run:
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
+  --codex                   Codex (OpenAI) models through the Codex proxy, whatever the
+                            config's model.provider says (docs/codex.md)
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
@@ -14017,7 +14545,8 @@ the same flag of the config's harness.args, and the flags the wrapper sets itsel
 refused.`;
 var SERVICE_USAGE = `Usage:
   teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+                     [--bot <name>] [--path <PATH>] [--codex|--no-codex] [--dry-run]
+                     [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
                      [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
@@ -14042,6 +14571,11 @@ Options of install:
   --path <PATH>     the service's PATH as given (default: node's and claude's folders,
                     ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
                     and the system folders; never this shell's whole PATH)
+  --codex           the session uses Codex (OpenAI) models: installs the Codex proxy
+                    (teleclaude proxy install), signs it in to ChatGPT, and runs the
+                    session with teleclaude run --codex (docs/codex.md)
+  --no-codex        Anthropic's models, without asking
+                    (default: the config's model.provider; else, in a terminal, it asks)
   --dry-run         print the file and the commands, change nothing
 
 It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
@@ -14122,7 +14656,15 @@ function parseServiceArgs(rest) {
     "--bot": "bot",
     "--path": "path"
   };
-  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
+  const installOnly = /* @__PURE__ */ new Set([
+    "--config",
+    "--dir",
+    "--bot",
+    "--path",
+    "--remote-control",
+    "--codex",
+    "--no-codex"
+  ]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index];
     if (arg === "--") {
@@ -14152,6 +14694,16 @@ function parseServiceArgs(rest) {
       service2.remoteControl = true;
       continue;
     }
+    if (arg === "--codex" || arg === "--no-codex") {
+      if (service2.codex !== void 0 && service2.codex !== (arg === "--codex")) {
+        return {
+          kind: "error",
+          message: `service ${action}: --codex and --no-codex exclude each other`
+        };
+      }
+      service2.codex = arg === "--codex";
+      continue;
+    }
     if (!(name in keys)) {
       return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
     }
@@ -14167,6 +14719,45 @@ function parseServiceArgs(rest) {
   return { kind: "service", service: service2 };
 }
 __name(parseServiceArgs, "parseServiceArgs");
+var PROXY_USAGE = `Usage:
+  teleclaude proxy install [--dry-run]
+      Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
+      a release pinned by teleclaude, into ~/.local/share/teleclaude/proxy), write its
+      config to ~/.config/teleclaude/proxy (loopback only, a random local key, readable by
+      you only), run it as the service "proxy", and sign it in to ChatGPT.
+  teleclaude proxy login
+      Sign it in to your ChatGPT account (again) with a device code.
+  teleclaude proxy status
+      Where it is, whether it answers and is signed in, and its service's state and logs.
+  teleclaude proxy uninstall [--dry-run]
+      Stop and remove its service; its config and sign-in stay.
+
+One proxy serves every session of this OS user that uses Codex models: teleclaude run
+--codex, or model.provider: codex in the wrapper config (docs/codex.md).`;
+function parseProxyArgs(rest) {
+  const [action, ...more] = rest;
+  const help = /* @__PURE__ */ __name((arg) => arg === "--help" || arg === "-h" || arg === "help", "help");
+  if (help(action) || more.some(help)) {
+    return { kind: "help", usage: PROXY_USAGE };
+  }
+  if (action === void 0 || !PROXY_ACTIONS.includes(action)) {
+    return {
+      kind: "error",
+      message: `proxy takes ${PROXY_ACTIONS.join(", ")}`,
+      usage: PROXY_USAGE
+    };
+  }
+  let dryRun = false;
+  for (const arg of more) {
+    if (arg === "--dry-run" && (action === "install" || action === "uninstall")) {
+      dryRun = true;
+      continue;
+    }
+    return { kind: "error", message: `proxy ${action}: unexpected "${arg}"`, usage: PROXY_USAGE };
+  }
+  return { kind: "proxy", action, dryRun };
+}
+__name(parseProxyArgs, "parseProxyArgs");
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (command === void 0 || command === "--help" || command === "-h" || command === "help") {
@@ -14188,6 +14779,9 @@ function parseArgs(argv) {
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
   }
+  if (command === "proxy") {
+    return parseProxyArgs(rest);
+  }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);
     return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
@@ -14195,7 +14789,13 @@ function parseArgs(argv) {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run3 = { keepShell: false, roles: [], debug: false, extraArgs: [] };
+  const run3 = {
+    keepShell: false,
+    roles: [],
+    debug: false,
+    codex: false,
+    extraArgs: []
+  };
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--") {
@@ -14218,6 +14818,10 @@ function parseArgs(argv) {
     }
     if (arg === "--debug") {
       run3.debug = true;
+      continue;
+    }
+    if (arg === "--codex") {
+      run3.codex = true;
       continue;
     }
     if (arg === "--no-drafts") {
@@ -14399,6 +15003,95 @@ function projectKey(dir, hash) {
   return `${name}-${hash(dir).slice(0, 10)}`;
 }
 __name(projectKey, "projectKey");
+
+// src/wrapper/codex-signin.ts
+var PRESS = /^codex:(\d+):(retry)$/;
+var CodexSignIn = class {
+  static {
+    __name(this, "CodexSignIn");
+  }
+  #deps;
+  /** Numbers the messages with a button, so only the latest one's press counts. */
+  #offer = 0;
+  #busy = false;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Whether a press is one of these messages' (handled, then). */
+  onPress(label) {
+    const match = PRESS.exec(label);
+    if (match === null) {
+      return false;
+    }
+    if (Number(match[1]) !== this.#offer) {
+      this.#deps.log("a press under an earlier Codex message; ignored");
+      return true;
+    }
+    void this.check();
+    return true;
+  }
+  /** Checks the proxy and signs it in if it has to; never throws. */
+  async check() {
+    if (this.#busy) {
+      return;
+    }
+    this.#busy = true;
+    try {
+      await this.#check();
+    } catch (error) {
+      this.#deps.log(`checking the Codex proxy failed: ${error.message}`);
+    } finally {
+      this.#busy = false;
+    }
+  }
+  async #check() {
+    const health = await this.#deps.health();
+    switch (health.state) {
+      case "ready":
+        this.#deps.log("the Codex proxy answers and is signed in");
+        return;
+      case "not-installed":
+        await this.#warn(
+          "\u26A0 This session uses Codex models, but the Codex proxy isn't installed. On this machine, run:\n`teleclaude proxy install`"
+        );
+        return;
+      case "down":
+        this.#deps.log(`the Codex proxy doesn't answer: ${health.why}`);
+        await this.#warn(
+          `\u26A0 This session uses Codex models, but the Codex proxy doesn't answer (${health.why}). On this machine: \`teleclaude proxy status\``
+        );
+        return;
+      case "signed-out":
+        await this.#signIn();
+        return;
+    }
+  }
+  async #signIn() {
+    this.#deps.log("the Codex proxy isn't signed in: asking the owner to sign in");
+    const result = await this.#deps.signIn((url, code) => {
+      void this.#deps.send(
+        `\u{1F511} This session uses Codex models: sign the Codex proxy in to your ChatGPT account.
+Open ${url} and enter the code \`${code}\`
+${DEVICE_CODE_HINT}`,
+        { markdown: true }
+      );
+    });
+    if (result.ok) {
+      this.#deps.log("the Codex proxy signed in");
+      await this.#deps.send("\u2713 Codex proxy signed in to ChatGPT.", { silent: true });
+      return;
+    }
+    this.#deps.log(`the Codex sign-in failed: ${result.why}`);
+    await this.#warn(`\u26A0 The Codex sign-in didn't complete: ${result.why}`);
+  }
+  async #warn(text2) {
+    this.#offer += 1;
+    await this.#deps.send(text2, {
+      markdown: true,
+      buttons: [[{ text: "Try again", label: `codex:${this.#offer}:retry` }]]
+    });
+  }
+};
 
 // src/shared/clock.ts
 function clockText(at, now, timeZone) {
@@ -16754,12 +17447,12 @@ function parseCredentialInput(text2) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path13) {
-  if (path13 === void 0) {
+function repoOfPath(path14) {
+  if (path14 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path13
+    path14
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -17474,7 +18167,7 @@ __name(pipeBoth, "pipeBoth");
 // src/wrapper/share.ts
 var import_yaml3 = __toESM(require_dist(), 1);
 import { chmod as chmod3, chown, mkdir as mkdir3, open as open3, stat as stat3 } from "node:fs/promises";
-import path8 from "node:path";
+import path9 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -17504,8 +18197,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path8.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path8.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path9.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path9.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -17513,7 +18206,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path8.dirname(socket);
+  const dir = path9.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -17580,7 +18273,7 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path8.dirname(dir);
+  const parent = path9.dirname(dir);
   const parentInfo = await stat3(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
@@ -17666,7 +18359,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path8.isAbsolute(args.socket)) {
+    if (!path9.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -17758,7 +18451,7 @@ function relayCommandFor(bot, command) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text2) {
-  await mkdir3(path8.dirname(file), { recursive: true, mode: 448 });
+  await mkdir3(path9.dirname(file), { recursive: true, mode: 448 });
   const handle = await open3(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -17776,7 +18469,7 @@ function indent(text2) {
 __name(indent, "indent");
 
 // src/wrapper/spawns.ts
-import path9 from "node:path";
+import path10 from "node:path";
 function spawnRecordsOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -17788,7 +18481,7 @@ function spawnRecordsOf(value) {
     }
     const raw = item;
     const { name, cwd, lifetime, roles, created, at } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path9.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path10.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -17831,7 +18524,7 @@ __name(spawnName, "spawnName");
 async function prepareSpawn(spec, context, running, files, now) {
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path9.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path10.join(context.root, candidate))
   );
   let cwd;
   let created = false;
@@ -17840,13 +18533,13 @@ async function prepareSpawn(spec, context, running, files, now) {
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path9.resolve(spec.folder.path);
+      cwd = path10.resolve(spec.folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       break;
     case "root":
-      cwd = path9.join(context.root, name);
+      cwd = path10.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -17994,7 +18687,7 @@ async function supervise(options, deps) {
 __name(supervise, "supervise");
 async function runOnce(options, deps, resume) {
   const startedAt = deps.now();
-  const env = {};
+  const env = { ...options.env };
   if (options.bot !== void 0) {
     env.TELECLAUDE_BOT = options.bot;
   }
@@ -18104,17 +18797,17 @@ async function stopAfterTimeout(child, options, deps) {
 __name(stopAfterTimeout, "stopAfterTimeout");
 
 // src/wrapper/upgrade.ts
-import path10 from "node:path";
+import path11 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
 function entryOf(root) {
-  return path10.join(root, "dist", "teleclaude.mjs");
+  return path11.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list3;
   try {
-    list3 = JSON.parse(files.read(path10.join(configDir, "plugins", "installed_plugins.json")));
+    list3 = JSON.parse(files.read(path11.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -18141,8 +18834,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path10.join(configDir, "plugins", "cache") + path10.sep;
-  return path10.resolve(ownRoot).startsWith(cache);
+  const cache = path11.join(configDir, "plugins", "cache") + path11.sep;
+  return path11.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -18150,7 +18843,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path10.resolve(installed) === path10.resolve(ownRoot)) {
+  if (installed === void 0 || path11.resolve(installed) === path11.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -18159,9 +18852,10 @@ __name(upgradeTarget, "upgradeTarget");
 
 // src/wrapper/wrapper-config.ts
 var import_yaml4 = __toESM(require_dist(), 1);
-import path11 from "node:path";
+import path12 from "node:path";
 var DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+var MODEL_PROVIDERS = ["anthropic", "codex"];
 var WrapperConfigError = class extends Error {
   static {
     __name(this, "WrapperConfigError");
@@ -18192,7 +18886,7 @@ function parseWrapperConfig(text2, file, home) {
   }
   const top = mapping(raw, "the file", fail);
   known(top, TOP_KEYS, "", fail);
-  const base = path11.dirname(file);
+  const base = path12.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
@@ -18242,7 +18936,7 @@ function parseWrapperConfig(text2, file, home) {
   }
   if (top.model !== void 0) {
     const model = mapping(top.model, "model", fail);
-    known(model, ["name", "effort"], "model.", fail);
+    known(model, ["name", "effort", "provider", "tiers"], "model.", fail);
     if (model.name !== void 0) {
       config.model = text_(model.name, "model.name", fail);
     }
@@ -18252,6 +18946,27 @@ function parseWrapperConfig(text2, file, home) {
         fail(`model.effort takes ${EFFORT_LEVELS.join(", ")}, not "${effort}"`);
       }
       config.effort = effort;
+    }
+    if (model.provider !== void 0) {
+      const provider = text_(model.provider, "model.provider", fail);
+      if (!MODEL_PROVIDERS.includes(provider)) {
+        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
+      }
+      config.provider = provider;
+    }
+    if (model.tiers !== void 0) {
+      const tiers = mapping(model.tiers, "model.tiers", fail);
+      known(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
+      const parsed = {};
+      for (const tier of ["opus", "sonnet", "haiku"]) {
+        if (tiers[tier] !== void 0) {
+          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
+        }
+      }
+      if (config.provider !== "codex") {
+        fail("model.tiers is for model.provider: codex");
+      }
+      config.tiers = parsed;
     }
   }
   if (top.spawn !== void 0) {
@@ -18310,7 +19025,7 @@ function findWrapperConfig(given, launchDir, home, read) {
     }
     return parseWrapperConfig(text3, file2, home);
   }
-  const file = path11.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const file = path12.join(launchDir, DEFAULT_WRAPPER_CONFIG);
   const text2 = read(file);
   return text2 === void 0 ? void 0 : parseWrapperConfig(text2, file, home);
 }
@@ -18323,6 +19038,7 @@ function effectiveRun(run3, config, launchDir) {
   const roles = run3.roles.length > 0 ? run3.roles : configured?.roles ?? [];
   const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run3.claude ?? config?.claude;
+  const provider = run3.codex ? "codex" : config?.provider ?? "anthropic";
   const given = flagNames(run3.extraArgs);
   const configArgs = [];
   if (config !== void 0) {
@@ -18361,17 +19077,20 @@ function effectiveRun(run3, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path11.join(path11.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path12.join(path12.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent"
-    }
+    },
+    provider,
+    ...config?.model !== void 0 && { model: config.model },
+    ...config?.tiers !== void 0 && { tiers: config.tiers }
   };
 }
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path11.join(home, value.slice(1));
+    return path12.join(home, value.slice(1));
   }
-  return path11.resolve(base, value);
+  return path12.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping(value, where, fail) {
@@ -18510,7 +19229,7 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text2) => createHash2("sha256").update(text2).digest("hex")
   );
-  return path12.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path13.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
 function git(dir, args) {
@@ -18538,7 +19257,7 @@ async function folderState(dir) {
     return "empty";
   }
   const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === void 0 || path12.resolve(top) !== path12.resolve(dir)) {
+  if (top === void 0 || path13.resolve(top) !== path13.resolve(dir)) {
     return "bare";
   }
   const status2 = await git(dir, ["status", "--porcelain"]);
@@ -18611,7 +19330,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text2) {
-    await mkdir4(path12.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir4(path13.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile2(temp, text2, { mode: 384 });
     await rename(temp, this.#file);
@@ -18623,7 +19342,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path12.join(homedir2(), ".claude");
+  return given !== void 0 && given !== "" ? given : path13.join(homedir2(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -18662,7 +19381,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path12.join(homedir2(), ".local", "bin", "claude");
+  const local = path13.join(homedir2(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -18689,6 +19408,17 @@ async function runWrapper(run3) {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  let codexEnvironment;
+  if (effective.provider === "codex") {
+    const settings = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir2()));
+    if (settings === void 0) {
+      process.stderr.write(
+        "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n"
+      );
+      return 2;
+    }
+    codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
+  }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -18706,7 +19436,7 @@ async function runWrapper(run3) {
   const shell = resolveShell(run3);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run3.name ?? (path12.basename(cwd) || "session");
+  const name = run3.name ?? (path13.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay2(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
   const debug = run3.debug ? log : () => {
@@ -18769,12 +19499,15 @@ async function runWrapper(run3) {
     signal: controller.signal,
     onSpawn: takeSpawn,
     spawnDefault: effective.spawn.lifetime,
+    ...codexEnvironment !== void 0 && { env: codexEnvironment },
+    onPress: /* @__PURE__ */ __name((label) => codex?.onPress(label) ?? false, "onPress"),
     ended: /* @__PURE__ */ __name((session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
       }
     }, "ended")
   };
+  let codex;
   const own = startSession(common, {
     name,
     cwd,
@@ -18791,6 +19524,19 @@ async function runWrapper(run3) {
   );
   if (configFile !== void 0) {
     log(`wrapper config: ${configFile}`);
+  }
+  if (codexEnvironment !== void 0) {
+    log(
+      `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`
+    );
+    const deps = proxyDeps();
+    codex = new CodexSignIn({
+      health: /* @__PURE__ */ __name(() => proxyHealth(deps, proxyPaths(deps.home)), "health"),
+      signIn: /* @__PURE__ */ __name((onCode) => signInCodex(deps, { onCode }, controller.signal), "signIn"),
+      send: /* @__PURE__ */ __name((text2, options) => own.link.send(text2, options), "send"),
+      log
+    });
+    void codex.check();
   }
   if (updatedFrom !== void 0 && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
@@ -18823,7 +19569,7 @@ async function runWrapper(run3) {
     records = revived;
     void keepRecords();
   }
-  const ownRoot = path12.resolve(path12.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path13.resolve(path13.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -18888,7 +19634,11 @@ function startSession(common, spec) {
       name: spec.name,
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
       onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped"),
-      onPress: /* @__PURE__ */ __name((event) => conversation?.onButtonPress(event), "onPress"),
+      onPress: /* @__PURE__ */ __name((event) => {
+        if (common.onPress?.(event.label) !== true) {
+          conversation?.onButtonPress(event);
+        }
+      }, "onPress"),
       onSpawn: common.onSpawn,
       spawnDefault: common.spawnDefault
     }
@@ -18957,6 +19707,7 @@ function startSession(common, spec) {
             ...common.others.map((other) => [other.bot, other.roles])
           ]),
           ...common.shell !== void 0 && { shell: common.shell },
+          ...common.env !== void 0 && { env: common.env },
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
@@ -19020,6 +19771,8 @@ ${parsed.usage ?? USAGE}
       return githubToken(parsed.credential, credentialDeps());
     case "service":
       return service(parsed.service, serviceDeps());
+    case "proxy":
+      return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -19088,7 +19841,7 @@ function serviceDeps() {
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text2) => {
-      await mkdir4(path12.dirname(file), { recursive: true });
+      await mkdir4(path13.dirname(file), { recursive: true });
       await writeFile2(file, text2, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
@@ -19119,20 +19872,129 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path12.join(home, ".local", "bin", "claude");
+      const local = path13.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path12.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path13.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
-      return config?.dir === void 0 ? {} : { dir: config.dir };
+      return {
+        ...config?.dir !== void 0 && { dir: config.dir },
+        ...config?.provider !== void 0 && { provider: config.provider }
+      };
     }, "loadConfig"),
+    ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
+    setUpCodex: /* @__PURE__ */ __name((dryRun) => setUpCodex(proxyDeps(), dryRun), "setUpCodex"),
     out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
   };
 }
 __name(serviceDeps, "serviceDeps");
+async function askYesNo(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await new Promise((resolve) => rl.question(question, resolve));
+    return /^\s*y(es)?\s*$/i.test(answer);
+  } finally {
+    rl.close();
+  }
+}
+__name(askYesNo, "askYesNo");
+async function readIfMissing(file) {
+  try {
+    return await readFile4(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return void 0;
+    }
+    throw error;
+  }
+}
+__name(readIfMissing, "readIfMissing");
+var LOGIN_TIMEOUT_MS = 20 * 6e4;
+function proxyDeps() {
+  const base = serviceDeps();
+  const home = base.home;
+  const extraDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+  return {
+    ...base,
+    arch: process.arch,
+    findProgram: /* @__PURE__ */ __name((name) => {
+      const found = findOnPath(name, process.env.PATH, isExecutable);
+      if (found !== void 0) {
+        return found;
+      }
+      for (const dir of extraDirs) {
+        const candidate = path13.join(dir, name);
+        if (isExecutable(candidate)) {
+          return candidate;
+        }
+      }
+      return void 0;
+    }, "findProgram"),
+    runLong: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
+      const child = spawn2(program, args, { stdio: "inherit" });
+      child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
+      child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
+    }), "runLong"),
+    download: /* @__PURE__ */ __name(async (url, file) => {
+      const response = await fetch(url, { redirect: "follow" });
+      if (!response.ok) {
+        throw new Error(`${url}: HTTP ${response.status}`);
+      }
+      await writeFile2(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
+    }, "download"),
+    sha256: /* @__PURE__ */ __name(async (file) => createHash2("sha256").update(await readFile4(file)).digest("hex"), "sha256"),
+    writePrivate: /* @__PURE__ */ __name(async (file, text2) => {
+      await mkdir4(path13.dirname(file), { recursive: true, mode: 448 });
+      await writeFile2(file, text2, { mode: 384 });
+      await chmod4(file, 384);
+    }, "writePrivate"),
+    makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
+      await mkdir4(dir, { recursive: true, mode: 448 });
+      await chmod4(dir, 448);
+    }, "makePrivateDir"),
+    chmod: /* @__PURE__ */ __name((file, mode) => chmod4(file, mode), "chmod"),
+    randomKey: /* @__PURE__ */ __name(() => `tc-${randomBytes(24).toString("hex")}`, "randomKey"),
+    terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
+    probe: /* @__PURE__ */ __name(async (port, key) => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/v1/models`, {
+          headers: { "x-api-key": key },
+          signal: AbortSignal.timeout(5e3)
+        });
+        return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
+      } catch (error) {
+        const cause = error.cause?.code;
+        return { ok: false, why: cause ?? error.message };
+      }
+    }, "probe"),
+    login: /* @__PURE__ */ __name((binary, config, onLine, signal) => new Promise((resolve, reject) => {
+      const child = spawn2(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
+        cwd: home,
+        stdio: ["ignore", "pipe", "pipe"],
+        ...signal !== void 0 && { signal }
+      });
+      const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
+      for (const stream of [child.stdout, child.stderr]) {
+        createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
+          "line",
+          onLine
+        );
+      }
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        resolve(code ?? 1);
+      });
+    }), "login")
+  };
+}
+__name(proxyDeps, "proxyDeps");
 async function tailLines(file, lines) {
   let handle;
   try {
