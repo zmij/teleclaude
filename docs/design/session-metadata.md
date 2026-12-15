@@ -169,10 +169,13 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 
 **Built, as warnings.** A role's `require:` and `prefer:` are filters (the syntax above, with `|`
 for alternatives) on its holders. They don't route: the sidecar checks each holder,
-deterministically, when it attaches, when its roles change and when its model changes, and tells
-the owner in Telegram what it doesn't meet, once per session, role and condition while the sidecar
-runs (again only after it was met in between; a restart forgets). `sessions` and `status` show
-the same under the session. Who holds the role and who gets its work stay the owner's and the
+deterministically, when it attaches, when its roles change and when its model changes. An unmet
+`require:` is told to the owner in Telegram once per session identity, role and condition, and
+what was told is kept in the bot's store (`role_warnings`, schema 53), so a sidecar restart
+doesn't tell it again: only a change does (the condition met in between and unmet again, a
+changed `require:`, or other facts leaving a different condition unmet). A condition met again,
+or no longer asked for, is dropped; forgetting the identity drops them all. An unmet `prefer:` is
+never told: `sessions` and `status` show it, with the unmet `require:`, under the session. Who holds the role and who gets its work stay the owner's and the
 role's dispatch's: the owner, told, gives the role elsewhere or changes the conditions.
 
 ## Open questions
