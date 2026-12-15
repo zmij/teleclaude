@@ -8,6 +8,7 @@ import path from "node:path";
 import type { Caller } from "../extension-sdk/index.js";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
 import type { AppsAction, AppsOutcome } from "../shared/apps.js";
+import { type BudgetFact, budgetFromLimits } from "../shared/budget.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
 import type {
@@ -157,6 +158,7 @@ import {
   type Registration,
 } from "./attachment.js";
 import { attributionLine, withAttributionPlain } from "./attribution.js";
+import { BudgetAlerts } from "./budget-alerts.js";
 import {
   type FanOutCandidate,
   type FanOutPrefix,
@@ -540,6 +542,8 @@ export interface SidecarServerOptions {
   topicClosed?: (chatId: number, threadId: number) => boolean;
   /** Lifecycle notices go without a sound (the bot's `quiet-notices`; default true). */
   quietNotices?: boolean;
+  /** Whether the owner asked to be told of budget windows filling up (`/budget_alert`). */
+  budgetAlerts?: () => boolean;
   /**
    * The owner's status message (#80): lifecycle notices it handles update it
    * instead of being sent as messages of their own.
@@ -1009,6 +1013,7 @@ export class SidecarServer {
   readonly #fitWarned = new Map<string, Set<string>>();
   /** The periodic facts each registered session's bridge last measured, by harness session id. */
   readonly #periodicFacts = new Map<string, PeriodicFacts>();
+  readonly #budgetAlerts = new BudgetAlerts();
   /**
    * Where each session was handed a message it has not posted in since
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
@@ -4872,6 +4877,37 @@ export class SidecarServer {
     }
   }
 
+  /**
+   * A session's budget reading (its usage report, or its bridge's poll): kept
+   * when it is newer than the one held, stored, and checked for the owner's
+   * budget alerts. Whether it was taken (and the facts stored).
+   */
+  #takeBudget(sessionId: string, budget: BudgetFact): boolean {
+    const held = this.#periodicFacts.get(sessionId);
+    if (held?.budget !== undefined && held.budget.at > budget.at) {
+      return false;
+    }
+    this.#periodicFacts.set(sessionId, { ...held, budget });
+    if (!this.#attachments.canSend(sessionId)) {
+      return true;
+    }
+    this.#storeFacts(sessionId);
+    if (this.#options.budgetAlerts?.() !== true) {
+      return true;
+    }
+    // One account per OS user (and host) and CLI: its sessions report the same windows.
+    const registration = this.#attachments.attachedSession(sessionId);
+    const principal =
+      registration === undefined ? undefined : this.#principals.get(registration.connection);
+    const host = principal?.kind === "shared" ? (principal.host ?? "") : "";
+    const account = `${this.#sessionOwners.get(sessionId) ?? "local"}@${host}:${budget.source}`;
+    const who = this.#identities.get(sessionId)?.name ?? registration?.label ?? sessionId;
+    for (const alert of this.#budgetAlerts.check(account, who, budget, Date.now())) {
+      void this.#notice("budget", this.#options.ownerChatId, alert.text);
+    }
+    return true;
+  }
+
   /** Stores an attached session's facts under its identity; a store that fails is logged. */
   #storeFacts(sessionId: string): void {
     const identity = this.#identities.get(sessionId)?.id;
@@ -5352,6 +5388,10 @@ export class SidecarServer {
           readingOf(request.windows, request.limited, request.resetsAt),
         );
         this.#write(connection, { type: "response", id, ok: true });
+        this.#takeBudget(
+          sessionId,
+          budgetFromLimits(request.windows, request.limited, request.resetsAt, Date.now()),
+        );
         await this.#apply(effects);
         return;
       }
@@ -5420,12 +5460,12 @@ export class SidecarServer {
           );
           return;
         }
-        this.#periodicFacts.set(sessionId, {
-          ...this.#periodicFacts.get(sessionId),
-          ...request.facts,
-        });
-        if (this.#attachments.canSend(sessionId)) {
-          this.#storeFacts(sessionId);
+        const { budget, ...measured } = request.facts;
+        this.#periodicFacts.set(sessionId, { ...this.#periodicFacts.get(sessionId), ...measured });
+        if (budget === undefined || !this.#takeBudget(sessionId, budget)) {
+          if (this.#attachments.canSend(sessionId)) {
+            this.#storeFacts(sessionId);
+          }
         }
         this.#write(connection, { type: "response", id, ok: true });
         return;

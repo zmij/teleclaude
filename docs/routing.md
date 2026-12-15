@@ -68,6 +68,20 @@ that stops after a minute: then the size shown is a lower bound and says so, as 
 some entries could not be read. The intervals and the budget are set per bot with
 [`facts:`](configuration.md#sessions).
 
+The **budget** is the account's subscription usage: each window its CLI reports (the five
+hours, the week, a model's week; never zeros for one it doesn't), with how much is used, when it
+resets and how close to its limit it is; whether the account is out of usage now; and Claude's
+usage credits this month, or Codex's credit balance. It comes from the usage reports the plugin
+and the wrapper already send (to choose a session with headroom), and from the bridge's own poll
+when the session attaches and every 15 minutes (`budget-every`), at no cost in tokens: `claude -p
+/usage`, or, for a session on Codex models with the `codex` CLI installed, `codex app-server`.
+The poll runs once per account on a machine: the sessions of one OS user share its reading. A
+session on an API key or another gateway has no budget. `/teleclaude status` and `/info` show it
+as `5h 23% · week 41% (resets Mon 06:00) · credits $0/$100 this month`, with its age; the
+`sessions` list shows the fullest window, or `out of usage until 14:00`.
+[`/budget_alert on`](command-reference.md#in-telegram-the-bots-own-commands) tells you when an
+account's window reaches warning and critical.
+
 The facts are shown in the `sessions` tool and `/teleclaude status` (each session's on one line),
 in `/teleclaude info` run in a session (that session's, with how old each periodic one is), and
 in `/info` sent in a session's own topic. The sidecar stores the latest per identity. They are

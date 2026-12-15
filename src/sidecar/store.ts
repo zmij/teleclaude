@@ -35,6 +35,7 @@ import {
   AppStore,
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
+import { BOT_SETTINGS_SCHEMA, BotSettingsStore } from "./bot-settings-store.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -107,7 +108,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 52;
+const SCHEMA_VERSION = 54;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -731,6 +732,8 @@ export class MessageStore {
   readonly stickerStash: StickerStashStore;
   /** The owner's fan-outs (`@all`): where their answers go. */
   readonly fanOuts: FanOutStore;
+  /** The owner's settings of the bot, changed by their commands (`/budget_alert`). */
+  readonly settings: BotSettingsStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -753,6 +756,7 @@ export class MessageStore {
     this.stickers = new StickerSetStore(db);
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
+    this.settings = new BotSettingsStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -818,6 +822,11 @@ export class MessageStore {
           ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
         `);
       }
+    }
+    // 53 is #329's step (role warnings), on its own branch: whichever merges second renumbers.
+    if (version < 54) {
+      // 52 → 54: the owner's settings of the bot (bot-settings-store.ts): `/budget_alert`.
+      db.exec(BOT_SETTINGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

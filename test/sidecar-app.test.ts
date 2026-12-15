@@ -1314,6 +1314,7 @@ describe("sidecar with Telegram, store and sessions", () => {
           "handoff",
           "role",
           "spawn",
+          "budget_alert",
         ],
       },
     ]);

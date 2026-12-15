@@ -192,6 +192,7 @@ describe("claude's environment for Codex", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: CODEX_DEFAULTS.sonnet,
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-mini",
       CLAUDE_CODE_SUBAGENT_MODEL: CODEX_DEFAULTS.sonnet,
+      TELECLAUDE_PROVIDER: "codex",
     });
     expect("ANTHROPIC_API_KEY" in env).toBe(true);
     expect(codexModels("gpt-x", undefined).main).toBe("gpt-x");

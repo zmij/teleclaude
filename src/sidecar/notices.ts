@@ -40,7 +40,9 @@ export type NoticeKind =
   /** The guard approved or declined a join request (guard: notify-owner all). */
   | "join-decided"
   /** A session lost roles the bot config no longer defines (docs/design/roles.md). */
-  | "roles";
+  | "roles"
+  /** An account's usage window reached warning or critical (`/budget_alert on`). */
+  | "budget";
 
 export interface NoticePolicy {
   /**
@@ -73,6 +75,7 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "join-queued": { quiet: true },
   "join-decided": { quiet: true },
   roles: { quiet: true },
+  budget: { quiet: false },
 };
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */

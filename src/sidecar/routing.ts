@@ -228,6 +228,10 @@ export const BOT_COMMANDS = {
       "Start a new session in a wrapper: /spawn <name> [folder], its first message on the next lines",
     ownerOnly: true,
   },
+  budget_alert: {
+    description: "Tell me when a session's usage window fills up: /budget_alert [on|off]",
+    ownerOnly: true,
+  },
   // Exactly the names the config refuses (RESERVED_COMMANDS): one list, checked here.
 } as const satisfies Record<ReservedCommand, { description: string; ownerOnly: boolean }>;
 
