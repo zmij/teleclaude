@@ -508,6 +508,23 @@ export type SessionEvent =
       /** An answer that came after its multicast's deadline (its collection was finished). */
       late?: boolean;
     }
+  /**
+   * teleclaude's notice to a session that sent another one a message (a
+   * session-send to one session): the recipient ran out of its usage limits
+   * before it answered, so it can't (docs/routing.md). `to` is the recipient,
+   * `sentAt` and `excerpt` the message (its time and first words), `resetsAt`
+   * when the recipient's limit lifts, if known, and `until` that time as the
+   * owner reads it (" until Fri 02:00", or empty).
+   */
+  | {
+      type: "session-message-failed";
+      reason: "out-of-usage";
+      to: { identity?: string; name: string };
+      sentAt: number;
+      excerpt: string;
+      resetsAt?: number;
+      until: string;
+    }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
   | { type: "polling-resumed" }
@@ -880,7 +897,8 @@ type RequestKind =
    * A message to another of the bot's sessions (#225, step 11), named by its
    * identity or, when only one session goes by it, its name. A session that
    * is away gets it when it attaches again, unless `hold` is false (then the
-   * send is refused). A multicast holds it the same way for the recipients
+   * send is refused); one out of its usage limits can't answer, so the send
+   * is refused too. A multicast holds it the same way for the recipients
    * that are away or out of usage (`hold` false: they are skipped). Only an
    * attached session sends.
    */

@@ -205,6 +205,7 @@ import {
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import type { SidecarTelemetry } from "./telemetry.js";
 import { Transfers } from "./transfers.js";
+import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
 
 /** Which stored messages a history or history-count request asks for. */
 export interface HistoryLookup {
@@ -1176,6 +1177,11 @@ export class SidecarServer {
   readonly #allWatch: AllWatch;
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   readonly #multicasts = new Multicasts();
+  /**
+   * Messages sent to one session that it has not answered yet: its sender is
+   * told when it runs out of usage limits before it answers (docs/routing.md).
+   */
+  readonly #unanswered = new UnansweredPeers();
   /**
    * Identities of attached sessions a multicast was held for while they were
    * out of usage: what is held for them is delivered once they have usage again.
@@ -4638,6 +4644,7 @@ export class SidecarServer {
         this.#tagOverrides.delete(sessionId);
         this.#topicWatches.delete(sessionId);
         this.#commands.delete(sessionId);
+        this.#unanswered.forget(sessionId);
       }
       this.#checkCommands();
       this.#armIdleTimer();
@@ -5570,6 +5577,7 @@ export class SidecarServer {
           sessionId,
           budgetFromLimits(request.windows, request.limited, request.resetsAt, Date.now()),
         );
+        this.#failUnanswered(sessionId);
         await this.#apply(effects);
         return;
       }
@@ -7499,6 +7507,15 @@ export class SidecarServer {
       fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
+    // Out of usage limits: it could not answer, so the sender is told now
+    // instead of waiting for an answer that will not come. Not held either.
+    const limit = found.kind === "attached" ? this.#limitOf(found.target.sessionId) : undefined;
+    if (limit !== undefined) {
+      fail(
+        `${found.target.name} is out of usage limits${limit.until === "" ? " (reset time unknown)" : limit.until}; it can't answer. The message was not delivered: try another session, or again later`,
+      );
+      return;
+    }
     const handOff = await this.#handOffFor(connection, request, 1, fail);
     if (handOff === null) {
       return;
@@ -7510,7 +7527,67 @@ export class SidecarServer {
       sentAt: Date.now(),
       ...handOff,
     };
-    this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
+    const outcome = this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
+    if (outcome === undefined) {
+      return;
+    }
+    // Whatever this session sends the other answers what the other sent it.
+    this.#unanswered.answered(sessionId, found.target);
+    if (outcome.delivered !== undefined) {
+      const self = this.#identities.get(sessionId)?.id;
+      this.#unanswered.delivered(outcome.delivered, {
+        sender: { sessionId, ...(self !== undefined && { identity: self }) },
+        recipient: {
+          ...(found.target.identity !== undefined && { identity: found.target.identity }),
+          name: found.target.name,
+        },
+        sentAt: event.sentAt,
+        excerpt: excerptOf(event.text),
+      });
+    }
+  }
+
+  /**
+   * A session ran out of its usage limits (a `limits` report): the sessions
+   * whose messages it had not answered yet are told it can't
+   * (`session-message-failed`). Each message is told about once; a sender
+   * that is no longer attached is not told.
+   */
+  #failUnanswered(recipientSessionId: string): void {
+    const limit = this.#limitOf(recipientSessionId);
+    if (limit === undefined) {
+      return;
+    }
+    for (const message of this.#unanswered.take(recipientSessionId, Date.now())) {
+      const sender =
+        this.#attachments.attachedSession(message.sender.sessionId) ??
+        (message.sender.identity === undefined
+          ? undefined
+          : this.#attachments
+              .attachedAll()
+              .find(
+                (session) =>
+                  this.#identities.get(session.sessionId)?.id === message.sender.identity,
+              ));
+      if (sender === undefined) {
+        this.#log(
+          `${message.recipient.name} ran out of usage limits; the sender of an unanswered message is no longer attached`,
+        );
+        continue;
+      }
+      this.#write(sender.connection, {
+        type: "event",
+        event: {
+          type: "session-message-failed",
+          reason: "out-of-usage",
+          to: message.recipient,
+          sentAt: message.sentAt,
+          excerpt: message.excerpt,
+          ...(limit.resetsAt !== undefined && { resetsAt: limit.resetsAt }),
+          until: limit.until,
+        },
+      });
+    }
   }
 
   /** The session `to` names among the attached ones and those away (see resolvePeer). */
@@ -7577,6 +7654,8 @@ export class SidecarServer {
   /**
    * Gives one session a session-message: an attached one now, one that is
    * away when it attaches again (unless `hold` is false); answers the sender.
+   * Returns the attached session it was delivered to (`delivered`), nothing
+   * there when it was held, or undefined when it failed (the sender was told).
    */
   #deliverToPeer(
     connection: ConnectionId,
@@ -7586,7 +7665,7 @@ export class SidecarServer {
     hold: boolean | undefined,
     fail: (message: string) => void,
     replyTo?: string,
-  ): void {
+  ): { delivered?: string } | undefined {
     const to = {
       ...(target.identity !== undefined && { identity: target.identity }),
       name: target.name,
@@ -7608,16 +7687,16 @@ export class SidecarServer {
         ok: true,
         sessionSend: { status: "delivered", to, ...(replyTo !== undefined && { replyTo }) },
       });
-      return;
+      return { delivered: live.sessionId };
     }
     const identity = target.identity;
     if (identity === undefined) {
       fail(`${target.name} is no longer attached`);
-      return;
+      return undefined;
     }
     if (hold === false) {
       fail(`${target.name} is away, and the message was not to be held`);
-      return;
+      return undefined;
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
     this.#write(connection, {
@@ -7626,6 +7705,7 @@ export class SidecarServer {
       ok: true,
       sessionSend: { status: "held", to, ...(replyTo !== undefined && { replyTo }) },
     });
+    return {};
   }
 
   /**
@@ -7877,6 +7957,12 @@ export class SidecarServer {
         continue;
       }
       this.#write(session.connection, { type: "event", event: eventFor(recipient) });
+      // Reaching a session answers what it had sent this one.
+      const answerer = this.#identities.get(recipient.sessionId)?.id;
+      this.#unanswered.answered(sessionId, {
+        sessionId: recipient.sessionId,
+        ...(answerer !== undefined && { identity: answerer }),
+      });
     }
     for (const held of heldFor) {
       this.#hold(held.identity, { heldEvent: { ...eventFor(held.candidate), held: true } });
@@ -7920,6 +8006,8 @@ export class SidecarServer {
       fail(`multicast ${replyTo} was not sent to this session`);
       return;
     }
+    // An answer to the multicast's sender answers what that sender sent this session too.
+    this.#unanswered.answered(sessionId, record.from);
     const collecting = this.#multicastCollections.get(replyTo);
     let copied: { handOff?: string; files?: HandOffFile[] } | null | undefined;
     if (

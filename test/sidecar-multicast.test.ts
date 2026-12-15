@@ -206,6 +206,22 @@ describe("sidecar IPC: multicast between sessions (fan-out step 3)", () => {
     await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
   });
 
+  it("tells a multicast's sender nothing of its own when a recipient runs out of usage", async () => {
+    // The multicast's line, or its collection's skip, already says so.
+    const a = await attach("a", "lead");
+    const b = await attach("b", "alpha");
+    await ctl({ type: "session-send", sessionId: "a", to: { sessions: ["alpha"] }, text: "q" });
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(1));
+    // A direct message alpha answers with a multicast that reaches the sender.
+    await ctl({ type: "session-send", sessionId: "a", to: "alpha", text: "direct" });
+    await vi.waitFor(() => expect(messages(b)).toHaveLength(2));
+    await ctl({ type: "session-send", sessionId: "b", to: { sessions: ["lead"] }, text: "both" });
+    await outOfUsage("b");
+    await vi.waitFor(() => expect(messages(a)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(a.events.filter((event) => event.type === "session-message-failed")).toEqual([]);
+  });
+
   it("skips the recipients out of usage instead with hold false", async () => {
     await attach("a", "lead", ["coder"]);
     const b = await attach("b", "alpha", ["coder"]);
