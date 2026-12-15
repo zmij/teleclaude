@@ -165,6 +165,25 @@ export async function sessionFiles(json: string): Promise<string[]> {
 }
 
 /**
+ * Keeps the inbox out of git: a project's received files are not its own, and
+ * a `git add .` would commit them. Written once; an existing one is kept.
+ */
+async function ignoreInGit(inbox: string): Promise<void> {
+  try {
+    const handle = await open(path.join(inbox, ".gitignore"), "wx", 0o600);
+    try {
+      await handle.writeFile("# Files other sessions handed to this one (teleclaude).\n*\n");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw error;
+    }
+  }
+}
+
+/**
  * Fetches a hand-off's files from a sidecar on another host into
  * `<inbox>/<hand-off id>/`; returns them with their paths here. Never
  * replaces or follows anything there.
@@ -177,6 +196,7 @@ export async function fetchHandOff(
 ): Promise<HandOffInfo> {
   const dir = path.join(inbox, handOff.id);
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  await ignoreInGit(inbox);
   const files: HandOffFile[] = [];
   for (const [index, file] of handOff.files.entries()) {
     // The sidecar made the name safe; it is checked again: it names a file here.

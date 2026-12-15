@@ -243,6 +243,8 @@ describe("sidecar IPC: messages between sessions (#225, step 11)", () => {
       ]);
       expect(await readFile(fetched.files[0]?.path ?? "")).toEqual(bytes);
       expect(await readFile(fetched.files[1]?.path ?? "", "utf8")).toBe("x");
+      // The inbox keeps itself out of git.
+      expect(await readFile(path.join(inbox, ".gitignore"), "utf8")).toMatch(/^\*$/m);
       // Every file fetched: the sidecar's copy is gone.
       const gone = await refusal(ctl({ type: "hand-off", sessionId: "b", handOff }));
       expect(gone.code).toBe("transfer-failed");
