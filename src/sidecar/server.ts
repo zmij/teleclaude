@@ -5095,6 +5095,14 @@ export class SidecarServer {
             name: this.#identities.get(sessionId)?.name as string,
           }),
           roles: this.rolesOf(identity).held,
+          // The owner's own sessions (this OS user's, or a trusted one's): owner-only tools ask.
+          owner: (() => {
+            const principal = this.#principalOf(connection);
+            return (
+              principal.kind === "local" ||
+              (principal.kind === "shared" && this.#isTrusted(principal))
+            );
+          })(),
           maySendTo: (chatId) => this.#options.canSendTo(chatId),
         };
         const extensionAnswer =

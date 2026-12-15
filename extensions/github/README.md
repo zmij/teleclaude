@@ -72,22 +72,93 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
 
 ### Creating an App
 
-The extension helps create an App through GitHub's
-[manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
+The extension creates an App through GitHub's
+[manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
+(built: `app-manifest.ts`, `app-create.ts`, `config-edit.ts`, `app-commands.ts`). The whole flow
+runs in the extension, in the sidecar, with no session and no model in the loop:
 
-1. The extension builds the App's manifest: name, permissions, webhook URL and events.
-2. The user opens the link and creates the App on GitHub, for their account or an organization.
-3. GitHub redirects back with a code. The redirect goes to localhost when teleclaude runs on the
-   user's own computer, or straight to the extension's endpoint when the bot is tunnelled.
-4. The extension exchanges the code for the App's id, private key, webhook secret and client
-   credentials, saves the key to a file and writes its path into the config.
+1. The extension builds the App's manifest: its name, the permissions of the presets asked for,
+   the webhook (URL and events) when the bot's listener has a public URL, the redirect back to
+   teleclaude, and the sign-in callbacks of the Mini Apps named for the `sign-in` preset.
+2. The owner opens the form and creates the App on GitHub, for their account or an organization
+   (`org`). They can still change any of it on GitHub first.
+3. GitHub redirects back with a code and the `state`; a state the flow doesn't know is refused, and
+   a flow takes one code.
+4. The extension exchanges the code (`POST /app-manifests/{code}/conversions`) for the App's id,
+   private key, webhook secret and client credentials. It writes the key to
+   `<config folder>/<slug>.pem`, the client secret to `<slug>.client-secret` and the webhook secret
+   to `<slug>.webhook-secret`, each mode 600 and created new (a name that is taken gets the App's
+   id added; an existing file is never replaced).
+5. It adds `{name, app-id, key}` (with `client-id` and `client-secret-file` for the `sign-in`
+   preset) to the bot's `extensions.github.apps` in `config.yaml`: see
+   [Editing config.yaml](#editing-configyaml). When the bot has `webhooks:` without a GitHub secret,
+   the App's webhook secret becomes `webhooks.github.secret-file`.
+6. It tells the owner in Telegram: the App's name, id and key path, the install button
+   (`https://github.com/apps/<slug>/installations/new`), the bot's `repos` to install it on, and
+   those a private App can't be installed on (another account's). The sidecar must restart to load
+   the new App.
 
-- **Where it starts:** from Telegram (the owner), from the session or from the CLI, all as the
-  extension's commands.
-- **Permissions:** presets, kept as an extensible list. The user can change them on GitHub before
-  creating the App.
-- **Installing:** after creation, the extension sends the App's install link, and it points out the
-  gaps between `github.repos` and the App's installations.
+The secrets never reach a log, a reply, the store or a session: the tool, the command and the CLI
+say only the App's name, id, key path and install link.
+
+**Modes.** The best that can work is picked by itself; the owner can name one (`mode`):
+
+- **exposed**, when the bot's listener has a public URL (`webhooks:` and `apps.public-url`, the
+  same base the Mini Apps use): the link opens a page the bot serves (`/github/app/new`), which
+  posts the manifest to GitHub; GitHub redirects to `/github/app/created`.
+- **local**, on a machine with a browser: the form is a local HTML file (its path and a `file://`
+  link), and a one-shot listener on 127.0.0.1, at a port the system picks, takes the redirect. It
+  closes after the code, or when the flow times out (30 minutes).
+- **manual**, when nothing can reach teleclaude back (a headless or remote teleclaude, and the
+  owner's browser elsewhere): the bot sends the owner the form as a file. The owner creates the App,
+  generates a private key on its GitHub page and sends the `.pem` to the bot in their private
+  chat, with the App's ID as the caption. The sidecar takes that document before anything else
+  sees it: it deletes the owner's message from Telegram at once, never stores it, never passes it
+  to a session, reads it through a private temporary folder, and checks it with GitHub (`GET /app`
+  with a JWT the key signs). **This is the poor way**: the key travels through Telegram's servers.
+  The owner is told so when it is used, and should prefer the other modes. No webhook secret or
+  client secret comes this way: set them on the App's page on GitHub if needed.
+
+**Presets** (`PERMISSION_PRESETS`, an extensible list; several combine at the highest level):
+
+- `sessions` (the default): contents, pull requests and issues read and write, metadata read.
+- `read`: read-only, for apps' `github` routes (contents, pull requests, issues, metadata).
+- `sign-in`: pull requests write and metadata read, plus the callback URL of each Mini App named
+  (`<app url>_tc/github/callback`), for people's sign-in.
+
+The webhook's events are the ones its watches use (`issues`, `pull_request`, `release`), as far as
+the App's permissions allow them. The App is private (`public: false`).
+
+**Starting it** (the owner only):
+
+- Telegram, in the owner's private chat: `/github_app <name> [preset ...] [org:<org>]
+  [mode:exposed|local|manual] [apps:<id>,...]`.
+- A session: the `github_app_create` tool, only for the owner's own sessions (the sidecar's own
+  OS user, or one in `share.trusted`); with `flow`, it tells where a started flow is.
+- The CLI: `teleclaude github-app create --name=<name> [--bot=<bot>] [--preset=a,b] [--org=<org>]
+  [--mode=<mode>] [--sign-in-apps=<ids>]`, run in the owner's session; it follows the flow until
+  it ends (`--no-wait` doesn't). `teleclaude github-app status --flow=<id>` asks later.
+
+**Gaps.** With several Apps, status names, for each App, the bot's `repos` it isn't installed on,
+besides the repositories none of them is on.
+
+#### Editing config.yaml
+
+Creating an App is the first time teleclaude edits the hand-written `config.yaml` (it otherwise
+writes only `managed-bots.yaml`). It goes carefully:
+
+- the file is edited as a YAML document (the `yaml` library), so its comments and layout stay;
+- an App whose name the bot already has is refused, before anything is created on GitHub and again
+  when writing;
+- the new text is checked as the sidecar would load it (the bot's section, and its GitHub section
+  as the extension parses it) before anything is written;
+- a backup, `config.yaml.bak-<YYYYMMDD-HHMMSS>` (mode 600, never replacing one), is written first;
+- the new file goes in through a private temporary file and a rename, keeping the file's mode;
+- the file is read and checked again, and if it doesn't load the backup goes back.
+
+The App goes where the bot's GitHub access is: `extensions.github`, or the older bot-level
+`github:` when the section still has it. A bot from `managed-bots.yaml` is refused: add the App by
+hand there. There is no reload: restart the sidecar.
 
 ### Whom sessions act as
 

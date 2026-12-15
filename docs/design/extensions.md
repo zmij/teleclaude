@@ -242,7 +242,11 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    tokens itself, from the bot's `extensions.github.apps` (built). `token-command` stays only for
    a token of the owner's choosing on a bot without Apps. This step also brings
    [creating an App](../../extensions/github/README.md#creating-an-app) through the manifest flow, the install link and the gap
-   detection.
+   detection (built). For it the SDK gained: the bot's public URL and where its section is written
+   (`bot.publicUrl`, `bot.config`), whether a calling session has the owner's rights
+   (`Caller.owner`), an app's public URL (`AppInfo.url`), a file to the owner
+   (`telegram.ownerFile`), and a document taken from the owner (`telegram.takeOwnerDocument`: the
+   sidecar deletes the owner's message at once, never stores it and never routes it to a session).
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and

@@ -8,6 +8,8 @@ import {
 } from "../../src/extension-sdk/index.js";
 import { watchValues } from "../../src/shared/watch.js";
 import { GITHUB_REPO } from "./access.js";
+import { registerAppCreation } from "./app-commands.js";
+import { AppCreator } from "./app-create.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
 import { type GithubConfig, parseGithubSection } from "./config.js";
 import { importHandoff } from "./handoff.js";
@@ -46,6 +48,9 @@ export interface GithubExtensionOptions {
   readFile?: (file: string) => Promise<Buffer>;
   /** Reads a GitHub App's private key (tests). */
   readKey?: (file: string) => Promise<KeyObject>;
+  /** Creating Apps: whether a browser runs here, and where key files go (tests). */
+  hasBrowser?: () => boolean;
+  keyDir?: string;
 }
 
 /** How often sign-ins of people who lost access to the bot are forgotten. */
@@ -59,6 +64,7 @@ export interface GithubExtensionHandle {
   users?: GithubUsers;
   approve?: ApproveButtons;
   tokens?: SessionTokens;
+  creator?: AppCreator;
 }
 
 export function githubExtension(
@@ -66,6 +72,7 @@ export function githubExtension(
   handle: GithubExtensionHandle = {},
 ): ExtensionDefinition<GithubConfig> {
   let watch: GithubWatch | undefined;
+  let creator: AppCreator | undefined;
   let usersDb: DatabaseSync | undefined;
   let sweep: NodeJS.Timeout | undefined;
   return defineExtension<GithubConfig>({
@@ -302,6 +309,29 @@ export function githubExtension(
           }
         },
       });
+      // Creating Apps (manifest flow), run here in the sidecar; the owner hears how it went.
+      creator = new AppCreator({
+        log: sdk.log,
+        ...(sdk.bot.config !== undefined && { config: sdk.bot.config }),
+        ...(sdk.bot.publicUrl !== undefined && { publicUrl: sdk.bot.publicUrl }),
+        repos: () => access?.repos ?? [],
+        apps: () => config.apps.map((app) => app.name),
+        appUrl: (appId) => sdk.apps.get(appId)?.url,
+        dataPath: sdk.dataPath,
+        owner: {
+          send: (text, buttons) =>
+            sdk.telegram.owner(text, buttons === undefined ? {} : { buttons }),
+          file: (file, caption) => sdk.telegram.ownerFile(file, caption),
+          takeDocument: (claim) => sdk.telegram.takeOwnerDocument(claim),
+          url: (text, url) => sdk.buttons.url(text, url),
+        },
+        ...(options.fetch !== undefined && { fetch: options.fetch }),
+        ...(options.now !== undefined && { now: options.now }),
+        ...(options.hasBrowser !== undefined && { hasBrowser: options.hasBrowser }),
+        ...(options.keyDir !== undefined && { keyDir: options.keyDir }),
+      });
+      handle.creator = creator;
+      registerAppCreation(sdk, creator);
       // The endpoint is there whenever the extension is on: without a secret it refuses (403).
       const webhook = new GithubWebhook({
         config: config.webhook,
@@ -312,6 +342,9 @@ export function githubExtension(
       handle.webhook = webhook;
       await webhook.loadSecret();
       sdk.endpoints.register(webhook.endpoint());
+      for (const endpoint of creator.endpoints()) {
+        sdk.endpoints.register(endpoint);
+      }
       sdk.status(() => ({
         ok: true,
         lines: [
@@ -324,6 +357,7 @@ export function githubExtension(
     },
     deactivate: () => {
       watch?.stop();
+      creator?.stop();
       if (sweep !== undefined) {
         clearInterval(sweep);
       }

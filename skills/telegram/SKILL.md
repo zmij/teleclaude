@@ -621,6 +621,10 @@ Telegram reports reactions only when the bot is an administrator.
   the token in a URL; for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot>
   --repo=owner/name --app=<name>)"`. The `teleclaude:extensions` skill has the details
   (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
+- `github_app_create` (the GitHub extension's; the owner's own sessions only): creates a GitHub
+  App for the bot. The bot runs the whole flow itself and tells the owner in Telegram; you only
+  start it (`name`, `presets`, `org`, `mode`) and pass on the link or file it gives, then ask with
+  `flow` how it ended. No secret reaches you. The sidecar must restart to load the new App.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.

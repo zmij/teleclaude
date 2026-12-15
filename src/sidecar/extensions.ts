@@ -11,6 +11,7 @@ import {
   type ButtonPress,
   type Caller,
   COMMAND_NAME,
+  type DocumentClaim,
   type EndpointDefinition,
   type EventSourceDefinition,
   EXTENSION_NAME,
@@ -23,6 +24,7 @@ import {
   type SessionCommandDefinition,
   type SourceEvent,
   type SourceWatch,
+  type TakenDocument,
   type TelegramCommandDefinition,
   type TelegramCommandRun,
   TOOL_NAME,
@@ -124,7 +126,15 @@ export interface HostApps {
 }
 
 export interface ExtensionHostDeps {
-  bot: { name: string; ownerId: number; fileKey: string };
+  bot: {
+    name: string;
+    ownerId: number;
+    fileKey: string;
+    /** The listener's public URL (`apps.public-url`), when the bot has one. */
+    publicUrl?: string;
+    /** Where the bot's section is written, when it is in the private config file. */
+    config?: { file: string; section: readonly [string, string] };
+  };
   /** Whether a person has access to the bot now (default: only the owner). */
   hasAccess?: (userId: number) => boolean;
   /**
@@ -141,6 +151,12 @@ export interface ExtensionHostDeps {
   router: EventRouter;
   telegram: {
     send: (chatId: number, text: string, options: SendOptions) => Promise<number[]>;
+    /** Sends a document from a path (default: refused). */
+    sendFile?: (chatId: number, file: string, caption?: string) => Promise<number[]>;
+    /** Downloads a file by its Telegram id into memory (claimed documents only). */
+    download?: (fileId: string) => Promise<Buffer>;
+    /** Deletes a message (a claimed document's). */
+    deleteMessage?: (chatId: number, messageId: number) => Promise<void>;
   };
   /** The bot's Mini Apps, once they are there (none without `apps:`). */
   apps?: () => HostApps | undefined;
@@ -163,6 +179,14 @@ export interface HostedCommand {
   extension: string;
   description: string;
   access: "access" | "owner";
+}
+
+/** A document an extension waits for from the owner. */
+interface PendingClaim {
+  extension: string;
+  claim: DocumentClaim;
+  settle: (taken: TakenDocument | undefined, error?: Error) => void;
+  timer: NodeJS.Timeout;
 }
 
 interface Loaded {
@@ -189,6 +213,8 @@ export class ExtensionHost {
   >();
   readonly #sources = new Set<string>();
   readonly #pages = new Map<string, { extension: string; definition: AppPageDefinition }>();
+  /** Documents extensions wait for from the owner (takeOwnerDocument). */
+  readonly #claims = new Set<PendingClaim>();
 
   constructor(deps: ExtensionHostDeps) {
     this.#deps = deps;
@@ -300,6 +326,8 @@ export class ExtensionHost {
         name: deps.bot.name,
         ownerId: deps.bot.ownerId,
         hasAccess: (userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId,
+        ...(deps.bot.publicUrl !== undefined && { publicUrl: deps.bot.publicUrl }),
+        ...(deps.bot.config !== undefined && { config: deps.bot.config }),
       },
       config,
       log: {
@@ -411,6 +439,13 @@ export class ExtensionHost {
           deps.telegram.send(chatId, text, { ...options, ...withButtons(name, options) }),
         owner: (text, options = {}) =>
           deps.telegram.send(deps.bot.ownerId, text, { ...options, ...withButtons(name, options) }),
+        ownerFile: async (file, caption) => {
+          if (deps.telegram.sendFile === undefined) {
+            throw new Error("this bot can't send files to extensions' owners");
+          }
+          return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
+        },
+        takeOwnerDocument: (claim) => host.#claim(name, claim),
       },
       status: (report) => {
         loaded.status = report;
@@ -532,7 +567,106 @@ export class ExtensionHost {
     };
   }
 
+  #claim(
+    extension: string,
+    claim: DocumentClaim,
+  ): { document: Promise<TakenDocument | undefined>; cancel: () => void } {
+    let settle!: (taken: TakenDocument | undefined, error?: Error) => void;
+    const document = new Promise<TakenDocument | undefined>((resolve, reject) => {
+      settle = (taken, error) => {
+        clearTimeout(pending.timer);
+        this.#claims.delete(pending);
+        if (error !== undefined) {
+          reject(error);
+        } else {
+          resolve(taken);
+        }
+      };
+    });
+    const pending: PendingClaim = {
+      extension,
+      claim,
+      settle: (taken, error) => settle(taken, error),
+      timer: setTimeout(() => settle(undefined), claim.timeoutMs),
+    };
+    pending.timer.unref?.();
+    this.#claims.add(pending);
+    return { document, cancel: () => settle(undefined) };
+  }
+
   // What the sidecar asks.
+
+  /**
+   * Takes a message that an extension is waiting for (takeOwnerDocument): a
+   * document from the owner in their private chat. True when taken: the
+   * sidecar then neither stores nor routes it. The message is deleted from
+   * Telegram first, then its file is read into memory for the extension.
+   */
+  async takeDocument(message: {
+    message_id: number;
+    chat: { id: number; type: string };
+    from?: { id: number } | undefined;
+    caption?: string | undefined;
+    document?:
+      | { file_id: string; file_name?: string | undefined; file_size?: number | undefined }
+      | undefined;
+  }): Promise<boolean> {
+    if (
+      this.#claims.size === 0 ||
+      message.document === undefined ||
+      message.chat.type !== "private" ||
+      message.from?.id !== this.#deps.bot.ownerId
+    ) {
+      return false;
+    }
+    const document = message.document;
+    const pending = [...this.#claims].find((claim) => claim.claim.accepts(document.file_name));
+    if (pending === undefined) {
+      return false;
+    }
+    let deleted = false;
+    try {
+      if (this.#deps.telegram.deleteMessage === undefined) {
+        throw new Error("no way to delete messages");
+      }
+      await this.#deps.telegram.deleteMessage(message.chat.id, message.message_id);
+      deleted = true;
+    } catch (error) {
+      this.#deps.events.warn(
+        "extension.document_not_deleted",
+        "couldn't delete a claimed document",
+        {
+          extension: pending.extension,
+          error: (error as Error).message,
+        },
+      );
+    }
+    if (document.file_size !== undefined && document.file_size > pending.claim.maxBytes) {
+      pending.settle(
+        undefined,
+        new Error(`the file is larger than ${pending.claim.maxBytes} bytes`),
+      );
+      return true;
+    }
+    try {
+      if (this.#deps.telegram.download === undefined) {
+        throw new Error("no way to download files");
+      }
+      const bytes = await this.#deps.telegram.download(document.file_id);
+      if (bytes.length > pending.claim.maxBytes) {
+        throw new Error(`the file is larger than ${pending.claim.maxBytes} bytes`);
+      }
+      pending.settle({
+        bytes,
+        ...(document.file_name !== undefined && { fileName: document.file_name }),
+        ...(message.caption !== undefined && { caption: message.caption }),
+        deleted,
+      });
+    } catch (error) {
+      pending.settle(undefined, error as Error);
+    }
+    return true;
+  }
 
   /** The endpoint at a path under the base path, if an extension declared one. */
   endpoint(subPath: string): EndpointDefinition | undefined {

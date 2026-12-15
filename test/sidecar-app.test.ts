@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { githubExtension } from "../extensions/github/index.js";
 import type { HttpGet } from "../extensions/github/poll.js";
-import type { ExtensionDefinition } from "../src/extension-sdk/index.js";
+import type { ExtensionDefinition, ExtensionSdk } from "../src/extension-sdk/index.js";
 import type { AppsConfig } from "../src/shared/apps.js";
 import { SidecarConnection } from "../src/shared/client.js";
 import {
@@ -8303,6 +8304,72 @@ lines.on("line", async (line) => {
           decision: "approve",
         }),
       ).rejects.toThrow(/no join request/);
+    });
+  });
+
+  describe("a document an extension takes from the owner (a GitHub App's key)", () => {
+    it("is deleted from Telegram, never stored and never reaches a session", async () => {
+      await sidecar.stop();
+      let sdk: ExtensionSdk | undefined;
+      sidecar = await startSidecar({
+        bot: { ...bot, extensions: [{ name: "keys", value: {}, where: "test" }] },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        extensionDataDir: path.join(dir, "ext-keys"),
+        loadExtension: async (name) =>
+          name === "keys"
+            ? {
+                name: "keys",
+                activate: (given) => {
+                  sdk = given;
+                },
+              }
+            : undefined,
+      });
+      const events = await attachedSession("s1");
+      const waiting = sdk?.telegram.takeOwnerDocument({
+        timeoutMs: 60_000,
+        maxBytes: 4096,
+        accepts: (name) => name?.endsWith(".pem") === true,
+      });
+      const { text: _text, ...owner } = dm(OWNER, "");
+      const key: TgMessage = {
+        ...owner,
+        caption: "42",
+        document: {
+          file_id: "key-1",
+          file_unique_id: "u-key-1",
+          file_name: "k.pem",
+          file_size: 100,
+        },
+      };
+      await telegram.receive(key);
+      const taken = await waiting?.document;
+      expect(taken?.bytes.toString()).toBe("contents of key-1");
+      expect(taken?.deleted).toBe(true);
+      expect(telegram.apiCalls).toContainEqual({
+        method: "deleteMessage",
+        params: { chat_id: OWNER, message_id: key.message_id },
+      });
+      // Read through a private temporary folder that is gone, not the store's media folder.
+      const destination = telegram.downloads.at(-1)?.destination as string;
+      expect(destination.startsWith(path.join(tmpdir(), "teleclaude-claim-"))).toBe(true);
+      expect(existsSync(path.dirname(destination))).toBe(false);
+      const history = store.history({
+        chatId: OWNER,
+        range: { kind: "last", count: 10 },
+        limit: 10,
+      });
+      expect(JSON.stringify(history)).not.toContain("key-1");
+      expect(JSON.stringify(history)).not.toContain("k.pem");
+      expect(JSON.stringify(events)).not.toContain("key-1");
+      // Without a claim, the owner's document is an ordinary message again.
+      await telegram.receive({ ...key, message_id: key.message_id + 1 });
+      await vi.waitFor(() => expect(JSON.stringify(events)).toContain("k.pem"));
     });
   });
 

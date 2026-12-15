@@ -2,6 +2,7 @@
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { CredentialArgs } from "./credential.js";
+import type { GithubAppArgs } from "./github-app.js";
 import { ownedFlag } from "./harness-args.js";
 import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
 import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
@@ -32,6 +33,13 @@ export const USAGE = `Usage:
       git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
+  teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
+                    [--mode exposed|local|manual] [--sign-in-apps <id,...>] [--no-wait]
+      Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
+      GitHub extension: it saves the App's key, adds the App to the bot's config and
+      tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
+  teleclaude github-app status --flow <id> [--bot <name>]
+      Where a started flow is.
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
@@ -133,6 +141,7 @@ export type Parsed =
   | { kind: "relay"; bot: string }
   | { kind: "git-credential"; credential: CredentialArgs }
   | { kind: "github-token"; credential: CredentialArgs }
+  | { kind: "github-app"; githubApp: GithubAppArgs }
   | { kind: "service"; service: ServiceArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean };
 
@@ -216,6 +225,57 @@ function parseCredentialArgs(
     };
   }
   return { kind: command, credential };
+}
+
+/** `github-app create|status` and their options (`--key=value` or `--key value`). */
+function parseGithubAppArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  if (action !== "create" && action !== "status") {
+    return { kind: "error", message: "github-app takes create or status" };
+  }
+  const args: GithubAppArgs = { action };
+  const lists = (value: string) => value.split(",").filter((item) => item !== "");
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index] as string;
+    if (arg === "--no-wait") {
+      args.noWait = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    const known = [
+      "--bot",
+      "--session",
+      "--name",
+      "--preset",
+      "--org",
+      "--mode",
+      "--sign-in-apps",
+      "--flow",
+    ];
+    if (!arg.startsWith("--") || !known.includes(name)) {
+      return { kind: "error", message: `github-app: unknown option "${arg}"` };
+    }
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `github-app: ${name} needs a value` };
+    }
+    if (name === "--bot") args.bot = value;
+    else if (name === "--session") args.session = value;
+    else if (name === "--name") args.name = value;
+    else if (name === "--preset") args.presets = lists(value);
+    else if (name === "--org") args.org = value;
+    else if (name === "--mode") args.mode = value;
+    else if (name === "--sign-in-apps") args.signInApps = lists(value);
+    else args.flow = value;
+  }
+  if (action === "create" && args.name === undefined) {
+    return { kind: "error", message: "github-app create: --name names the App" };
+  }
+  if (action === "status" && args.flow === undefined) {
+    return { kind: "error", message: "github-app status: --flow names the flow" };
+  }
+  return { kind: "github-app", githubApp: args };
 }
 
 /** `service <action> [name] [options] [-- claude arguments]`. */
@@ -370,6 +430,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);
+  }
+  if (command === "github-app") {
+    return parseGithubAppArgs(rest);
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);
