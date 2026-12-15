@@ -40,6 +40,16 @@ teleclaude:
 `;
 
 describe("parseWrapperConfig", () => {
+  it("reads capabilities, reported with the session's facts", () => {
+    expect(parse("capabilities: [Codex, xcode]").capabilities).toEqual(["codex", "xcode"]);
+    expect(parse("capabilities: codex, gpu").capabilities).toEqual(["codex", "gpu"]);
+    expect(parse("dir: .").capabilities).toBeUndefined();
+    expect(() => parse("capabilities: [has space]")).toThrow(/is not a capability/);
+    expect(effectiveRun(run(), parse("capabilities: [codex]"), "/w").capabilities).toEqual([
+      "codex",
+    ]);
+  });
+
   it("reads every key; paths relative to the file's folder, ~ to home", () => {
     expect(parse(FULL)).toEqual({
       file: FILE,

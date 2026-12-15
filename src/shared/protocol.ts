@@ -1953,6 +1953,11 @@ export interface AttachedSessionInfo {
   facts?: SessionFacts;
   /** The facts on one line, as ctl adds them for the plugin to show. */
   factsText?: string;
+  /**
+   * The conditions of its roles (`require:`, `prefer:`) it doesn't meet, in words
+   * (`dev requires os=linux (it reports os darwin)`): warnings, never routing.
+   */
+  roleFit?: string[];
 }
 
 /** A command name several attached sessions' projects add (`status.commandClashes`). */

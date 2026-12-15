@@ -10,6 +10,9 @@
  *   `remote-control`.
  * - `service`: the service manager running it (`systemd`, `launchd`), if any.
  * - `model`: the session's model, as its plugin reports it for attribution.
+ * - `capabilities`: what the running instance has at hand (`codex`, `xcode`),
+ *   declared in its config (the plugin's `capabilities` option, the wrapper
+ *   config's `capabilities:`), never probed.
  * - `via`: how it reaches the sidecar (`local`, `shared-socket`, `ssh`): the
  *   sidecar's own knowledge, never the session's claim.
  * - `reportedAt`: when the sidecar took the report (the attach), ms since epoch.
@@ -24,6 +27,7 @@ export interface SessionFacts extends PeriodicFacts {
   mode?: SessionMode;
   service?: string;
   model?: string;
+  capabilities?: string[];
   via?: SessionVia;
   reportedAt?: number;
 }
@@ -72,11 +76,54 @@ export type SessionVia = "local" | "shared-socket" | "ssh";
 /** The facts a session reports itself (`via` is the sidecar's). */
 export type ReportedFacts = Pick<
   SessionFacts,
-  "os" | "arch" | "osVersion" | "harness" | "mode" | "service" | "model"
+  "os" | "arch" | "osVersion" | "harness" | "mode" | "service" | "model" | "capabilities"
 >;
 
 /** Each fact is a short string. */
 export const MAX_FACT = 64;
+
+/** At most this many capabilities. */
+export const MAX_CAPABILITIES = 32;
+
+/** A capability's name: lower-case letters, digits, `.`, `_` and `-`, up to 32. */
+export const CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+/**
+ * Capabilities as declared (`codex, xcode`, or a list): trimmed, lower-cased,
+ * without repeats, in the order given. Throws with what is wrong.
+ */
+export function parseCapabilities(value: unknown, where = "capabilities"): string[] {
+  let items: unknown[];
+  if (typeof value === "string") {
+    items = value.split(",");
+  } else if (Array.isArray(value)) {
+    items = value;
+  } else {
+    throw new Error(`${where} must be a list of names, or names separated by commas`);
+  }
+  const names: string[] = [];
+  for (const item of items) {
+    if (typeof item !== "string") {
+      throw new Error(`${where} must be a list of names`);
+    }
+    const name = item.trim().toLowerCase();
+    if (name === "") {
+      continue;
+    }
+    if (!CAPABILITY_NAME.test(name)) {
+      throw new Error(
+        `${where}: "${item.trim()}" is not a capability (lower-case letters, digits, ., _ and -, up to 32)`,
+      );
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  if (names.length > MAX_CAPABILITIES) {
+    throw new Error(`${where}: at most ${MAX_CAPABILITIES} capabilities`);
+  }
+  return names;
+}
 
 /** The reported facts' keys, in the order they are shown. */
 const REPORTED_KEYS = ["os", "arch", "osVersion", "harness", "mode", "service", "model"] as const;
@@ -92,6 +139,12 @@ export function parseReportedFacts(value: unknown, where = "facts"): ReportedFac
   }
   const record = value as Record<string, unknown>;
   const facts: ReportedFacts = {};
+  if (record.capabilities !== undefined) {
+    const capabilities = parseCapabilities(record.capabilities, `${where}.capabilities`);
+    if (capabilities.length > 0) {
+      facts.capabilities = capabilities;
+    }
+  }
   for (const key of REPORTED_KEYS) {
     const text = record[key];
     if (text === undefined) {
@@ -165,7 +218,7 @@ export function parseStoredFacts(text: string): SessionFacts {
   }
   const record = value as Record<string, unknown>;
   const facts: SessionFacts = {};
-  for (const key of REPORTED_KEYS) {
+  for (const key of [...REPORTED_KEYS, "capabilities"] as const) {
     try {
       Object.assign(facts, parseReportedFacts({ [key]: record[key] }));
     } catch {
@@ -215,6 +268,8 @@ export interface FactSources {
   arch: string;
   release: string;
   env: Readonly<Record<string, string | undefined>>;
+  /** The plugin's `capabilities` option, as given (`codex, xcode`). */
+  capabilities?: string;
 }
 
 /**
@@ -225,7 +280,10 @@ export interface FactSources {
 export function collectFacts(sources: FactSources): ReportedFacts {
   const { env } = sources;
   const facts: ReportedFacts = {};
-  const put = (key: Exclude<keyof ReportedFacts, "mode">, value: string | undefined): void => {
+  const put = (
+    key: Exclude<keyof ReportedFacts, "mode" | "capabilities">,
+    value: string | undefined,
+  ): void => {
     const text = value?.trim();
     if (text !== undefined && text !== "") {
       facts[key] = text.slice(0, MAX_FACT);
@@ -240,7 +298,32 @@ export function collectFacts(sources: FactSources): ReportedFacts {
     facts.mode = mode;
   }
   put("service", serviceOf(env));
+  const capabilities = capabilitiesOf(env, sources.capabilities);
+  if (capabilities.length > 0) {
+    facts.capabilities = capabilities;
+  }
   return facts;
+}
+
+/**
+ * The instance's capabilities: the wrapper's (its config's `capabilities:`,
+ * given to its session as `TELECLAUDE_CAPABILITIES`) and the plugin's option,
+ * together. A malformed name is left out rather than failing the attach.
+ */
+function capabilitiesOf(env: FactSources["env"], given: string | undefined): string[] {
+  const names: string[] = [];
+  for (const part of [env.TELECLAUDE_CAPABILITIES ?? "", given ?? ""].join(",").split(",")) {
+    try {
+      for (const name of parseCapabilities(part)) {
+        if (!names.includes(name) && names.length < MAX_CAPABILITIES) {
+          names.push(name);
+        }
+      }
+    } catch {
+      // Not a capability's name: skipped.
+    }
+  }
+  return names;
 }
 
 /**
@@ -322,6 +405,9 @@ export function factLines(facts: SessionFacts, now: number): string[] {
   if (facts.model !== undefined) {
     lines.push(`model: ${facts.model}`);
   }
+  if (facts.capabilities !== undefined && facts.capabilities.length > 0) {
+    lines.push(`capabilities: ${facts.capabilities.join(", ")}`);
+  }
   if (facts.via !== undefined) {
     lines.push(`via: ${facts.via}`);
   }
@@ -353,6 +439,9 @@ export function factsSummary(facts: SessionFacts): string {
     facts.mode,
     facts.service,
     facts.model,
+    facts.capabilities !== undefined && facts.capabilities.length > 0
+      ? facts.capabilities.join(", ")
+      : undefined,
     facts.load !== undefined ? `load ${loadShare(facts.load)}` : undefined,
     facts.disk !== undefined ? `${bytesText(facts.disk.free)} free` : undefined,
   ]

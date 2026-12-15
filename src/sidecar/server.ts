@@ -103,6 +103,12 @@ import {
 import { type RouteNames, routeNames } from "../shared/routes.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
+  type RoleFitIssue,
+  roleFitIssues,
+  roleFitKey,
+  roleFitText,
+} from "../shared/session-filter.js";
+import {
   groupId,
   groupName,
   isTrustedUser,
@@ -991,6 +997,12 @@ export class SidecarServer {
    * (docs/design/session-metadata.md), by harness session id.
    */
   readonly #reportedFacts = new Map<string, SessionFacts>();
+  /**
+   * The role conditions (`require:`, `prefer:`) each session was last found not to meet, by
+   * its identity (else its harness session id): the owner is told of each once while this
+   * sidecar runs, and again only after it was met in between.
+   */
+  readonly #fitWarned = new Map<string, Set<string>>();
   /** The periodic facts each registered session's bridge last measured, by harness session id. */
   readonly #periodicFacts = new Map<string, PeriodicFacts>();
   /**
@@ -1878,6 +1890,50 @@ export class SidecarServer {
   }
 
   /**
+   * The conditions of an attached session's roles (`require:`, `prefer:`) its latest facts
+   * and capabilities don't meet (docs/design/session-metadata.md). Only words: routing
+   * doesn't look at them.
+   */
+  #roleFitIssues(sessionId: string): RoleFitIssue[] {
+    return roleFitIssues(
+      this.#heldBy(sessionId),
+      this.#rolesConfig.defined,
+      this.factsOf(sessionId),
+    );
+  }
+
+  /**
+   * Checks an attached session against its roles' conditions, deterministically, after its
+   * roles, facts or model changed: what it newly doesn't meet is told to the owner, once.
+   */
+  #checkRoleFit(sessionId: string): void {
+    if (!this.#attachments.canSend(sessionId)) {
+      return;
+    }
+    const key = this.#identities.get(sessionId)?.id ?? sessionId;
+    const issues = this.#roleFitIssues(sessionId);
+    const warned = this.#fitWarned.get(key) ?? new Set<string>();
+    const fresh = issues.filter((issue) => !warned.has(roleFitKey(issue)));
+    // Met ones are forgotten: not meeting one again is told again.
+    this.#fitWarned.set(key, new Set(issues.map(roleFitKey)));
+    if (fresh.length === 0) {
+      return;
+    }
+    const name = this.#sessionName(sessionId);
+    const required = fresh.filter((issue) => issue.kind === "require");
+    const preferred = fresh.filter((issue) => issue.kind === "prefer");
+    const lines = [
+      required.length > 0
+        ? `⚠️ ${name} holds a role without what it requires:`
+        : `${name} holds a role without what it prefers:`,
+      ...[...required, ...preferred].map((issue) => `• ${roleFitText(issue)}`),
+      "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't.",
+    ];
+    this.#log(`session ${sessionId} doesn't meet ${fresh.map(roleFitKey).join("; ")}`);
+    void this.#notice("roles", this.#options.ownerChatId, lines.join("\n"));
+  }
+
+  /**
    * What a session is told and allowed as the roles it holds (#255), noted as
    * sent so an edited instruction file reaches it once. An instruction file
    * that can't be read is logged and left out.
@@ -2734,6 +2790,7 @@ export class SidecarServer {
     if (session !== undefined) {
       this.#deliverRoleHeld(session);
     }
+    this.#checkRoleFit(sessionId);
   }
 
   /**
@@ -5127,8 +5184,9 @@ export class SidecarServer {
           // The replaced harness's attachment ended: it was taken over.
           this.#identities.delete(holder.sessionId);
         }
-        // Attached now: its facts are stored under its identity.
+        // Attached now: its facts are stored under its identity, and checked against its roles.
         this.#storeFacts(sessionId);
+        this.#checkRoleFit(sessionId);
         if (!already && result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
           this.#recordAttached(sessionId, label, identity?.id, holder?.sessionId);
@@ -5341,6 +5399,7 @@ export class SidecarServer {
         }
         this.#models.set(sessionId, request.model);
         this.#storeFacts(sessionId);
+        this.#checkRoleFit(sessionId);
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -7245,6 +7304,10 @@ export class SidecarServer {
         ...(() => {
           const facts = this.factsOf(attached.sessionId);
           return facts === undefined ? {} : { facts };
+        })(),
+        ...(() => {
+          const issues = this.#roleFitIssues(attached.sessionId);
+          return issues.length === 0 ? {} : { roleFit: issues.map(roleFitText) };
         })(),
         ...(asking !== undefined && attached.sessionId === asking && { self: true }),
       };

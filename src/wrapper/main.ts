@@ -526,7 +526,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
     signal: controller.signal,
     onSpawn: takeSpawn,
     spawnDefault: effective.spawn.lifetime,
-    ...(codexEnvironment !== undefined && { env: codexEnvironment }),
+    ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
+      env: {
+        ...codexEnvironment,
+        // What this instance has at hand, reported with each session's facts.
+        ...(effective.capabilities !== undefined && {
+          TELECLAUDE_CAPABILITIES: effective.capabilities.join(","),
+        }),
+      },
+    }),
     onPress: (label) => codex?.onPress(label) ?? false,
     ended: (session, running) => {
       if (sessions.get(session) === running) {

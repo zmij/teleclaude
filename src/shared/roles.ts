@@ -5,6 +5,7 @@
  */
 
 import type { CodeCommandSpec } from "./code-commands.js";
+import type { FilterCondition } from "./session-filter.js";
 
 /** No role: a session holding no other role is generic. */
 export const GENERIC_ROLE = "generic";
@@ -67,6 +68,13 @@ export interface RoleTools {
 /** One role in the bot config's `roles:`. */
 export interface RoleDefinition {
   dispatch: RoleDispatch;
+  /**
+   * What its holders must have (`require:`) or should have (`prefer:`): conditions on their
+   * facts and capabilities (docs/design/session-metadata.md). A holder without them is a
+   * warning to the owner; who gets the role's work doesn't change.
+   */
+  require?: FilterCondition[];
+  prefer?: FilterCondition[];
   /** Unset: the bot's `offline:`. */
   offline?: RoleOffline;
   /** `dispatch: pick` only: where the holder is chosen; unset: misconfigured (routed as first-available). */

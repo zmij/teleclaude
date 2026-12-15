@@ -9,6 +9,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { BOT_NAME } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import { parseCapabilities } from "../shared/session-facts.js";
 import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
@@ -69,11 +70,25 @@ export interface WrapperConfig {
   spawnRoot?: string;
   /** `spawn.default`: a spawn's lifetime when the request names none. */
   spawnDefault?: SpawnLifetime;
+  /**
+   * `capabilities`: what this instance has at hand (`codex`, `xcode`;
+   * docs/design/session-metadata.md), reported with the session's facts.
+   */
+  capabilities?: string[];
 }
 
 export class WrapperConfigError extends Error {}
 
-const TOP_KEYS = ["dir", "add-dirs", "claude", "harness", "model", "spawn", "teleclaude"];
+const TOP_KEYS = [
+  "dir",
+  "add-dirs",
+  "claude",
+  "harness",
+  "model",
+  "spawn",
+  "teleclaude",
+  "capabilities",
+];
 
 /** Parses a wrapper config's text; paths are taken relative to the file's folder. */
 export function parseWrapperConfig(text: string, file: string, home: string): WrapperConfig {
@@ -106,6 +121,16 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
 
   if (top.dir !== undefined) {
     config.dir = place(top.dir, "dir");
+  }
+  if (top.capabilities !== undefined && top.capabilities !== null) {
+    try {
+      const capabilities = parseCapabilities(top.capabilities, "capabilities");
+      if (capabilities.length > 0) {
+        config.capabilities = capabilities;
+      }
+    } catch (error) {
+      fail((error as Error).message);
+    }
   }
   if (top["add-dirs"] !== undefined) {
     config.addDirs = list(top["add-dirs"], "add-dirs", fail).map((value, index) =>
@@ -299,6 +324,8 @@ export interface EffectiveRun {
   model?: string;
   /** `model.tiers`, with Codex. */
   tiers?: ModelTiers;
+  /** `capabilities`: reported with the session's facts (TELECLAUDE_CAPABILITIES). */
+  capabilities?: string[];
 }
 
 /**
@@ -367,6 +394,7 @@ export function effectiveRun(
     provider,
     ...(config?.model !== undefined && { model: config.model }),
     ...(config?.tiers !== undefined && { tiers: config.tiers }),
+    ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
   };
 }
 

@@ -22,6 +22,13 @@
       "default": false,
       "required": false
     },
+    "capabilities": {
+      "type": "string",
+      "title": "Capabilities",
+      "description": "What this machine and user have at hand, as names separated by commas (codex, xcode, docker): reported to the bots with the session's facts, and checked against roles' require: and prefer:. Never a secret or a path to one.",
+      "default": "",
+      "required": false
+    },
     "promptFormat": {
       "type": "string",
       "title": "Prompt format",

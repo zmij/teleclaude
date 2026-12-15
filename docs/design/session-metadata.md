@@ -1,6 +1,7 @@
 # Session facts, capabilities and tags: design
 
-Status: step 1 (facts, with the periodic facts) built; the rest proposed. Builds on [several sessions on one bot](multi-session.md), [roles](roles.md) and
+Status: steps 1 (facts, with the periodic facts) and 2 (capabilities) built, with roles'
+`require:` and `prefer:` as warnings; the rest proposed. Builds on [several sessions on one bot](multi-session.md), [roles](roles.md) and
 [fan-out](fan-out.md). The **central config**, **bot config**, **wrapper config** and **plugin
 options** are used as defined in the [glossary](../glossary.md).
 
@@ -70,6 +71,12 @@ too), reported when the bridge registers, when the session attaches and after ea
   other limits.
 
 ## Capabilities: per running instance
+
+**Built.** Reported inside the identity claim's `facts` (`capabilities: [codex, xcode]`), so they
+are stored and replaced with the facts, with no store step of their own. The plugin passes its
+option to ctl (`--capabilities`); the wrapper gives its config's list to its sessions as
+`TELECLAUDE_CAPABILITIES`, and ctl reports both together. Names are lower-case letters, digits,
+`.`, `_` and `-`, up to 32 of them, each up to 32 characters.
 
 What the running instance (a wrapper, or the plugin in an interactive Claude Code) has at hand:
 `codex`, `xcode`, `docker`, `gpu`. Free-form tags. Never a secret, a token or a path to one: a
@@ -158,13 +165,16 @@ going to its lead (the Linux session) unless a sender or a pick names `os=darwin
 - Sessions and the front desk may route by them on their own.
 - Facts are the automatic set above; probes are out of scope for now, and more facts will come.
 
+## Roles' require: and prefer:
+
+**Built, as warnings.** A role's `require:` and `prefer:` are filters (the syntax above, with `|`
+for alternatives) on its holders. They don't route: the sidecar checks each holder,
+deterministically, when it attaches, when its roles change and when its model changes, and tells
+the owner in Telegram what it doesn't meet, once per session, role and condition while the sidecar
+runs (again only after it was met in between; a restart forgets). `sessions` and `status` show
+the same under the session. Who holds the role and who gets its work stay the owner's and the
+role's dispatch's: the owner, told, gives the role elsewhere or changes the conditions.
+
 ## Open questions
 
-1. **A default filter on a role?** What `prefer:` or `require:` on a role would do: a static
-   filter on the role's dispatch, applied when the sender names none. `dev: {prefer: os=linux}`
-   would send `dev` work to the Linux holder first and the Mac only when the Linux one is away;
-   `require: os=linux` would never send it to the Mac by default. A sender's `where:` would still
-   override it. Without it, the role's dispatch (the lead, for one-active) decides as today. Worth
-   having, or are `/role lead` and senders' filters enough?
-   </content>
-   </invoke>
+None at the moment.
