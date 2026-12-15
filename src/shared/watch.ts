@@ -200,6 +200,8 @@ export interface WatchConfig {
   github?: GithubWatchConfig;
   /** Watched forum topics (`topics:`): their messages routed without an @mention. */
   topics?: TopicWatch[];
+  /** The group watch (`all:`): groups where the owner's `@all` fans out. */
+  all?: number[];
 }
 
 /** The default and shortest polling interval. */

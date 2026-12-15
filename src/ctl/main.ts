@@ -116,6 +116,8 @@
 //       see src/shared/apps.ts; entry links are sent by the sidecar, never printed)
 //   node ctl.mjs topic-watches --session <id> [--bot <name>] [--set]   (watched forum topics;
 //       --set replaces the session's with the JSON list of {chat, topic, route, ...} on stdin)
+//   node ctl.mjs all-watch --session <id> [--bot <name>] [--action=list|add|remove] [--chat=<id>]
+//       (the groups where the owner's @all fans out; add and remove name a group; owner-only)
 //   node ctl.mjs extensions --session <id> [--bot <name>]   (the bot's extensions' tools,
 //       skill text and names; docs/design/extensions.md)
 //   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
@@ -688,6 +690,16 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.who !== undefined && { who: values.who }),
         ...(values.scope !== undefined && { scope: values.scope }),
       } as RequestBody;
+    case "all-watch": {
+      // The sidecar validates the values.
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "all-watch",
+        sessionId,
+        action: values.action ?? "list",
+        ...(chatId !== undefined && { chatId }),
+      } as RequestBody;
+    }
     case "inline":
       // The sidecar validates the values.
       return {

@@ -475,6 +475,8 @@ telegram:
             from: all # optional: all (default) or allowed (only people with access)
             events: [message, topic-closed] # optional: message, topic-closed, topic-reopened, topic-renamed; default all
             stranger: { route: triage } # optional: people without access go to triage; default dropped (stored only)
+      all: # optional: the group watch, groups where your @all fans out (off unless set); all_watch changes it from a session; see docs/routing.md#the-group-watch
+        -1001234567890: true # a group chat id: true (false, as absent, leaves it off)
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
       base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github

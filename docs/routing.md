@@ -412,8 +412,9 @@ They are kept in the bot's store, so a restart keeps them.
 
 ## Fan-out: `@all`
 
-In your private chat (General or any topic), a message that starts with `@all` goes to several
-sessions at once ([design](design/fan-out.md)):
+In your private chat (General or any topic), and in groups where the
+[group watch](#the-group-watch) is on, a message that starts with `@all` goes to several sessions
+at once ([design](design/fan-out.md)):
 
 | Prefix         | Recipients                                               |
 | -------------- | -------------------------------------------------------- |
@@ -422,8 +423,9 @@ sessions at once ([design](design/fan-out.md)):
 | `@all:generic` | the sessions with no role                                |
 | `@all:<a>,<b>` | the holders of any of the roles named, each session once |
 
-- Only yours, and only in your private chat: from anyone else, or in a group, `@all` is ordinary
-  text. It counts only as the first word. A bare `@all` (nothing after it) does nothing.
+- Only yours, and only in your private chat or a watched group: from anyone else, or in a group
+  whose watch is off, `@all` is ordinary text. It counts only as the first word. A bare `@all`
+  (nothing after it) does nothing.
 - The sessions get the text without the prefix, with who else got it, who was skipped and the
   fan-out's id. One role named: they get it as that role (`as_role`). A session under the
   [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper) gets it as a teleclaude
@@ -437,6 +439,34 @@ sessions at once ([design](design/fan-out.md)):
   The sidecar keeps each fan-out once, in its store, for the bot's retention, so answers find
   their way back after a restart too. `@all:<role>` naming one role with `response: collect`
   gets one combined reply instead ([collected answers](#collected-answers)).
+
+### The group watch
+
+Your `@all` fans out in a group only where you turned the group watch on; it is off unless set,
+per group and per bot. In the config, next to the topic watches
+([configuration](configuration.md#watches-webhooks-and-mini-apps)):
+
+```yaml
+telegram:
+  my_bot:
+    watch:
+      all: # groups where your @all fans out
+        -1001234567890: true
+```
+
+Or from a session, with the `all_watch` tool: `list` shows the groups watched (the config's and
+yours) and configured ones you turned off, `add` turns it on in a group, `remove` turns it off.
+What the tool sets is kept in the bot's store, for every session and across restarts, and
+overrides the config group by group. Only your sessions may change it (sessions of other OS users
+only when trusted, `share.trusted`).
+
+In a watched group your `@all` works as in your private chat: the recipients line is a quiet reply
+to it in the group, the answers reply to it (each under its [session's name](#who-wrote-it)), and
+a role with `response: collect` gets one combined reply there. Anyone else's `@all` there is
+ordinary text. Your `@all` need not address the bot, but the bot sees messages that don't
+address it only with its privacy mode off (or as a group administrator), as for
+[tag watches](tags.md#groups-and-privacy-mode); with privacy mode on, only an `@all` that replies
+to the bot's message reaches it.
 
 ### Collected answers
 
@@ -521,8 +551,7 @@ telegram:
 
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
-- **Fan-out, beyond your private chat:** `@all` in groups (the group watch) and the attribution of
-  its answers there, and the `one` response policy (one holder answers, by a claim)
+- **Fan-out's `one` response policy:** one holder answers, by a claim
   ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.

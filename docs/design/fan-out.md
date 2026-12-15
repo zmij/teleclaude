@@ -1,7 +1,7 @@
 # Fan-out, multicast and response policies: design
 
-Status: steps 1 to 4 built (fan-out in the owner's private chat, attribution, multicast between
-sessions, the `each` and `collect` response policies); steps 5 and 6 designed, not built
+Status: steps 1 to 5 built (fan-out in the owner's private chat, attribution, multicast between
+sessions, the `each` and `collect` response policies, the group watch); step 6 designed, not built
 ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
@@ -254,7 +254,7 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    captions (not stickers) and edits of an attributed post. `reply` marks an `@all` answer, or a
    post where the session was handed a message since it last posted there. While a session has
    no own topic (the owner's chat has no session topics) its posts there get none. Group answers
-   come with the group `@all` (step 5): until then the owner's `@all` is only in their chat.
+   to the owner's `@all` are attributed too; they came with the group watch (step 5).
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
    _Built:_ `src/sidecar/multicast.ts` (the ids and the records, in memory for a week, at most
    1000) and `#multicast` and `#multicastAnswer` in `src/sidecar/server.ts`. Recipients follow
@@ -282,7 +282,16 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    An empty `send` or `session_send` text is a pass, and allowed only with a fan-out or `reply_to`.
    A multicast's `deadline` (1s to 24h; 5m by default when it is collected) is on its request,
    its result and each recipient's `session-message`.
-5. **The group watch:** the `watch.all` key and the `all_watch` tool.
+5. **The group watch:** the `watch.all` key and the `all_watch` tool. _Built:_ `watch: all:` in
+   `src/shared/config.ts` (group chat id → true; false leaves it off); `src/sidecar/all-watch.ts`
+   (the config's groups and the owner's changes over them, one row per group in the bot's store,
+   schema 55, kept only where it differs from the config, so `remove` turns a configured group
+   off and `add` turns it back on); the `all-watch` request (`list`, `add`, `remove`), owner-only
+   through `OWNER_ONLY_REQUESTS`, changes from the attached session only. `#fanOutPrefix` in
+   `src/sidecar/server.ts` takes the owner's `@all` in a watched group; `src/sidecar/app.ts`
+   delivers the owner's unaddressed `@all` there (with privacy mode off) instead of ignoring it.
+   The recipients line, the answers as replies to the `@all` with their attribution, and
+   `collect` needed no change: they already go where the `@all` came from.
 6. **Later:** `one` with `claim`.
 
 ## Open questions

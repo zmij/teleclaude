@@ -10,6 +10,7 @@ import type { PermissionOutcome } from "./permission.js";
 import type { PollState, PollSummary } from "./polls.js";
 import {
   type AccessOutcome,
+  type AllWatchReport,
   type AttachedSessionInfo,
   type BotDefaults,
   type BotsOutcome,
@@ -110,6 +111,7 @@ export interface Reply {
   access?: AccessOutcome;
   bots?: BotsOutcome;
   inline?: InlineState;
+  allWatch?: AllWatchReport;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -278,6 +280,7 @@ export class SidecarConnection {
         ...(message.access !== undefined && { access: message.access }),
         ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.inline !== undefined && { inline: message.inline }),
+        ...(message.allWatch !== undefined && { allWatch: message.allWatch }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

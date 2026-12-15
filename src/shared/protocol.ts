@@ -1095,6 +1095,18 @@ type RequestKind =
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
   /**
+   * The group watch (docs/design/fan-out.md#the-group-watch): the groups where
+   * the owner's `@all` fans out. list reads it; add and remove turn it on or
+   * off in a group (`chatId`), attached session only. Owner-only.
+   */
+  | {
+      id: number;
+      type: "all-watch";
+      sessionId: string;
+      action: AllWatchAction;
+      chatId?: number;
+    }
+  /**
    * The bot's inline mode (Bot API 10.5 setMySettings): status reads it; on
    * (optionally with a placeholder) and off change it, attached session only.
    */
@@ -1988,6 +2000,8 @@ export type ErrorCode =
   | "bots-failed"
   /** Telegram refused to read or change the bot's inline mode. */
   | "inline-failed"
+  /** The group watch could not be changed (the store refused it). */
+  | "all-watch-failed"
   /** A widget action was refused (invalid layout or data, unknown widget) or failed. */
   | "widget-failed"
   /** The permission relay could not ask the owner. */
@@ -2203,6 +2217,23 @@ export interface BotSettings {
   inlineQueryPlaceholder?: string;
 }
 
+export const ALL_WATCH_ACTIONS = ["list", "add", "remove"] as const;
+export type AllWatchAction = (typeof ALL_WATCH_ACTIONS)[number];
+
+/** A group in the group watch report, with its title when the bot has seen it. */
+export interface AllWatchGroup {
+  chatId: number;
+  title?: string;
+  /** Where it comes from: the config's `watch: all:`, or the owner's `all_watch`. */
+  source: "config" | "tool";
+}
+
+/** The group watch: the groups where the owner's `@all` fans out, and configured ones turned off. */
+export interface AllWatchReport {
+  watched: AllWatchGroup[];
+  off: AllWatchGroup[];
+}
+
 export const INLINE_ACTIONS = ["status", "on", "off"] as const;
 export type InlineAction = (typeof INLINE_ACTIONS)[number];
 
@@ -2382,6 +2413,7 @@ export type Response =
       access?: AccessOutcome;
       bots?: BotsOutcome;
       inline?: InlineState;
+      allWatch?: AllWatchReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -3826,6 +3858,26 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
+    case "all-watch": {
+      const { action } = record;
+      if (
+        typeof action !== "string" ||
+        !(ALL_WATCH_ACTIONS as readonly string[]).includes(action)
+      ) {
+        throw new ProtocolError(`action must be one of ${ALL_WATCH_ACTIONS.join(", ")}`);
+      }
+      const chatId = optionalInteger(record, "chatId");
+      if (action === "list") {
+        if (chatId !== undefined) {
+          throw new ProtocolError("list takes no chatId");
+        }
+        return { id, type, sessionId, action };
+      }
+      if (chatId === undefined || chatId >= 0) {
+        throw new ProtocolError(`${action} needs chatId, a group's chat id (negative)`);
+      }
+      return { id, type, sessionId, action: action as AllWatchAction, chatId };
+    }
     case "inline": {
       const { action, placeholder } = record;
       if (typeof action !== "string" || !(INLINE_ACTIONS as readonly string[]).includes(action)) {

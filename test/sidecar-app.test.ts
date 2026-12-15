@@ -4440,6 +4440,60 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("the group watch (fan-out step 5)", () => {
+    const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    async function restartWithAll(all: number[]): Promise<void> {
+      await sidecar.stop();
+      sidecar = await startSidecar({
+        bot: { ...bot, watch: { all } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+    }
+
+    it("fans out the owner's unaddressed @all in a watched group, and nobody else's", async () => {
+      await restartWithAll([GROUP]);
+      const a = await attachedSession("a");
+      const b = await attachedSession("b");
+      const message = inGroup(OWNER, "@all who is free?", false);
+      await telegram.receive(message);
+      for (const events of [a, b]) {
+        await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+        expect(messages(events)[0]).toMatchObject({
+          text: "who is free?",
+          chat: { id: GROUP },
+          fanOut: { label: "@all" },
+        });
+      }
+      await vi.waitFor(() =>
+        expect(telegram.sent.find((sent) => sent.text.startsWith("Sent to 2"))).toMatchObject({
+          chatId: GROUP,
+          replyTo: message.message_id,
+        }),
+      );
+      // Someone else's @all, and the owner's ordinary talk, stay unaddressed.
+      await telegram.receive(inGroup(FRIEND, "@all lunch?", false));
+      await telegram.receive(inGroup(OWNER, "lunch at noon", false));
+      await settle();
+      expect(messages(a)).toHaveLength(1);
+    });
+
+    it("leaves the owner's @all alone in a group whose watch is off", async () => {
+      await restartWithAll([]);
+      const a = await attachedSession("a");
+      await telegram.receive(inGroup(OWNER, "@all who is free?", false));
+      await settle();
+      expect(messages(a)).toEqual([]);
+      expect(telegram.sent.filter((sent) => sent.text.startsWith("Sent to"))).toEqual([]);
+    });
+  });
+
   describe("topic watches", () => {
     const TOPIC = 42;
     const watched: TopicWatch = {

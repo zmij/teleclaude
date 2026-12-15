@@ -1057,6 +1057,19 @@ ${text}`).bots.get("a");
     );
   });
 
+  it("reads the group watch under watch: all:, group chat id to true", () => {
+    expect(bot("")?.watch?.all).toBeUndefined();
+    expect(
+      bot(
+        `    watch:\n      all:\n        "-1001234567890": true\n        "-200": false\n        -300: true`,
+      )?.watch?.all,
+    ).toEqual([-1001234567890, -300]);
+    const all = (yaml: string) => bot(`    watch:\n      all:\n${yaml}`);
+    expect(() => all(`        "100": true`)).toThrow(/keyed by a group's chat id/);
+    expect(() => all(`        "-100": yes please`)).toThrow(/must be true/);
+    expect(() => all(`        "-100": {}`)).toThrow(/must be true/);
+  });
+
   it("relays permission prompts only when permission-relay is on, waiting 10 minutes by default", () => {
     expect(bot("")?.permissionRelay).toBe(false);
     expect(bot("")?.permissionRelayTimeoutMs).toBe(10 * 60 * 1000);
