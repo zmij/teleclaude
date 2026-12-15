@@ -128,7 +128,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   that claude.ai account, where they appear as `claude.ai <name>` MCP servers
   ([MCP](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claude-ai)). A `setup-token`'s
   inference-only scope can't fetch them, so a wrapped session on a plan goes without them; sessions
-  on Codex already do. MCP servers configured locally (in Claude Code's own settings or a project)
+  on Codex already do. Custody is opt-in: a wrapped session that needs them runs without custody, on
+  the account-wide login, and has them as now. MCP servers configured locally (in Claude Code's own settings or a project)
   and plugins, teleclaude among them, still work.
 - **Account details** in `/status` and `claude auth status`: no e-mail or plan.
 - **The bridge's budget poll** (`claude -p "/usage"` per config folder): no windows with the token;
@@ -298,6 +299,8 @@ The owner's answers:
     `account/rateLimits/read`).
 15. **An existing Codex sign-in:** converted into the proxy's format where possible; otherwise the
     device login.
+16. **claude.ai connectors:** wrapped sessions on a plan go without them; a session that needs them
+    runs without custody, on the account-wide login, as now. No `/login` plan kind.
 
 ## Follow-ups
 
@@ -339,6 +342,4 @@ The owner's answers:
 
 ## Open questions
 
-1. **claude.ai connectors** (above): wrapped sessions go without them / a plan kind on a `/login`
-   session for the sessions that need them (brings back refresh).
-2. **The poll interval:** one configurable interval for all plans / per plan.
+1. **The poll interval:** one configurable interval for all plans / per plan.
