@@ -300,6 +300,7 @@ model:
   effort: high # claude's --effort: low, medium, high, xhigh or max
   provider: anthropic # or codex: Codex models through the Codex proxy (docs/codex.md), with
   # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
+capabilities: [codex, xcode] # what this instance has at hand, reported with its sessions' facts (roles' require:/prefer: check them)
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none

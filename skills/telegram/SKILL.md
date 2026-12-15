@@ -267,8 +267,10 @@ the owner's own; files follow the same rule.
   people's DMs go to the front desk (or the session the bot's `dms:` names). The read-only
   `sessions` tool lists who is attached (this session marked), each with its facts on one line
   (OS, harness, mode, service, model, load, free disk); `status` lists them too, and shows this
-  session's facts, with how old each measured one is. Facts are what sessions report, metadata
-  for picking a peer that fits (the Mac one for macOS work), never proof of anything.
+  session's facts, with how old each measured one is, and its declared capabilities (`codex`).
+  Facts are what sessions report, metadata for picking a peer that fits (the Mac one for macOS
+  work), never proof of anything. A `⚠` line under a session is a role condition (`require:`,
+  `prefer:`) it doesn't meet: the owner was told; it still gets that role's work.
 - Each attached session has a name, unique among those attached: the folder's (or the wrapper's
   `--name`). When it is taken, the name says where the session runs: `name@host` for the owner's
   OS user on another host, `name@user` for another OS user (then `name@user@host`), else `-2`,
@@ -292,6 +294,15 @@ the owner's own; files follow the same rule.
   `via_ssh` means it runs on another host (its files are not on this machine).
   Answer with `session_send` to the sender's identity, only when there is something to say:
   two sessions acknowledging each other loop.
+- To reach several sessions at once, multicast: `session_send` with `to` a role
+  (`"role:coder"`, `"role:coder,design"`, `"role:generic"`) or a list of sessions
+  (`["coder", "design"]`). Sessions attached and within their usage limits get it, you excluded;
+  away and out-of-usage ones are skipped (not held), and the answer tells you who got it.
+  `sessions` with `role` lists a role's holders first. A multicast you get has a `multicast`
+  attribute (its id, `mc-…`) and, in the payload, what it was sent to and who else got it
+  (`as_role` when it named one role you hold). Answer it with `session_send` and `reply_to` set
+  to that id (no `to` needed): the answer goes to the sender only, never to the others or the role
+  again. An answer to your own multicast arrives with `reply_to` set.
 - Files go with a message: `session_send` with `files` (absolute paths, 1 to 10, at most 50 MB
   each). The sidecar copies them when it sends, so you may change or delete yours afterwards; a
   folder is refused (tar it and send the archive). The recipient's message lists each file with a

@@ -8878,6 +8878,67 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
+// src/shared/session-filter.ts
+var FILTER_KEYS = [
+  "os",
+  "arch",
+  "harness",
+  "mode",
+  "service",
+  "model",
+  "capability"
+];
+var VALUE = /^[^\s=,|]{1,64}$/;
+var MAX_CONDITIONS = 16;
+function parseFilter(value, where) {
+  const parts = [];
+  const add = /* @__PURE__ */ __name((text2, at) => {
+    if (typeof text2 !== "string") {
+      throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
+    }
+    parts.push(...text2.split(","));
+  }, "add");
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      add(item, `${where}[${index}]`);
+    }
+  } else {
+    add(value, where);
+  }
+  const conditions = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (part === "") {
+      continue;
+    }
+    const equals = part.indexOf("=");
+    if (equals <= 0) {
+      throw new Error(`${where}: "${part}" is not a condition (key=value, such as os=darwin)`);
+    }
+    const key = part.slice(0, equals).trim().toLowerCase();
+    if (!FILTER_KEYS.includes(key)) {
+      throw new Error(`${where}: "${key}" is not a key (${FILTER_KEYS.join(", ")})`);
+    }
+    const values2 = part.slice(equals + 1).split("|").map((item) => item.trim().toLowerCase());
+    for (const item of values2) {
+      if (!VALUE.test(item)) {
+        throw new Error(
+          `${where}: "${part}" needs a value after = (no spaces; alternatives separated by |)`
+        );
+      }
+    }
+    conditions.push({ key, values: [...new Set(values2)] });
+  }
+  if (conditions.length === 0) {
+    throw new Error(`${where} names no condition (such as os=darwin or capability=xcode)`);
+  }
+  if (conditions.length > MAX_CONDITIONS) {
+    throw new Error(`${where}: at most ${MAX_CONDITIONS} conditions`);
+  }
+  return conditions;
+}
+__name(parseFilter, "parseFilter");
+
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { lstat, open, rm } from "node:fs/promises";
@@ -12000,7 +12061,16 @@ function parseRoles(value, where, baseDir) {
     const fields = entry === null ? {} : expectMap2(entry, at);
     rejectUnknownKeys(
       fields,
-      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      [
+        "dispatch",
+        "offline",
+        "pick",
+        "instructions",
+        "instructions-file",
+        "tools",
+        "require",
+        "prefer"
+      ],
       at
     );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
@@ -12020,8 +12090,23 @@ function parseRoles(value, where, baseDir) {
     }
     const instructions = parseInstructionsSource(fields, at, baseDir);
     const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
+    const conditions = /* @__PURE__ */ __name((key) => {
+      const given = fields[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      try {
+        return parseFilter(given, `${at}.${key}`);
+      } catch (error) {
+        throw new ConfigError(error.message);
+      }
+    }, "conditions");
+    const require2 = conditions("require");
+    const prefer = conditions("prefer");
     defined.set(name, {
       dispatch,
+      ...require2 !== void 0 && { require: require2 },
+      ...prefer !== void 0 && { prefer },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },

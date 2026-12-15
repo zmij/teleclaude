@@ -1,6 +1,6 @@
 {
   "name": "teleclaude",
-  "version": "0.1.217",
+  "version": "0.1.221",
   "description": "Talk to a running Claude Code session from Telegram through a per-bot sidecar.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/zmij/teleclaude",
@@ -20,6 +20,13 @@
       "title": "Permission relay",
       "description": "Put permission prompts to the bot's owner in Telegram as well (for bots with permission-relay: true); the first answer counts. Its hooks watch every tool call, which turns off moving a running call to the background and its live output.",
       "default": false,
+      "required": false
+    },
+    "capabilities": {
+      "type": "string",
+      "title": "Capabilities",
+      "description": "What this machine and user have at hand, as names separated by commas (codex, xcode, docker): reported to the bots with the session's facts, and checked against roles' require: and prefer:. Never a secret or a path to one.",
+      "default": "",
       "required": false
     },
     "promptFormat": {

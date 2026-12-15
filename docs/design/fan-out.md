@@ -1,6 +1,7 @@
 # Fan-out, multicast and response policies: design
 
-Status: step 1 built (fan-out in the owner's private chat); steps 2 to 6 designed, not built
+Status: steps 1 to 3 built (fan-out in the owner's private chat, attribution, multicast between
+sessions); steps 4 to 6 designed, not built
 ([#262](https://github.com/zmij/teleclaude/issues/262),
 [#279](https://github.com/zmij/teleclaude/issues/279)). The decisions here are the owner's, from
 the comments on #262 and the review of this design. Builds on [Roles](roles.md) and
@@ -237,6 +238,12 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    no own topic (the owner's chat has no session topics) its posts there get none. Group answers
    come with the group `@all` (step 5): until then the owner's `@all` is only in their chat.
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
+   _Built:_ `src/sidecar/multicast.ts` (the ids and the records, in memory for a week, at most
+   1000) and `#multicast` and `#multicastAnswer` in `src/sidecar/server.ts`. Recipients follow
+   the fan-out rule (`fanOutRecipients`); the sender is excluded, away and out-of-usage sessions
+   are skipped, not held. Files make one hand-off for all the recipients, removed once each has
+   fetched every file. An answer names the multicast (`replyTo`) and goes to its sender only,
+   whatever its `to`, from its recipients only. The record keeps the roles named, for step 4.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
    `@all:<role>` and multicast to a role.
 5. **The group watch:** the `watch.all` key and the `all_watch` tool.

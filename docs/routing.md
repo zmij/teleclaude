@@ -30,9 +30,23 @@ Sessions message each other with `session_send`, and **files** can go with a mes
 1 to 10 absolute paths, at most 50 MB each; tar a folder first). The sidecar copies them when the
 message is sent, so the sender may change or delete its own; the recipient's message lists a path
 it can open: the copy on the sidecar's host, or, for a session on another host, the copy fetched
-into its project's `.teleclaude/inbox/<id>/`. A copy is kept a week, or until a session on another
+into its project's `.teleclaude/inbox/<id>/` (the inbox has a `.gitignore` of its own, so received files stay out of git). A copy is kept a week, or until a session on another
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
+
+**Multicast:** `session_send` to a role (`to: "role:coder"`, `"role:coder,design"`, or
+`"role:generic"` for the sessions with no role) or to a list of sessions (`to: ["coder",
+"design"]`) sends one message to each recipient, the sender excluded
+([design](design/fan-out.md#multicast-between-sessions)). As with `@all`, the sessions attached and
+within their usage limits get it; away and out-of-usage ones are skipped, not held, and the sender
+gets the recipients line (`Sent to 2: alpha, beta. Skipped: qa (away).`). Each copy carries the
+multicast's id (`mc-…`), what it was sent to and who else got it; one role named, its holders get
+it as that role. Files go with it as one copy for all of them, kept until every recipient on
+another host has fetched it (or the week is up). A recipient answers with `reply_to` set to the
+id: the answer goes to the multicast's sender only (held while it is away), whatever `to` says, so
+answers are never multicast again. The sidecar keeps multicasts in memory for a week: after a
+restart an answer names the sender instead. `sessions` with `role` lists a role's holders
+(`generic`: the sessions with no role), each marked when it is out of usage.
 
 ### Session facts
 
@@ -41,7 +55,9 @@ its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under t
 `remote-control`), the service manager running it (`systemd` or `launchd`, which
 `teleclaude service` writes into the unit), and its model (as [attribution](design/fan-out.md#attribution)
 knows it). The sidecar adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
-them; each attach replaces the last report.
+them; each attach replaces the last report. With them comes what the instance declares it has at
+hand, its **capabilities** (`codex`, `xcode`): the plugin's `capabilities` option and the wrapper
+config's `capabilities:` ([configuration](configuration.md#plugin-options)), never probed.
 
 Its bridge also measures **periodic facts** on the session's host, each kept with when it was
 measured: the 5-minute load average (with the CPU count, so it reads as a share), the free disk
@@ -93,7 +109,9 @@ A **role** says what a session is for on a bot ([design](design/roles.md)). The 
 `generic` means no role. A session can hold several; with none set it holds the bot's default
 role (`roles.default`, generic unless set). On a bot with one session, roles change nothing.
 Choosing among a role's holders by what each session runs on, has and is for (OS, Codex, a tag) is
-proposed in [session facts, capabilities and tags](design/session-metadata.md).
+proposed in [session facts, capabilities and tags](design/session-metadata.md). A role's
+`require:` and `prefer:` ([configuration](configuration.md#roles)) say what its holders must or
+should have; a holder that doesn't is a warning to the owner, never a change to who gets the work.
 
 - **Who sets them:** people, never a model. In Telegram, in a session's own topic: `/role` shows
   its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`
@@ -439,8 +457,9 @@ telegram:
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
 - **Fan-out, beyond your private chat:** `@all` in groups (the group watch) and the attribution of
-  its answers there, `session_send` to `role:<name>`, and a role's `response:` (`each` or `collect`) for its
-  `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
+  its answers there, and a role's `response:` (`each` or `collect`) for its `all` dispatch,
+  `@all:<role>` and a multicast to it ([design](design/fan-out.md);
+  [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

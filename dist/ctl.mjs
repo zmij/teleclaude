@@ -24508,6 +24508,67 @@ function isReactionEmoji(emoji) {
 __name(isReactionEmoji, "isReactionEmoji");
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 
+// src/shared/session-filter.ts
+var FILTER_KEYS = [
+  "os",
+  "arch",
+  "harness",
+  "mode",
+  "service",
+  "model",
+  "capability"
+];
+var VALUE = /^[^\s=,|]{1,64}$/;
+var MAX_CONDITIONS = 16;
+function parseFilter(value, where) {
+  const parts = [];
+  const add = /* @__PURE__ */ __name((text4, at) => {
+    if (typeof text4 !== "string") {
+      throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
+    }
+    parts.push(...text4.split(","));
+  }, "add");
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      add(item, `${where}[${index}]`);
+    }
+  } else {
+    add(value, where);
+  }
+  const conditions = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (part === "") {
+      continue;
+    }
+    const equals = part.indexOf("=");
+    if (equals <= 0) {
+      throw new Error(`${where}: "${part}" is not a condition (key=value, such as os=darwin)`);
+    }
+    const key = part.slice(0, equals).trim().toLowerCase();
+    if (!FILTER_KEYS.includes(key)) {
+      throw new Error(`${where}: "${key}" is not a key (${FILTER_KEYS.join(", ")})`);
+    }
+    const values2 = part.slice(equals + 1).split("|").map((item) => item.trim().toLowerCase());
+    for (const item of values2) {
+      if (!VALUE.test(item)) {
+        throw new Error(
+          `${where}: "${part}" needs a value after = (no spaces; alternatives separated by |)`
+        );
+      }
+    }
+    conditions.push({ key, values: [...new Set(values2)] });
+  }
+  if (conditions.length === 0) {
+    throw new Error(`${where} names no condition (such as os=darwin or capability=xcode)`);
+  }
+  if (conditions.length > MAX_CONDITIONS) {
+    throw new Error(`${where}: at most ${MAX_CONDITIONS} conditions`);
+  }
+  return conditions;
+}
+__name(parseFilter, "parseFilter");
+
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { lstat, open, rm as rm2 } from "node:fs/promises";
@@ -27884,7 +27945,16 @@ function parseRoles(value, where, baseDir) {
     const fields = entry === null ? {} : expectMap2(entry, at);
     rejectUnknownKeys(
       fields,
-      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      [
+        "dispatch",
+        "offline",
+        "pick",
+        "instructions",
+        "instructions-file",
+        "tools",
+        "require",
+        "prefer"
+      ],
       at
     );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
@@ -27904,8 +27974,23 @@ function parseRoles(value, where, baseDir) {
     }
     const instructions = parseInstructionsSource(fields, at, baseDir);
     const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
+    const conditions = /* @__PURE__ */ __name((key) => {
+      const given = fields[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      try {
+        return parseFilter(given, `${at}.${key}`);
+      } catch (error) {
+        throw new ConfigError(error.message);
+      }
+    }, "conditions");
+    const require2 = conditions("require");
+    const prefer = conditions("prefer");
     defined2.set(name, {
       dispatch,
+      ...require2 !== void 0 && { require: require2 },
+      ...prefer !== void 0 && { prefer },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -29160,6 +29245,41 @@ __name(pollSpecFromTool, "pollSpecFromTool");
 
 // src/shared/session-facts.ts
 var MAX_FACT = 64;
+var MAX_CAPABILITIES = 32;
+var CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+function parseCapabilities(value, where = "capabilities") {
+  let items;
+  if (typeof value === "string") {
+    items = value.split(",");
+  } else if (Array.isArray(value)) {
+    items = value;
+  } else {
+    throw new Error(`${where} must be a list of names, or names separated by commas`);
+  }
+  const names = [];
+  for (const item of items) {
+    if (typeof item !== "string") {
+      throw new Error(`${where} must be a list of names`);
+    }
+    const name = item.trim().toLowerCase();
+    if (name === "") {
+      continue;
+    }
+    if (!CAPABILITY_NAME.test(name)) {
+      throw new Error(
+        `${where}: "${item.trim()}" is not a capability (lower-case letters, digits, ., _ and -, up to 32)`
+      );
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  if (names.length > MAX_CAPABILITIES) {
+    throw new Error(`${where}: at most ${MAX_CAPABILITIES} capabilities`);
+  }
+  return names;
+}
+__name(parseCapabilities, "parseCapabilities");
 function collectFacts(sources) {
   const { env } = sources;
   const facts = {};
@@ -29178,9 +29298,28 @@ function collectFacts(sources) {
     facts.mode = mode;
   }
   put("service", serviceOf(env));
+  const capabilities = capabilitiesOf(env, sources.capabilities);
+  if (capabilities.length > 0) {
+    facts.capabilities = capabilities;
+  }
   return facts;
 }
 __name(collectFacts, "collectFacts");
+function capabilitiesOf(env, given) {
+  const names = [];
+  for (const part of [env.TELECLAUDE_CAPABILITIES ?? "", given ?? ""].join(",").split(",")) {
+    try {
+      for (const name of parseCapabilities(part)) {
+        if (!names.includes(name) && names.length < MAX_CAPABILITIES) {
+          names.push(name);
+        }
+      }
+    } catch {
+    }
+  }
+  return names;
+}
+__name(capabilitiesOf, "capabilitiesOf");
 function harnessOf(env) {
   const agent = /^claude-code_(\d+)-(\d+)-(\d+)/.exec(env.AI_AGENT ?? "");
   if (agent !== null) {
@@ -29238,6 +29377,9 @@ function factLines(facts, now) {
   if (facts.model !== void 0) {
     lines.push(`model: ${facts.model}`);
   }
+  if (facts.capabilities !== void 0 && facts.capabilities.length > 0) {
+    lines.push(`capabilities: ${facts.capabilities.join(", ")}`);
+  }
   if (facts.via !== void 0) {
     lines.push(`via: ${facts.via}`);
   }
@@ -29265,6 +29407,7 @@ function factsSummary(facts) {
     facts.mode,
     facts.service,
     facts.model,
+    facts.capabilities !== void 0 && facts.capabilities.length > 0 ? facts.capabilities.join(", ") : void 0,
     facts.load !== void 0 ? `load ${loadShare(facts.load)}` : void 0,
     facts.disk !== void 0 ? `${bytesText(facts.disk.free)} free` : void 0
   ].filter((part) => part !== void 0 && part !== "").join(" \xB7 ");
@@ -29715,6 +29858,54 @@ function parseServerMessage(value) {
 }
 __name(parseServerMessage, "parseServerMessage");
 var MAX_DRAFT_ID = 2 ** 31 - 1;
+var MAX_MULTICAST_NAMES = 20;
+function parseSendTarget(value) {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record2 = value;
+    if (Array.isArray(record2.roles)) {
+      return parseSendTarget(`role:${record2.roles.map(String).join(",")}`);
+    }
+    if (Array.isArray(record2.sessions)) {
+      return parseSendTarget(record2.sessions);
+    }
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.length > MAX_MULTICAST_NAMES) {
+      throw new ProtocolError(`to lists 1 to ${MAX_MULTICAST_NAMES} sessions`);
+    }
+    const sessions = value.map((item) => {
+      if (typeof item !== "string" || item.trim() === "" || item.length > 128) {
+        throw new ProtocolError("each session in to is its identity or its name");
+      }
+      return item.trim();
+    });
+    return { sessions: [...new Set(sessions)] };
+  }
+  if (typeof value !== "string" || value.trim() === "" || value.length > 128) {
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  const wanted = value.trim();
+  const role = /^role:(.*)$/i.exec(wanted);
+  if (role === null) {
+    return wanted;
+  }
+  const roles = [
+    ...new Set(
+      (role[1] ?? "").split(",").map((name) => name.trim().toLowerCase()).filter((name) => name !== "")
+    )
+  ];
+  if (roles.length === 0) {
+    throw new ProtocolError("role: names one role or more (role:coder, role:coder,design)");
+  }
+  for (const name of roles) {
+    if (name !== GENERIC_ROLE && !ROLE_NAME.test(name)) {
+      throw new ProtocolError(`${name} is not a role's name`);
+    }
+  }
+  return { roles };
+}
+__name(parseSendTarget, "parseSendTarget");
 var LOG_LEVEL_NAMES = ["debug", "info", "warn", "error"];
 function stringList(value, where) {
   if (value === void 0) {
@@ -30124,9 +30315,25 @@ async function sessionFiles(json) {
   return parsed;
 }
 __name(sessionFiles, "sessionFiles");
+async function ignoreInGit(inbox) {
+  try {
+    const handle = await open2(path5.join(inbox, ".gitignore"), "wx", 384);
+    try {
+      await handle.writeFile("# Files other sessions handed to this one (teleclaude).\n*\n");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      throw error;
+    }
+  }
+}
+__name(ignoreInGit, "ignoreInGit");
 async function fetchHandOff(connection, sessionId, handOff, inbox) {
   const dir = path5.join(inbox, handOff.id);
   await mkdir3(dir, { recursive: true, mode: 448 });
+  await ignoreInGit(inbox);
   const files = [];
   for (const [index, file] of handOff.files.entries()) {
     const name = path5.basename(file.name);
@@ -32385,10 +32592,17 @@ var options = {
   "was-front": { type: "boolean" },
   // attach: the one-active roles the session was last told it leads (comma-separated).
   leads: { type: "string" },
+  // attach: the plugin's capabilities option (comma-separated), reported with the facts.
+  capabilities: { type: "string" },
   // session-send: hold the message for a session that is away (default yes).
   hold: { type: "boolean" },
   // session-send: the files handed over with it, a JSON array of absolute paths.
   files: { type: "string" },
+  // session-send: a multicast to a list of sessions, a JSON array of names or identities
+  // (--target=role:<name> multicasts to a role).
+  targets: { type: "string" },
+  // session-send: the multicast it answers (mc-…): it goes to that multicast's sender only.
+  "reply-to": { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
   // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
@@ -32614,9 +32828,14 @@ async function request(verb, sessionId) {
         throw new Error("--new-name is required");
       }
       return { type: "rename", sessionId, name: values["new-name"] };
+    case "sessions":
+      return {
+        type: verb,
+        sessionId,
+        ...values.role !== void 0 && values.role !== "" && { role: values.role }
+      };
     case "detach":
     case "status":
-    case "sessions":
     case "health":
       return { type: verb, sessionId };
     case "metrics":
@@ -33029,16 +33248,31 @@ async function request(verb, sessionId) {
     }
     case "session-send": {
       const text4 = await readStdin();
-      if (values.target === void 0 || values.target.trim() === "") {
-        throw new Error("--target is required: the session's identity or name");
+      const replyTo = values["reply-to"];
+      let to;
+      if (values.targets !== void 0) {
+        let list;
+        try {
+          list = JSON.parse(values.targets);
+        } catch {
+          throw new Error("--targets must be a JSON array of session names or identities");
+        }
+        to = parseSendTarget(list);
+      } else if (values.target !== void 0 && values.target.trim() !== "") {
+        to = parseSendTarget(values.target);
+      } else if (replyTo === void 0) {
+        throw new Error(
+          "--target is required: the session's identity or name, or role:<name>; or --targets"
+        );
       }
       const files = values.files === void 0 ? void 0 : await sessionFiles(values.files);
       return {
         type: "session-send",
         sessionId,
-        to: values.target,
+        ...to !== void 0 && { to },
         text: text4,
         ...values.hold === false && { hold: false },
+        ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files: files.map((file) => ({ path: file })) }
       };
     }
@@ -33402,7 +33636,8 @@ async function identityClaim(bot) {
       platform: platform(),
       arch: arch(),
       release: release(),
-      env: process.env
+      env: process.env,
+      ...values.capabilities !== void 0 && { capabilities: values.capabilities }
     })
   };
 }

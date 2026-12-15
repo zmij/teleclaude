@@ -27713,6 +27713,123 @@ function describeReaction(text4, lookup) {
 }
 __name(describeReaction, "describeReaction");
 
+// src/shared/session-filter.ts
+var FILTER_KEYS = [
+  "os",
+  "arch",
+  "harness",
+  "mode",
+  "service",
+  "model",
+  "capability"
+];
+var VALUE = /^[^\s=,|]{1,64}$/;
+var MAX_CONDITIONS = 16;
+function parseFilter(value, where) {
+  const parts = [];
+  const add = /* @__PURE__ */ __name((text4, at) => {
+    if (typeof text4 !== "string") {
+      throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
+    }
+    parts.push(...text4.split(","));
+  }, "add");
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      add(item, `${where}[${index}]`);
+    }
+  } else {
+    add(value, where);
+  }
+  const conditions = [];
+  for (const raw of parts) {
+    const part2 = raw.trim();
+    if (part2 === "") {
+      continue;
+    }
+    const equals = part2.indexOf("=");
+    if (equals <= 0) {
+      throw new Error(`${where}: "${part2}" is not a condition (key=value, such as os=darwin)`);
+    }
+    const key = part2.slice(0, equals).trim().toLowerCase();
+    if (!FILTER_KEYS.includes(key)) {
+      throw new Error(`${where}: "${key}" is not a key (${FILTER_KEYS.join(", ")})`);
+    }
+    const values2 = part2.slice(equals + 1).split("|").map((item) => item.trim().toLowerCase());
+    for (const item of values2) {
+      if (!VALUE.test(item)) {
+        throw new Error(
+          `${where}: "${part2}" needs a value after = (no spaces; alternatives separated by |)`
+        );
+      }
+    }
+    conditions.push({ key, values: [...new Set(values2)] });
+  }
+  if (conditions.length === 0) {
+    throw new Error(`${where} names no condition (such as os=darwin or capability=xcode)`);
+  }
+  if (conditions.length > MAX_CONDITIONS) {
+    throw new Error(`${where}: at most ${MAX_CONDITIONS} conditions`);
+  }
+  return conditions;
+}
+__name(parseFilter, "parseFilter");
+function conditionText(condition) {
+  return `${condition.key}=${condition.values.join("|")}`;
+}
+__name(conditionText, "conditionText");
+function reported(key, facts) {
+  return facts[key];
+}
+__name(reported, "reported");
+function meets(condition, facts) {
+  if (facts === void 0) {
+    return false;
+  }
+  if (condition.key === "capability") {
+    const has = (facts.capabilities ?? []).map((name) => name.toLowerCase());
+    return condition.values.some((value2) => has.includes(value2));
+  }
+  const value = reported(condition.key, facts)?.toLowerCase();
+  if (value === void 0) {
+    return false;
+  }
+  const names = condition.key === "harness" ? [value, value.split(" ")[0] ?? value] : [value];
+  return condition.values.some((wanted) => names.includes(wanted));
+}
+__name(meets, "meets");
+function unmetText(condition, facts) {
+  if (condition.key === "capability") {
+    const has = facts?.capabilities ?? [];
+    return has.length === 0 ? "it declares no capabilities" : `it declares ${has.join(", ")}`;
+  }
+  const value = facts === void 0 ? void 0 : reported(condition.key, facts);
+  return value === void 0 ? `it reports no ${condition.key}` : `it reports ${condition.key} ${value}`;
+}
+__name(unmetText, "unmetText");
+function roleFitIssues(held, roles, facts) {
+  const issues = [];
+  for (const role of held) {
+    const definition = roles.get(role);
+    for (const kind of ["require", "prefer"]) {
+      for (const condition of definition?.[kind] ?? []) {
+        if (!meets(condition, facts)) {
+          issues.push({ role, kind, condition, instead: unmetText(condition, facts) });
+        }
+      }
+    }
+  }
+  return issues;
+}
+__name(roleFitIssues, "roleFitIssues");
+function roleFitKey(issue) {
+  return `${issue.role} ${issue.kind} ${conditionText(issue.condition)}`;
+}
+__name(roleFitKey, "roleFitKey");
+function roleFitText(issue) {
+  return `${issue.role} ${issue.kind === "require" ? "requires" : "prefers"} ${conditionText(issue.condition)} (${issue.instead})`;
+}
+__name(roleFitText, "roleFitText");
+
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { randomBytes as randomBytes2 } from "node:crypto";
@@ -31265,7 +31382,16 @@ function parseRoles(value, where, baseDir) {
     const fields = entry === null ? {} : expectMap2(entry, at);
     rejectUnknownKeys(
       fields,
-      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      [
+        "dispatch",
+        "offline",
+        "pick",
+        "instructions",
+        "instructions-file",
+        "tools",
+        "require",
+        "prefer"
+      ],
       at
     );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
@@ -31285,8 +31411,23 @@ function parseRoles(value, where, baseDir) {
     }
     const instructions = parseInstructionsSource(fields, at, baseDir);
     const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
+    const conditions = /* @__PURE__ */ __name((key) => {
+      const given = fields[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      try {
+        return parseFilter(given, `${at}.${key}`);
+      } catch (error2) {
+        throw new ConfigError(error2.message);
+      }
+    }, "conditions");
+    const require2 = conditions("require");
+    const prefer = conditions("prefer");
     defined2.set(name, {
       dispatch,
+      ...require2 !== void 0 && { require: require2 },
+      ...prefer !== void 0 && { prefer },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -33152,6 +33293,41 @@ var POLL_COMMENT_CHARS = 300;
 // src/shared/session-facts.ts
 var SESSION_MODES = ["interactive", "headless", "remote-control"];
 var MAX_FACT = 64;
+var MAX_CAPABILITIES = 32;
+var CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+function parseCapabilities(value, where = "capabilities") {
+  let items;
+  if (typeof value === "string") {
+    items = value.split(",");
+  } else if (Array.isArray(value)) {
+    items = value;
+  } else {
+    throw new Error(`${where} must be a list of names, or names separated by commas`);
+  }
+  const names = [];
+  for (const item of items) {
+    if (typeof item !== "string") {
+      throw new Error(`${where} must be a list of names`);
+    }
+    const name = item.trim().toLowerCase();
+    if (name === "") {
+      continue;
+    }
+    if (!CAPABILITY_NAME.test(name)) {
+      throw new Error(
+        `${where}: "${item.trim()}" is not a capability (lower-case letters, digits, ., _ and -, up to 32)`
+      );
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  if (names.length > MAX_CAPABILITIES) {
+    throw new Error(`${where}: at most ${MAX_CAPABILITIES} capabilities`);
+  }
+  return names;
+}
+__name(parseCapabilities, "parseCapabilities");
 var REPORTED_KEYS = ["os", "arch", "osVersion", "harness", "mode", "service", "model"];
 function parseReportedFacts(value, where = "facts") {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -33159,6 +33335,12 @@ function parseReportedFacts(value, where = "facts") {
   }
   const record2 = value;
   const facts = {};
+  if (record2.capabilities !== void 0) {
+    const capabilities = parseCapabilities(record2.capabilities, `${where}.capabilities`);
+    if (capabilities.length > 0) {
+      facts.capabilities = capabilities;
+    }
+  }
   for (const key of REPORTED_KEYS) {
     const text4 = record2[key];
     if (text4 === void 0) {
@@ -33224,7 +33406,7 @@ function parseStoredFacts(text4) {
   }
   const record2 = value;
   const facts = {};
-  for (const key of REPORTED_KEYS) {
+  for (const key of [...REPORTED_KEYS, "capabilities"]) {
     try {
       Object.assign(facts, parseReportedFacts({ [key]: record2[key] }));
     } catch {
@@ -33285,6 +33467,9 @@ function factLines(facts, now) {
   }
   if (facts.model !== void 0) {
     lines.push(`model: ${facts.model}`);
+  }
+  if (facts.capabilities !== void 0 && facts.capabilities.length > 0) {
+    lines.push(`capabilities: ${facts.capabilities.join(", ")}`);
   }
   if (facts.via !== void 0) {
     lines.push(`via: ${facts.via}`);
@@ -34100,10 +34285,12 @@ function parseRequestKind(record2) {
       };
     }
     case "session-send": {
-      const { to, text: text4, hold } = record2;
-      if (typeof to !== "string" || to.trim() === "" || to.length > 128) {
-        throw new ProtocolError("to must name a session: its identity or its name");
+      const { text: text4, hold } = record2;
+      const replyTo = record2.replyTo;
+      if (replyTo !== void 0 && (typeof replyTo !== "string" || !MULTICAST_ID.test(replyTo))) {
+        throw new ProtocolError("replyTo must be a multicast id such as mc-0123456789ab");
       }
+      const to = record2.to === void 0 && replyTo !== void 0 ? void 0 : parseSendTarget(record2.to);
       if (typeof text4 !== "string" || text4.trim() === "") {
         throw new ProtocolError("text is required");
       }
@@ -34118,9 +34305,10 @@ function parseRequestKind(record2) {
         id,
         type,
         sessionId,
-        to: to.trim(),
+        ...to !== void 0 && { to },
         text: text4,
         ...hold === false && { hold },
+        ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files }
       };
     }
@@ -34299,7 +34487,16 @@ function parseRequestKind(record2) {
     }
     case "detach":
     case "status":
-    case "sessions":
+    case "sessions": {
+      const role = record2.role;
+      if (role === void 0) {
+        return { id, type, sessionId };
+      }
+      if (typeof role !== "string" || role !== GENERIC_ROLE && !ROLE_NAME.test(role)) {
+        throw new ProtocolError("role must be a role's name, or generic");
+      }
+      return { id, type, sessionId, role };
+    }
     case "health":
     case "metrics":
     case "resume-polling":
@@ -35168,6 +35365,55 @@ var MAX_DRAFT_TEXT = 4096;
 var MAX_DRAFT_ID = 2 ** 31 - 1;
 var MAX_FORWARD = 100;
 var FAN_OUT_ID = /^fo-[0-9a-f]{12}$/;
+var MULTICAST_ID = /^mc-[0-9a-f]{12}$/;
+var MAX_MULTICAST_NAMES = 20;
+function parseSendTarget(value) {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record2 = value;
+    if (Array.isArray(record2.roles)) {
+      return parseSendTarget(`role:${record2.roles.map(String).join(",")}`);
+    }
+    if (Array.isArray(record2.sessions)) {
+      return parseSendTarget(record2.sessions);
+    }
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.length > MAX_MULTICAST_NAMES) {
+      throw new ProtocolError(`to lists 1 to ${MAX_MULTICAST_NAMES} sessions`);
+    }
+    const sessions = value.map((item) => {
+      if (typeof item !== "string" || item.trim() === "" || item.length > 128) {
+        throw new ProtocolError("each session in to is its identity or its name");
+      }
+      return item.trim();
+    });
+    return { sessions: [...new Set(sessions)] };
+  }
+  if (typeof value !== "string" || value.trim() === "" || value.length > 128) {
+    throw new ProtocolError("to must name a session (its identity or its name), a role or a list");
+  }
+  const wanted = value.trim();
+  const role = /^role:(.*)$/i.exec(wanted);
+  if (role === null) {
+    return wanted;
+  }
+  const roles = [
+    ...new Set(
+      (role[1] ?? "").split(",").map((name) => name.trim().toLowerCase()).filter((name) => name !== "")
+    )
+  ];
+  if (roles.length === 0) {
+    throw new ProtocolError("role: names one role or more (role:coder, role:coder,design)");
+  }
+  for (const name of roles) {
+    if (name !== GENERIC_ROLE && !ROLE_NAME.test(name)) {
+      throw new ProtocolError(`${name} is not a role's name`);
+    }
+  }
+  return { roles };
+}
+__name(parseSendTarget, "parseSendTarget");
 function fanOutOption(record2) {
   const fanOut = record2.fanOut;
   if (fanOut === void 0) {
@@ -50303,8 +50549,10 @@ var HandOffs = class {
   /**
    * Copies the files into a new hand-off; returns it. A folder, anything but
    * a regular file, or a file over 50 MB is refused, and nothing is kept.
+   * `recipients`: how many sessions it goes to (a multicast's), each of which
+   * may fetch the files before it goes.
    */
-  async create(sources) {
+  async create(sources, recipients = 1) {
     if (sources.length < 1 || sources.length > MAX_SESSION_FILES) {
       throw new Error(`a message hands over 1 to ${MAX_SESSION_FILES} files`);
     }
@@ -50335,7 +50583,8 @@ var HandOffs = class {
       const record2 = {
         createdAt: this.#now(),
         files: files.map(({ name, size }) => ({ name, size })),
-        fetched: []
+        fetched: [],
+        ...recipients > 1 && { recipients, fetchedBy: {} }
       };
       await writeFile(path16.join(dir, RECORD), JSON.stringify(record2), { mode: 384 });
       return { id, files };
@@ -50354,9 +50603,10 @@ var HandOffs = class {
   }
   /**
    * A chunk of a hand-off's file from an offset (base64), and whether it ends
-   * the file. Once every file was fetched to its end, the hand-off goes.
+   * the file. Once every file was fetched to its end (by every recipient, for
+   * a hand-off with several: `by` names who fetches), the hand-off goes.
    */
-  async fetch(id, index, offset) {
+  async fetch(id, index, offset, by = "") {
     const { dir, record: record2 } = await this.#read(id);
     const file = record2.files[index];
     if (file === void 0) {
@@ -50374,15 +50624,42 @@ var HandOffs = class {
       await handle2.close();
     }
     const eof = offset + length >= file.size;
-    if (eof && !record2.fetched.includes(index)) {
-      record2.fetched.push(index);
-      if (record2.fetched.length >= record2.files.length) {
-        await rm6(dir, { recursive: true, force: true });
-      } else {
-        await writeFile(path16.join(dir, RECORD), JSON.stringify(record2), { mode: 384 });
-      }
+    if (eof) {
+      await this.#fetched(dir, record2, index, by);
     }
     return { data: buffer.toString("base64"), eof };
+  }
+  /**
+   * Records that `by` fetched a file to its end; removes the hand-off once
+   * every recipient has every file.
+   */
+  async #fetched(dir, record2, index, by) {
+    const recipients = record2.recipients ?? 1;
+    let done;
+    if (recipients <= 1) {
+      if (record2.fetched.includes(index)) {
+        return;
+      }
+      record2.fetched.push(index);
+      done = record2.fetched.length >= record2.files.length;
+    } else {
+      const fetchedBy = record2.fetchedBy ?? {};
+      const mine = fetchedBy[by] ?? [];
+      if (mine.includes(index)) {
+        return;
+      }
+      fetchedBy[by] = [...mine, index];
+      record2.fetchedBy = fetchedBy;
+      const complete = Object.values(fetchedBy).filter(
+        (indexes) => indexes.length >= record2.files.length
+      ).length;
+      done = complete >= recipients;
+    }
+    if (done) {
+      await rm6(dir, { recursive: true, force: true });
+    } else {
+      await writeFile(path16.join(dir, RECORD), JSON.stringify(record2), { mode: 384 });
+    }
   }
   /** Removes the expired hand-offs; returns how many went. */
   async sweep() {
@@ -50476,6 +50753,56 @@ async function readRecord(dir) {
   return parsed;
 }
 __name(readRecord, "readRecord");
+
+// src/sidecar/multicast.ts
+import { randomBytes as randomBytes15 } from "node:crypto";
+var MULTICAST_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var MAX_MULTICASTS = 1e3;
+function newMulticastId() {
+  return `mc-${randomBytes15(6).toString("hex")}`;
+}
+__name(newMulticastId, "newMulticastId");
+function roleTargetLabel(roles) {
+  return `role:${roles.join(",")}`;
+}
+__name(roleTargetLabel, "roleTargetLabel");
+function namedRole(roles) {
+  return roles.length === 1 && roles[0] !== GENERIC_ROLE ? roles[0] : void 0;
+}
+__name(namedRole, "namedRole");
+var Multicasts = class {
+  static {
+    __name(this, "Multicasts");
+  }
+  #records = /* @__PURE__ */ new Map();
+  #now;
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  add(record2) {
+    const full = { ...record2, at: this.#now() };
+    this.#records.set(record2.id, full);
+    while (this.#records.size > MAX_MULTICASTS) {
+      const oldest = this.#records.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#records.delete(oldest);
+    }
+    return full;
+  }
+  get(id) {
+    const record2 = this.#records.get(id);
+    if (record2 === void 0) {
+      return void 0;
+    }
+    if (this.#now() - record2.at >= MULTICAST_TTL_MS) {
+      this.#records.delete(id);
+      return void 0;
+    }
+    return record2;
+  }
+};
 
 // src/sidecar/peer-paths.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -50811,7 +51138,7 @@ function widgetTargetSetting(settings, type) {
 __name(widgetTargetSetting, "widgetTargetSetting");
 
 // src/sidecar/transfers.ts
-import { randomBytes as randomBytes15 } from "node:crypto";
+import { randomBytes as randomBytes16 } from "node:crypto";
 import { appendFile, mkdir as mkdir5, mkdtemp, open as open5, rm as rm7, stat as stat7 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path18 from "node:path";
@@ -50844,7 +51171,7 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes15(16).toString("hex");
+      id = randomBytes16(16).toString("hex");
       const extension = path18.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path18.join(await this.dir(), `${id}${safe}`), true);
@@ -50880,7 +51207,7 @@ var Transfers = class {
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes15(16).toString("hex");
+    const id = randomBytes16(16).toString("hex");
     const { size } = await stat7(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm7(file, { force: true });
@@ -51090,6 +51417,12 @@ var SidecarServer = class {
    * (docs/design/session-metadata.md), by harness session id.
    */
   #reportedFacts = /* @__PURE__ */ new Map();
+  /**
+   * The role conditions (`require:`, `prefer:`) each session was last found not to meet, by
+   * its identity (else its harness session id): the owner is told of each once while this
+   * sidecar runs, and again only after it was met in between.
+   */
+  #fitWarned = /* @__PURE__ */ new Map();
   /** The periodic facts each registered session's bridge last measured, by harness session id. */
   #periodicFacts = /* @__PURE__ */ new Map();
   /**
@@ -51164,6 +51497,8 @@ var SidecarServer = class {
   #roles = /* @__PURE__ */ new Map();
   /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
   #fanOuts;
+  /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
+  #multicasts = new Multicasts();
   /** The guidance last sent to each attached session (#255), as JSON. */
   #sentGuidance = /* @__PURE__ */ new Map();
   /** Looks for edited role instruction files (#255). */
@@ -51828,6 +52163,45 @@ var SidecarServer = class {
   /** The roles an attached session holds (its default role included). */
   #heldBy(sessionId) {
     return effectiveRoles(this.#roles.get(sessionId), this.#rolesConfig);
+  }
+  /**
+   * The conditions of an attached session's roles (`require:`, `prefer:`) its latest facts
+   * and capabilities don't meet (docs/design/session-metadata.md). Only words: routing
+   * doesn't look at them.
+   */
+  #roleFitIssues(sessionId) {
+    return roleFitIssues(
+      this.#heldBy(sessionId),
+      this.#rolesConfig.defined,
+      this.factsOf(sessionId)
+    );
+  }
+  /**
+   * Checks an attached session against its roles' conditions, deterministically, after its
+   * roles, facts or model changed: what it newly doesn't meet is told to the owner, once.
+   */
+  #checkRoleFit(sessionId) {
+    if (!this.#attachments.canSend(sessionId)) {
+      return;
+    }
+    const key = this.#identities.get(sessionId)?.id ?? sessionId;
+    const issues = this.#roleFitIssues(sessionId);
+    const warned = this.#fitWarned.get(key) ?? /* @__PURE__ */ new Set();
+    const fresh = issues.filter((issue) => !warned.has(roleFitKey(issue)));
+    this.#fitWarned.set(key, new Set(issues.map(roleFitKey)));
+    if (fresh.length === 0) {
+      return;
+    }
+    const name = this.#sessionName(sessionId);
+    const required = fresh.filter((issue) => issue.kind === "require");
+    const preferred = fresh.filter((issue) => issue.kind === "prefer");
+    const lines = [
+      required.length > 0 ? `\u26A0\uFE0F ${name} holds a role without what it requires:` : `${name} holds a role without what it prefers:`,
+      ...[...required, ...preferred].map((issue) => `\u2022 ${roleFitText(issue)}`),
+      "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't."
+    ];
+    this.#log(`session ${sessionId} doesn't meet ${fresh.map(roleFitKey).join("; ")}`);
+    void this.#notice("roles", this.#options.ownerChatId, lines.join("\n"));
   }
   /**
    * What a session is told and allowed as the roles it holds (#255), noted as
@@ -52555,6 +52929,7 @@ var SidecarServer = class {
     if (session !== void 0) {
       this.#deliverRoleHeld(session);
     }
+    this.#checkRoleFit(sessionId);
   }
   /**
    * A session's identity, as `sessions` shows it and `session_send` takes it;
@@ -54652,6 +55027,7 @@ var SidecarServer = class {
           this.#identities.delete(holder.sessionId);
         }
         this.#storeFacts(sessionId);
+        this.#checkRoleFit(sessionId);
         if (!already && result.effects.length > 0) {
           const label = this.#attachments.bySession(sessionId)?.label ?? sessionId;
           this.#recordAttached(sessionId, label, identity?.id, holder?.sessionId);
@@ -54840,6 +55216,7 @@ var SidecarServer = class {
         }
         this.#models.set(sessionId, request.model);
         this.#storeFacts(sessionId);
+        this.#checkRoleFit(sessionId);
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
@@ -54924,12 +55301,15 @@ var SidecarServer = class {
         return;
       }
       case "sessions": {
-        this.#write(connection, {
-          type: "response",
-          id,
-          ok: true,
-          sessions: this.attachedSessions(sessionId)
-        });
+        const { role } = request;
+        const holders = this.#attachments.attachedAll();
+        const sessions = this.attachedSessions(sessionId).map((session, index) => {
+          const attached = holders[index];
+          return attached === void 0 ? session : { ...session, available: this.#attachments.hasHeadroom(attached.sessionId) };
+        }).filter(
+          (session) => role === void 0 || (role === GENERIC_ROLE ? session.roles.length === 0 : session.roles.includes(role))
+        );
+        this.#write(connection, { type: "response", id, ok: true, sessions });
         return;
       }
       case "status": {
@@ -56416,8 +56796,8 @@ var SidecarServer = class {
    * sender must be attached; the target is named by identity or name. An
    * attached target gets it as an event now; one that is away gets it when it
    * attaches again (held like the owner's messages), unless the sender asked
-   * for no hold. Every sender has a small sliding window, so two sessions
-   * answering each other can't loop for long.
+   * for no hold. A role or a list of sessions multicasts (#multicast); an
+   * answer to a multicast goes to its sender only (#multicastAnswer).
    */
   async #sessionSend(connection, request) {
     const { id, sessionId } = request;
@@ -56426,36 +56806,33 @@ var SidecarServer = class {
       return;
     }
     const fail = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "session-send-failed", message), "fail");
-    const attached = this.#attachments.attachedAll().map((session) => {
-      const known = this.#identities.get(session.sessionId);
-      return {
-        ...known !== void 0 && { identity: known.id },
-        name: known?.name ?? session.label,
-        sessionId: session.sessionId
-      };
-    });
-    const liveIdentities = new Set(attached.flatMap((session) => session.identity ?? []));
-    const away = [...this.#ownTopics.entries()].filter(([identity2]) => !liveIdentities.has(identity2)).map(([identity2, topic]) => ({ identity: identity2, name: this.#identityName(identity2) ?? topic.name }));
-    const found = resolvePeer(
-      request.to,
-      attached,
-      away,
-      (identity2) => this.#identityName(identity2)
-    );
+    if (request.replyTo !== void 0) {
+      await this.#multicastAnswer(connection, request, request.replyTo, fail);
+      return;
+    }
+    const to = request.to;
+    if (to === void 0) {
+      fail("to is required: a session, a role (role:<name>) or a list of sessions");
+      return;
+    }
+    if (typeof to !== "string") {
+      await this.#multicast(connection, request, to, fail);
+      return;
+    }
+    const found = this.#findPeer(to);
     if (found.kind === "unknown") {
       fail(
-        `no session ${JSON.stringify(request.to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`
+        `no session ${JSON.stringify(to)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`
       );
       return;
     }
     if (found.kind === "ambiguous") {
       fail(
-        `more than one session is called ${JSON.stringify(request.to)}; name it by identity: ${describeCandidates(found.candidates)}`
+        `more than one session is called ${JSON.stringify(to)}; name it by identity: ${describeCandidates(found.candidates)}`
       );
       return;
     }
-    const self = this.#identities.get(sessionId);
-    if (found.kind === "attached" && found.target.sessionId === sessionId || found.target.identity !== void 0 && found.target.identity === self?.id) {
+    if (this.#isSelf(sessionId, found.target)) {
       fail("that is this session itself");
       return;
     }
@@ -56463,21 +56840,9 @@ var SidecarServer = class {
       fail(`${found.target.name} is away, and the message was not to be held`);
       return;
     }
-    let handOff;
-    if (request.files !== void 0) {
-      try {
-        const sources = request.files.map((file) => {
-          if ("upload" in file) {
-            return this.#transfers.uploadedFile(connection, file.upload);
-          }
-          return { file: file.path, name: path19.basename(file.path) };
-        });
-        const made = await this.#handOffs.create(sources);
-        handOff = { handOff: made.id, files: made.files };
-      } catch (error2) {
-        fail(`the files were not handed over: ${error2.message}`);
-        return;
-      }
+    const handOff = await this.#handOffFor(connection, request, 1, fail);
+    if (handOff === null) {
+      return;
     }
     const event = {
       type: "session-message",
@@ -56486,34 +56851,81 @@ var SidecarServer = class {
       sentAt: Date.now(),
       ...handOff
     };
-    const to = {
-      ...found.target.identity !== void 0 && { identity: found.target.identity },
-      name: found.target.name
-    };
-    if (found.kind === "attached") {
-      const target = this.#attachments.attachedSession(found.target.sessionId);
-      if (target !== void 0) {
-        this.#write(target.connection, { type: "event", event });
-        this.#write(connection, {
-          type: "response",
-          id,
-          ok: true,
-          sessionSend: { status: "delivered", to }
-        });
-        return;
-      }
-      if (found.target.identity === void 0) {
-        fail(`${found.target.name} is no longer attached`);
-        return;
-      }
+    this.#deliverToPeer(connection, id, found.target, event, request.hold, fail);
+  }
+  /** The session `to` names among the attached ones and those away (see resolvePeer). */
+  #findPeer(to) {
+    const live = this.#peerCandidates();
+    const liveIdentities = new Set(live.flatMap((session) => session.identity ?? []));
+    const away = [...this.#ownTopics.entries()].filter(([identity]) => !liveIdentities.has(identity)).map(([identity, topic]) => ({ identity, name: this.#identityName(identity) ?? topic.name }));
+    return resolvePeer(to, live, away, (identity) => this.#identityName(identity));
+  }
+  /** The attached sessions as peers: their identity, name and harness session. */
+  #peerCandidates() {
+    return this.#attachments.attachedAll().map((session) => {
+      const known = this.#identities.get(session.sessionId);
+      return {
+        ...known !== void 0 && { identity: known.id },
+        name: known?.name ?? session.label,
+        sessionId: session.sessionId
+      };
+    });
+  }
+  /** Whether a peer is the asking session itself (the same harness session or identity). */
+  #isSelf(sessionId, peer) {
+    const self = this.#identities.get(sessionId);
+    return peer.sessionId !== void 0 && peer.sessionId === sessionId || peer.identity !== void 0 && peer.identity === self?.id;
+  }
+  /**
+   * Copies a session-send's files into a hand-off for `recipients` sessions:
+   * the hand-off's id and files to put on the event, nothing without files,
+   * or null when it failed (the sender was told).
+   */
+  async #handOffFor(connection, request, recipients, fail) {
+    if (request.files === void 0) {
+      return {};
     }
-    const identity = found.target.identity;
-    if (identity === void 0) {
-      fail(`${found.target.name} is no longer attached`);
+    try {
+      const sources = request.files.map((file) => {
+        if ("upload" in file) {
+          return this.#transfers.uploadedFile(connection, file.upload);
+        }
+        return { file: file.path, name: path19.basename(file.path) };
+      });
+      const made = await this.#handOffs.create(sources, recipients);
+      return { handOff: made.id, files: made.files };
+    } catch (error2) {
+      fail(`the files were not handed over: ${error2.message}`);
+      return null;
+    }
+  }
+  /**
+   * Gives one session a session-message: an attached one now, one that is
+   * away when it attaches again (unless `hold` is false); answers the sender.
+   */
+  #deliverToPeer(connection, id, target, event, hold, fail, replyTo) {
+    const to = {
+      ...target.identity !== void 0 && { identity: target.identity },
+      name: target.name
+    };
+    const live = (target.sessionId === void 0 ? void 0 : this.#attachments.attachedSession(target.sessionId)) ?? (target.identity === void 0 ? void 0 : this.#attachments.attachedAll().find((session) => this.#identities.get(session.sessionId)?.id === target.identity));
+    if (live !== void 0) {
+      this.#write(live.connection, { type: "event", event });
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionSend: { status: "delivered", to, ...replyTo !== void 0 && { replyTo } }
+      });
       return;
     }
-    if (request.hold === false) {
-      fail(`${found.target.name} is away, and the message was not to be held`);
+    const identity = target.identity;
+    if (identity === void 0) {
+      fail(`${target.name} is no longer attached`);
+      return;
+    }
+    if (hold === false) {
+      fail(`${target.name} is away, and the message was not to be held`);
       return;
     }
     this.#hold(identity, { heldEvent: { ...event, held: true } });
@@ -56521,8 +56933,202 @@ var SidecarServer = class {
       type: "response",
       id,
       ok: true,
-      sessionSend: { status: "held", to }
+      sessionSend: { status: "held", to, ...replyTo !== void 0 && { replyTo } }
     });
+  }
+  /**
+   * A multicast (docs/design/fan-out.md, step 3): one message to a role's
+   * holders, or to a list of sessions, the sender excluded. The recipients are
+   * chosen as a fan-out's are: attached sessions within their usage limits get
+   * it; away and out-of-usage ones are skipped, never held (a multicast is
+   * about now). One hand-off carries its files to every recipient. The sender
+   * gets the recipients line; each recipient the multicast's id, which its
+   * answer names, what it was sent to and who else got it.
+   */
+  async #multicast(connection, request, to, fail) {
+    const { id, sessionId } = request;
+    const defined2 = [...this.#rolesConfig.defined.keys()];
+    const candidates2 = [];
+    const candidate = /* @__PURE__ */ __name((session) => {
+      const limit = this.#limitOf(session.sessionId);
+      return {
+        sessionId: session.sessionId,
+        name: this.#sessionName(session.sessionId, session),
+        roles: this.#heldBy(session.sessionId),
+        attached: true,
+        headroom: limit === void 0,
+        ...limit !== void 0 && { until: limit.until }
+      };
+    }, "candidate");
+    let target;
+    if ("roles" in to) {
+      target = roleTargetLabel(to.roles);
+      for (const session of this.#attachments.attachedAll()) {
+        if (!this.#isSelf(sessionId, { sessionId: session.sessionId })) {
+          candidates2.push(candidate(session));
+        }
+      }
+    } else {
+      const names = [];
+      for (const wanted of to.sessions) {
+        const found = this.#findPeer(wanted);
+        if (found.kind === "unknown") {
+          fail(
+            `no session ${JSON.stringify(wanted)} on this bot; known: ${describeCandidates(found.candidates.filter((c) => c.sessionId !== sessionId))}`
+          );
+          return;
+        }
+        if (found.kind === "ambiguous") {
+          fail(
+            `more than one session is called ${JSON.stringify(wanted)}; name it by identity: ${describeCandidates(found.candidates)}`
+          );
+          return;
+        }
+        names.push(found.target.name);
+        if (this.#isSelf(sessionId, found.target)) {
+          continue;
+        }
+        const live = found.kind === "attached" ? this.#attachments.attachedSession(found.target.sessionId) : void 0;
+        candidates2.push(
+          live !== void 0 ? candidate(live) : {
+            sessionId: `identity:${found.target.identity ?? found.target.name}`,
+            name: found.target.name,
+            roles: [],
+            attached: false,
+            headroom: true
+          }
+        );
+      }
+      target = names.join(", ");
+    }
+    const chosen = fanOutRecipients(
+      "roles" in to ? { kind: "roles", roles: to.roles } : { kind: "all" },
+      candidates2,
+      defined2
+    );
+    if (chosen.unknownRoles.length > 0) {
+      fail(recipientsLine(chosen, defined2));
+      return;
+    }
+    const multicastId = newMulticastId();
+    const result = {
+      id: multicastId,
+      target,
+      recipients: chosen.recipients.map((recipient) => recipient.name),
+      skipped: chosen.skipped.map(skipText),
+      line: recipientsLine(chosen, defined2)
+    };
+    if (chosen.recipients.length === 0) {
+      this.#log(`multicast (${target}): no recipient`);
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sessionSend: { status: "multicast", multicast: result }
+      });
+      return;
+    }
+    const handOff = await this.#handOffFor(connection, request, chosen.recipients.length, fail);
+    if (handOff === null) {
+      return;
+    }
+    const received = /* @__PURE__ */ new Set();
+    for (const recipient of chosen.recipients) {
+      received.add(recipient.sessionId);
+      const identity = this.#identities.get(recipient.sessionId)?.id;
+      if (identity !== void 0) {
+        received.add(identity);
+      }
+    }
+    const sender = this.#peerSender(sessionId, connection);
+    this.#multicasts.add({
+      id: multicastId,
+      from: {
+        sessionId,
+        ...sender.identity !== void 0 && { identity: sender.identity },
+        name: sender.name
+      },
+      recipients: received,
+      target,
+      ..."roles" in to && { roles: to.roles }
+    });
+    const role = "roles" in to ? namedRole(to.roles) : void 0;
+    const sentAt = Date.now();
+    for (const recipient of chosen.recipients) {
+      const session = this.#attachments.attachedSession(recipient.sessionId);
+      if (session === void 0) {
+        continue;
+      }
+      this.#write(session.connection, {
+        type: "event",
+        event: {
+          type: "session-message",
+          from: sender,
+          text: request.text,
+          sentAt,
+          ...handOff,
+          multicast: {
+            id: multicastId,
+            target,
+            recipients: result.recipients,
+            skipped: result.skipped
+          },
+          ...role !== void 0 && recipient.roles.includes(role) && { role }
+        }
+      });
+    }
+    this.#log(`multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s)`);
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      sessionSend: { status: "multicast", multicast: result }
+    });
+  }
+  /**
+   * An answer to a multicast (the loop guard): it goes to the multicast's
+   * sender only, whatever `to` says, and is never fanned out again. Only a
+   * session the multicast went to answers it.
+   */
+  async #multicastAnswer(connection, request, replyTo, fail) {
+    const { id, sessionId } = request;
+    const record2 = this.#multicasts.get(replyTo);
+    if (record2 === void 0) {
+      fail(
+        `no multicast ${replyTo} is known (they are kept for a week, and a sidecar restart forgets them); send to its sender by name`
+      );
+      return;
+    }
+    const self = this.#identities.get(sessionId)?.id;
+    if (!record2.recipients.has(sessionId) && (self === void 0 || !record2.recipients.has(self))) {
+      fail(`multicast ${replyTo} was not sent to this session`);
+      return;
+    }
+    const handOff = await this.#handOffFor(connection, request, 1, fail);
+    if (handOff === null) {
+      return;
+    }
+    const event = {
+      type: "session-message",
+      from: this.#peerSender(sessionId, connection),
+      text: request.text,
+      sentAt: Date.now(),
+      ...handOff,
+      replyTo
+    };
+    this.#deliverToPeer(
+      connection,
+      id,
+      {
+        ...record2.from.identity !== void 0 && { identity: record2.from.identity },
+        name: record2.from.name,
+        sessionId: record2.from.sessionId
+      },
+      event,
+      request.hold,
+      fail,
+      replyTo
+    );
   }
   /**
    * A hand-off's files, or a chunk of one, for an attached session. The id
@@ -56541,7 +57147,8 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true, handOff });
         return;
       }
-      const chunk2 = await this.#handOffs.fetch(request.handOff, request.file, request.offset);
+      const by = this.#identities.get(sessionId)?.id ?? sessionId;
+      const chunk2 = await this.#handOffs.fetch(request.handOff, request.file, request.offset, by);
       this.#write(connection, { type: "response", id, ok: true, chunk: chunk2 });
     } catch (error2) {
       this.#respond(connection, id, "transfer-failed", error2);
@@ -56620,6 +57227,10 @@ var SidecarServer = class {
         ...(() => {
           const facts = this.factsOf(attached.sessionId);
           return facts === void 0 ? {} : { facts };
+        })(),
+        ...(() => {
+          const issues = this.#roleFitIssues(attached.sessionId);
+          return issues.length === 0 ? {} : { roleFit: issues.map(roleFitText) };
         })(),
         ...asking !== void 0 && attached.sessionId === asking && { self: true }
       };
@@ -57618,7 +58229,7 @@ var StatusBoard = class {
 };
 
 // src/sidecar/stickers.ts
-import { createHash as createHash5, randomBytes as randomBytes16 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes17 } from "node:crypto";
 import { lstat as lstat7, mkdtemp as mkdtemp2, readFile as readFile7, rm as rm9, stat as stat9, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path20 from "node:path";
@@ -58540,7 +59151,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes16(9).toString("base64url");
+      const id = randomBytes17(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -58557,7 +59168,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes16(9).toString("base64url");
+      const id = randomBytes17(9).toString("base64url");
       stash.store.add({
         id,
         command,

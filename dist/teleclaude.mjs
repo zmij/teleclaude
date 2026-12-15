@@ -9004,6 +9004,67 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
+// src/shared/session-filter.ts
+var FILTER_KEYS = [
+  "os",
+  "arch",
+  "harness",
+  "mode",
+  "service",
+  "model",
+  "capability"
+];
+var VALUE = /^[^\s=,|]{1,64}$/;
+var MAX_CONDITIONS = 16;
+function parseFilter(value, where) {
+  const parts = [];
+  const add = /* @__PURE__ */ __name((text2, at) => {
+    if (typeof text2 !== "string") {
+      throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
+    }
+    parts.push(...text2.split(","));
+  }, "add");
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      add(item, `${where}[${index}]`);
+    }
+  } else {
+    add(value, where);
+  }
+  const conditions = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (part === "") {
+      continue;
+    }
+    const equals = part.indexOf("=");
+    if (equals <= 0) {
+      throw new Error(`${where}: "${part}" is not a condition (key=value, such as os=darwin)`);
+    }
+    const key = part.slice(0, equals).trim().toLowerCase();
+    if (!FILTER_KEYS.includes(key)) {
+      throw new Error(`${where}: "${key}" is not a key (${FILTER_KEYS.join(", ")})`);
+    }
+    const values = part.slice(equals + 1).split("|").map((item) => item.trim().toLowerCase());
+    for (const item of values) {
+      if (!VALUE.test(item)) {
+        throw new Error(
+          `${where}: "${part}" needs a value after = (no spaces; alternatives separated by |)`
+        );
+      }
+    }
+    conditions.push({ key, values: [...new Set(values)] });
+  }
+  if (conditions.length === 0) {
+    throw new Error(`${where} names no condition (such as os=darwin or capability=xcode)`);
+  }
+  if (conditions.length > MAX_CONDITIONS) {
+    throw new Error(`${where}: at most ${MAX_CONDITIONS} conditions`);
+  }
+  return conditions;
+}
+__name(parseFilter, "parseFilter");
+
 // src/shared/share.ts
 import { execFile } from "node:child_process";
 import { lstat, open, rm as rm2 } from "node:fs/promises";
@@ -12203,7 +12264,16 @@ function parseRoles(value, where, baseDir) {
     const fields = entry === null ? {} : expectMap2(entry, at);
     rejectUnknownKeys(
       fields,
-      ["dispatch", "offline", "pick", "instructions", "instructions-file", "tools"],
+      [
+        "dispatch",
+        "offline",
+        "pick",
+        "instructions",
+        "instructions-file",
+        "tools",
+        "require",
+        "prefer"
+      ],
       at
     );
     const dispatch = fields.dispatch ?? (builtIn ? FRONT_DESK_DEFINITION.dispatch : void 0);
@@ -12223,8 +12293,23 @@ function parseRoles(value, where, baseDir) {
     }
     const instructions = parseInstructionsSource(fields, at, baseDir);
     const tools = fields.tools === void 0 || fields.tools === null ? void 0 : parseRoleTools(fields.tools, `${at}.tools`);
+    const conditions = /* @__PURE__ */ __name((key) => {
+      const given = fields[key];
+      if (given === void 0 || given === null) {
+        return void 0;
+      }
+      try {
+        return parseFilter(given, `${at}.${key}`);
+      } catch (error) {
+        throw new ConfigError(error.message);
+      }
+    }, "conditions");
+    const require2 = conditions("require");
+    const prefer = conditions("prefer");
     defined.set(name, {
       dispatch,
+      ...require2 !== void 0 && { require: require2 },
+      ...prefer !== void 0 && { prefer },
       ...offline !== void 0 && { offline },
       ...pick !== void 0 && { pick },
       ...instructions !== void 0 && { instructions },
@@ -12489,6 +12574,43 @@ __name(checkRouteRoles, "checkRouteRoles");
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
+// src/shared/session-facts.ts
+var MAX_CAPABILITIES = 32;
+var CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+function parseCapabilities(value, where = "capabilities") {
+  let items;
+  if (typeof value === "string") {
+    items = value.split(",");
+  } else if (Array.isArray(value)) {
+    items = value;
+  } else {
+    throw new Error(`${where} must be a list of names, or names separated by commas`);
+  }
+  const names = [];
+  for (const item of items) {
+    if (typeof item !== "string") {
+      throw new Error(`${where} must be a list of names`);
+    }
+    const name = item.trim().toLowerCase();
+    if (name === "") {
+      continue;
+    }
+    if (!CAPABILITY_NAME.test(name)) {
+      throw new Error(
+        `${where}: "${item.trim()}" is not a capability (lower-case letters, digits, ., _ and -, up to 32)`
+      );
+    }
+    if (!names.includes(name)) {
+      names.push(name);
+    }
+  }
+  if (names.length > MAX_CAPABILITIES) {
+    throw new Error(`${where}: at most ${MAX_CAPABILITIES} capabilities`);
+  }
+  return names;
+}
+__name(parseCapabilities, "parseCapabilities");
 
 // src/shared/spawn.ts
 var SPAWN_LIFETIMES = ["persistent", "transient"];
@@ -12869,10 +12991,10 @@ async function connectOrStart(options) {
         continue;
       }
       if (scoped && exited.code !== null) {
-        const failure = classifyScopeFailure(await readFrom(options.logPath, logStart));
-        if (failure === "exists") {
+        const failure2 = classifyScopeFailure(await readFrom(options.logPath, logStart));
+        if (failure2 === "exists") {
           existing = true;
-        } else if (failure === "systemd-run") {
+        } else if (failure2 === "systemd-run") {
           await fallBack(`systemd-run exited with code ${exited.code}`);
           continue;
         }
@@ -15517,6 +15639,413 @@ ${outcome ?? ""}`;
   }
 };
 
+// src/wrapper/harness-commands.ts
+var MAX_FAILURE = 400;
+var PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$/;
+function managedElsewhere(plugin) {
+  return plugin.id.endsWith("@builtin") || plugin.scope === "synced";
+}
+__name(managedElsewhere, "managedElsewhere");
+function isTeleclaude(plugin) {
+  return plugin.id.split("@")[0] === "teleclaude";
+}
+__name(isTeleclaude, "isTeleclaude");
+function keptHere(plugin) {
+  if (isTeleclaude(plugin)) {
+    return "teleclaude carries this chat: disabling or removing it here would cut the chat off (do it in a terminal)";
+  }
+  if (managedElsewhere(plugin)) {
+    return `${plugin.id} comes with Claude Code`;
+  }
+  return void 0;
+}
+__name(keptHere, "keptHere");
+function harnessCommand(message) {
+  const reload = /^\/reload[-_](plugins|skills)(@\w+)?\s*$/i.exec(message.text.trim());
+  if (reload !== null) {
+    return { kind: "reload", what: reload[1]?.toLowerCase() === "skills" ? "skills" : "plugins" };
+  }
+  const command = message.command;
+  if (command === void 0) {
+    return void 0;
+  }
+  const args = command.args.trim().split(/\s+/).filter(Boolean);
+  if (command.name !== "plugin" && command.name !== "plugins") {
+    return void 0;
+  }
+  if (args.length === 0) {
+    return { kind: "menu" };
+  }
+  const [op, name, ...rest] = args;
+  if (rest.length > 0 || name !== void 0 && !PLUGIN_NAME.test(name)) {
+    return { kind: "usage" };
+  }
+  if (op === "list" && name === void 0) {
+    return { kind: "list" };
+  }
+  if (op === "update") {
+    return name === void 0 || name === "all" ? { kind: "update" } : { kind: "update", name };
+  }
+  if ((op === "enable" || op === "disable") && name !== void 0) {
+    return { kind: op, name };
+  }
+  return { kind: "usage" };
+}
+__name(harnessCommand, "harnessCommand");
+function reloadPrompt(what) {
+  return `/reload-${what}`;
+}
+__name(reloadPrompt, "reloadPrompt");
+var HARNESS_USAGE = [
+  "Harness commands:",
+  "/reload_plugins (or /reload-plugins): reload the session's plugins",
+  "/reload_skills (or /reload-skills): reload its skills",
+  "/plugin (or /plugins): the plugins, with buttons to manage them",
+  "/plugin list: the installed plugins as text",
+  "/plugin update [name|all]: update from their marketplaces",
+  "/plugin enable <name>, /plugin disable <name>"
+].join("\n");
+async function listPlugins(cli) {
+  const result = await cli.run(["plugin", "list", "--json"]);
+  if (result.code !== 0) {
+    throw new Error(failure("claude plugin list", result));
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new Error("claude plugin list gave no list");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("claude plugin list gave no list");
+  }
+  const plugins = [];
+  for (const entry of parsed) {
+    const value = entry;
+    if (value === null || typeof value !== "object" || typeof value.id !== "string") {
+      continue;
+    }
+    plugins.push({
+      id: value.id,
+      version: typeof value.version === "string" ? value.version : "unknown",
+      enabled: value.enabled === true,
+      scope: typeof value.scope === "string" ? value.scope : "user"
+    });
+  }
+  return plugins;
+}
+__name(listPlugins, "listPlugins");
+function pluginListText(plugins) {
+  if (plugins.length === 0) {
+    return "No plugins installed.";
+  }
+  const lines = plugins.map(
+    (plugin) => `${plugin.enabled ? "\u25CF" : "\u25CB"} ${plugin.id} ${plugin.version === "unknown" ? "" : `${plugin.version} `}(${plugin.scope}${plugin.enabled ? "" : ", disabled"})`
+  );
+  return `Installed plugins:
+${lines.join("\n")}`;
+}
+__name(pluginListText, "pluginListText");
+function findPlugin(plugins, name) {
+  const exact = plugins.find((plugin) => plugin.id === name);
+  if (exact !== void 0) {
+    return exact;
+  }
+  const short = plugins.filter((plugin) => plugin.id.split("@")[0] === name);
+  return short.length === 1 ? short[0] : void 0;
+}
+__name(findPlugin, "findPlugin");
+async function updatePlugins(cli, name) {
+  const plugins = await listPlugins(cli);
+  let targets;
+  if (name === void 0) {
+    targets = plugins.filter((plugin) => !managedElsewhere(plugin));
+  } else {
+    const found = findPlugin(plugins, name);
+    if (found === void 0) {
+      return { text: `No installed plugin is called ${name}: see /plugin.`, updated: false };
+    }
+    if (managedElsewhere(found)) {
+      return {
+        text: `${found.id} comes with Claude Code: it isn't updated from here.`,
+        updated: false
+      };
+    }
+    targets = [found];
+  }
+  if (targets.length === 0) {
+    return { text: "No plugins to update.", updated: false };
+  }
+  const lines = [];
+  const marketplaces = await cli.run(["plugin", "marketplace", "update"]);
+  if (marketplaces.code !== 0) {
+    lines.push(`\u26A0\uFE0F ${failure("Updating the marketplaces", marketplaces)}`);
+  }
+  let updated = false;
+  for (const plugin of targets) {
+    const result = await cli.run(["plugin", "update", plugin.id]);
+    if (result.code !== 0) {
+      lines.push(`\u26A0\uFE0F ${plugin.id}: ${failure("update", result)}`);
+      continue;
+    }
+    updated = true;
+    lines.push(`\u2713 ${plugin.id}: ${firstLine(result.stdout) || "updated"}`);
+  }
+  const after = await listPlugins(cli).catch(() => void 0);
+  if (after !== void 0) {
+    for (const plugin of targets) {
+      const now = after.find((entry) => entry.id === plugin.id);
+      if (now !== void 0 && now.version !== plugin.version) {
+        lines.push(`${plugin.id}: ${plugin.version} \u2192 ${now.version}`);
+      }
+    }
+  }
+  return { text: lines.join("\n"), updated };
+}
+__name(updatePlugins, "updatePlugins");
+async function updateMarketplaces(cli) {
+  const result = await cli.run(["plugin", "marketplace", "update"]);
+  return result.code === 0 ? `\u2713 Marketplaces updated${firstLine(result.stdout) === "" ? "." : `: ${firstLine(result.stdout)}`}` : `\u26A0\uFE0F ${failure("Updating the marketplaces", result)}`;
+}
+__name(updateMarketplaces, "updateMarketplaces");
+async function uninstallPlugin(cli, name) {
+  const plugins = await listPlugins(cli);
+  const found = findPlugin(plugins, name);
+  if (found === void 0) {
+    return { text: `No installed plugin is called ${name}: see /plugin.`, changed: false };
+  }
+  const kept = keptHere(found);
+  if (kept !== void 0) {
+    return { text: `Not uninstalled: ${kept}.`, changed: false };
+  }
+  const scope2 = ["user", "project", "local"].includes(found.scope) ? found.scope : "user";
+  const result = await cli.run(["plugin", "uninstall", found.id, "--scope", scope2]);
+  if (result.code !== 0) {
+    return { text: `\u26A0\uFE0F ${found.id}: ${failure("uninstall", result)}`, changed: false };
+  }
+  return { text: `\u2713 ${found.id} uninstalled.`, changed: true };
+}
+__name(uninstallPlugin, "uninstallPlugin");
+async function setPluginEnabled(cli, name, enable) {
+  const plugins = await listPlugins(cli);
+  const found = findPlugin(plugins, name);
+  if (found === void 0) {
+    return { text: `No installed plugin is called ${name}: see /plugin.`, changed: false };
+  }
+  if (found.enabled === enable) {
+    return { text: `${found.id} is already ${enable ? "enabled" : "disabled"}.`, changed: false };
+  }
+  const kept = enable ? void 0 : keptHere(found);
+  if (kept !== void 0) {
+    return { text: `Not disabled: ${kept}.`, changed: false };
+  }
+  const result = await cli.run(["plugin", enable ? "enable" : "disable", found.id]);
+  if (result.code !== 0) {
+    return {
+      text: `\u26A0\uFE0F ${found.id}: ${failure(enable ? "enable" : "disable", result)}`,
+      changed: false
+    };
+  }
+  return { text: `\u2713 ${found.id} ${enable ? "enabled" : "disabled"}.`, changed: true };
+}
+__name(setPluginEnabled, "setPluginEnabled");
+function firstLine(text2) {
+  return (text2.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
+}
+__name(firstLine, "firstLine");
+function failure(what, result) {
+  const said = firstLine(result.stderr) || firstLine(result.stdout);
+  return `${what} failed (exit ${result.code})${said === "" ? "" : `: ${said}`}`;
+}
+__name(failure, "failure");
+
+// src/wrapper/plugin-menu.ts
+var PLUGIN_MENU_PREFIX = "plg:";
+var PluginMenu = class {
+  static {
+    __name(this, "PluginMenu");
+  }
+  #deps;
+  /** The current menu's number: presses under an earlier one are ignored. */
+  #n = 0;
+  #messageId;
+  #plugins = [];
+  /** One action at a time. */
+  #busy = Promise.resolve();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Opens a new menu at its top (the previous one stops answering). */
+  open() {
+    return this.#serial(async () => {
+      this.#n += 1;
+      this.#messageId = void 0;
+      const view = await this.#view({ kind: "top" });
+      this.#messageId = await this.#deps.send(view.text, view.buttons ?? []);
+    });
+  }
+  /** A press under the menu's message; false when the label isn't the menu's. */
+  onPress(label) {
+    if (!label.startsWith(PLUGIN_MENU_PREFIX)) {
+      return false;
+    }
+    const match = /^plg:(\d+):([a-z-]+)(?::(\d+))?$/.exec(label);
+    if (match === null || Number(match[1]) !== this.#n || this.#messageId === void 0) {
+      return true;
+    }
+    const action = match[2] ?? "";
+    const index = match[3] === void 0 ? void 0 : Number(match[3]);
+    void this.#serial(
+      () => this.#act(action, index).catch(async (error) => {
+        const messageId = this.#messageId;
+        if (messageId !== void 0) {
+          await this.#deps.edit(messageId, `\u26A0\uFE0F ${error.message}`, [
+            [this.#button("Back", "top"), this.#button("Close", "close")]
+          ]);
+        }
+      })
+    );
+    return true;
+  }
+  async #act(action, index) {
+    const messageId = this.#messageId;
+    if (messageId === void 0) {
+      return;
+    }
+    const plugin = index === void 0 ? void 0 : this.#plugins[index];
+    let page = { kind: "top" };
+    let note2;
+    switch (action) {
+      case "top":
+        break;
+      case "close":
+        this.#n += 1;
+        await this.#deps.edit(messageId, "Plugins: closed.", void 0);
+        return;
+      case "markets":
+        note2 = await updateMarketplaces(this.#deps.cli);
+        break;
+      case "reload":
+        this.#deps.reload();
+        note2 = "Reloading the session's plugins.";
+        if (plugin !== void 0) {
+          page = { kind: "plugin", id: plugin.id };
+        }
+        break;
+      case "open":
+      case "update":
+      case "toggle":
+      case "uninstall":
+      case "confirm": {
+        if (plugin === void 0) {
+          break;
+        }
+        page = { kind: "plugin", id: plugin.id };
+        if (action === "update") {
+          note2 = (await updatePlugins(this.#deps.cli, plugin.id)).text;
+        } else if (action === "toggle") {
+          note2 = (await setPluginEnabled(this.#deps.cli, plugin.id, !plugin.enabled)).text;
+        } else if (action === "uninstall") {
+          page = { kind: "confirm-uninstall", id: plugin.id };
+        } else if (action === "confirm") {
+          const result = await uninstallPlugin(this.#deps.cli, plugin.id);
+          note2 = result.text;
+          if (result.changed) {
+            page = { kind: "top" };
+          }
+        }
+        break;
+      }
+      default:
+        return;
+    }
+    const view = await this.#view(page, note2);
+    await this.#deps.edit(messageId, view.text, view.buttons);
+  }
+  /** A page's text and buttons, from the installed list as it is now. */
+  async #view(page, note2) {
+    const head = note2 === void 0 || note2 === "" ? "" : `${note2}
+
+`;
+    try {
+      this.#plugins = await listPlugins(this.#deps.cli);
+    } catch (error) {
+      return {
+        text: `${head}\u26A0\uFE0F ${error.message}`,
+        buttons: [[this.#button("Try again", "top"), this.#button("Close", "close")]]
+      };
+    }
+    const index = page.kind === "top" ? -1 : this.#plugins.findIndex((plugin2) => plugin2.id === page.id);
+    const plugin = index < 0 ? void 0 : this.#plugins[index];
+    if (plugin === void 0) {
+      return this.#top(head);
+    }
+    if (page.kind === "confirm-uninstall") {
+      return {
+        text: `${head}Uninstall ${plugin.id} (${plugin.scope})? Its data folder goes too.`,
+        buttons: [
+          [this.#button("Yes, uninstall", "confirm", index), this.#button("Back", "open", index)]
+        ]
+      };
+    }
+    const kept = keptHere(plugin);
+    const actions = [];
+    if (!managedElsewhere(plugin)) {
+      actions.push(this.#button("Update", "update", index));
+    }
+    if (!plugin.enabled) {
+      actions.push(this.#button("Enable", "toggle", index));
+    } else if (kept === void 0) {
+      actions.push(this.#button("Disable", "toggle", index));
+    }
+    if (kept === void 0) {
+      actions.push(this.#button("Uninstall", "uninstall", index));
+    }
+    const lines = [
+      `${head}${plugin.id}`,
+      `Version: ${plugin.version}`,
+      `Scope: ${plugin.scope}`,
+      `State: ${plugin.enabled ? "enabled" : "disabled"}`,
+      ...kept === void 0 ? [] : [`(${kept}.)`]
+    ];
+    return {
+      text: lines.join("\n"),
+      buttons: [
+        ...actions.length === 0 ? [] : [actions],
+        [this.#button("Reload plugins", "reload", index), this.#button("Back", "top")]
+      ]
+    };
+  }
+  #top(head) {
+    const rows = this.#plugins.map((plugin, index) => [
+      this.#button(
+        `${plugin.enabled ? "\u25CF" : "\u25CB"} ${plugin.id}${plugin.version === "unknown" ? "" : ` ${plugin.version}`}`,
+        "open",
+        index
+      )
+    ]);
+    return {
+      text: `${head}Plugins: ${this.#plugins.length} installed (\u25CF enabled, \u25CB disabled). Pick one to manage it.`,
+      buttons: [
+        ...rows,
+        [this.#button("Update marketplaces", "markets"), this.#button("Reload plugins", "reload")],
+        [this.#button("Close", "close")]
+      ]
+    };
+  }
+  #button(text2, action, index) {
+    return {
+      text: text2,
+      label: `${PLUGIN_MENU_PREFIX}${this.#n}:${action}${index === void 0 ? "" : `:${index}`}`
+    };
+  }
+  #serial(task) {
+    const next = this.#busy.then(task, task);
+    this.#busy = next.catch(() => void 0);
+    return next;
+  }
+};
+
 // src/wrapper/stall.ts
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
   "Read",
@@ -16187,6 +16716,19 @@ var Conversation = class {
   constructor(deps, options) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
+    const cli = deps.plugins;
+    if (cli !== void 0) {
+      this.#pluginMenu = new PluginMenu({
+        cli,
+        send: /* @__PURE__ */ __name(async (text2, buttons) => (await deps.out.send(text2, { silent: true, buttons }))?.[0], "send"),
+        edit: /* @__PURE__ */ __name((messageId, text2, buttons) => deps.out.edit(
+          messageId,
+          text2,
+          buttons === void 0 ? { removeButtons: true } : { buttons }
+        ), "edit"),
+        reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload")
+      });
+    }
     this.#progress = options.progress;
     this.#drafts = options.drafts ?? true;
     this.#asks = new Asks({
@@ -16425,6 +16967,14 @@ var Conversation = class {
       this.#resolveCut(recover[2] === "continue" ? "continue" : "drop");
       return;
     }
+    if (this.#pluginMenu?.onPress(event.label) === true) {
+      return;
+    }
+    const reload = /^harness:reload-(plugins|skills)$/.exec(event.label);
+    if (reload !== null) {
+      this.#take(reloadPrompt(reload[1] === "skills" ? "skills" : "plugins"));
+      return;
+    }
     const stop = /^stop:(\d+)$/.exec(event.label);
     if (stop !== null) {
       const turn = this.#turn;
@@ -16447,6 +16997,11 @@ var Conversation = class {
       this.#stop();
       return;
     }
+    const harness = harnessCommand(message);
+    if (harness !== void 0) {
+      this.#harness(harness);
+      return;
+    }
     let transcript;
     const media = message.media;
     if (media !== void 0 && (media.kind === "voice" || media.kind === "video_note") && media.transcript === void 0 && media.transcribable === true && message.messageId !== void 0) {
@@ -16459,6 +17014,10 @@ var Conversation = class {
     if (this.#asks.takeText(prompt)) {
       return;
     }
+    this.#take(prompt);
+  }
+  /** A prompt for claude: queued, and written once it is free. */
+  #take(prompt) {
     if (this.#queue.length >= MAX_QUEUED) {
       this.#enqueue(async () => {
         await this.#deps.out.send(
@@ -16493,6 +17052,76 @@ var Conversation = class {
     }
     this.#pump();
   }
+  /**
+   * A harness command of the owner's (harness-commands.ts): a reload goes to
+   * claude like a message (after the current turn, when one runs), plugin
+   * management runs the CLI, one command at a time.
+   */
+  #harness(command) {
+    if (command.kind === "reload") {
+      if (this.busy) {
+        this.#enqueue(async () => {
+          await this.#deps.out.send(`Reloading ${command.what} after the current turn.`, {
+            silent: true
+          });
+        });
+      }
+      this.#take(reloadPrompt(command.what));
+      return;
+    }
+    if (command.kind === "usage") {
+      this.#enqueue(async () => {
+        await this.#deps.out.send(HARNESS_USAGE, { silent: true });
+      });
+      return;
+    }
+    const cli = this.#deps.plugins;
+    if (cli === void 0) {
+      this.#enqueue(async () => {
+        await this.#deps.out.send("Plugin commands aren't available in this session.", {
+          silent: true
+        });
+      });
+      return;
+    }
+    if (command.kind === "menu") {
+      void this.#pluginMenu?.open().catch((error) => {
+        this.#deps.log(`the plugin menu failed: ${error.message}`);
+      });
+      return;
+    }
+    this.#pluginOps = this.#pluginOps.then(async () => {
+      let text2;
+      let offerReload = false;
+      try {
+        if (command.kind === "list") {
+          text2 = pluginListText(await listPlugins(cli));
+        } else if (command.kind === "update") {
+          const result = await updatePlugins(cli, command.name);
+          text2 = result.text;
+          offerReload = result.updated;
+        } else {
+          const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
+          text2 = result.text;
+          offerReload = result.changed;
+        }
+      } catch (error) {
+        text2 = `\u26A0\uFE0F ${error.message}`;
+      }
+      const buttons = offerReload ? [[{ text: "Reload plugins", label: "harness:reload-plugins" }]] : void 0;
+      this.#enqueue(async () => {
+        await this.#deps.out.send(
+          offerReload ? `${text2}
+The session uses it once its plugins are reloaded.` : text2,
+          { silent: true, ...buttons !== void 0 && { buttons } }
+        );
+      });
+    });
+  }
+  /** Plugin commands, one at a time. */
+  #pluginOps = Promise.resolve();
+  /** `/plugin`'s menu, when the session may manage plugins. */
+  #pluginMenu;
   /** Writes the next queued message when claude is free. */
   #pump() {
     if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0) {
@@ -18861,7 +19490,16 @@ var WrapperConfigError = class extends Error {
     __name(this, "WrapperConfigError");
   }
 };
-var TOP_KEYS = ["dir", "add-dirs", "claude", "harness", "model", "spawn", "teleclaude"];
+var TOP_KEYS = [
+  "dir",
+  "add-dirs",
+  "claude",
+  "harness",
+  "model",
+  "spawn",
+  "teleclaude",
+  "capabilities"
+];
 function parseWrapperConfig(text2, file, home) {
   let raw;
   try {
@@ -18890,6 +19528,16 @@ function parseWrapperConfig(text2, file, home) {
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
+  }
+  if (top.capabilities !== void 0 && top.capabilities !== null) {
+    try {
+      const capabilities = parseCapabilities(top.capabilities, "capabilities");
+      if (capabilities.length > 0) {
+        config.capabilities = capabilities;
+      }
+    } catch (error) {
+      fail(error.message);
+    }
   }
   if (top["add-dirs"] !== void 0) {
     config.addDirs = list2(top["add-dirs"], "add-dirs", fail).map(
@@ -19082,7 +19730,8 @@ function effectiveRun(run3, config, launchDir) {
     },
     provider,
     ...config?.model !== void 0 && { model: config.model },
-    ...config?.tiers !== void 0 && { tiers: config.tiers }
+    ...config?.tiers !== void 0 && { tiers: config.tiers },
+    ...config?.capabilities !== void 0 && { capabilities: config.capabilities }
   };
 }
 __name(effectiveRun, "effectiveRun");
@@ -19185,6 +19834,31 @@ function spawnClaude(request) {
   };
 }
 __name(spawnClaude, "spawnClaude");
+function pluginCli(claude, cwd, env) {
+  return {
+    run: /* @__PURE__ */ __name((args) => new Promise((resolve) => {
+      execFile3(
+        claude,
+        args,
+        {
+          cwd,
+          env: { ...process.env, ...env },
+          timeout: 5 * 6e4,
+          maxBuffer: 4 * 1024 * 1024
+        },
+        (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+          resolve({
+            code,
+            stdout: String(stdout),
+            stderr: error !== null && String(stderr) === "" ? error.message : String(stderr)
+          });
+        }
+      );
+    }), "run")
+  };
+}
+__name(pluginCli, "pluginCli");
 function claudeProcesses() {
   const table = systemProcessTable();
   return {
@@ -19499,7 +20173,15 @@ async function runWrapper(run3) {
     signal: controller.signal,
     onSpawn: takeSpawn,
     spawnDefault: effective.spawn.lifetime,
-    ...codexEnvironment !== void 0 && { env: codexEnvironment },
+    ...(codexEnvironment !== void 0 || effective.capabilities !== void 0) && {
+      env: {
+        ...codexEnvironment,
+        // What this instance has at hand, reported with each session's facts.
+        ...effective.capabilities !== void 0 && {
+          TELECLAUDE_CAPABILITIES: effective.capabilities.join(",")
+        }
+      }
+    },
     onPress: /* @__PURE__ */ __name((label) => codex?.onPress(label) ?? false, "onPress"),
     ended: /* @__PURE__ */ __name((session, running) => {
       if (sessions.get(session) === running) {
@@ -19654,7 +20336,8 @@ function startSession(common, spec) {
       log: log2,
       debug,
       persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist"),
-      processes: claudeProcesses()
+      processes: claudeProcesses(),
+      plugins: pluginCli(common.claude, spec.cwd, common.env)
     },
     {
       progress: common.progress,

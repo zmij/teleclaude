@@ -173,6 +173,8 @@ telegram:
         tools: # optional: its holders' tool rules, in Claude Code's permission rule syntax
           allow: [Read, "Bash(git status:*)"] # called without asking (where the session would ask)
           deny: [WebFetch, "Bash(git push:*)"] # never called
+        require: os=darwin # optional: what its holders must have: conditions on their facts and capabilities (a holder without them: you are told)
+        prefer: [capability=xcode, "mode=headless|interactive"] # optional: what they should have (told too, as a preference)
       reviewer:
         dispatch: pick
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
@@ -196,6 +198,17 @@ role until one attaches, `front-desk` gives it to the front desk, marked; unset,
 `instructions` and an optional `model`, as a triage route, run in an available session's plugin).
 Without `pick:`, or with `deterministic` and no `handler:`, you are told when the sidecar starts,
 and it routes as `first-available`; a chooser that fails tells you once and routes the same way.
+
+`require:` and `prefer:` say what a role's holders must, or should, have: conditions on their
+[facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,
+`harness` (its name, `claude-code`, or with its version), `mode`, `service`, `model` and
+`capability`; alternatives separated by `|` (`os=linux|darwin`), several conditions in a list or
+separated by commas (all of them count). The sidecar checks each holder whenever its roles, facts
+or model change, without a model: one that doesn't meet them is a warning to you in Telegram, once
+per session, role and condition while the sidecar runs (and again only after it met it in
+between, or after a sidecar restart), and a `⚠` line under it in `sessions` and `/teleclaude
+status`. Who gets the role's work doesn't change: give the role to another session, or change the
+conditions.
 A route names a session or a role, never both. The details are in
 [Routing: roles](routing.md#roles). A role you remove from here is dropped from the sessions
 holding it, and they and you are told when they attach; a route naming a role this section does
@@ -637,6 +650,10 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
 - The plugin's `permissionRelay` option (off by default) installs the hooks the
   [permission relay](permission-relay.md) needs; the bot's `permission-relay` turns it on for
   that bot. Both are needed.
+- The plugin's `capabilities` option: what this machine and user have at hand, names separated by
+  commas (`codex, xcode`), reported with each session's [facts](routing.md#session-facts) and
+  checked against roles' `require:` and `prefer:`. Put it in the user's settings for every session
+  there; never a secret or a path to one. A wrapper adds its config's `capabilities:`.
 - The plugin's `promptFormat` option (`envelope` by default) hands every event (messages, button
   presses, polls, reactions, app and command requests, widget requests, GitHub events, messages
   from other sessions, ...) to the session, helper agents and triage models alike as a structured
