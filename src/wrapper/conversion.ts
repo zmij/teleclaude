@@ -1376,11 +1376,9 @@ export class Conversation {
       } else {
         this.#recovered();
         if (failed) {
-          const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+          const text = turnErrorText(record);
           this.#enqueue(async () => {
-            await this.#deps.out.send(`⚠️ The turn ended with an error (${subtype}).`, {
-              silent: true,
-            });
+            await this.#deps.out.send(text, { silent: true });
           });
         }
       }
@@ -2135,4 +2133,25 @@ function contentBlocks(record: Record<string, unknown>): ContentBlock[] {
   return content.filter(
     (block): block is ContentBlock => block !== null && typeof block === "object",
   );
+}
+
+/** Longest error text from a result shown in Telegram. */
+const MAX_TURN_ERROR = 500;
+
+/**
+ * What the owner is told about a turn that ended with an error: its subtype,
+ * or, for one claude marks `success` but an error (`is_error`, as an error from
+ * the model's API comes), the error's own text from `result`.
+ */
+export function turnErrorText(record: Record<string, unknown>): string {
+  const subtype = typeof record.subtype === "string" ? record.subtype : "error";
+  if (subtype !== "success") {
+    return `⚠️ The turn ended with an error (${subtype}).`;
+  }
+  const result = typeof record.result === "string" ? record.result.trim() : "";
+  if (result === "") {
+    return "⚠️ The turn ended with an error.";
+  }
+  const shown = result.length > MAX_TURN_ERROR ? `${result.slice(0, MAX_TURN_ERROR)}…` : result;
+  return `⚠️ The turn ended with an error: ${shown}`;
 }

@@ -486,6 +486,26 @@ describe("Conversation", () => {
     expect(out.sent.at(-1)?.text).toBe("⚠️ The turn ended with an error (error_max_turns).");
   });
 
+  it("a turn marked success but an error shows the error's text", async () => {
+    const { out, conversation } = setup();
+    conversation.onOutput(assistant(text("trying")));
+    conversation.onOutput(
+      result({ subtype: "success", is_error: true, result: "API Error: 400 model not found" }),
+    );
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toBe(
+      "⚠️ The turn ended with an error: API Error: 400 model not found",
+    );
+  });
+
+  it("a turn marked success but an error with no text says only that", async () => {
+    const { out, conversation } = setup();
+    conversation.onOutput(assistant(text("trying")));
+    conversation.onOutput(result({ subtype: "success", is_error: true }));
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toBe("⚠️ The turn ended with an error.");
+  });
+
   it("transcribes a voice message before passing it on", async () => {
     const { out, stdin, conversation } = setup();
     out.transcript = "turn the lights off";
