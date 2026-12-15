@@ -30,9 +30,10 @@ import {
  *
  * Each hand-off is a folder named by a random id, with the files under safe
  * names and its record (`.hand-off.json`, which no safe name can be). It goes
- * when the session it was given to has fetched every file's contents, or
- * after {@link HAND_OFF_TTL_MS}, whichever is first: a session that opens the
- * copies by their paths leaves them for the week.
+ * when the session it was given to has fetched every file's contents (for a
+ * multicast, every one of its recipients), or after {@link HAND_OFF_TTL_MS},
+ * whichever is first: a session that opens the copies by their paths leaves
+ * them for the week.
  *
  * The folder is private to the sidecar's user, or, for a bot shared with
  * other OS users, in the shared folder and readable by its group: every
@@ -59,8 +60,12 @@ export interface HandOffFolder {
 interface HandOffRecord {
   createdAt: number;
   files: { name: string; size: number }[];
-  /** The indexes of files whose contents were fetched to the end. */
+  /** The indexes of files whose contents were fetched to the end (one recipient). */
   fetched: number[];
+  /** How many sessions it was given to (a multicast's recipients); absent: one. */
+  recipients?: number;
+  /** With several recipients: the files each of them fetched to the end, by who fetched. */
+  fetchedBy?: Record<string, number[]>;
 }
 
 /** A file to hand over: the file to copy (already checked by the caller) and its name. */
@@ -100,8 +105,10 @@ export class HandOffs {
   /**
    * Copies the files into a new hand-off; returns it. A folder, anything but
    * a regular file, or a file over 50 MB is refused, and nothing is kept.
+   * `recipients`: how many sessions it goes to (a multicast's), each of which
+   * may fetch the files before it goes.
    */
-  async create(sources: readonly HandOffSource[]): Promise<HandOffInfo> {
+  async create(sources: readonly HandOffSource[], recipients = 1): Promise<HandOffInfo> {
     if (sources.length < 1 || sources.length > MAX_SESSION_FILES) {
       throw new Error(`a message hands over 1 to ${MAX_SESSION_FILES} files`);
     }
@@ -133,6 +140,7 @@ export class HandOffs {
         createdAt: this.#now(),
         files: files.map(({ name, size }) => ({ name, size })),
         fetched: [],
+        ...(recipients > 1 && { recipients, fetchedBy: {} }),
       };
       await writeFile(path.join(dir, RECORD), JSON.stringify(record), { mode: 0o600 });
       return { id, files };
@@ -153,9 +161,15 @@ export class HandOffs {
 
   /**
    * A chunk of a hand-off's file from an offset (base64), and whether it ends
-   * the file. Once every file was fetched to its end, the hand-off goes.
+   * the file. Once every file was fetched to its end (by every recipient, for
+   * a hand-off with several: `by` names who fetches), the hand-off goes.
    */
-  async fetch(id: string, index: number, offset: number): Promise<{ data: string; eof: boolean }> {
+  async fetch(
+    id: string,
+    index: number,
+    offset: number,
+    by = "",
+  ): Promise<{ data: string; eof: boolean }> {
     const { dir, record } = await this.#read(id);
     const file = record.files[index];
     if (file === undefined) {
@@ -173,15 +187,43 @@ export class HandOffs {
       await handle.close();
     }
     const eof = offset + length >= file.size;
-    if (eof && !record.fetched.includes(index)) {
-      record.fetched.push(index);
-      if (record.fetched.length >= record.files.length) {
-        await rm(dir, { recursive: true, force: true });
-      } else {
-        await writeFile(path.join(dir, RECORD), JSON.stringify(record), { mode: 0o600 });
-      }
+    if (eof) {
+      await this.#fetched(dir, record, index, by);
     }
     return { data: buffer.toString("base64"), eof };
+  }
+
+  /**
+   * Records that `by` fetched a file to its end; removes the hand-off once
+   * every recipient has every file.
+   */
+  async #fetched(dir: string, record: HandOffRecord, index: number, by: string): Promise<void> {
+    const recipients = record.recipients ?? 1;
+    let done: boolean;
+    if (recipients <= 1) {
+      if (record.fetched.includes(index)) {
+        return;
+      }
+      record.fetched.push(index);
+      done = record.fetched.length >= record.files.length;
+    } else {
+      const fetchedBy = record.fetchedBy ?? {};
+      const mine = fetchedBy[by] ?? [];
+      if (mine.includes(index)) {
+        return;
+      }
+      fetchedBy[by] = [...mine, index];
+      record.fetchedBy = fetchedBy;
+      const complete = Object.values(fetchedBy).filter(
+        (indexes) => indexes.length >= record.files.length,
+      ).length;
+      done = complete >= recipients;
+    }
+    if (done) {
+      await rm(dir, { recursive: true, force: true });
+    } else {
+      await writeFile(path.join(dir, RECORD), JSON.stringify(record), { mode: 0o600 });
+    }
   }
 
   /** Removes the expired hand-offs; returns how many went. */

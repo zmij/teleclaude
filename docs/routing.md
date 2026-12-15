@@ -34,6 +34,20 @@ into its project's `.teleclaude/inbox/<id>/`. A copy is kept a week, or until a 
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
 
+**Multicast:** `session_send` to a role (`to: "role:coder"`, `"role:coder,design"`, or
+`"role:generic"` for the sessions with no role) or to a list of sessions (`to: ["coder",
+"design"]`) sends one message to each recipient, the sender excluded
+([design](design/fan-out.md#multicast-between-sessions)). As with `@all`, the sessions attached and
+within their usage limits get it; away and out-of-usage ones are skipped, not held, and the sender
+gets the recipients line (`Sent to 2: alpha, beta. Skipped: qa (away).`). Each copy carries the
+multicast's id (`mc-…`), what it was sent to and who else got it; one role named, its holders get
+it as that role. Files go with it as one copy for all of them, kept until every recipient on
+another host has fetched it (or the week is up). A recipient answers with `reply_to` set to the
+id: the answer goes to the multicast's sender only (held while it is away), whatever `to` says, so
+answers are never multicast again. The sidecar keeps multicasts in memory for a week: after a
+restart an answer names the sender instead. `sessions` with `role` lists a role's holders
+(`generic`: the sessions with no role), each marked when it is out of usage.
+
 ### Session facts
 
 Each session reports what it is and where it runs when it attaches: its OS, arch and OS version,
@@ -439,8 +453,9 @@ telegram:
 Not built yet ([#225](https://github.com/zmij/teleclaude/issues/225)):
 
 - **Fan-out, beyond your private chat:** `@all` in groups (the group watch) and the attribution of
-  its answers there, `session_send` to `role:<name>`, and a role's `response:` (`each` or `collect`) for its
-  `all` dispatch ([design](design/fan-out.md); [#262](https://github.com/zmij/teleclaude/issues/262)).
+  its answers there, and a role's `response:` (`each` or `collect`) for its `all` dispatch,
+  `@all:<role>` and a multicast to it ([design](design/fan-out.md);
+  [#262](https://github.com/zmij/teleclaude/issues/262)).
 - **`pass_to` and `/pass`:** a session or you hand a message or conversation to another session,
   and later messages in it follow; a session may refuse what was passed to it.
 - **`/bind`:** bind a group's forum topic to a session from a keyboard.

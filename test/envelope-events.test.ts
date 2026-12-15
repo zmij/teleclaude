@@ -399,6 +399,20 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   [
+    "session-message",
+    sessionMessageEvent(
+      "tcldbot",
+      {
+        from: { identity: "0195f3a0-0000-7000-8000-00000000000a", name: EVIL },
+        text: EVIL,
+        sentAt: NOW,
+        multicast: { id: "mc-0123456789ab", target: EVIL, recipients: [EVIL], skipped: [EVIL] },
+        role: "coder",
+      },
+      TOOLS,
+    ),
+  ],
+  [
     "admin-result",
     adminEvent(
       "tcldbot",
@@ -647,5 +661,60 @@ describe("front-desk-changed (#225, step 5)", () => {
     const none = parts(renderEnvelope(frontDeskEvent("tcldbot", { front: false, from: a })));
     expect(none.comment).toMatch(/no session holds the role: new messages are held/);
     expect(JSON.parse(none.json)).toEqual({ front: false, from: a });
+  });
+});
+
+describe("a multicast between sessions (docs/design/fan-out.md, step 3)", () => {
+  const from = { identity: "0195f3a0-0000-7000-8000-00000000000a", name: "lead" };
+
+  it("names the multicast, who else got it, and answers by its id to the sender only", () => {
+    const { attributes, comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          {
+            from,
+            text: "status?",
+            sentAt: NOW,
+            multicast: {
+              id: "mc-0123456789ab",
+              target: "role:coder",
+              recipients: ["alpha", "beta"],
+              skipped: ["gamma (away)"],
+            },
+            role: "coder",
+          },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(attributes).toContain(' multicast="mc-0123456789ab"');
+    expect(attributes).toContain(' as_role="coder"');
+    expect(comment).toMatch(/A multicast \(the payload's multicast/);
+    expect(comment).toContain('(reply_to: "mc-0123456789ab")');
+    expect(comment).not.toContain(`to: "${from.identity}"`);
+    expect(JSON.parse(json).multicast).toEqual({
+      id: "mc-0123456789ab",
+      target: "role:coder",
+      recipients: ["alpha", "beta"],
+      skipped: ["gamma (away)"],
+    });
+  });
+
+  it("marks an answer to this session's multicast, which is not multicast again", () => {
+    const { attributes, comment, json } = parts(
+      renderEnvelope(
+        sessionMessageEvent(
+          "tcldbot",
+          { from, text: "on it", sentAt: NOW, replyTo: "mc-0123456789ab" },
+          TOOLS,
+        ),
+        "agent",
+      ),
+    );
+    expect(attributes).toContain(' reply_to="mc-0123456789ab"');
+    expect(comment).toMatch(/An answer to your multicast mc-0123456789ab/);
+    expect(JSON.parse(json).reply_to).toBe("mc-0123456789ab");
   });
 });

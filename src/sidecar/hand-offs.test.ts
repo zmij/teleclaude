@@ -126,6 +126,24 @@ describe("hand-offs", () => {
     await expect(stat(path.join(base, made.id))).rejects.toThrow();
   });
 
+  it("for a multicast, goes once each recipient fetched every file", async () => {
+    const made = await handOffs.create(
+      [
+        { file: await file("a.txt", "a"), name: "a.txt" },
+        { file: await file("b.txt", "b"), name: "b.txt" },
+      ],
+      2,
+    );
+    await handOffs.fetch(made.id, 0, 0, "alpha");
+    await handOffs.fetch(made.id, 1, 0, "alpha");
+    // The same recipient again counts once.
+    await handOffs.fetch(made.id, 1, 0, "alpha");
+    await handOffs.fetch(made.id, 0, 0, "beta");
+    expect((await handOffs.list(made.id)).files).toHaveLength(2);
+    await handOffs.fetch(made.id, 1, 0, "beta");
+    await expect(handOffs.list(made.id)).rejects.toThrow(/no such hand-off/);
+  });
+
   it("expires after a week: refused at once, removed by the sweep", async () => {
     const made = await handOffs.create([{ file: await file("a.txt", "a"), name: "a.txt" }]);
     now += HAND_OFF_TTL_MS - 1;

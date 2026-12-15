@@ -89,6 +89,47 @@ describe("parseRequest", () => {
     expect(send({ hold: "no" })).toThrow(/hold must be a boolean/);
   });
 
+  it("checks a multicast's target and an answer to one (fan-out step 3)", () => {
+    const send = (fields: Record<string, unknown>) => () =>
+      parseRequest({ id: 1, type: "session-send", sessionId: "s", text: "hi", ...fields });
+    expect(send({ to: "role:Coder, design,coder" })()).toMatchObject({
+      to: { roles: ["coder", "design"] },
+    });
+    expect(send({ to: "role:generic" })()).toMatchObject({ to: { roles: ["generic"] } });
+    expect(send({ to: ["poc", " design ", "poc"] })()).toMatchObject({
+      to: { sessions: ["poc", "design"] },
+    });
+    // The parsed forms, as clients send them, read the same.
+    expect(send({ to: { roles: ["coder"] } })()).toMatchObject({ to: { roles: ["coder"] } });
+    expect(send({ to: { sessions: ["poc"] } })()).toMatchObject({ to: { sessions: ["poc"] } });
+    expect(send({ to: "role:" })).toThrow(/names one role or more/);
+    expect(send({ to: "role:Bad_Name" })).toThrow(/not a role's name/);
+    expect(send({ to: [] })).toThrow(/1 to 20 sessions/);
+    expect(send({ to: Array.from({ length: 21 }, (_, i) => `s${i}`) })).toThrow(/1 to 20/);
+    expect(send({ to: [""] })).toThrow(/each session in to/);
+    expect(send({ to: { other: 1 } })).toThrow(/to must name a session/);
+
+    // An answer names the multicast; to is then optional.
+    expect(send({ replyTo: "mc-0123456789ab" })()).toEqual({
+      id: 1,
+      type: "session-send",
+      sessionId: "s",
+      text: "hi",
+      replyTo: "mc-0123456789ab",
+    });
+    expect(send({ replyTo: "fo-0123456789ab" })).toThrow(/multicast id/);
+    expect(send({})).toThrow(/to must name a session/);
+  });
+
+  it("checks the sessions list's role filter", () => {
+    const list = (role: unknown) => () =>
+      parseRequest({ id: 1, type: "sessions", sessionId: "s", role });
+    expect(list("coder")()).toEqual({ id: 1, type: "sessions", sessionId: "s", role: "coder" });
+    expect(list("generic")()).toMatchObject({ role: "generic" });
+    expect(list(undefined)()).toEqual({ id: 1, type: "sessions", sessionId: "s" });
+    expect(list("Not A Role")).toThrow(/role's name/);
+  });
+
   it("checks the files a message hands over, and a hand-off's requests", () => {
     const send = (files: unknown) => () =>
       parseRequest({ id: 1, type: "session-send", sessionId: "s", to: "poc", text: "hi", files });
