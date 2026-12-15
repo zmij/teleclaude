@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
 import type { WrapperProgress } from "../shared/config.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
@@ -38,6 +39,7 @@ import {
   usageLimitOf,
   userLine,
 } from "./conversion.js";
+import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
 import { STALL_CHECK_MS } from "./stall.js";
 
@@ -141,7 +143,7 @@ class Clock {
   }
 }
 
-function setup(progress: WrapperProgress = "line", drafts = false) {
+function setup(progress: WrapperProgress = "line", drafts = false, plugins?: PluginCli) {
   const out = new FakeOut();
   const clock = new Clock();
   const stdin: string[] = [];
@@ -155,6 +157,7 @@ function setup(progress: WrapperProgress = "line", drafts = false) {
       setTimer: clock.setTimer,
       log: (line) => logs.push(line),
       debug: () => {},
+      ...(plugins !== undefined && { plugins }),
     },
     {
       progress,
@@ -216,6 +219,85 @@ const result = (extra: Record<string, unknown> = {}) => ({
 
 /** The first turn's id under the test clock (turn ids start from the time). */
 const FIRST_TURN = 1001;
+
+describe("Conversation: harness commands", () => {
+  it("writes the reload commands to claude in its own spelling, from either one", async () => {
+    const { stdin, conversation } = setup();
+    // Telegram cuts a command at the hyphen: /reload-plugins comes as `reload`.
+    await conversation.onOwnerMessage(
+      owner("/reload-plugins", { command: { name: "reload", args: "-plugins" } }),
+    );
+    expect(stdin).toEqual([userLine("/reload-plugins")]);
+    conversation.onOutput(result({ result: "Reloaded: 2 plugins", num_turns: 0 }));
+    await conversation.onOwnerMessage(
+      owner("/reload_skills", { command: { name: "reload_skills", args: "" } }),
+    );
+    expect(stdin).toEqual([userLine("/reload-plugins"), userLine("/reload-skills")]);
+  });
+
+  it("reloads after the current turn, and says so", async () => {
+    const { out, stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("work"));
+    await conversation.onOwnerMessage(owner("/reload_plugins"));
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toContain("Reloading plugins after the current turn.");
+    expect(stdin).toEqual([userLine("work")]);
+    conversation.onOutput(result());
+    expect(stdin).toEqual([userLine("work"), userLine("/reload-plugins")]);
+  });
+
+  it("answers plugin commands itself: nothing reaches claude", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const { out, stdin, conversation } = setup("line", false, cli);
+    await conversation.onOwnerMessage(
+      owner("/plugin list", { command: { name: "plugin", args: "list" } }),
+    );
+    await conversation.onOwnerMessage(
+      owner("/plugin enable notes", { command: { name: "plugin", args: "enable notes" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.sent[0]?.text).toMatch(/^Installed plugins:/);
+    expect(out.sent[1]?.text).toBe(
+      "✓ notes@acme enabled.\nThe session uses it once its plugins are reloaded.",
+    );
+    // Its Reload button reloads the session's plugins.
+    const reload = out.sent[1]?.buttons?.[0]?.[0];
+    expect(reload?.text).toBe("Reload plugins");
+    conversation.onButtonPress(press(out.sent[1]?.id ?? 0, reload?.label ?? ""));
+    expect(stdin).toEqual([userLine("/reload-plugins")]);
+  });
+
+  it("opens the plugin menu for /plugin alone, and takes its presses", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const { out, stdin, conversation } = setup("line", false, cli);
+    await conversation.onOwnerMessage(owner("/plugin", { command: { name: "plugin", args: "" } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const menu = out.sent.at(-1);
+    expect(menu?.text).toMatch(/^Plugins: 3 installed/);
+    const notes = menu?.buttons?.flat().find((button) => button.text.includes("notes@acme"));
+    conversation.onButtonPress(press(menu?.id ?? 0, notes?.label ?? ""));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(out.edits.at(-1)?.id).toBe(menu?.id);
+    expect(out.edits.at(-1)?.text).toMatch(/^notes@acme\nVersion: 1\.2\.0/);
+    expect(stdin).toEqual([]);
+  });
+
+  it("says plugin commands aren't available without the CLI, and shows usage", async () => {
+    const { out, stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("/plugin", { command: { name: "plugin", args: "" } }));
+    await conversation.onOwnerMessage(
+      owner("/plugin frob", { command: { name: "plugin", args: "frob" } }),
+    );
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual([
+      "Plugin commands aren't available in this session.",
+      expect.stringMatching(/^Harness commands:/),
+    ]);
+    expect(stdin).toEqual([]);
+  });
+});
 
 describe("Conversation", () => {
   it("writes the owner's message to stdin and sends the answer back as Markdown", async () => {

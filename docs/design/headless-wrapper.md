@@ -105,15 +105,16 @@ What the POC must answer, live:
 Once the wrapper owns the session's stdin and stdout, it can talk to Telegram directly, and the
 owner's private chat becomes the session's terminal:
 
-| Harness (stream-json)                | Telegram                                                                                |
-| ------------------------------------ | --------------------------------------------------------------------------------------- |
-| user message in                      | the owner's DM (text, voice transcript, files as paths)                                 |
-| assistant text out                   | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept   |
-| tool calls and results               | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place |
-| `AskUserQuestion`                    | a message with one button per option; the owner's next DM, typed, answers it too        |
-| permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                         |
-| turn `result`                        | the draft finalised; errors and cost summary if configured                              |
-| owner's `/stop`                      | interrupt the turn                                                                      |
+| Harness (stream-json)                | Telegram                                                                                                 |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| user message in                      | the owner's DM (text, voice transcript, files as paths)                                                  |
+| assistant text out                   | a DM, streamed as an edited draft, split at Telegram's 4096 characters, Markdown kept                    |
+| tool calls and results               | by default one progress line ("✏️ editing src/app.ts", "▶️ pnpm test"), edited in place                  |
+| `AskUserQuestion`                    | a message with one button per option; the owner's next DM, typed, answers it too                         |
+| permission request (the prompt tool) | the existing relay's Allow/Deny message, answered from Telegram                                          |
+| turn `result`                        | the draft finalised; errors and cost summary if configured                                               |
+| owner's `/stop`                      | interrupt the turn                                                                                       |
+| owner's harness commands             | `/reload-plugins`, `/reload-skills` to claude; `/plugin` run by the wrapper ([below](#harness-commands)) |
 
 **How it is built** (phase 2, first part). The wrapper links to the bot's sidecar as a client of
 its own and sends `wrap` with the session's id once claude reports it. From then on, while that
@@ -324,6 +325,35 @@ Security:
 - **Secrets:** tool output can contain anything. Progress lines show tool names and short
   arguments, never output; full output only on request, and never for tools whose output the
   config marks as sensitive.
+
+## Harness commands
+
+The owner's harness commands, in the session's own chat or topic ([#220](https://github.com/zmij/teleclaude/issues/220);
+`src/wrapper/harness-commands.ts`, `src/wrapper/plugin-menu.ts`). None of them reaches the model.
+
+- **`/reload-plugins` and `/reload-skills`** are Claude Code's own, and they work in a headless
+  session: written to its stdin as a user message, they reload and answer with a synthetic
+  assistant message ("Reloaded: 2 plugins · 4 skills · …") and a `result` with `num_turns: 0`, no
+  model call (checked with Claude Code 2.1). The wrapper takes them in either spelling, since a
+  Telegram command ends at the hyphen (`/reload_plugins` is the one a menu can show), writes Claude
+  Code's, and queues it like a message: during a turn it runs after it, and the owner is told so.
+- **`/plugin`** (or `/plugins`) without arguments is Claude Code's plugin screen as buttons: the
+  installed plugins (● enabled, ○ disabled) with Update marketplaces, Reload plugins and Close; a
+  plugin's page with Update, Enable or Disable, Uninstall (after a confirmation), Reload plugins and
+  Back. It is one message, edited in place; buttons carry the menu's number and the plugin's place
+  in the list it last showed, so a press under an earlier menu does nothing, and every action
+  checks the installed list again. The argument forms (`/plugin list`, `/plugin update [name|all]`,
+  `/plugin enable|disable <name>`) are shortcuts that answer in a message, with a Reload button
+  after a change.
+- The wrapper runs `claude plugin ...` itself, the same `claude` it runs the session with and its
+  environment, with `execFile` (no shell), one command at a time, and names checked against
+  `claude plugin list --json`. It never passes `-y`: an update whose marketplace-declared install
+  command changed fails with the CLI's reason, for a person at a terminal. teleclaude is never
+  disabled or uninstalled from the chat it carries, and Claude Code's own plugins (`@builtin`,
+  synced) are not updated or removed. A plugin change applies once the session reloads its
+  plugins; a teleclaude update also restarts the wrapper itself between turns, as any update does.
+- Not yet: installing from a marketplace, and these commands in the bot's `/` menu (the wrapper
+  doesn't scope commands to the owner's chat yet).
 
 ## Phases
 

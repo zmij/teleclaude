@@ -85,9 +85,25 @@ folder is a new one under the wrapper's spawn root when left out, `.` for the wr
 absolute path; lines after the first are the new session's first message. The bot then asks how
 long it lives (persistent or transient, the wrapper's `spawn.default` marked); your press starts it.
 
-Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), `/stop` in the
-wrapped session's own chat or topic interrupts its current turn. That is the wrapper's, not the
-sidecar's: elsewhere `/stop` is an ordinary command.
+Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), these are the
+wrapper's, in the wrapped session's own chat or topic, and never reach the model (elsewhere they
+are ordinary commands):
+
+| Command                                           | What it does                                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `/stop`                                           | Interrupt the current turn                                                                       |
+| `/reload_plugins` (or `/reload-plugins`)          | Reload the session's plugins: Claude Code's own command, after the current turn                  |
+| `/reload_skills` (or `/reload-skills`)            | Reload its skills, the same way                                                                  |
+| `/plugin` (or `/plugins`)                         | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back |
+| `/plugin list`                                    | The installed plugins as text                                                                    |
+| `/plugin update [name\|all]`                      | Update the marketplaces, then the plugin (or all of them); then offer to reload                  |
+| `/plugin enable <name>`, `/plugin disable <name>` | Enable or disable an installed plugin; then offer to reload                                      |
+
+The menu is one message, edited as you move through it; its buttons are yours only, and a plugin's
+uninstall asks first. teleclaude itself is never disabled or uninstalled from there (that would cut
+the chat off), and Claude Code's own plugins are listed but not updated or removed. An update never
+accepts a changed marketplace install command for you: it fails with the CLI's reason, to be
+confirmed in a terminal.
 
 ## Your own Telegram commands
 
