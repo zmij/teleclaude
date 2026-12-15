@@ -11998,7 +11998,7 @@ function parseGuardAnswer(value2, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github", "topics"];
+var WATCH_KEYS = ["github", "topics", "all"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = [
   "source",
@@ -12015,12 +12015,32 @@ function parseWatch(value2, where, baseDir) {
   const map = expectMap2(value2, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  const all = map.all === void 0 || map.all === null ? [] : parseAllWatch(map.all, `${where}.all`);
   return {
     ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
-    ...topics.length > 0 && { topics }
+    ...topics.length > 0 && { topics },
+    ...all.length > 0 && { all }
   };
 }
 __name(parseWatch, "parseWatch");
+function parseAllWatch(value2, where) {
+  const groups = [];
+  for (const [chatKey, on] of Object.entries(expectMap2(value2, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
+    }
+    if (on) {
+      groups.push(chatId);
+    }
+  }
+  return groups;
+}
+__name(parseAllWatch, "parseAllWatch");
 function parseTopicWatches(value2, where, baseDir) {
   const watches = [];
   for (const [chatKey, topics] of Object.entries(expectMap2(value2, where))) {

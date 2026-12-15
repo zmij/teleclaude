@@ -30737,7 +30737,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github", "topics"];
+var WATCH_KEYS = ["github", "topics", "all"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = [
   "source",
@@ -30754,12 +30754,32 @@ function parseWatch(value, where, baseDir) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  const all = map.all === void 0 || map.all === null ? [] : parseAllWatch(map.all, `${where}.all`);
   return {
     ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
-    ...topics.length > 0 && { topics }
+    ...topics.length > 0 && { topics },
+    ...all.length > 0 && { all }
   };
 }
 __name(parseWatch, "parseWatch");
+function parseAllWatch(value, where) {
+  const groups = [];
+  for (const [chatKey, on] of Object.entries(expectMap2(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
+    }
+    if (on) {
+      groups.push(chatId);
+    }
+  }
+  return groups;
+}
+__name(parseAllWatch, "parseAllWatch");
 function parseTopicWatches(value, where, baseDir) {
   const watches = [];
   for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
@@ -34225,6 +34245,7 @@ var MAX_METER_MODELS = 16;
 var MAX_METER_TOKENS = 1e12;
 var USAGE_RANGES = ["today", "7d", "30d"];
 var USAGE_BYS = ["model", "session", "route", "day"];
+var ALL_WATCH_ACTIONS = ["list", "add", "remove"];
 var INLINE_ACTIONS = ["status", "on", "off"];
 var MAX_EXTENSION_INPUT = 256 * 1024;
 var REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
@@ -35393,6 +35414,23 @@ function parseRequestKind(record2) {
     }
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record2) };
+    case "all-watch": {
+      const { action } = record2;
+      if (typeof action !== "string" || !ALL_WATCH_ACTIONS.includes(action)) {
+        throw new ProtocolError(`action must be one of ${ALL_WATCH_ACTIONS.join(", ")}`);
+      }
+      const chatId = optionalInteger2(record2, "chatId");
+      if (action === "list") {
+        if (chatId !== void 0) {
+          throw new ProtocolError("list takes no chatId");
+        }
+        return { id, type, sessionId, action };
+      }
+      if (chatId === void 0 || chatId >= 0) {
+        throw new ProtocolError(`${action} needs chatId, a group's chat id (negative)`);
+      }
+      return { id, type, sessionId, action, chatId };
+    }
     case "inline": {
       const { action, placeholder } = record2;
       if (typeof action !== "string" || !INLINE_ACTIONS.includes(action)) {
@@ -36157,6 +36195,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
+        ...message.allWatch !== void 0 && { allWatch: message.allWatch },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -47657,6 +47696,117 @@ var KvStorage = class {
   }
 };
 
+// src/sidecar/fan-out.ts
+import { randomBytes as randomBytes11 } from "node:crypto";
+function parseFanOut(text5) {
+  const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text5);
+  if (match === null) {
+    return void 0;
+  }
+  const rest = text5.slice(match[0].length).replace(/^\s+/, "");
+  const list = match[1];
+  if (list === void 0) {
+    return { target: { kind: "all" }, label: "@all", text: rest };
+  }
+  const roles = [
+    ...new Set(
+      list.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
+    )
+  ];
+  if (roles.length === 0) {
+    return void 0;
+  }
+  return {
+    target: { kind: "roles", roles },
+    label: `@all:${roles.join(",")}`,
+    text: rest
+  };
+}
+__name(parseFanOut, "parseFanOut");
+function fanOutRecipients(target, candidates2, definedRoles) {
+  if (target.kind === "roles") {
+    const defined2 = new Set(definedRoles);
+    const unknownRoles = target.roles.filter(
+      (role) => role !== GENERIC_ROLE && (!ROLE_NAME.test(role) || !defined2.has(role))
+    );
+    if (unknownRoles.length > 0) {
+      return { recipients: [], skipped: [], unavailable: [], unknownRoles };
+    }
+  }
+  const matches2 = /* @__PURE__ */ __name((candidate) => {
+    if (target.kind === "all") {
+      return true;
+    }
+    return target.roles.some(
+      (role) => role === GENERIC_ROLE ? candidate.roles.length === 0 : candidate.roles.includes(role)
+    );
+  }, "matches");
+  const recipients = [];
+  const skipped2 = [];
+  const unavailable = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const candidate of candidates2) {
+    if (seen.has(candidate.sessionId) || !matches2(candidate)) {
+      continue;
+    }
+    seen.add(candidate.sessionId);
+    if (!candidate.attached) {
+      skipped2.push({ name: candidate.name, reason: "away" });
+      unavailable.push(candidate);
+    } else if (!candidate.headroom) {
+      unavailable.push(candidate);
+      skipped2.push({
+        name: candidate.name,
+        reason: "out-of-usage",
+        ...candidate.until !== void 0 && candidate.until !== "" && { until: candidate.until }
+      });
+    } else {
+      recipients.push(candidate);
+    }
+  }
+  return { recipients, skipped: skipped2, unavailable, unknownRoles: [] };
+}
+__name(fanOutRecipients, "fanOutRecipients");
+function skipText(skip) {
+  return skip.reason === "away" ? `${skip.name} (away)` : `${skip.name} (out of usage${skip.until ?? ""})`;
+}
+__name(skipText, "skipText");
+function recipientsLine(result, definedRoles) {
+  if (result.unknownRoles.length > 0) {
+    const roles = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
+    return `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. Roles here: ${roles.join(", ")}.`;
+  }
+  const skipped2 = result.skipped.length === 0 ? "" : ` Skipped: ${result.skipped.map(skipText).join(", ")}.`;
+  if (result.recipients.length === 0) {
+    return `Sent to nobody: no session matches it.${skipped2}`;
+  }
+  const names = result.recipients.map((recipient) => recipient.name).join(", ");
+  return `Sent to ${result.recipients.length}: ${names}.${skipped2}`;
+}
+__name(recipientsLine, "recipientsLine");
+function newFanOutId() {
+  return `fo-${randomBytes11(6).toString("hex")}`;
+}
+__name(newFanOutId, "newFanOutId");
+var FanOuts = class {
+  static {
+    __name(this, "FanOuts");
+  }
+  #records = /* @__PURE__ */ new Map();
+  #now;
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  add(record2) {
+    const full = { ...record2, at: this.#now() };
+    this.#records.set(record2.id, full);
+    return full;
+  }
+  get(id) {
+    return this.#records.get(id);
+  }
+};
+
 // src/sidecar/guard.ts
 var INVITE_RIGHT = "can_invite_users";
 var GUARD_QUERY_TIMEOUT_MS = 7e3;
@@ -48778,7 +48928,7 @@ var KeptBoard = class {
 
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 import { chmod as chmod2, mkdir as mkdir3, open as open3, readFile as readFile5, rename as rename3, rm as rm5 } from "node:fs/promises";
 import path14 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -48818,7 +48968,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text5) {
   const dir = path14.dirname(file);
   await mkdir3(dir, { recursive: true, mode: 448 });
-  const temp = path14.join(dir, `.${path14.basename(file)}.${randomBytes11(6).toString("hex")}.tmp`);
+  const temp = path14.join(dir, `.${path14.basename(file)}.${randomBytes12(6).toString("hex")}.tmp`);
   const handle2 = await open3(temp, "wx", 384);
   try {
     await handle2.writeFile(text5, "utf8");
@@ -49447,7 +49597,7 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/sidecar/permission-relay.ts
-import { randomBytes as randomBytes12 } from "node:crypto";
+import { randomBytes as randomBytes13 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -49554,7 +49704,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes12(6).toString("base64url");
+    const nonce = randomBytes13(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -50108,6 +50258,93 @@ import { chmod as chmod4, chown as chown2, rm as rm8 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
 import path19 from "node:path";
+
+// src/sidecar/all-watch.ts
+var ALL_WATCH_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS all_watches (
+    chat_id    INTEGER PRIMARY KEY,
+    watched    INTEGER NOT NULL,    -- 1 on, 0 off (a configured group turned off)
+    updated_at INTEGER NOT NULL     -- ms since epoch
+  );
+`;
+var AllWatchStore = class {
+  static {
+    __name(this, "AllWatchStore");
+  }
+  #db;
+  #now;
+  constructor(db, now = Date.now) {
+    this.#db = db;
+    this.#now = now;
+  }
+  list() {
+    const rows = this.#db.prepare("SELECT chat_id, watched FROM all_watches ORDER BY updated_at, chat_id").all();
+    return rows.map((row) => ({ chatId: row.chat_id, watched: row.watched === 1 }));
+  }
+  set(chatId, watched) {
+    this.#db.prepare(
+      `INSERT INTO all_watches (chat_id, watched, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (chat_id) DO UPDATE SET watched = excluded.watched, updated_at = excluded.updated_at`
+    ).run(chatId, watched ? 1 : 0, this.#now());
+  }
+  delete(chatId) {
+    this.#db.prepare("DELETE FROM all_watches WHERE chat_id = ?").run(chatId);
+  }
+};
+var MemoryAllWatches = class {
+  static {
+    __name(this, "MemoryAllWatches");
+  }
+  #changes = /* @__PURE__ */ new Map();
+  list() {
+    return [...this.#changes].map(([chatId, watched]) => ({ chatId, watched }));
+  }
+  set(chatId, watched) {
+    this.#changes.delete(chatId);
+    this.#changes.set(chatId, watched);
+  }
+  delete(chatId) {
+    this.#changes.delete(chatId);
+  }
+};
+var AllWatch = class {
+  static {
+    __name(this, "AllWatch");
+  }
+  #config;
+  #keeper;
+  constructor(config, keeper) {
+    this.#config = new Set(config);
+    this.#keeper = keeper;
+  }
+  /** Whether the owner's `@all` fans out in this group. */
+  watches(chatId) {
+    const change = this.#keeper.list().find((entry) => entry.chatId === chatId);
+    return change !== void 0 ? change.watched : this.#config.has(chatId);
+  }
+  /** Turns the group watch on or off in a group: kept only where it differs from the config. */
+  set(chatId, watched) {
+    if (this.#config.has(chatId) === watched) {
+      this.#keeper.delete(chatId);
+    } else {
+      this.#keeper.set(chatId, watched);
+    }
+  }
+  /** The groups watched (config first, then the owner's), and the configured ones turned off. */
+  report(title2 = () => void 0) {
+    const changes = new Map(this.#keeper.list().map((entry2) => [entry2.chatId, entry2.watched]));
+    const entry = /* @__PURE__ */ __name((chatId, source) => {
+      const name = title2(chatId);
+      return { chatId, source, ...name !== void 0 && { title: name } };
+    }, "entry");
+    const watched = [
+      ...[...this.#config].filter((chatId) => changes.get(chatId) !== false).map((chatId) => entry(chatId, "config")),
+      ...[...changes].filter(([chatId, on]) => on && !this.#config.has(chatId)).map(([chatId]) => entry(chatId, "tool"))
+    ];
+    const off = [...this.#config].filter((chatId) => changes.get(chatId) === false).map((chatId) => entry(chatId, "config"));
+    return { watched, off };
+  }
+};
 
 // src/sidecar/limits.ts
 function readingOf(windows, limited, resetsAt) {
@@ -51192,117 +51429,6 @@ function splitKeepingEntities(formatted, max) {
 }
 __name(splitKeepingEntities, "splitKeepingEntities");
 
-// src/sidecar/fan-out.ts
-import { randomBytes as randomBytes13 } from "node:crypto";
-function parseFanOut(text5) {
-  const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text5);
-  if (match === null) {
-    return void 0;
-  }
-  const rest = text5.slice(match[0].length).replace(/^\s+/, "");
-  const list = match[1];
-  if (list === void 0) {
-    return { target: { kind: "all" }, label: "@all", text: rest };
-  }
-  const roles = [
-    ...new Set(
-      list.split(",").map((role) => role.trim().toLowerCase()).filter((role) => role !== "")
-    )
-  ];
-  if (roles.length === 0) {
-    return void 0;
-  }
-  return {
-    target: { kind: "roles", roles },
-    label: `@all:${roles.join(",")}`,
-    text: rest
-  };
-}
-__name(parseFanOut, "parseFanOut");
-function fanOutRecipients(target, candidates2, definedRoles) {
-  if (target.kind === "roles") {
-    const defined2 = new Set(definedRoles);
-    const unknownRoles = target.roles.filter(
-      (role) => role !== GENERIC_ROLE && (!ROLE_NAME.test(role) || !defined2.has(role))
-    );
-    if (unknownRoles.length > 0) {
-      return { recipients: [], skipped: [], unavailable: [], unknownRoles };
-    }
-  }
-  const matches2 = /* @__PURE__ */ __name((candidate) => {
-    if (target.kind === "all") {
-      return true;
-    }
-    return target.roles.some(
-      (role) => role === GENERIC_ROLE ? candidate.roles.length === 0 : candidate.roles.includes(role)
-    );
-  }, "matches");
-  const recipients = [];
-  const skipped2 = [];
-  const unavailable = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const candidate of candidates2) {
-    if (seen.has(candidate.sessionId) || !matches2(candidate)) {
-      continue;
-    }
-    seen.add(candidate.sessionId);
-    if (!candidate.attached) {
-      skipped2.push({ name: candidate.name, reason: "away" });
-      unavailable.push(candidate);
-    } else if (!candidate.headroom) {
-      unavailable.push(candidate);
-      skipped2.push({
-        name: candidate.name,
-        reason: "out-of-usage",
-        ...candidate.until !== void 0 && candidate.until !== "" && { until: candidate.until }
-      });
-    } else {
-      recipients.push(candidate);
-    }
-  }
-  return { recipients, skipped: skipped2, unavailable, unknownRoles: [] };
-}
-__name(fanOutRecipients, "fanOutRecipients");
-function skipText(skip) {
-  return skip.reason === "away" ? `${skip.name} (away)` : `${skip.name} (out of usage${skip.until ?? ""})`;
-}
-__name(skipText, "skipText");
-function recipientsLine(result, definedRoles) {
-  if (result.unknownRoles.length > 0) {
-    const roles = [GENERIC_ROLE, ...definedRoles.filter((role) => role !== GENERIC_ROLE)];
-    return `Sent to nobody: no role named ${result.unknownRoles.join(", ")}. Roles here: ${roles.join(", ")}.`;
-  }
-  const skipped2 = result.skipped.length === 0 ? "" : ` Skipped: ${result.skipped.map(skipText).join(", ")}.`;
-  if (result.recipients.length === 0) {
-    return `Sent to nobody: no session matches it.${skipped2}`;
-  }
-  const names = result.recipients.map((recipient) => recipient.name).join(", ");
-  return `Sent to ${result.recipients.length}: ${names}.${skipped2}`;
-}
-__name(recipientsLine, "recipientsLine");
-function newFanOutId() {
-  return `fo-${randomBytes13(6).toString("hex")}`;
-}
-__name(newFanOutId, "newFanOutId");
-var FanOuts = class {
-  static {
-    __name(this, "FanOuts");
-  }
-  #records = /* @__PURE__ */ new Map();
-  #now;
-  constructor(now = Date.now) {
-    this.#now = now;
-  }
-  add(record2) {
-    const full = { ...record2, at: this.#now() };
-    this.#records.set(record2.id, full);
-    return full;
-  }
-  get(id) {
-    return this.#records.get(id);
-  }
-};
-
 // src/sidecar/hand-offs.ts
 import { randomBytes as randomBytes14 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
@@ -52187,7 +52313,8 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "guard-decide",
   "welcome-post",
   "inline",
-  "handoff"
+  "handoff",
+  "all-watch"
 ]);
 var COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_COLLECTIONS = 1e3;
@@ -52320,6 +52447,8 @@ var SidecarServer = class {
   #roles = /* @__PURE__ */ new Map();
   /** The owner's recent `@all` messages: where their answers go (docs/design/fan-out.md). */
   #fanOuts;
+  /** The groups where the owner's `@all` fans out (the group watch). */
+  #allWatch;
   /** Sessions' multicasts to roles and lists: where their answers go (step 3 of the fan-out design). */
   #multicasts = new Multicasts();
   /**
@@ -52387,6 +52516,10 @@ var SidecarServer = class {
   constructor(options) {
     this.#options = options;
     this.#fanOuts = options.fanOuts ?? new FanOuts();
+    this.#allWatch = new AllWatch(
+      options.allWatch?.config ?? [],
+      options.allWatch?.keeper ?? new MemoryAllWatches()
+    );
     this.#attachments = new Attachments({
       ...options.pickFrontDesk !== void 0 && { pick: options.pickFrontDesk },
       ...options.timeZone !== void 0 && { timeZone: options.timeZone },
@@ -52639,14 +52772,19 @@ var SidecarServer = class {
       )
     );
   }
+  /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
+  watchesAll(chatId) {
+    return chatId < 0 && this.#allWatch.watches(chatId);
+  }
   /**
    * The `@all` prefix of the owner's message in their private chat (General
-   * or any topic), if it has one. From anyone else, in any other chat, as a
-   * command, ephemeral or from a peer bot, `@all` is ordinary text.
+   * or any topic), or in a group whose group watch is on, if it has one. From
+   * anyone else, in any other chat, as a command, ephemeral or from a peer
+   * bot, `@all` is ordinary text.
    */
   #fanOutPrefix(message) {
     const owner = this.#options.ownerChatId;
-    if (message.chat.id !== owner || message.from.id !== owner || message.from.peer === true || message.command !== void 0 || message.ephemeral !== void 0 || message.fanOut !== void 0) {
+    if (message.chat.id !== owner && !this.watchesAll(message.chat.id) || message.from.id !== owner || message.from.peer === true || message.command !== void 0 || message.ephemeral !== void 0 || message.fanOut !== void 0) {
       return void 0;
     }
     return parseFanOut(message.text);
@@ -57191,6 +57329,30 @@ var SidecarServer = class {
         } catch (error2) {
           this.#respond(connection, id, "guard-failed", error2);
         }
+        return;
+      }
+      case "all-watch": {
+        if (request.action !== "list" && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        if (request.chatId !== void 0) {
+          try {
+            this.#allWatch.set(request.chatId, request.action === "add");
+          } catch (error2) {
+            this.#log(`changing the group watch failed: ${error2.message}`);
+            this.#respond(connection, id, "all-watch-failed", "could not change the group watch");
+            return;
+          }
+          this.#log(`group watch ${request.action === "add" ? "on" : "off"} in ${request.chatId}`);
+        }
+        const title2 = this.#options.groupTitle;
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          allWatch: this.#allWatch.report(title2)
+        });
         return;
       }
       case "inline": {
@@ -63720,7 +63882,7 @@ function storePath(bot, dir = dataDir()) {
   return path21.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 54;
+var SCHEMA_VERSION = 55;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -64062,6 +64224,8 @@ var MessageStore = class _MessageStore {
   fanOuts;
   /** The owner's settings of the bot, changed by their commands (`/budget_alert`). */
   settings;
+  /** The owner's changes to the group watch (`all_watch`): where their `@all` fans out. */
+  allWatches;
   /** The budget alerts the owner was sent, so a restart doesn't send them again. */
   budgetAlerts;
   #insert;
@@ -64086,6 +64250,7 @@ var MessageStore = class _MessageStore {
     this.stickerStash = new StickerStashStore(db);
     this.fanOuts = new FanOutStore(db);
     this.settings = new BotSettingsStore(db);
+    this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
@@ -64148,6 +64313,9 @@ var MessageStore = class _MessageStore {
     }
     if (version < 54) {
       db.exec(BOT_SETTINGS_SCHEMA);
+    }
+    if (version < 55) {
+      db.exec(ALL_WATCH_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -69633,7 +69801,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (message.from !== void 0 && message.from.is_bot !== true) {
       peerGuard.human(message.chat.id);
     }
-    const decision = stale ? routed : guardPeer(message, routed, watched);
+    const guarded = stale ? routed : guardPeer(message, routed, watched);
+    const ownerAll = !stale && guarded.action === "ignore" && guarded.reason === "not-addressed" && message.chat.type !== "private" && message.chat.type !== "channel" && message.from?.id === bot.ownerId && message.from.is_bot !== true && server.watchesAll(message.chat.id) && parseFanOut(messageText(message) ?? "") !== void 0;
+    const decision = ownerAll ? { action: "forward", text: messageText(message) ?? "" } : guarded;
     const forTag = decision.action === "ignore" && TAG_DISPATCH_REASONS.has(decision.reason) && message.chat.type !== "private" && message.chat.type !== "channel" && !stale && watched.dispatch !== void 0;
     const deliveryTag = /* @__PURE__ */ __name((addressed, forwardedFrom) => {
       if (tagged.matched.length > 0 && (addressed || !forTopic)) {
@@ -71570,6 +71740,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     ownerChatId: bot.ownerId,
     fanOuts: store.fanOuts,
+    allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
+    groupTitle: /* @__PURE__ */ __name((chatId) => store.knownGroups().find((group) => group.id === chatId)?.title, "groupTitle"),
     wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
     sessionTopics,
     renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {

@@ -27300,7 +27300,7 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   };
 }
 __name(parseGuardAnswer, "parseGuardAnswer");
-var WATCH_KEYS = ["github", "topics"];
+var WATCH_KEYS = ["github", "topics", "all"];
 var GITHUB_WATCH_KEYS = ["interval", "budget", "repos"];
 var REPO_WATCH_KEYS = [
   "source",
@@ -27317,12 +27317,32 @@ function parseWatch(value, where, baseDir) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, WATCH_KEYS, where);
   const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
+  const all = map.all === void 0 || map.all === null ? [] : parseAllWatch(map.all, `${where}.all`);
   return {
     ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
-    ...topics.length > 0 && { topics }
+    ...topics.length > 0 && { topics },
+    ...all.length > 0 && { all }
   };
 }
 __name(parseWatch, "parseWatch");
+function parseAllWatch(value, where) {
+  const groups = [];
+  for (const [chatKey, on] of Object.entries(expectMap2(value, where))) {
+    const at = `${where}.${chatKey}`;
+    const chatId = Number(chatKey);
+    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
+    }
+    if (typeof on !== "boolean") {
+      throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
+    }
+    if (on) {
+      groups.push(chatId);
+    }
+  }
+  return groups;
+}
+__name(parseAllWatch, "parseAllWatch");
 function parseTopicWatches(value, where, baseDir) {
   const watches = [];
   for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
@@ -30306,6 +30326,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
+        ...message.allWatch !== void 0 && { allWatch: message.allWatch },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -33080,6 +33101,15 @@ async function request(verb, sessionId) {
         ...values.who !== void 0 && { who: values.who },
         ...values.scope !== void 0 && { scope: values.scope }
       };
+    case "all-watch": {
+      const chatId = integer("chat", values.chat);
+      return {
+        type: "all-watch",
+        sessionId,
+        action: values.action ?? "list",
+        ...chatId !== void 0 && { chatId }
+      };
+    }
     case "inline":
       return {
         type: "inline",
