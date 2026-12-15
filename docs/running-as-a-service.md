@@ -52,6 +52,11 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   rewrites the file and restarts the service. `teleclaude service --help` lists the options.
 - **No sudo.** On Linux it tells you when your user services stop at logout and prints the
   `sudo loginctl enable-linger` to run once yourself.
+- **Codex models:** on a terminal it asks whether the session should use Codex (OpenAI) models
+  instead of Anthropic's (`--codex` or `--no-codex` answer without asking). With yes it installs
+  the Codex proxy, signs it in to your ChatGPT account and runs the session with `--codex`; a
+  sign-in that doesn't complete is a warning, and the session asks you through Telegram.
+  [Codex models](codex.md).
 
 Then:
 
@@ -293,6 +298,8 @@ harness:
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
+  provider: anthropic # or codex: Codex models through the Codex proxy (docs/codex.md), with
+  # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none

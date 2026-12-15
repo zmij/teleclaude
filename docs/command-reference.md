@@ -51,6 +51,7 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude service list`                                    | The services it installed, with their state                                                                                         |
 | `teleclaude service status\|restart\|uninstall <name>`       | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                            |
 | `teleclaude service --help`                                  | The service commands and options (`--path`, `--dry-run`, ...)                                                                       |
+| `teleclaude proxy install\|login\|status\|uninstall`         | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                           |
 | `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a sidecar with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                       |
 | `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                    |
 

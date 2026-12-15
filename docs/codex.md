@@ -1,0 +1,105 @@
+# Codex models in a wrapped session
+
+A session under the wrapper (`teleclaude run`) can use OpenAI's Codex models instead of
+Anthropic's, through your ChatGPT account. It is still Claude Code: its tools, hooks, plugins,
+skills, subagents, permission modes and teleclaude all work as usual. Only the model answering it
+changes.
+
+Claude Code speaks Anthropic's API. A small local proxy,
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), takes those requests on
+`127.0.0.1`, answers them with Codex models, and holds your ChatGPT sign-in, so claude never sees
+it. One proxy serves every session of your OS user that uses Codex; it runs as a service.
+
+CLIProxyAPI is third-party software that sees the sessions' traffic and holds your ChatGPT
+sign-in. Whether OpenAI allows a ChatGPT subscription to be used this way is for you to check;
+teleclaude doesn't decide it. Personal use on your own machine is the case it is built for.
+
+## The short way
+
+When you install a session as a service, say yes to Codex:
+
+```sh
+teleclaude service install --config ~/src/myproject/.teleclaude.yaml
+# Use Codex (OpenAI) models for this session, ...? [y/N] y
+```
+
+Or decide on the command line, without the question: `--codex`, or `--no-codex`. It asks only on
+a terminal, and not when the config already says `model.provider: codex`.
+
+With yes it does everything at once:
+
+1. installs CLIProxyAPI if it isn't there: with Homebrew on macOS; on Linux, a release that
+   teleclaude pins by version and checksum, into `~/.local/share/teleclaude/proxy/` (no root);
+2. writes its config to `~/.config/teleclaude/proxy/`, readable by you only: loopback only, a
+   random key for the sessions, no management panel, no request logs;
+3. installs and starts it as the service `proxy` (`teleclaude-proxy.service`,
+   `com.teleclaude.proxy`), the same way as the sessions' services;
+4. signs it in to ChatGPT: it prints a URL and a code to enter there;
+5. installs the session to run with `teleclaude run --codex`.
+
+A proxy that can't be installed stops the install: the session isn't installed, so it never
+answers with Anthropic's models when you asked for Codex. A sign-in that doesn't complete is only
+a warning: the session asks you to sign in through Telegram (below).
+
+## Signing in
+
+The sign-in is a device code: open the URL shown and enter the code.
+
+**Turn on device code sign-in first.** ChatGPT accounts refuse device codes for Codex until it is
+turned on in your ChatGPT account's security settings: it is off by default.
+
+You can sign in three ways:
+
+- **During install:** `teleclaude service install` and `teleclaude proxy install` sign in on the
+  terminal, when there is one.
+- **In Telegram:** a session using Codex checks the proxy when it starts. When it isn't signed in,
+  the wrapper starts the sign-in itself and sends the URL and the code to your private chat (the
+  session's topic). It tells you when it worked. When it didn't (a code expires after 15 minutes),
+  or the proxy is missing or doesn't answer, you get a warning with a **Try again** button.
+- **By hand:** `teleclaude proxy login`, also to sign in again or with another account.
+
+Until the proxy is signed in, the session's turns fail; nothing falls back to Anthropic.
+
+## The proxy
+
+```sh
+teleclaude proxy install [--dry-run]    # install or update: binary, config, service, sign-in
+teleclaude proxy login                  # sign in to ChatGPT (again)
+teleclaude proxy status                 # where it is, whether it answers and is signed in, logs
+teleclaude proxy uninstall [--dry-run]  # stop and remove its service
+```
+
+Installing again keeps the key, so running sessions go on working. `uninstall` removes only the
+service; the config and the sign-in stay in `~/.config/teleclaude/proxy/` until you delete that
+folder. `teleclaude service status proxy` and `teleclaude service list` show it too; no session's
+service may be named `proxy`.
+
+## The session
+
+`teleclaude run --codex`, or in the [wrapper config](running-as-a-service.md#the-wrapper-config):
+
+```yaml
+model:
+  provider: codex # anthropic (the default) or codex
+  name: gpt-6.3-astra # the conversation's model; default gpt-6.3-astra
+  tiers: # optional: the models claude's opus, sonnet and haiku stand for
+    opus: gpt-6.3-astra
+    sonnet: gpt-6.2-sol # subagents and auto mode's classifier
+    haiku: gpt-6-luna # background calls
+```
+
+The models are Codex's own names, not aliases: claude's opus, sonnet and haiku are mapped to
+them, so subagents, auto mode's permission classifier and claude's background calls use Codex
+too. The wrapper gives claude the proxy's address and key in its environment and takes away an
+`ANTHROPIC_API_KEY` it may have inherited, so that key never reaches the proxy. `--codex` wins
+over the config.
+
+## What to expect
+
+- claude prints `[claude-code:unrecognized_model]` for each Codex model name: it doesn't know
+  them, which is harmless.
+- claude doesn't know the Codex models' context windows either, so it may compact a long
+  conversation earlier or later than it would with a Claude model.
+- With the proxy's key set, claude.ai connectors are off in that session (claude says so at
+  start): that key replaces your claude.ai login there.
+- Your ChatGPT plan's limits apply; check Codex usage in your ChatGPT account.

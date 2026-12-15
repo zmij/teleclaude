@@ -326,6 +326,29 @@ describe("supervise", () => {
     await done;
   });
 
+  it("adds the options' environment, where undefined takes a variable away", async () => {
+    const h = harness();
+    const controller = new AbortController();
+    const done = supervise(
+      {
+        ...base,
+        env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317", ANTHROPIC_API_KEY: undefined },
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    const child = await h.nextChild();
+    expect(child.request.env).toEqual({
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:8317",
+      ANTHROPIC_API_KEY: undefined,
+      TELECLAUDE_WRAPPED: "1",
+    });
+    expect("ANTHROPIC_API_KEY" in child.request.env).toBe(true);
+    controller.abort();
+    child.exit(0);
+    await done;
+  });
+
   it("doubles the back-off while claude keeps failing fast", async () => {
     const h = harness();
     const controller = new AbortController();
