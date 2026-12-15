@@ -498,6 +498,19 @@ describe("Conversation", () => {
     );
   });
 
+  it("a turn marked success but an error whose result is the answer sent says nothing more", async () => {
+    const { out, conversation } = setup();
+    conversation.onOutput(assistant(text("Here is the answer.")));
+    conversation.onOutput(
+      result({ subtype: "success", is_error: true, result: "Here is the answer." }),
+    );
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text).filter((t) => t.includes("ended with an error"))).toEqual(
+      [],
+    );
+    expect(out.sent.filter((m) => m.text === "Here is the answer.")).toHaveLength(1);
+  });
+
   it("a turn marked success but an error with no text says only that", async () => {
     const { out, conversation } = setup();
     conversation.onOutput(assistant(text("trying")));
