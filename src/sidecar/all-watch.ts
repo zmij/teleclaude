@@ -10,6 +10,11 @@ import type { AllWatchReport } from "../shared/protocol.js";
  * config is dropped, so the config decides again.
  */
 
+/** What the owner can do when the bot can't read a watched group's messages. */
+export const ALL_WATCH_UNREADABLE_FIX =
+  "For every @all of yours there to fan out, make the bot an administrator in the group, or " +
+  "turn its privacy mode off in @BotFather (/setprivacy, Disable).";
+
 /** Schema 55: the owner's changes to the group watch, one row per group. */
 export const ALL_WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS all_watches (
