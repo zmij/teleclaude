@@ -72,6 +72,7 @@ export class SidecarLink implements TelegramOut {
   readonly #onPress: ((event: ButtonPressEvent) => void) | undefined;
   readonly #onSpawn: SpawnHandler | undefined;
   readonly #spawnDefault: SpawnLifetime | undefined;
+  readonly #harness: boolean;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -96,6 +97,8 @@ export class SidecarLink implements TelegramOut {
       onSpawn?: SpawnHandler;
       /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
       spawnDefault?: SpawnLifetime;
+      /** It takes the harness commands: the owner's chat's menu lists them (`wrap` with `harness`). */
+      harness?: boolean;
     },
   ) {
     this.#deps = deps;
@@ -105,6 +108,7 @@ export class SidecarLink implements TelegramOut {
     this.#onPress = options.onPress;
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
+    this.#harness = options.harness === true;
   }
 
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
@@ -209,6 +213,7 @@ export class SidecarLink implements TelegramOut {
           sessionId,
           name: this.#name,
           ...(this.#spawnDefault !== undefined && { spawnDefault: this.#spawnDefault }),
+          ...(this.#harness && { harness: true }),
         });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };

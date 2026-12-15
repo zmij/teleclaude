@@ -260,7 +260,7 @@ describe("Conversation: harness commands", () => {
     expect(stdin).toEqual([]);
     expect(out.sent[0]?.text).toMatch(/^Installed plugins:/);
     expect(out.sent[1]?.text).toBe(
-      "✓ notes@acme enabled.\nThe session uses it once its plugins are reloaded.",
+      "✓ notes@acme enabled.\nThe session sees the change once its plugins are reloaded.",
     );
     // Its Reload button reloads the session's plugins.
     const reload = out.sent[1]?.buttons?.[0]?.[0];
@@ -281,6 +281,29 @@ describe("Conversation: harness commands", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(out.edits.at(-1)?.id).toBe(menu?.id);
     expect(out.edits.at(-1)?.text).toMatch(/^notes@acme\nVersion: 1\.2\.0/);
+    expect(stdin).toEqual([]);
+  });
+
+  it("installs, searches and manages marketplaces itself: nothing reaches claude", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const { out, stdin, conversation } = setup("line", false, cli);
+    const plugin = (args: string) =>
+      conversation.onOwnerMessage(owner(`/plugin ${args}`, { command: { name: "plugin", args } }));
+    await plugin("install tool1 local");
+    await plugin("marketplace");
+    await plugin("marketplace add acme/more");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(cli.calls).toContainEqual(["plugin", "install", "tool1@acme", "--scope", "local"]);
+    expect(out.sent[0]?.text).toBe(
+      "✓ tool1@acme installed (local).\nThe session sees the change once its plugins are reloaded.",
+    );
+    expect(out.sent[0]?.buttons?.[0]?.[0]?.text).toBe("Reload plugins");
+    expect(out.sent[1]?.text).toMatch(/^Marketplaces:\n• acme \(acme\/plugins\)/);
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "add", "acme/more"]);
+    await plugin("search linting");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(out.sent.at(-1)?.text).toMatch(/^Plugins matching “linting”: 1 to install/);
     expect(stdin).toEqual([]);
   });
 

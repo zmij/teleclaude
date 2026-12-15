@@ -192,7 +192,8 @@ function pluginCli(
             cwd,
             env: { ...process.env, ...env },
             timeout: 5 * 60_000,
-            maxBuffer: 4 * 1024 * 1024,
+            // The plugins on offer (`list --available`) run to megabytes.
+            maxBuffer: 32 * 1024 * 1024,
           },
           (error, stdout, stderr) => {
             const code =
@@ -782,6 +783,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       },
       onSpawn: common.onSpawn,
       spawnDefault: common.spawnDefault,
+      harness: true,
     },
   );
   const talk = new Conversation(

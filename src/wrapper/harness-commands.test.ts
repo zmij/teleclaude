@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
 import {
+  addMarketplace,
   findPlugin,
   harnessCommand,
+  installPlugin,
+  listAvailable,
+  listMarketplaces,
   listPlugins,
+  MAX_QUERY,
+  marketplaceListText,
   pluginListText,
   reloadPrompt,
+  removeMarketplace,
+  searchAvailable,
   setPluginEnabled,
   uninstallPlugin,
+  updateMarketplaces,
   updatePlugins,
 } from "./harness-commands.js";
 
@@ -127,5 +136,124 @@ describe("plugin CLI operations", () => {
     expect((await uninstallPlugin(cli, "cc-plugin-privacy@builtin")).text).toMatch(
       /comes with Claude Code/,
     );
+  });
+});
+
+describe("harnessCommand: installing and marketplaces", () => {
+  const plugin = (args: string) =>
+    harnessCommand(message(`/plugin ${args}`, { name: "plugin", args }));
+
+  it("takes install, with a scope, and search", () => {
+    expect(plugin("install tool1")).toEqual({ kind: "install", name: "tool1" });
+    expect(plugin("install tool1@acme project")).toEqual({
+      kind: "install",
+      name: "tool1@acme",
+      scope: "project",
+    });
+    expect(plugin("install tool1 everywhere")).toEqual({ kind: "usage" });
+    expect(plugin("install")).toEqual({ kind: "usage" });
+    expect(plugin("install $(rm)")).toEqual({ kind: "usage" });
+    expect(plugin("search code review")).toEqual({ kind: "search", query: "code review" });
+    expect(plugin("search")).toEqual({ kind: "usage" });
+    expect(plugin(`search ${"x".repeat(MAX_QUERY + 1)}`)).toEqual({ kind: "usage" });
+  });
+
+  it("takes the marketplace commands, never an option for a source", () => {
+    expect(plugin("marketplace")).toEqual({ kind: "marketplaces" });
+    expect(plugin("marketplace list")).toEqual({ kind: "marketplaces" });
+    expect(plugin("marketplace add acme/plugins")).toEqual({
+      kind: "marketplace-add",
+      source: "acme/plugins",
+    });
+    expect(plugin("marketplace add --scope=project")).toEqual({ kind: "usage" });
+    expect(plugin("marketplace add a b")).toEqual({ kind: "usage" });
+    expect(plugin("marketplace remove acme")).toEqual({ kind: "marketplace-remove", name: "acme" });
+    expect(plugin("marketplace rm ../x")).toEqual({ kind: "usage" });
+    expect(plugin("marketplace update")).toEqual({ kind: "marketplace-update" });
+    expect(plugin("marketplace update all")).toEqual({ kind: "marketplace-update" });
+    expect(plugin("marketplace update acme")).toEqual({ kind: "marketplace-update", name: "acme" });
+    expect(plugin("marketplace frobnicate")).toEqual({ kind: "usage" });
+  });
+});
+
+describe("plugin CLI operations: installing and marketplaces", () => {
+  it("lists the plugins on offer, the most installed first", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const offered = await listAvailable(cli);
+    expect(cli.calls).toEqual([["plugin", "list", "--json", "--available"]]);
+    expect(offered[0]).toEqual({
+      id: "tool0@acme",
+      name: "tool0",
+      marketplace: "acme",
+      description: "Tool number 0",
+      version: "1.0.0",
+      installs: 100,
+    });
+    expect(offered.at(-1)?.id).toBe("lint@hosted");
+    expect(searchAvailable(offered, "number LINTING").map((entry) => entry.id)).toEqual([
+      "tool3@acme",
+    ]);
+  });
+
+  it("lists the configured marketplaces, then those only the offers name", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const markets = await listMarketplaces(cli, await listAvailable(cli));
+    expect(markets).toEqual([
+      { name: "acme", from: "acme/plugins", configured: true },
+      { name: "teleclaude", from: "zmij/teleclaude", configured: true },
+      { name: "hosted", configured: false },
+    ]);
+    expect(marketplaceListText(markets)).toContain("• hosted (not in your settings)");
+  });
+
+  it("installs a plugin on offer by its id or a name only one marketplace has, as the user by default", async () => {
+    const cli = new FakeCli(PLUGINS);
+    expect(await installPlugin(cli, "tool2")).toEqual({
+      text: "✓ tool2@acme installed (user).",
+      changed: true,
+      id: "tool2@acme",
+    });
+    expect(cli.calls).toContainEqual(["plugin", "install", "tool2@acme", "--scope", "user"]);
+    expect((await installPlugin(cli, "lint@hosted", "local")).changed).toBe(true);
+    expect(cli.calls).toContainEqual(["plugin", "install", "lint@hosted", "--scope", "local"]);
+    // Never -y: a marketplace-declared command is left to a person at a terminal.
+    expect(cli.calls.flat()).not.toContain("-y");
+  });
+
+  it("refuses an install the marketplaces don't offer, an ambiguous one, or an installed one", async () => {
+    const cli = new FakeCli(PLUGINS, [
+      { pluginId: "dup@a", name: "dup", marketplaceName: "a" },
+      { pluginId: "dup@b", name: "dup", marketplaceName: "b" },
+    ]);
+    expect((await installPlugin(cli, "nope")).text).toMatch(/^No marketplace offers/);
+    expect((await installPlugin(cli, "dup")).text).toBe(
+      "Several marketplaces offer dup: dup@a, dup@b. Name one.",
+    );
+    expect((await installPlugin(cli, "notes")).text).toBe(
+      "notes@acme is already installed (project).",
+    );
+    expect(cli.calls.some((call) => call[1] === "install")).toBe(false);
+  });
+
+  it("adds, updates and removes marketplaces, never teleclaude's", async () => {
+    const cli = new FakeCli(PLUGINS);
+    expect(await addMarketplace(cli, "acme/more")).toBe(
+      "✓ ✔ Successfully added marketplace: acme/more",
+    );
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "add", "acme/more"]);
+    expect(await addMarketplace(cli, "-y")).toMatch(/isn't a marketplace's source/);
+    expect(await updateMarketplaces(cli, "acme")).toBe("✓ Marketplace acme updated.");
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "update", "acme"]);
+    const kept = await removeMarketplace(cli, "teleclaude");
+    expect(kept.changed).toBe(false);
+    expect(kept.text).toMatch(/^Not removed: teleclaude comes from teleclaude/);
+    expect((await removeMarketplace(cli, "hosted")).text).toBe(
+      "No marketplace is called hosted: see /plugin marketplace.",
+    );
+    expect(await removeMarketplace(cli, "acme")).toEqual({
+      text: "✓ Marketplace acme removed.",
+      changed: true,
+    });
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "remove", "acme"]);
   });
 });

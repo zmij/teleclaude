@@ -55,6 +55,7 @@ describe("PluginMenu", () => {
       "● teleclaude@teleclaude 0.1.216",
       "○ notes@acme 1.2.0",
       "● cc-plugin-privacy@builtin",
+      "Marketplaces",
       "Update marketplaces",
       "Reload plugins",
       "Close",
@@ -130,5 +131,92 @@ describe("PluginMenu", () => {
     await press("Update marketplaces");
     expect(cli.calls).toContainEqual(["plugin", "marketplace", "update"]);
     expect(last().text).toMatch(/^✓ Marketplaces updated\./);
+  });
+
+  it("lists the marketplaces, with the plugins each offers", async () => {
+    const { menu, press, texts, last } = setup();
+    await menu.open();
+    await press("Marketplaces");
+    expect(last().text).toMatch(/^Marketplaces: 3\./);
+    expect(texts()).toEqual(["acme (10)", "teleclaude (0)", "hosted (1)", "Update all", "Back"]);
+    await press("acme (10)");
+    expect(last().text).toContain("Marketplace acme\nFrom: acme/plugins\nPlugins to install: 10");
+    expect(texts()).toEqual(["Browse plugins", "Update", "Remove", "Back"]);
+    await press("Back");
+    // teleclaude's marketplace stays: removing it would take the chat with it.
+    await press("teleclaude (0)");
+    expect(texts()).toEqual(["Update", "Back"]);
+    expect(last().text).toContain("teleclaude comes from teleclaude");
+    await press("Back");
+    // One the settings don't list (claude.ai hosts it, say) is browsed, not removed.
+    await press("hosted (1)");
+    expect(texts()).toEqual(["Browse plugins", "Update", "Back"]);
+  });
+
+  it("browses a marketplace a page at a time and installs a plugin in the scope picked", async () => {
+    const { menu, press, texts, last, cli, reloads, screens } = setup();
+    await menu.open();
+    await press("Marketplaces");
+    await press("acme (10)");
+    await press("Browse plugins");
+    expect(last().text).toMatch(/^acme: 10 to install \(page 1 of 2\)/);
+    expect(texts()).toEqual([
+      ...Array.from({ length: 8 }, (_, at) => `tool${at}@acme`),
+      "Next ›",
+      "Back",
+    ]);
+    await press("Next ›");
+    expect(texts()).toEqual(["tool8@acme", "tool9@acme", "‹ Previous", "Back"]);
+    await press("tool9@acme");
+    expect(last().text).toContain("tool9@acme\nversion 1.0.0 · 91 installs\n\nTool number 9");
+    expect(texts()).toEqual(["Install: user", "Install: project", "Install: local", "Back"]);
+    await press("Install: project");
+    expect(cli.calls).toContainEqual(["plugin", "install", "tool9@acme", "--scope", "project"]);
+    expect(cli.calls.flat()).not.toContain("-y");
+    expect(last().text).toMatch(/^✓ tool9@acme installed \(project\)\./);
+    expect(last().text).toContain("State: enabled");
+    await press("Reload plugins");
+    expect(reloads()).toBe(1);
+    expect(screens.every((screen) => screen.id === 9)).toBe(true);
+  });
+
+  it("shows the CLI's reason when an install fails, on the plugin's page", async () => {
+    const { menu, press, last, cli } = setup();
+    cli.fail.set("install tool0@acme", {
+      code: 1,
+      stderr: "✘ This plugin runs a marketplace-declared command: confirm it at a terminal",
+    });
+    await menu.open();
+    await press("Marketplaces");
+    await press("acme (10)");
+    await press("Browse plugins");
+    await press("tool0@acme");
+    await press("Install: user");
+    expect(last().text).toMatch(/^⚠️ tool0@acme: install failed \(exit 1\): ✘ This plugin runs/);
+    expect(last().text).toContain("Install it for you");
+  });
+
+  it("removes a marketplace only after a confirmation", async () => {
+    const { menu, press, last, cli } = setup();
+    await menu.open();
+    await press("Marketplaces");
+    await press("acme (10)");
+    await press("Remove");
+    expect(last().text).toMatch(/^Remove the marketplace acme\?/);
+    expect(cli.calls.some((call) => call[2] === "remove")).toBe(false);
+    await press("Yes, remove");
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "remove", "acme"]);
+    expect(last().text).toMatch(/^✓ Marketplace acme removed\.\n\nMarketplaces: 2\./);
+  });
+
+  it("opens at the plugins on offer that match a search", async () => {
+    const { menu, press, texts, last } = setup();
+    await menu.search("LINTING");
+    expect(last().text).toMatch(/^Plugins matching “LINTING”: 1 to install/);
+    expect(texts()).toEqual(["tool3@acme", "Back"]);
+    await press("Back");
+    expect(last().text).toMatch(/^Plugins: 3 installed/);
+    await menu.search("nothing-like-it");
+    expect(last().text).toMatch(/no plugins to install\.$/);
   });
 });

@@ -55,6 +55,7 @@ import {
   type InfoResult,
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
+  WRAPPER_COMMANDS,
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
@@ -238,14 +239,17 @@ function nameOf(user: TgUser): { name?: string } {
 
 /**
  * Command menus by target: everyone's private chats and groups list the
- * commands anyone with access may use; the owner's private chat lists all.
- * Menus are only a display; every command is checked when it runs.
+ * commands anyone with access may use; the owner's private chat lists all,
+ * and the headless wrapper's harness commands while a wrapper that takes
+ * them is linked (`wrapperCommands`; never in place of a command of the same
+ * name). Menus are only a display; every command is checked when it runs.
  */
 async function publishMenus(
   telegram: TelegramPort,
   bot: BotConfig,
   commands: ReadonlyMap<string, CommandConfig>,
   log: (line: string) => void,
+  wrapperCommands = false,
 ): Promise<void> {
   // The bot's own commands (/start first), then teleclaude's. In groups,
   // teleclaude's commands and configured ones marked so are ephemeral: only
@@ -265,6 +269,11 @@ async function publishMenus(
       ...(inGroups && { ephemeral: true }),
     }));
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
+  const harness: MenuCommand[] = wrapperCommands
+    ? WRAPPER_COMMANDS.filter(
+        ({ command }) => !commands.has(command) && !Object.hasOwn(BOT_COMMANDS, command),
+      ).map(({ command, description }) => ({ command, description }))
+    : [];
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -279,7 +288,7 @@ async function publishMenus(
       ? []
       : [
           {
-            commands: [...configured(false), ...toMenu(entries, false)],
+            commands: [...configured(false), ...toMenu(entries, false), ...harness],
             scope: { type: "chat", chat_id: bot.ownerId } as const,
           },
         ]),
@@ -640,8 +649,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     );
   // Menu updates run one at a time, so the last change wins.
   let menus = Promise.resolve();
+  // A linked wrapper takes the harness commands: the owner's menu lists them (server.ts sets it).
+  let wrapperCommands = false;
   const updateMenus = (): void => {
-    menus = menus.then(() => publishMenus(telegram, bot, commands(), log));
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log, wrapperCommands));
   };
 
   // The owner's latest forwarded message, so `/allow` can follow a forward.
@@ -5349,6 +5360,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     onCommandsChange: (project) => {
       log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
+      updateMenus();
+    },
+    onWrapperCommandsChange: (offered) => {
+      log(
+        `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`,
+      );
+      wrapperCommands = offered;
       updateMenus();
     },
     transcription: () => transcription.state(),

@@ -1618,6 +1618,41 @@ describe("sidecar with Telegram, store and sessions", () => {
     expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "help", "status"]);
   });
 
+  it("lists the wrapper's harness commands in the owner's menu while a wrapper takes them", async () => {
+    await attachedSession("a");
+    await request({
+      type: "commands",
+      sessionId: "a",
+      commands: { plugin: { description: "The project's own /plugin" } },
+    });
+    const ownerMenu = () =>
+      telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands ?? [];
+    await vi.waitFor(() => expect(ownerMenu()).toContain("plugin"));
+    telegram.menus.length = 0;
+    // A wrapper that doesn't take them changes nothing.
+    const plain = await SidecarConnection.connect(socketPath);
+    connections.push(plain);
+    await plain.request({ type: "wrap", sessionId: "a", name: "a" });
+    expect(telegram.menus).toEqual([]);
+
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
+    // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
+    expect(ownerMenu().slice(-3)).toEqual(["budget_alert", "reload_plugins", "reload_skills"]);
+    expect(ownerMenu().filter((command) => command === "plugin")).toHaveLength(1);
+    for (const menu of telegram.menus.filter((entry) => entry.scope !== `chat:${OWNER}`)) {
+      expect(menu.commands).not.toContain("reload_plugins");
+    }
+
+    // Once no wrapper takes them, they leave the menu.
+    telegram.menus.length = 0;
+    wrapper.close();
+    await vi.waitFor(() => expect(telegram.menus.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(ownerMenu()).not.toContain("reload_plugins"));
+  });
+
   it("refuses project commands that clash with teleclaude's own", async () => {
     await attachedSession("a");
     await expect(

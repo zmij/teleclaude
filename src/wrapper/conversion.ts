@@ -13,14 +13,20 @@ import type { WrapperProgress } from "../shared/config.js";
 import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
 import {
+  addMarketplace,
   HARNESS_USAGE,
   type HarnessCommand,
   harnessCommand,
+  installPlugin,
+  listMarketplaces,
   listPlugins,
+  marketplaceListText,
   type PluginCli,
   pluginListText,
   reloadPrompt,
+  removeMarketplace,
   setPluginEnabled,
+  updateMarketplaces,
   updatePlugins,
 } from "./harness-commands.js";
 import { PluginMenu } from "./plugin-menu.js";
@@ -1188,26 +1194,55 @@ export class Conversation {
       });
       return;
     }
-    if (command.kind === "menu") {
-      void this.#pluginMenu?.open().catch((error: unknown) => {
-        this.#deps.log(`the plugin menu failed: ${(error as Error).message}`);
-      });
+    if (command.kind === "menu" || command.kind === "search") {
+      const menu = this.#pluginMenu;
+      void (command.kind === "menu" ? menu?.open() : menu?.search(command.query))?.catch(
+        (error: unknown) => {
+          this.#deps.log(`the plugin menu failed: ${(error as Error).message}`);
+        },
+      );
       return;
     }
     this.#pluginOps = this.#pluginOps.then(async () => {
       let text: string;
       let offerReload = false;
       try {
-        if (command.kind === "list") {
-          text = pluginListText(await listPlugins(cli));
-        } else if (command.kind === "update") {
-          const result = await updatePlugins(cli, command.name);
-          text = result.text;
-          offerReload = result.updated;
-        } else {
-          const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
-          text = result.text;
-          offerReload = result.changed;
+        switch (command.kind) {
+          case "list":
+            text = pluginListText(await listPlugins(cli));
+            break;
+          case "update": {
+            const result = await updatePlugins(cli, command.name);
+            text = result.text;
+            offerReload = result.updated;
+            break;
+          }
+          case "install": {
+            const result = await installPlugin(cli, command.name, command.scope);
+            text = result.text;
+            offerReload = result.changed;
+            break;
+          }
+          case "marketplaces":
+            text = marketplaceListText(await listMarketplaces(cli));
+            break;
+          case "marketplace-add":
+            text = await addMarketplace(cli, command.source);
+            break;
+          case "marketplace-remove": {
+            const result = await removeMarketplace(cli, command.name);
+            text = result.text;
+            offerReload = result.changed;
+            break;
+          }
+          case "marketplace-update":
+            text = await updateMarketplaces(cli, command.name);
+            break;
+          default: {
+            const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
+            text = result.text;
+            offerReload = result.changed;
+          }
         }
       } catch (error) {
         text = `⚠️ ${(error as Error).message}`;
@@ -1217,7 +1252,9 @@ export class Conversation {
         : undefined;
       this.#enqueue(async () => {
         await this.#deps.out.send(
-          offerReload ? `${text}\nThe session uses it once its plugins are reloaded.` : text,
+          offerReload
+            ? `${text}\nThe session sees the change once its plugins are reloaded.`
+            : text,
           { silent: true, ...(buttons !== undefined && { buttons }) },
         );
       });

@@ -862,6 +862,11 @@ type RequestKind =
       name: string;
       /** The lifetime its config gives a spawn that names none (`spawn.default`). */
       spawnDefault?: SpawnLifetime;
+      /**
+       * The wrapper takes the harness commands ({@link WRAPPER_COMMANDS}):
+       * the owner's chat's command menu lists them while it is wrapped.
+       */
+      harness?: boolean;
     }
   /**
    * The wrapper's coarse status, shown in the session topic's name (where the
@@ -1826,6 +1831,18 @@ export interface HistoryResult {
 
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
+
+/**
+ * The harness commands the headless wrapper takes in the owner's chat
+ * (src/wrapper/harness-commands.ts): the owner's chat's command menu lists
+ * them while a wrapper that takes them (`wrap` with `harness`) is linked.
+ * The sidecar holds the list, so a wrapper can't put other words in the menu.
+ */
+export const WRAPPER_COMMANDS: readonly { command: string; description: string }[] = [
+  { command: "plugin", description: "Plugins and marketplaces (wrapped session)" },
+  { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
+  { command: "reload_skills", description: "Reload the session's skills (wrapped session)" },
+];
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
 /** The shortest deadline a multicast takes: one second. */
@@ -2942,12 +2959,16 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       ) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
       }
+      if (record.harness !== undefined && typeof record.harness !== "boolean") {
+        throw new ProtocolError("harness must be a boolean");
+      }
       return {
         id,
         type,
         sessionId,
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
+        ...(record.harness === true && { harness: true }),
       };
     }
     case "wrap-check": {

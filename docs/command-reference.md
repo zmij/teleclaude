@@ -96,21 +96,36 @@ Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), th
 wrapper's, in the wrapped session's own chat or topic, and never reach the model (elsewhere they
 are ordinary commands):
 
-| Command                                           | What it does                                                                                     |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `/stop`                                           | Interrupt the current turn                                                                       |
-| `/reload_plugins` (or `/reload-plugins`)          | Reload the session's plugins: Claude Code's own command, after the current turn                  |
-| `/reload_skills` (or `/reload-skills`)            | Reload its skills, the same way                                                                  |
-| `/plugin` (or `/plugins`)                         | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back |
-| `/plugin list`                                    | The installed plugins as text                                                                    |
-| `/plugin update [name\|all]`                      | Update the marketplaces, then the plugin (or all of them); then offer to reload                  |
-| `/plugin enable <name>`, `/plugin disable <name>` | Enable or disable an installed plugin; then offer to reload                                      |
+| Command                                                       | What it does                                                                                                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/stop`                                                       | Interrupt the current turn                                                                                                                                       |
+| `/reload_plugins` (or `/reload-plugins`)                      | Reload the session's plugins: Claude Code's own command, after the current turn                                                                                  |
+| `/reload_skills` (or `/reload-skills`)                        | Reload its skills, the same way                                                                                                                                  |
+| `/plugin` (or `/plugins`)                                     | The plugins as a menu: each one's page has Update, Enable or Disable, Uninstall, Reload and Back; Marketplaces browses each marketplace's plugins to install one |
+| `/plugin list`                                                | The installed plugins as text                                                                                                                                    |
+| `/plugin update [name\|all]`                                  | Update the marketplaces, then the plugin (or all of them); then offer to reload                                                                                  |
+| `/plugin enable <name>`, `/plugin disable <name>`             | Enable or disable an installed plugin; then offer to reload                                                                                                      |
+| `/plugin search <words>`                                      | The menu at the marketplaces' plugins that match, to install one                                                                                                 |
+| `/plugin install <name[@marketplace]> [user\|project\|local]` | Install a plugin a marketplace offers (for you, `user`, unless a scope is named); then offer to reload                                                           |
+| `/plugin marketplace [list]`                                  | The marketplaces as text                                                                                                                                         |
+| `/plugin marketplace add <owner/repo\|url\|path>`             | Add a marketplace                                                                                                                                                |
+| `/plugin marketplace remove <name>`                           | Remove a marketplace (its plugins lose their source); then offer to reload                                                                                       |
+| `/plugin marketplace update [name\|all]`                      | Update one marketplace, or all of them                                                                                                                           |
+
+While a wrapper runs, the bot's `/` menu in your private chat lists `/plugin`, `/reload_plugins`
+and `/reload_skills` (after the other commands, and never in place of one of the same name); they
+leave the menu when no wrapper runs. The menu is the chat's, so they show in every topic of it, but
+only the wrapped session's topic takes them.
 
 The menu is one message, edited as you move through it; its buttons are yours only, and a plugin's
-uninstall asks first. teleclaude itself is never disabled or uninstalled from there (that would cut
-the chat off), and Claude Code's own plugins are listed but not updated or removed. An update never
-accepts a changed marketplace install command for you: it fails with the CLI's reason, to be
-confirmed in a terminal.
+uninstall and a marketplace's removal ask first. Marketplaces lists the marketplaces with how many
+plugins each offers that aren't installed; a marketplace's page browses them eight at a time, the
+most installed first, and a plugin's page shows its description and installs it for you (`user`),
+for the project (`project`, in its `.claude/settings.json`) or only for you in the project
+(`local`). teleclaude itself is never disabled or uninstalled from there, nor its marketplace
+removed (that could cut the chat off), and Claude Code's own plugins are listed but not updated or
+removed. An install or update never accepts a marketplace-declared install command for you: it
+fails with the CLI's reason, to be confirmed in a terminal.
 
 ## Your own Telegram commands
 

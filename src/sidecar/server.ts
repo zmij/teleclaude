@@ -655,6 +655,11 @@ export interface SidecarServerOptions {
   /** Called when the attached session's project commands change (on attach, detach, update). */
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
   /**
+   * Called when whether a linked wrapper takes the harness commands changes
+   * (the owner's chat's menu lists them only then).
+   */
+  onWrapperCommandsChange?: (offered: boolean) => void;
+  /**
    * Called when the front desk (the oldest attached session) changes: its
    * label and session id, or undefined when none is attached.
    */
@@ -1111,8 +1116,17 @@ export class SidecarServer {
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   readonly #wrappers = new Map<
     string,
-    { connection: ConnectionId; threadId?: number; name: string; spawnDefault?: SpawnLifetime }
+    {
+      connection: ConnectionId;
+      threadId?: number;
+      name: string;
+      spawnDefault?: SpawnLifetime;
+      /** It takes the harness commands (`wrap` with `harness`). */
+      harness?: boolean;
+    }
   >();
+  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported. */
+  #reportedWrapperCommands = false;
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
@@ -4527,6 +4541,20 @@ export class SidecarServer {
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
 
+  /** Whether a linked wrapper takes the harness commands (the owner's chat's menu lists them). */
+  get wrapperCommandsOffered(): boolean {
+    return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
+  }
+
+  /** Reports a change of {@link wrapperCommandsOffered}. */
+  #checkWrapperCommands(): void {
+    const offered = this.wrapperCommandsOffered;
+    if (offered !== this.#reportedWrapperCommands) {
+      this.#reportedWrapperCommands = offered;
+      this.#options.onWrapperCommandsChange?.(offered);
+    }
+  }
+
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands(): void {
     this.#markRolesHeld();
@@ -4638,6 +4666,7 @@ export class SidecarServer {
           }
         }
       }
+      this.#checkWrapperCommands();
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
         this.#delegations.delete(sessionId);
@@ -5504,7 +5533,9 @@ export class SidecarServer {
           name: wrapName,
           ...(threadId !== undefined && { threadId }),
           ...(request.spawnDefault !== undefined && { spawnDefault: request.spawnDefault }),
+          ...(request.harness === true && { harness: true }),
         });
+        this.#checkWrapperCommands();
         if (threadId !== undefined) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }

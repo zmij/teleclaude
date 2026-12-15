@@ -345,15 +345,38 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
   checks the installed list again. The argument forms (`/plugin list`, `/plugin update [name|all]`,
   `/plugin enable|disable <name>`) are shortcuts that answer in a message, with a Reload button
   after a change.
+- **Installing:** the top's Marketplaces button lists the marketplaces (`claude plugin marketplace
+  list --json`, plus any other the plugins on offer come from, such as one claude.ai hosts, which
+  can be browsed but not removed) with how many plugins each offers (`claude plugin list --json
+  --available`, which leaves out the installed ones). A marketplace's page has Browse plugins,
+  Update and Remove (after a confirmation: its plugins lose their source); its list
+  shows eight plugins a page, the most installed first, with Previous and Next; a plugin's page
+  shows its version, installs and description, and Install: user, project or local
+  (`claude plugin install <id> --scope <scope>`), then its installed page with Reload plugins.
+  `/plugin search <words>` opens a menu at the plugins on offer whose id or description has every
+  word. The shortcuts: `/plugin install <name[@marketplace]> [scope]` (the name checked against
+  the plugins on offer: one only one marketplace has, or the full id), `/plugin marketplace
+  [list]`, `/plugin marketplace add <source>` (one word, never an option), `/plugin marketplace
+  remove <name>`, `/plugin marketplace update [name|all]`. Adding a marketplace takes a typed
+  source, so it has no button.
+- **The `/` menu:** the wrapper says on `wrap` that it takes these commands (`harness: true`), and
+  while one such wrapper is linked the sidecar adds `/plugin`, `/reload_plugins` and
+  `/reload_skills` to the command menu of the owner's private chat (`BotCommandScopeChat`), after
+  the other commands and never in place of a command of the same name (the bot's, the attached
+  session's project's or teleclaude's own). The sidecar holds the list (`WRAPPER_COMMANDS` in
+  `src/shared/protocol.ts`), so a wrapper can't put other words in the menu; they leave it when the
+  last such wrapper disconnects. The menu is the chat's: in a chat with topics they show in every
+  topic, and only the wrapped session's topic takes them.
 - The wrapper runs `claude plugin ...` itself, the same `claude` it runs the session with and its
   environment, with `execFile` (no shell), one command at a time, and names checked against
-  `claude plugin list --json`. It never passes `-y`: an update whose marketplace-declared install
-  command changed fails with the CLI's reason, for a person at a terminal. teleclaude is never
-  disabled or uninstalled from the chat it carries, and Claude Code's own plugins (`@builtin`,
-  synced) are not updated or removed. A plugin change applies once the session reloads its
+  `claude plugin list --json`. It never passes `-y` (nor `--accept-command`): an install or update
+  that needs a marketplace-declared command confirmed fails with the CLI's reason, for a person at a
+  terminal. teleclaude is never disabled or uninstalled from the chat it carries, nor the
+  marketplace it comes from removed, and Claude Code's own plugins (`@builtin`, synced) are not
+  updated or removed. A plugin change applies once the session reloads its
   plugins; a teleclaude update also restarts the wrapper itself between turns, as any update does.
-- Not yet: installing from a marketplace, and these commands in the bot's `/` menu (the wrapper
-  doesn't scope commands to the owner's chat yet).
+- Not yet: a plugin's `userConfig` options at install (`--config`; `claude plugin configure`
+  sets them in a terminal), other harness commands, and the session's skills as commands.
 
 ## Phases
 
