@@ -9415,7 +9415,8 @@ var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 var DEFAULT_FACTS = {
   everyMs: 5 * 60 * 1e3,
   dirSizeEveryMs: 30 * 60 * 1e3,
-  dirSizeBudgetMs: 60 * 1e3
+  dirSizeBudgetMs: 60 * 1e3,
+  budgetEveryMs: 15 * 60 * 1e3
 };
 var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
 var DMS_LEVEL_KEYS = [...ROUTE_SPEC_KEYS, "response", "photo"];

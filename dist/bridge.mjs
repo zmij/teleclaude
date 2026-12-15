@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path7) {
-      const ctrl = callVisitor(key, node, visitor, path7);
+    function visit_(key, node, visitor, path8) {
+      const ctrl = callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visit_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visit_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path7);
+            const ci = visit_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = visit_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = visit_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path7);
+          const cv = visit_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path7) {
-      const ctrl = await callVisitor(key, node, visitor, path7);
+    async function visitAsync_(key, node, visitor, path8) {
+      const ctrl = await callVisitor(key, node, visitor, path8);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path7, ctrl);
-        return visitAsync_(key, ctrl, visitor, path7);
+        replaceNode(key, path8, ctrl);
+        return visitAsync_(key, ctrl, visitor, path8);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path7 = Object.freeze(path7.concat(node));
+          path8 = Object.freeze(path8.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path7);
+            const ci = await visitAsync_(i, node.items[i], visitor, path8);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path7 = Object.freeze(path7.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path7);
+          path8 = Object.freeze(path8.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path8);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path7);
+          const cv = await visitAsync_("value", node.value, visitor, path8);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path7) {
+    function callVisitor(key, node, visitor, path8) {
       if (typeof visitor === "function")
-        return visitor(key, node, path7);
+        return visitor(key, node, path8);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path7);
+        return visitor.Map?.(key, node, path8);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path7);
+        return visitor.Seq?.(key, node, path8);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path7);
+        return visitor.Pair?.(key, node, path8);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path7);
+        return visitor.Scalar?.(key, node, path8);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path7);
+        return visitor.Alias?.(key, node, path8);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path7, node) {
-      const parent = path7[path7.length - 1];
+    function replaceNode(key, path8, node) {
+      const parent = path8[path8.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -625,8 +625,8 @@ var require_Node = __commonJS({
         };
         const res = toJS.toJS(this, "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
     };
@@ -737,13 +737,13 @@ var require_Alias = __commonJS({
         const anchor = anchors2 && source && anchors2.get(source);
         return anchor ? anchor.count * anchor.aliasCount : 0;
       } else if (identity.isCollection(node)) {
-        let count = 0;
+        let count2 = 0;
         for (const item of node.items) {
           const c = getAliasCount(doc, item, anchors2);
-          if (c > count)
-            count = c;
+          if (c > count2)
+            count2 = c;
         }
-        return count;
+        return count2;
       } else if (identity.isPair(node)) {
         const kc = getAliasCount(doc, node.key, anchors2);
         const vc = getAliasCount(doc, node.value, anchors2);
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path7, value) {
+    function collectionFromPath(schema, path8, value) {
       let v = value;
-      for (let i = path7.length - 1; i >= 0; --i) {
-        const k = path7[i];
+      for (let i = path8.length - 1; i >= 0; --i) {
+        const k = path8[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path7, value) {
-        if (isEmptyPath(path7))
+      addIn(path8, value) {
+        if (isEmptyPath(path8))
           this.add(value);
         else {
-          const [key, ...rest] = path7;
+          const [key, ...rest] = path8;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        const [key, ...rest] = path7;
+      deleteIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        const [key, ...rest] = path7;
+      getIn(path8, keepScalar) {
+        const [key, ...rest] = path8;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path7) {
-        const [key, ...rest] = path7;
+      hasIn(path8) {
+        const [key, ...rest] = path8;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        const [key, ...rest] = path7;
+      setIn(path8, value) {
+        const [key, ...rest] = path8;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text3, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text2;
+        return text3;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text2.length <= endStep)
-        return text2;
+      if (text3.length <= endStep)
+        return text3;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text2, i, indent.length);
+        i = consumeMoreIndentedLines(text3, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text2[i += 1]; ) {
+      for (let ch; ch = text3[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text2[i + 1]) {
+          switch (text3[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text2, i, indent.length);
+            i = consumeMoreIndentedLines(text3, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text2[i + 1];
+            const next = text3[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text2[i += 1];
+                ch = text3[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text2;
+                return text3;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text2;
+        return text3;
       if (onFold)
         onFold();
-      let res = text2.slice(0, folds[0]);
+      let res = text3.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text2.length;
+        const end2 = folds[i2 + 1] || text3.length;
         if (fold === 0)
           res = `
-${indent}${text2.slice(0, end2)}`;
+${indent}${text3.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text2[fold]}\\`;
+            res += `${text3[fold]}\\`;
           res += `
-${indent}${text2.slice(fold + 1, end2)}`;
+${indent}${text3.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text2, i, indent) {
+    function consumeMoreIndentedLines(text3, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text2[start];
+      let ch = text3[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text2[++i];
+          ch = text3[++i];
         } else {
           do {
-            ch = text2[++i];
+            ch = text3[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text2[start];
+          ch = text3[start];
         }
       }
       return end;
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path7, value) {
+      addIn(path8, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path7, value);
+          this.contents.addIn(path8, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path7) {
-        if (Collection.isEmptyPath(path7)) {
+      deleteIn(path8) {
+        if (Collection.isEmptyPath(path8)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path7, keepScalar) {
-        if (Collection.isEmptyPath(path7))
+      getIn(path8, keepScalar) {
+        if (Collection.isEmptyPath(path8))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path7) {
-        if (Collection.isEmptyPath(path7))
+      hasIn(path8) {
+        if (Collection.isEmptyPath(path8))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path7, value) {
-        if (Collection.isEmptyPath(path7)) {
+      setIn(path8, value) {
+        if (Collection.isEmptyPath(path8)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path7, value);
+          this.contents.setIn(path8, value);
         }
       }
       /**
@@ -3768,8 +3768,8 @@ var require_Document = __commonJS({
         };
         const res = toJS.toJS(this.contents, jsonArg ?? "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
       /**
@@ -3856,12 +3856,12 @@ var require_errors = __commonJS({
         lineStr = prev + lineStr;
       }
       if (/[^ ]/.test(lineStr)) {
-        let count = 1;
+        let count2 = 1;
         const end = error.linePos[1];
         if (end?.line === line && end.col > col) {
-          count = Math.max(1, Math.min(end.col - col, 80 - ci));
+          count2 = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count);
+        const pointer = " ".repeat(ci) + "^".repeat(count2);
         error.message += `:
 
 ${lineStr}
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path7) => {
+    visit.itemAtPath = (cst, path8) => {
       let item = cst;
-      for (const [field, index] of path7) {
+      for (const [field, index] of path8) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path7) => {
-      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
-      const field = path7[path7.length - 1][0];
+    visit.parentCollection = (cst, path8) => {
+      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
+      const field = path8[path8.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path7, item, visitor) {
-      let ctrl = visitor(item, path7);
+    function _visit(path8, item, visitor) {
+      let ctrl = visitor(item, path8);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path8.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path7);
+            ctrl = ctrl(item, path8);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7882,11 +7882,11 @@ function parseFlatDefinition(map, where, options) {
   }
   let instructions;
   if (map["instructions-file"] !== void 0) {
-    const text2 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text2.trim() === "") {
+    const text3 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text3.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text2.trim();
+    instructions = text3.trim();
   } else if (map.instructions !== void 0) {
     if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -8426,17 +8426,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open3 = stack.pop();
-      if (open3 === void 0 || open3.name !== name2) {
+      const open4 = stack.pop();
+      if (open4 === void 0 || open4.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open3.type === "") {
+      if (open4.type === "") {
         continue;
       }
-      if (!(open3.name === "code" && stack.at(-1)?.name === "pre" && open3.extra.language)) {
-        out.add(open3.type, open3.start, open3.extra);
+      if (!(open4.name === "code" && stack.at(-1)?.name === "pre" && open4.extra.language)) {
+        out.add(open4.type, open4.start, open4.extra);
       } else {
-        stack.at(-1).extra.language = open3.extra.language;
+        stack.at(-1).extra.language = open4.extra.language;
       }
       continue;
     }
@@ -8459,7 +8459,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open3) => open3.type !== "");
+  const unclosed = stack.filter((open4) => open4.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -8892,11 +8892,11 @@ var VALUE = /^[^\s=,|]{1,64}$/;
 var MAX_CONDITIONS = 16;
 function parseFilter(value, where) {
   const parts = [];
-  const add = /* @__PURE__ */ __name((text2, at) => {
-    if (typeof text2 !== "string") {
+  const add = /* @__PURE__ */ __name((text3, at) => {
+    if (typeof text3 !== "string") {
       throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
     }
-    parts.push(...text2.split(","));
+    parts.push(...text3.split(","));
   }, "add");
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -9479,7 +9479,8 @@ var RESERVED_COMMANDS = [
   "rename",
   "handoff",
   "role",
-  "spawn"
+  "spawn",
+  "budget_alert"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -9529,11 +9530,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text2 = await readPrivate(file, false);
+  const text3 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text2,
+    text3,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -9608,18 +9609,18 @@ function warningsFor(config, botName) {
   return all.filter((warning) => !others.has(warning));
 }
 __name(warningsFor, "warningsFor");
-function parseConfig(text2, source = "config", managed, options = {}) {
+function parseConfig(text3, source = "config", managed, options = {}) {
   const { value, warnings, scoped } = collectUnknownKeys(
-    () => parseConfigBody(text2, source, managed, options)
+    () => parseConfigBody(text3, source, managed, options)
   );
   return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
-function parseConfigBody(text2, source, managed, options) {
+function parseConfigBody(text3, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text2);
+    raw = (0, import_yaml.parse)(text3);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -10448,22 +10449,26 @@ __name(remoteBot, "remoteBot");
 var DEFAULT_FACTS = {
   everyMs: 5 * 60 * 1e3,
   dirSizeEveryMs: 30 * 60 * 1e3,
-  dirSizeBudgetMs: 60 * 1e3
+  dirSizeBudgetMs: 60 * 1e3,
+  budgetEveryMs: 15 * 60 * 1e3
 };
 function parseFacts(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+    throw new ConfigError(
+      `${where} must be a map: every, dir-size-every, dir-size-budget, budget-every`
+    );
   }
   const map = value;
-  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
   const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
   return {
     everyMs: duration("every", DEFAULT_FACTS.everyMs),
     dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
-    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs),
+    budgetEveryMs: duration("budget-every", DEFAULT_FACTS.budgetEveryMs)
   };
 }
 __name(parseFacts, "parseFacts");
@@ -10826,7 +10831,7 @@ function parsePeerLimits(value, where) {
   }
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
-  const count = /* @__PURE__ */ __name((key, fallback) => {
+  const count2 = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
     if (n === void 0) {
       return fallback;
@@ -10837,8 +10842,8 @@ function parsePeerLimits(value, where) {
     return n;
   }, "count");
   return {
-    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
-    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+    ratePerMinute: count2("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count2("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 __name(parsePeerLimits, "parsePeerLimits");
@@ -11255,7 +11260,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text2;
+  let text3;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -11265,7 +11270,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
     }
-    text2 = map.text.trim();
+    text3 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -11279,13 +11284,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text2 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text3 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text2 !== void 0 && { text: text2 },
+    ...text3 !== void 0 && { text: text3 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -11610,11 +11615,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text2 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text2 !== "string" || text2.trim() === "") {
+  const text3 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text3 !== "string" || text3.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text2, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text3, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
@@ -11653,7 +11658,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text2.trim(),
+    text: text3.trim(),
     ...format !== void 0 && { format },
     ...approveButton !== void 0 && { approveButton },
     ...byEvent !== void 0 && { byEvent }
@@ -12126,9 +12131,9 @@ function parseRoles(value, where, baseDir) {
 }
 __name(parseRoles, "parseRoles");
 function parseInstructionsSource(map, where, baseDir) {
-  const text2 = map.instructions;
+  const text3 = map.instructions;
   const file = map["instructions-file"];
-  if (text2 !== void 0 && text2 !== null && file !== void 0 && file !== null) {
+  if (text3 !== void 0 && text3 !== null && file !== void 0 && file !== null) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
@@ -12136,15 +12141,15 @@ function parseInstructionsSource(map, where, baseDir) {
     readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
     return { file: resolved };
   }
-  if (text2 === void 0 || text2 === null) {
+  if (text3 === void 0 || text3 === null) {
     return void 0;
   }
-  if (typeof text2 !== "string" || text2.trim() === "") {
+  if (typeof text3 !== "string" || text3.trim() === "") {
     throw new ConfigError(
       `${where}.instructions must be text (or use instructions-file for a path)`
     );
   }
-  return { text: text2.trim() };
+  return { text: text3.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
 function parseRoleTools(value, where) {
@@ -12280,15 +12285,15 @@ function withSettings(entry, where, source, read) {
     at,
     path2.isAbsolute(source) ? path2.dirname(source) : void 0
   );
-  let text2;
+  let text3;
   try {
-    text2 = read(file);
+    text3 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text2);
+    raw = (0, import_yaml.parse)(text3);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -12371,6 +12376,322 @@ __name(checkRouteRoles, "checkRouteRoles");
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
+// src/shared/budget.ts
+var BUDGET_SOURCES = ["claude", "codex"];
+var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
+var MAX_WINDOWS = 16;
+var MAX_TEXT = 40;
+function parseBudgetFact(value, where = "budget") {
+  const record = objectOf(value, where);
+  const source = record.source;
+  if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
+    throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
+  }
+  if (!Array.isArray(record.windows) || record.windows.length > MAX_WINDOWS) {
+    throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
+  }
+  const windows = record.windows.map(
+    (item, index) => parseWindow(item, `${where}.windows[${index}]`)
+  );
+  if (typeof record.limited !== "boolean") {
+    throw new Error(`${where}.limited must be true or false`);
+  }
+  const fact = {
+    source,
+    windows,
+    limited: record.limited,
+    at: count(record.at, `${where}.at`)
+  };
+  if (record.resetsAt !== void 0) {
+    fact.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  }
+  if (record.credits !== void 0) {
+    fact.credits = parseCredits(record.credits, `${where}.credits`);
+  }
+  return fact;
+}
+__name(parseBudgetFact, "parseBudgetFact");
+function parseWindow(value, where) {
+  const record = objectOf(value, where);
+  const window = {
+    kind: text2(record.kind, `${where}.kind`),
+    percent: percent(record.percent, `${where}.percent`)
+  };
+  if (record.label !== void 0) {
+    window.label = text2(record.label, `${where}.label`);
+  }
+  if (record.resetsAt !== void 0) {
+    window.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  }
+  if (record.severity !== void 0) {
+    if (!BUDGET_SEVERITIES.includes(record.severity)) {
+      throw new Error(`${where}.severity must be one of ${BUDGET_SEVERITIES.join(", ")}`);
+    }
+    window.severity = record.severity;
+  }
+  return window;
+}
+__name(parseWindow, "parseWindow");
+function parseCredits(value, where) {
+  const record = objectOf(value, where);
+  const credits = {};
+  if (record.usedMinor !== void 0) {
+    credits.usedMinor = count(record.usedMinor, `${where}.usedMinor`);
+  }
+  if (record.limitMinor !== void 0) {
+    credits.limitMinor = count(record.limitMinor, `${where}.limitMinor`);
+  }
+  if (record.currency !== void 0) {
+    credits.currency = text2(record.currency, `${where}.currency`);
+  }
+  if (record.balance !== void 0) {
+    credits.balance = text2(record.balance, `${where}.balance`);
+  }
+  for (const key of ["enabled", "unlimited"]) {
+    const flag2 = record[key];
+    if (flag2 !== void 0) {
+      if (typeof flag2 !== "boolean") {
+        throw new Error(`${where}.${key} must be true or false`);
+      }
+      credits[key] = flag2;
+    }
+  }
+  return credits;
+}
+__name(parseCredits, "parseCredits");
+function budgetFromUsageOutput(output, at) {
+  for (const line of output.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) {
+      continue;
+    }
+    let record;
+    try {
+      record = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const report = usageReportOf(record);
+    if (report !== void 0) {
+      return budgetFromUsageReport(report, at);
+    }
+  }
+  return void 0;
+}
+__name(budgetFromUsageOutput, "budgetFromUsageOutput");
+function usageReportOf(record) {
+  if (!isObject(record)) {
+    return void 0;
+  }
+  if (isObject(record.usage_report)) {
+    return record.usage_report;
+  }
+  if (isObject(record.message) && isObject(record.message.usage_report)) {
+    return record.message.usage_report;
+  }
+  return void 0;
+}
+__name(usageReportOf, "usageReportOf");
+function budgetFromUsageReport(report, at) {
+  if (!isObject(report) || !isObject(report.rate_limits)) {
+    return void 0;
+  }
+  const rateLimits = report.rate_limits;
+  const rows = Array.isArray(rateLimits.limits) ? rateLimits.limits : [];
+  const windows = [];
+  for (const row of rows) {
+    if (!isObject(row) || typeof row.percent !== "number" || !Number.isFinite(row.percent)) {
+      continue;
+    }
+    const named = claudeWindowKind(row);
+    if (named === void 0 || windows.some((window) => window.kind === named.kind)) {
+      continue;
+    }
+    const resetsAt2 = isoMs(row.resets_at);
+    const severity = BUDGET_SEVERITIES.includes(row.severity) ? row.severity : void 0;
+    windows.push({
+      ...named,
+      percent: clampPercent(row.percent),
+      ...resetsAt2 !== void 0 && { resetsAt: resetsAt2 },
+      ...severity !== void 0 && { severity }
+    });
+    if (windows.length === MAX_WINDOWS) {
+      break;
+    }
+  }
+  const extra = isObject(rateLimits.extra_usage) ? rateLimits.extra_usage : isObject(report.extra_usage) ? report.extra_usage : void 0;
+  const credits = extra === void 0 ? void 0 : claudeCredits(extra);
+  if (windows.length === 0 && credits === void 0) {
+    return void 0;
+  }
+  const full = windows.filter((window) => window.percent >= 100);
+  const resetsAt = latest(full.map((window) => window.resetsAt));
+  return {
+    source: "claude",
+    windows,
+    limited: full.length > 0,
+    ...resetsAt !== void 0 && { resetsAt },
+    ...credits !== void 0 && { credits },
+    at
+  };
+}
+__name(budgetFromUsageReport, "budgetFromUsageReport");
+function claudeWindowKind(row) {
+  switch (row.kind) {
+    case "session":
+      return { kind: "five_hour" };
+    case "weekly_all":
+      return { kind: "seven_day" };
+    case "weekly_scoped": {
+      const scope2 = isObject(row.scope) ? row.scope : {};
+      const name = (isObject(scope2.model) && typeof scope2.model.display_name === "string" ? scope2.model.display_name : void 0) ?? (isObject(scope2.surface) && typeof scope2.surface.display_name === "string" ? scope2.surface.display_name : void 0);
+      if (name === void 0 || name.trim() === "") {
+        return void 0;
+      }
+      const label = name.trim().slice(0, MAX_TEXT);
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      return { kind: `seven_day:${slug}`.slice(0, MAX_TEXT), label };
+    }
+    default:
+      return typeof row.kind === "string" && row.kind !== "" ? { kind: row.kind.slice(0, MAX_TEXT) } : void 0;
+  }
+}
+__name(claudeWindowKind, "claudeWindowKind");
+function claudeCredits(extra) {
+  const used = extra.used_credits;
+  if (typeof used !== "number" || !Number.isFinite(used)) {
+    return void 0;
+  }
+  const limit = extra.monthly_limit;
+  return {
+    usedMinor: Math.max(0, Math.round(used)),
+    ...typeof limit === "number" && Number.isFinite(limit) && { limitMinor: Math.max(0, Math.round(limit)) },
+    ...typeof extra.currency === "string" && extra.currency !== "" && { currency: extra.currency.slice(0, MAX_TEXT) },
+    ...typeof extra.is_enabled === "boolean" && { enabled: extra.is_enabled }
+  };
+}
+__name(claudeCredits, "claudeCredits");
+function budgetFromCodex(result, at) {
+  if (!isObject(result) || !isObject(result.rateLimits)) {
+    return void 0;
+  }
+  const limits = result.rateLimits;
+  const windows = [];
+  for (const slot of [limits.primary, limits.secondary]) {
+    if (!isObject(slot) || typeof slot.usedPercent !== "number") {
+      continue;
+    }
+    if (!Number.isFinite(slot.usedPercent)) {
+      continue;
+    }
+    const kind = codexWindowKind(slot.windowDurationMins);
+    if (windows.some((window) => window.kind === kind)) {
+      continue;
+    }
+    const resetsAt2 = secondsMs(slot.resetsAt);
+    windows.push({
+      kind,
+      percent: clampPercent(slot.usedPercent),
+      ...resetsAt2 !== void 0 && { resetsAt: resetsAt2 }
+    });
+  }
+  let credits;
+  if (isObject(limits.credits)) {
+    const { balance, unlimited, hasCredits } = limits.credits;
+    if (unlimited === true) {
+      credits = { unlimited: true };
+    } else if (typeof balance === "string" || typeof balance === "number") {
+      credits = { balance: String(balance).slice(0, MAX_TEXT) };
+    } else if (hasCredits === false) {
+      credits = { balance: "0" };
+    }
+  }
+  const reached = typeof limits.rateLimitReachedType === "string" && limits.rateLimitReachedType !== "" || limits.spendControlReached === true || result.ordinaryUsageAllowed === false;
+  const full = windows.filter((window) => window.percent >= 100);
+  const limited = reached || full.length > 0;
+  if (windows.length === 0 && credits === void 0 && !limited) {
+    return void 0;
+  }
+  const resetsAt = limited ? latest((full.length > 0 ? full : windows).map((window) => window.resetsAt)) : void 0;
+  return {
+    source: "codex",
+    windows,
+    limited,
+    ...resetsAt !== void 0 && { resetsAt },
+    ...credits !== void 0 && { credits },
+    at
+  };
+}
+__name(budgetFromCodex, "budgetFromCodex");
+function codexWindowKind(minutes) {
+  if (minutes === 300) {
+    return "five_hour";
+  }
+  if (minutes === 10080) {
+    return "seven_day";
+  }
+  return typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes > 0 ? `${minutes}_min` : "window";
+}
+__name(codexWindowKind, "codexWindowKind");
+function objectOf(value, where) {
+  if (!isObject(value)) {
+    throw new Error(`${where} must be an object`);
+  }
+  return value;
+}
+__name(objectOf, "objectOf");
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isObject, "isObject");
+function text2(value, where) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > MAX_TEXT) {
+    throw new Error(`${where} must be 1-${MAX_TEXT} characters`);
+  }
+  return value;
+}
+__name(text2, "text");
+function percent(value, where) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1e3) {
+    throw new Error(`${where} must be a number from 0 to 1000`);
+  }
+  return value;
+}
+__name(percent, "percent");
+function count(value, where) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${where} must be a whole number, 0 or more`);
+  }
+  return value;
+}
+__name(count, "count");
+function clampPercent(value) {
+  return Math.min(1e3, Math.max(0, Math.round(value * 10) / 10));
+}
+__name(clampPercent, "clampPercent");
+function isoMs(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : void 0;
+}
+__name(isoMs, "isoMs");
+function secondsMs(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value * 1e3) : void 0;
+}
+__name(secondsMs, "secondsMs");
+function latest(values2) {
+  let found;
+  for (const value of values2) {
+    if (value !== void 0) {
+      found = Math.max(found ?? 0, value);
+    }
+  }
+  return found;
+}
+__name(latest, "latest");
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -12626,7 +12947,7 @@ async function measureDirSize(dir, options) {
     }
     return timedOut;
   }, "out");
-  const count = /* @__PURE__ */ __name((stats) => {
+  const count2 = /* @__PURE__ */ __name((stats) => {
     if (stats.nlink > 1 && !stats.isDirectory()) {
       const key = `${stats.dev}:${stats.ino}`;
       if (seen.has(key)) {
@@ -12637,7 +12958,7 @@ async function measureDirSize(dir, options) {
     bytes += Number.isFinite(stats.blocks) ? stats.blocks * 512 : stats.size;
   }, "count");
   try {
-    count(await lstat2(dir));
+    count2(await lstat2(dir));
   } catch {
     return { bytes: 0, complete: false, at: started, unreadable: 1, timedOut: false };
   }
@@ -12664,12 +12985,12 @@ async function measureDirSize(dir, options) {
           })
         )
       );
-      stats.forEach((stat3, index) => {
-        if (stat3 === void 0) {
+      stats.forEach((stat4, index) => {
+        if (stat4 === void 0) {
           return;
         }
-        count(stat3);
-        if (stat3.isDirectory()) {
+        count2(stat4);
+        if (stat4.isDirectory()) {
           pending.push(path3.join(current, slice[index].name));
         }
       });
@@ -12684,6 +13005,50 @@ async function measureDirSize(dir, options) {
   };
 }
 __name(measureDirSize, "measureDirSize");
+
+// src/shared/paths.ts
+import { createHash } from "node:crypto";
+import { chmod, lstat as lstat3, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path4 from "node:path";
+var MAX_SOCKET_PATH = 100;
+function runtimeDir(env = process.env) {
+  if (env.XDG_RUNTIME_DIR) {
+    return path4.join(env.XDG_RUNTIME_DIR, "teleclaude");
+  }
+  const uid = process.getuid?.() ?? "user";
+  return path4.join(tmpdir(), `teleclaude-${uid}`);
+}
+__name(runtimeDir, "runtimeDir");
+function botPaths(bot, dir = runtimeDir()) {
+  let socket = path4.join(dir, `${bot}.sock`);
+  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
+    const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
+    socket = path4.join(dir, `${digest}.sock`);
+  }
+  return {
+    socket,
+    lock: path4.join(dir, `${bot}.lock`),
+    log: path4.join(dir, `${bot}.log`)
+  };
+}
+__name(botPaths, "botPaths");
+async function ensureRuntimeDir(dir = runtimeDir()) {
+  await mkdir(dir, { recursive: true, mode: 448 });
+  const info = await lstat3(dir);
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  const uid = process.getuid?.();
+  if (uid !== void 0 && info.uid !== uid) {
+    throw new Error(`${dir} belongs to another user`);
+  }
+  if ((info.mode & 63) !== 0) {
+    await chmod(dir, 448);
+  }
+  return dir;
+}
+__name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/restart.ts
 import { readFile as readFile2 } from "node:fs/promises";
@@ -12748,8 +13113,8 @@ async function restartSidecar(target, deps) {
 }
 __name(restartSidecar, "restartSidecar");
 async function lockPid(file) {
-  const text2 = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text2.trim(), 10);
+  const text3 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text3.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -12773,11 +13138,11 @@ import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path4 from "node:path";
+import path5 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
-function escapeUnitName(text2) {
+function escapeUnitName(text3) {
   let out = "";
-  const bytes = Buffer.from(text2, "utf8");
+  const bytes = Buffer.from(text3, "utf8");
   for (let i = 0; i < bytes.length; i++) {
     const byte = bytes[i];
     const char = String.fromCharCode(byte);
@@ -12809,7 +13174,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path4.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path5.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -12847,13 +13212,13 @@ async function connectOrStart(options) {
   if (options.command[0] === void 0) {
     throw new Error("no sidecar command given");
   }
-  const spawn2 = options.spawn ?? nodeSpawn;
+  const spawn3 = options.spawn ?? nodeSpawn;
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
     const log = await open2(options.logPath, "a", 384);
     try {
-      const child = spawn2(executable, args, {
+      const child = spawn3(executable, args, {
         detached: true,
         stdio: ["ignore", log.fd, log.fd],
         env: options.env ?? process.env
@@ -12870,7 +13235,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note2 = /* @__PURE__ */ __name((text2) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text2}
+  const note2 = /* @__PURE__ */ __name((text3) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text3}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -12948,50 +13313,6 @@ async function readFrom(file, offset) {
   }
 }
 __name(readFrom, "readFrom");
-
-// src/shared/paths.ts
-import { createHash } from "node:crypto";
-import { chmod, lstat as lstat3, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path5 from "node:path";
-var MAX_SOCKET_PATH = 100;
-function runtimeDir(env = process.env) {
-  if (env.XDG_RUNTIME_DIR) {
-    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
-  }
-  const uid = process.getuid?.() ?? "user";
-  return path5.join(tmpdir(), `teleclaude-${uid}`);
-}
-__name(runtimeDir, "runtimeDir");
-function botPaths(bot, dir = runtimeDir()) {
-  let socket = path5.join(dir, `${bot}.sock`);
-  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
-    const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path5.join(dir, `${digest}.sock`);
-  }
-  return {
-    socket,
-    lock: path5.join(dir, `${bot}.lock`),
-    log: path5.join(dir, `${bot}.log`)
-  };
-}
-__name(botPaths, "botPaths");
-async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir(dir, { recursive: true, mode: 448 });
-  const info = await lstat3(dir);
-  if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw new Error(`${dir} is not a directory`);
-  }
-  const uid = process.getuid?.();
-  if (uid !== void 0 && info.uid !== uid) {
-    throw new Error(`${dir} belongs to another user`);
-  }
-  if ((info.mode & 63) !== 0) {
-    await chmod(dir, 448);
-  }
-  return dir;
-}
-__name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/project.ts
 var import_yaml2 = __toESM(require_dist(), 1);
@@ -13267,9 +13588,9 @@ function compareVersions(a, b) {
   return comparePrerelease(left.pre, right.pre);
 }
 __name(compareVersions, "compareVersions");
-function parseVersion(text2) {
+function parseVersion(text3) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    text2.trim()
+    text3.trim()
   );
   if (match === null) {
     return void 0;
@@ -13477,6 +13798,287 @@ function sleep(ms, signal) {
 }
 __name(sleep, "sleep");
 
+// src/bridge/budget.ts
+import { execFile as execFile2, spawn as spawn2 } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
+import { open as open3, readFile as readFile3, rename, stat as stat3, unlink, writeFile } from "node:fs/promises";
+import path7 from "node:path";
+import { createInterface } from "node:readline";
+var BUDGET_RUN_TIMEOUT_MS = 6e4;
+var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
+var BudgetPoller = class {
+  static {
+    __name(this, "BudgetPoller");
+  }
+  #options;
+  #clock;
+  #cache;
+  #lock;
+  /** Set when the CLI isn't installed: told once, then no more polls. */
+  #missing = false;
+  constructor(options) {
+    this.#options = options;
+    this.#clock = options.clock ?? Date.now;
+    const account = createHash2("sha256").update(options.account ?? "").digest("hex").slice(0, 12);
+    const base = path7.join(options.dir, `budget-${options.source}-${account}`);
+    this.#cache = `${base}.json`;
+    this.#lock = `${base}.lock`;
+  }
+  /**
+   * The account's budget: the cached reading while it is fresh (another
+   * bridge's, or this one's), else a new one. Undefined when the CLI has
+   * none (or another bridge is polling and nothing is cached yet).
+   */
+  async read() {
+    if (this.#missing) {
+      return void 0;
+    }
+    const now = this.#clock();
+    const cached = await this.#readCache();
+    if (cached !== void 0 && now - cached.at < this.#options.everyMs * 0.9) {
+      return cached.fact;
+    }
+    if (!await this.#takeLock(now)) {
+      return cached?.fact;
+    }
+    try {
+      let fact;
+      try {
+        fact = await this.#poll();
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          this.#missing = true;
+          this.#options.log(`no ${this.#options.source} CLI on PATH: the budget is not polled`);
+          return void 0;
+        }
+        this.#options.log(
+          `reading the ${this.#options.source} budget failed: ${error.message}`
+        );
+      }
+      await this.#writeCache({ at: this.#clock(), ...fact !== void 0 && { fact } });
+      return fact;
+    } finally {
+      await unlink(this.#lock).catch(() => void 0);
+    }
+  }
+  async #poll() {
+    if (this.#options.source === "claude") {
+      const run2 = this.#options.runClaude ?? runClaude;
+      const output = await run2(
+        [
+          "-p",
+          "--safe-mode",
+          "--no-session-persistence",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "/usage"
+        ],
+        BUDGET_RUN_TIMEOUT_MS
+      );
+      return budgetFromUsageOutput(output, this.#clock());
+    }
+    const result = await readCodexRateLimits(
+      this.#options.spawnCodex ?? spawnCodex,
+      BUDGET_RUN_TIMEOUT_MS
+    );
+    return budgetFromCodex(result, this.#clock());
+  }
+  async #readCache() {
+    let text3;
+    try {
+      text3 = await readFile3(this.#cache, "utf8");
+    } catch {
+      return void 0;
+    }
+    try {
+      const value = JSON.parse(text3);
+      if (typeof value.at !== "number" || !Number.isFinite(value.at)) {
+        return void 0;
+      }
+      return {
+        at: value.at,
+        ...value.fact !== void 0 && { fact: parseBudgetFact(value.fact) }
+      };
+    } catch {
+      return void 0;
+    }
+  }
+  async #writeCache(entry) {
+    const temporary = `${this.#cache}.${process.pid}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(entry), { mode: 384 });
+      await rename(temporary, this.#cache);
+    } catch (error) {
+      this.#options.log(`keeping the budget reading failed: ${error.message}`);
+      await unlink(temporary).catch(() => void 0);
+    }
+  }
+  /** Takes the lock, or says another bridge holds it (one left by a dead bridge goes). */
+  async #takeLock(now) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const handle = await open3(this.#lock, "wx", 384);
+        await handle.close();
+        return true;
+      } catch (error) {
+        if (error.code !== "EEXIST") {
+          this.#options.log(`locking the budget poll failed: ${error.message}`);
+          return false;
+        }
+      }
+      const info = await stat3(this.#lock).catch(() => void 0);
+      if (info !== void 0 && now - info.mtimeMs < STALE_LOCK_MS) {
+        return false;
+      }
+      await unlink(this.#lock).catch(() => void 0);
+    }
+    return false;
+  }
+};
+var runClaude = /* @__PURE__ */ __name((args, timeoutMs) => new Promise((resolve, reject) => {
+  execFile2(
+    "claude",
+    args,
+    { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+    (error, stdout) => {
+      if (error !== null) {
+        reject(
+          Object.assign(new Error(`claude /usage: ${error.message.split("\n")[0]}`), {
+            code: error.code
+          })
+        );
+        return;
+      }
+      resolve(stdout);
+    }
+  );
+}), "runClaude");
+function spawnCodex() {
+  const child = spawn2("codex", ["app-server"], {
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true
+  });
+  let exited = false;
+  const exitListeners = [];
+  const exit = /* @__PURE__ */ __name((error) => {
+    if (exited) {
+      return;
+    }
+    exited = true;
+    for (const listener of exitListeners) {
+      listener(error);
+    }
+  }, "exit");
+  child.once("error", (error) => exit(error));
+  child.once("exit", () => exit());
+  child.stdin?.on("error", () => void 0);
+  const lines = child.stdout === null ? void 0 : createInterface({ input: child.stdout });
+  return {
+    write: /* @__PURE__ */ __name((line) => {
+      child.stdin?.write(`${line}
+`);
+    }, "write"),
+    onLine: /* @__PURE__ */ __name((listener) => {
+      lines?.on("line", listener);
+    }, "onLine"),
+    onExit: /* @__PURE__ */ __name((listener) => {
+      exitListeners.push(listener);
+    }, "onExit"),
+    kill: /* @__PURE__ */ __name(() => {
+      child.kill();
+    }, "kill")
+  };
+}
+__name(spawnCodex, "spawnCodex");
+function readCodexRateLimits(start, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const codex = start();
+    let done = false;
+    const finish = /* @__PURE__ */ __name((error, result) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      codex.kill();
+      if (error !== void 0) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    }, "finish");
+    const timer = setTimeout(
+      () => finish(new Error("codex app-server did not answer in time")),
+      timeoutMs
+    );
+    timer.unref?.();
+    codex.onExit(
+      (error) => finish(
+        Object.assign(
+          new Error(`codex app-server ended${error === void 0 ? "" : `: ${error.message}`}`),
+          { code: error?.code }
+        )
+      )
+    );
+    codex.onLine((line) => {
+      let message;
+      try {
+        const value = JSON.parse(line);
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          return;
+        }
+        message = value;
+      } catch {
+        return;
+      }
+      if (message.id === 0) {
+        if (message.error !== void 0) {
+          finish(new Error(`codex app-server refused initialize: ${errorText(message.error)}`));
+          return;
+        }
+        codex.write(JSON.stringify({ method: "initialized" }));
+        codex.write(JSON.stringify({ id: 1, method: "account/rateLimits/read" }));
+      } else if (message.id === 1) {
+        if (message.error !== void 0) {
+          finish(new Error(`codex app-server: ${errorText(message.error)}`));
+          return;
+        }
+        finish(void 0, message.result);
+      }
+    });
+    codex.write(
+      JSON.stringify({
+        id: 0,
+        method: "initialize",
+        params: { clientInfo: { name: "teleclaude", version: "1" } }
+      })
+    );
+  });
+}
+__name(readCodexRateLimits, "readCodexRateLimits");
+function errorText(error) {
+  if (error !== null && typeof error === "object" && "message" in error) {
+    return String(error.message).slice(0, 200);
+  }
+  return "an error";
+}
+__name(errorText, "errorText");
+function budgetSourceOf(env) {
+  if (env.TELECLAUDE_PROVIDER === "codex") {
+    return "codex";
+  }
+  if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
+    return void 0;
+  }
+  return "claude";
+}
+__name(budgetSourceOf, "budgetSourceOf");
+function budgetAccountOf(source, env) {
+  return (source === "codex" ? env.CODEX_HOME : env.CLAUDE_CONFIG_DIR) ?? "";
+}
+__name(budgetAccountOf, "budgetAccountOf");
+
 // src/bridge/facts.ts
 var FactsReporter = class {
   static {
@@ -13489,6 +14091,8 @@ var FactsReporter = class {
   #load;
   #disk;
   #dirSize;
+  #budget;
+  #readingBudget = false;
   #timers = [];
   #counting = false;
   /** The last measuring failure logged, so a lasting one is logged once. */
@@ -13503,10 +14107,11 @@ var FactsReporter = class {
     return {
       ...this.#load !== void 0 && { load: this.#load },
       ...this.#disk !== void 0 && { disk: this.#disk },
-      ...this.#dirSize !== void 0 && { dirSize: this.#dirSize }
+      ...this.#dirSize !== void 0 && { dirSize: this.#dirSize },
+      ...this.#budget !== void 0 && { budget: this.#budget }
     };
   }
-  /** Starts measuring: everything now, then on the two intervals. */
+  /** Starts measuring: everything now, then on the intervals. */
   start() {
     void this.#measureQuick().then(() => this.#report());
     void this.#countDir();
@@ -13515,6 +14120,10 @@ var FactsReporter = class {
       await this.#report();
     });
     this.#every(this.#options.dirSizeEveryMs, () => this.#countDir());
+    if (this.#options.measure.budget !== void 0) {
+      void this.#readBudget();
+      this.#every(this.#options.budgetEveryMs ?? 15 * 60 * 1e3, () => this.#readBudget());
+    }
   }
   stop() {
     this.#stop.abort();
@@ -13528,10 +14137,11 @@ var FactsReporter = class {
     this.#send = send;
     await this.#report();
   }
-  /** The session attached: measures the quick facts afresh and reports them. */
+  /** The session attached: measures the quick facts (and the budget) afresh and reports them. */
   async attached() {
     await this.#measureQuick();
     await this.#report();
+    await this.#readBudget();
   }
   #every(ms, run2) {
     const timer = setInterval(() => void run2(), ms);
@@ -13575,6 +14185,29 @@ var FactsReporter = class {
       this.#failed(`the session directory could not be measured: ${error.message}`);
     } finally {
       this.#counting = false;
+    }
+  }
+  /** Reads the budget (a cached reading while it is fresh) and reports it when it changed. */
+  async #readBudget() {
+    const read = this.#options.measure.budget;
+    if (read === void 0 || this.#readingBudget || this.#stop.signal.aborted) {
+      return;
+    }
+    this.#readingBudget = true;
+    try {
+      const budget = await read();
+      if (budget === void 0 || this.#stop.signal.aborted) {
+        return;
+      }
+      const changed = JSON.stringify(budget) !== JSON.stringify(this.#budget);
+      this.#budget = budget;
+      if (changed) {
+        await this.#report();
+      }
+    } catch (error) {
+      this.#failed(`the budget could not be read: ${error.message}`);
+    } finally {
+      this.#readingBudget = false;
     }
   }
   async #report() {
@@ -13657,16 +14290,33 @@ async function main() {
   });
   const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
   const directory = values.project || process.cwd();
+  const log = /* @__PURE__ */ __name((line) => {
+    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
+`);
+  }, "log");
+  const budgetSource = budgetSourceOf(process.env);
+  const budgetDir = budgetSource === void 0 ? void 0 : await ensureRuntimeDir().catch((error) => {
+    log(`the budget is not polled: ${error.message}`);
+    return void 0;
+  });
+  const budget = budgetSource === void 0 || budgetDir === void 0 ? void 0 : new BudgetPoller({
+    source: budgetSource,
+    dir: budgetDir,
+    account: budgetAccountOf(budgetSource, process.env),
+    everyMs: factsConfig.budgetEveryMs,
+    log
+  });
   const facts = new FactsReporter({
     everyMs: factsConfig.everyMs,
     dirSizeEveryMs: factsConfig.dirSizeEveryMs,
+    budgetEveryMs: factsConfig.budgetEveryMs,
     measure: {
       load: measureLoad,
       disk: /* @__PURE__ */ __name((now) => measureDisk(directory, now), "disk"),
-      dirSize: /* @__PURE__ */ __name((signal) => measureDirSize(directory, { budgetMs: factsConfig.dirSizeBudgetMs, signal }), "dirSize")
+      dirSize: /* @__PURE__ */ __name((signal) => measureDirSize(directory, { budgetMs: factsConfig.dirSizeBudgetMs, signal }), "dirSize"),
+      ...budget !== void 0 && { budget: /* @__PURE__ */ __name(() => budget.read(), "budget") }
     },
-    log: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
-`), "log")
+    log
   });
   facts.start();
   await runBridge({

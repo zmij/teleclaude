@@ -9682,7 +9682,8 @@ var RESERVED_COMMANDS = [
   "rename",
   "handoff",
   "role",
-  "spawn"
+  "spawn",
+  "budget_alert"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -10651,22 +10652,26 @@ __name(remoteBot, "remoteBot");
 var DEFAULT_FACTS = {
   everyMs: 5 * 60 * 1e3,
   dirSizeEveryMs: 30 * 60 * 1e3,
-  dirSizeBudgetMs: 60 * 1e3
+  dirSizeBudgetMs: 60 * 1e3,
+  budgetEveryMs: 15 * 60 * 1e3
 };
 function parseFacts(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+    throw new ConfigError(
+      `${where} must be a map: every, dir-size-every, dir-size-budget, budget-every`
+    );
   }
   const map = value;
-  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
   const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
   return {
     everyMs: duration("every", DEFAULT_FACTS.everyMs),
     dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
-    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs),
+    budgetEveryMs: duration("budget-every", DEFAULT_FACTS.budgetEveryMs)
   };
 }
 __name(parseFacts, "parseFacts");
@@ -12575,6 +12580,32 @@ __name(checkRouteRoles, "checkRouteRoles");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
+// src/shared/clock.ts
+function clockText(at, now, timeZone) {
+  const zone = timeZone === void 0 ? {} : { timeZone };
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...zone
+  }).format(at);
+  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...zone
+  }).format(ms), "day");
+  if (day(at) === day(now)) {
+    return time;
+  }
+  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
+    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
+    return `${weekday} ${time}`;
+  }
+  return `${day(at)} ${time}`;
+}
+__name(clockText, "clockText");
+
 // src/shared/session-facts.ts
 var MAX_CAPABILITIES = 32;
 var CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -14220,7 +14251,9 @@ function codexEnv(settings, models) {
     ANTHROPIC_DEFAULT_OPUS_MODEL: models.opus,
     ANTHROPIC_DEFAULT_SONNET_MODEL: models.sonnet,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: models.haiku,
-    CLAUDE_CODE_SUBAGENT_MODEL: models.sonnet
+    CLAUDE_CODE_SUBAGENT_MODEL: models.sonnet,
+    // Tells the session's bridge to read the budget from the Codex CLI (src/bridge/budget.ts).
+    TELECLAUDE_PROVIDER: "codex"
   };
 }
 __name(codexEnv, "codexEnv");
@@ -15214,32 +15247,6 @@ ${DEVICE_CODE_HINT}`,
     });
   }
 };
-
-// src/shared/clock.ts
-function clockText(at, now, timeZone) {
-  const zone = timeZone === void 0 ? {} : { timeZone };
-  const time = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    ...zone
-  }).format(at);
-  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    ...zone
-  }).format(ms), "day");
-  if (day(at) === day(now)) {
-    return time;
-  }
-  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
-    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
-    return `${weekday} ${time}`;
-  }
-  return `${day(at)} ${time}`;
-}
-__name(clockText, "clockText");
 
 // src/wrapper/asks.ts
 var BUTTON_TEXT_MAX = 64;

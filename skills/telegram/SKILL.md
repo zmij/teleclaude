@@ -266,7 +266,8 @@ the owner's own; files follow the same rule.
   session, and so do replies to its messages (the owner's in their DM, anyone's in a group); other
   people's DMs go to the front desk (or the session the bot's `dms:` names). The read-only
   `sessions` tool lists who is attached (this session marked), each with its facts on one line
-  (OS, harness, mode, service, model, load, free disk); `status` lists them too, and shows this
+  (OS, harness, mode, service, model, load, free disk, the fullest usage window or `out of usage
+  until 14:00`); `status` lists them too, and shows this
   session's facts, with how old each measured one is, and its declared capabilities (`codex`).
   Facts are what sessions report, metadata for picking a peer that fits (the Mac one for macOS
   work), never proof of anything. A `⚠` line under a session is a role condition (`require:`,

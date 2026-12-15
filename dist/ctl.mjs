@@ -25362,7 +25362,8 @@ var RESERVED_COMMANDS = [
   "rename",
   "handoff",
   "role",
-  "spawn"
+  "spawn",
+  "budget_alert"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -26332,22 +26333,26 @@ __name(remoteBot, "remoteBot");
 var DEFAULT_FACTS = {
   everyMs: 5 * 60 * 1e3,
   dirSizeEveryMs: 30 * 60 * 1e3,
-  dirSizeBudgetMs: 60 * 1e3
+  dirSizeBudgetMs: 60 * 1e3,
+  budgetEveryMs: 15 * 60 * 1e3
 };
 function parseFacts(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new ConfigError(`${where} must be a map: every, dir-size-every, dir-size-budget`);
+    throw new ConfigError(
+      `${where} must be a map: every, dir-size-every, dir-size-budget, budget-every`
+    );
   }
   const map = value;
-  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget"], where);
+  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
   const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
   return {
     everyMs: duration("every", DEFAULT_FACTS.everyMs),
     dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
-    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs)
+    dirSizeBudgetMs: duration("dir-size-budget", DEFAULT_FACTS.dirSizeBudgetMs),
+    budgetEveryMs: duration("budget-every", DEFAULT_FACTS.budgetEveryMs)
   };
 }
 __name(parseFacts, "parseFacts");
@@ -29243,6 +29248,119 @@ function pollSpecFromTool(input) {
 }
 __name(pollSpecFromTool, "pollSpecFromTool");
 
+// src/shared/clock.ts
+function clockText(at, now, timeZone) {
+  const zone = timeZone === void 0 ? {} : { timeZone };
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...zone
+  }).format(at);
+  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...zone
+  }).format(ms), "day");
+  if (day(at) === day(now)) {
+    return time;
+  }
+  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
+    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
+    return `${weekday} ${time}`;
+  }
+  return `${day(at)} ${time}`;
+}
+__name(clockText, "clockText");
+
+// src/shared/budget.ts
+function windowName(window2) {
+  const scoped = /^seven_day[:_](.+)$/.exec(window2.kind);
+  switch (window2.kind) {
+    case "five_hour":
+      return "5h";
+    case "seven_day":
+      return "week";
+    case "spend_limit":
+      return "spend";
+  }
+  if (scoped !== null) {
+    return `week (${window2.label ?? scoped[1]})`;
+  }
+  const minutes = /^(\d+)_min$/.exec(window2.kind);
+  if (minutes !== null) {
+    const value = Number(minutes[1]);
+    return value % 60 === 0 ? `${value / 60}h` : `${value}m`;
+  }
+  return window2.label ?? window2.kind;
+}
+__name(windowName, "windowName");
+function fullestWindow(fact) {
+  let fullest;
+  for (const window2 of fact.windows) {
+    if (fullest === void 0 || window2.percent > fullest.percent) {
+      fullest = window2;
+    }
+  }
+  return fullest;
+}
+__name(fullestWindow, "fullestWindow");
+function budgetText(fact, now, timeZone) {
+  const parts = [];
+  if (fact.limited) {
+    parts.push(`out of usage${untilText(fact.resetsAt, now, timeZone)}`);
+  }
+  const fullest = fullestWindow(fact);
+  for (const window2 of fact.windows) {
+    const resets = window2 === fullest && window2.resetsAt !== void 0 ? ` (resets ${clockText(window2.resetsAt, now, timeZone)})` : "";
+    parts.push(`${windowName(window2)} ${percentText(window2.percent)}${resets}`);
+  }
+  const credits = fact.credits === void 0 ? void 0 : creditsText(fact.credits);
+  if (credits !== void 0) {
+    parts.push(credits);
+  }
+  return parts.length === 0 ? "no windows reported" : parts.join(" \xB7 ");
+}
+__name(budgetText, "budgetText");
+function budgetSummary(fact, now, timeZone) {
+  if (fact.limited) {
+    return `out of usage${untilText(fact.resetsAt, now, timeZone)}`;
+  }
+  const fullest = fullestWindow(fact);
+  return fullest === void 0 ? void 0 : `${windowName(fullest)} ${percentText(fullest.percent)}`;
+}
+__name(budgetSummary, "budgetSummary");
+function untilText(resetsAt, now, timeZone) {
+  return resetsAt === void 0 ? "" : ` until ${clockText(resetsAt, now, timeZone)}`;
+}
+__name(untilText, "untilText");
+function percentText(percent) {
+  return `${Math.round(percent)}%`;
+}
+__name(percentText, "percentText");
+function creditsText(credits) {
+  if (credits.unlimited === true) {
+    return "credits unlimited";
+  }
+  if (credits.balance !== void 0) {
+    return `credits ${credits.balance}`;
+  }
+  if (credits.usedMinor === void 0) {
+    return void 0;
+  }
+  const money = /* @__PURE__ */ __name((minor) => {
+    const units = minor / 100;
+    const amount = Number.isInteger(units) ? String(units) : units.toFixed(2);
+    const currency = credits.currency ?? "USD";
+    return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+  }, "money");
+  const limit = credits.limitMinor === void 0 ? "" : `/${money(credits.limitMinor)}`;
+  const off = credits.enabled === false ? " (off)" : "";
+  return `credits ${money(credits.usedMinor)}${limit} this month${off}`;
+}
+__name(creditsText, "creditsText");
+
 // src/shared/session-facts.ts
 var MAX_FACT = 64;
 var MAX_CAPABILITIES = 32;
@@ -29357,7 +29475,7 @@ function serviceOf(env) {
   return void 0;
 }
 __name(serviceOf, "serviceOf");
-function factLines(facts, now) {
+function factLines(facts, now, timeZone) {
   const lines = [];
   const os = [facts.os, facts.osVersion].filter((part) => part !== void 0).join(" ");
   if (os !== "") {
@@ -29394,13 +29512,19 @@ function factLines(facts, now) {
   if (facts.dirSize !== void 0) {
     lines.push(`directory: ${dirSizeText(facts.dirSize)}, ${ago(facts.dirSize.at, now)}`);
   }
+  if (facts.budget !== void 0) {
+    const source = facts.budget.source === "claude" ? "" : ` (${facts.budget.source})`;
+    lines.push(
+      `budget${source}: ${budgetText(facts.budget, now, timeZone)}, ${ago(facts.budget.at, now)}`
+    );
+  }
   if (facts.reportedAt !== void 0) {
     lines.push(`reported: ${ago(facts.reportedAt, now)}`);
   }
   return lines;
 }
 __name(factLines, "factLines");
-function factsSummary(facts) {
+function factsSummary(facts, now = Date.now(), timeZone) {
   return [
     [facts.os, facts.osVersion, facts.arch].filter((part) => part !== void 0).join(" "),
     facts.harness,
@@ -29409,7 +29533,8 @@ function factsSummary(facts) {
     facts.model,
     facts.capabilities !== void 0 && facts.capabilities.length > 0 ? facts.capabilities.join(", ") : void 0,
     facts.load !== void 0 ? `load ${loadShare(facts.load)}` : void 0,
-    facts.disk !== void 0 ? `${bytesText(facts.disk.free)} free` : void 0
+    facts.disk !== void 0 ? `${bytesText(facts.disk.free)} free` : void 0,
+    facts.budget !== void 0 ? budgetSummary(facts.budget, now, timeZone) : void 0
   ].filter((part) => part !== void 0 && part !== "").join(" \xB7 ");
 }
 __name(factsSummary, "factsSummary");
