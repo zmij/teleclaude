@@ -222,11 +222,13 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 - The sidecar knows each plan exists and its usage and limits: **plan facts**, reported by the
   custodian. A session reports the plan it uses; its budget comes from that plan's facts.
-- **The custodian polls every plan** at a configurable interval, whether or not a session of this
-  user is on it: the account may be in use elsewhere.
+- **Turns first:** usage and limits a turn brings (`rate_limit_event`) are recorded as the plan's
+  facts; the wrapper passes them to the custodian, and the newest reading wins.
+- **Polls for the rest:** a plan no turn has read within the interval is polled, on one
+  configurable interval for all plans, whether or not a session of this user is on it: the account
+  may be in use elsewhere.
 - **Claude plans:** `claude -p "/usage"` with the plan's token, if a real `setup-token` gets the
-  windows that way; otherwise a minimal model request and its `rate_limit_event`. Between polls,
-  the wrapper passes its sessions' `rate_limit_event` readings on, and the newest reading wins.
+  windows that way; otherwise a minimal model request and its `rate_limit_event`.
 - **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does today,
   run with a throwaway `CODEX_HOME` whose `auth.json` the custodian writes from the proxy's current
   sign-in **without the refresh token** (and `last_refresh` now), so it can't refresh and become a
@@ -301,6 +303,8 @@ The owner's answers:
     device login.
 16. **claude.ai connectors:** wrapped sessions on a plan go without them; a session that needs them
     runs without custody, on the account-wide login, as now. No `/login` plan kind.
+17. **Usage readings:** usage and limits a turn brings (`rate_limit_event`) are recorded as the
+    plan's facts; plans with no turn reading them are polled, all on one configurable interval.
 
 ## Follow-ups
 
@@ -328,8 +332,9 @@ The owner's answers:
 8. The owner picks a session's plan from its topic (`/plan`) and sees plans in `/plans`.
 9. The custodian's Telegram traffic (commands, prompts, replies) goes through the sidecar like any
    client's; the owner's reply with a code is deleted at once.
-10. Between the custodian's polls, the wrapper passes its sessions' `rate_limit_event` readings on;
-    the newest reading of a plan wins. The bridge's budget poll is skipped for sessions on a plan.
+10. The wrapper passes each turn's `rate_limit_event` reading to the custodian; a plan's next poll
+    is due an interval after its newest reading, so busy plans aren't polled. The newest reading
+    wins. The bridge's budget poll is skipped for sessions on a plan.
 11. The custodian warns a few weeks before a `setup-token`'s year ends.
 12. Removing a plan deletes its token from custody; revoking it is the owner's, in his claude.ai
     settings (the CLI prints "You can revoke it later at" a claude.ai page).
@@ -342,4 +347,4 @@ The owner's answers:
 
 ## Open questions
 
-1. **The poll interval:** one configurable interval for all plans / per plan.
+None.
