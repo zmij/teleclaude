@@ -51418,9 +51418,9 @@ var SidecarServer = class {
    */
   #reportedFacts = /* @__PURE__ */ new Map();
   /**
-   * The role conditions (`require:`, `prefer:`) each session was last found not to meet, by
-   * its identity (else its harness session id): the owner is told of each once while this
-   * sidecar runs, and again only after it was met in between.
+   * The role `require:` conditions each session was last found not to meet, by its identity
+   * (else its harness session id), when no store keeps them (tests, or a session without an
+   * identity): the owner is told of each once, and again only after it was met in between.
    */
   #fitWarned = /* @__PURE__ */ new Map();
   /** The periodic facts each registered session's bridge last measured, by harness session id. */
@@ -52177,28 +52177,41 @@ var SidecarServer = class {
     );
   }
   /**
-   * Checks an attached session against its roles' conditions, deterministically, after its
-   * roles, facts or model changed: what it newly doesn't meet is told to the owner, once.
+   * Checks an attached session against its roles' `require:` conditions, deterministically,
+   * after its roles, facts or model changed: what it newly doesn't meet is told to the owner,
+   * once. What was told is kept in the store under its identity, so a restart doesn't tell it
+   * again: only a change does (a condition met in between, a changed `require:`, other facts).
+   * An unmet `prefer:` is never told: it shows in status and the sessions list only.
    */
   #checkRoleFit(sessionId) {
     if (!this.#attachments.canSend(sessionId)) {
       return;
     }
-    const key = this.#identities.get(sessionId)?.id ?? sessionId;
-    const issues = this.#roleFitIssues(sessionId);
-    const warned = this.#fitWarned.get(key) ?? /* @__PURE__ */ new Set();
-    const fresh = issues.filter((issue) => !warned.has(roleFitKey(issue)));
-    this.#fitWarned.set(key, new Set(issues.map(roleFitKey)));
+    const identity = this.#identities.get(sessionId)?.id;
+    const key = identity ?? sessionId;
+    const required = this.#roleFitIssues(sessionId).filter((issue) => issue.kind === "require");
+    const keys = required.map(roleFitKey);
+    const store = this.#options.sessions;
+    const kept = identity !== void 0 && store?.roleWarnings !== void 0 && store.setRoleWarnings !== void 0;
+    const warned = new Set(
+      kept ? store?.roleWarnings?.(key) ?? [] : this.#fitWarned.get(key) ?? []
+    );
+    const fresh = required.filter((issue) => !warned.has(roleFitKey(issue)));
+    if (kept) {
+      if (fresh.length > 0 || keys.length !== warned.size) {
+        store?.setRoleWarnings?.(key, keys);
+      }
+    } else {
+      this.#fitWarned.set(key, new Set(keys));
+    }
     if (fresh.length === 0) {
       return;
     }
     const name = this.#sessionName(sessionId);
-    const required = fresh.filter((issue) => issue.kind === "require");
-    const preferred = fresh.filter((issue) => issue.kind === "prefer");
     const lines = [
-      required.length > 0 ? `\u26A0\uFE0F ${name} holds a role without what it requires:` : `${name} holds a role without what it prefers:`,
-      ...[...required, ...preferred].map((issue) => `\u2022 ${roleFitText(issue)}`),
-      "It still gets the role's work; give the role to another session, or change its require:/prefer:, if it shouldn't."
+      `\u26A0\uFE0F ${name} holds a role without what it requires:`,
+      ...fresh.map((issue) => `\u2022 ${roleFitText(issue)}`),
+      "It still gets the role's work; give the role to another session, or change its require:, if it shouldn't."
     ];
     this.#log(`session ${sessionId} doesn't meet ${fresh.map(roleFitKey).join("; ")}`);
     void this.#notice("roles", this.#options.ownerChatId, lines.join("\n"));
@@ -60643,6 +60656,14 @@ var ROLE_LEADS_SCHEMA = `
     chosen_at  INTEGER NOT NULL
   );
 `;
+var ROLE_WARNINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS role_warnings (
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    warning    TEXT    NOT NULL,      -- role, kind and condition
+    warned_at  INTEGER NOT NULL,
+    PRIMARY KEY (identity, warning)
+  );
+`;
 var ROLES_HELD_SCHEMA = `
   CREATE TABLE IF NOT EXISTS roles_held (
     role      TEXT    PRIMARY KEY,
@@ -60786,6 +60807,9 @@ var SessionStore = class {
   #setRoles;
   #setFacts;
   #facts;
+  #roleWarnings;
+  #addRoleWarning;
+  #forgetRoleWarnings;
   #everyRoles;
   #unlinkIdentity;
   #roleLead;
@@ -60872,6 +60896,13 @@ var SessionStore = class {
     this.#facts = db.prepare(
       "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL"
     );
+    this.#roleWarnings = db.prepare(
+      "SELECT warning FROM role_warnings WHERE identity = ? ORDER BY warning"
+    );
+    this.#addRoleWarning = db.prepare(
+      "INSERT OR IGNORE INTO role_warnings (identity, warning, warned_at) VALUES (?, ?, ?)"
+    );
+    this.#forgetRoleWarnings = db.prepare("DELETE FROM role_warnings WHERE identity = ?");
     this.#everyRoles = db.prepare(
       "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL"
     );
@@ -61046,6 +61077,20 @@ var SessionStore = class {
   setFacts(id, facts, at) {
     this.#setFacts.run(JSON.stringify(facts), at, id);
   }
+  /** The role conditions the owner was warned an identity doesn't meet (their keys). */
+  roleWarnings(id) {
+    return this.#roleWarnings.all(id).map((row) => row.warning);
+  }
+  /**
+   * Replaces what the owner was warned an identity doesn't meet: the ones not
+   * in `warnings` are dropped (met now, or no longer asked for), new ones added.
+   */
+  setRoleWarnings(id, warnings, at = Date.now()) {
+    this.#forgetRoleWarnings.run(id);
+    for (const warning of warnings) {
+      this.#addRoleWarning.run(id, warning, at);
+    }
+  }
   /** An identity's latest facts, if it reported any. */
   facts(id) {
     const row = this.#facts.get(id);
@@ -61081,6 +61126,7 @@ var SessionStore = class {
     this.#forgetMade.run(id);
     this.#forgetHeld.run(id);
     this.#forgetLeads.run(id);
+    this.#forgetRoleWarnings.run(id);
     this.#unlinkIdentity.run(id);
     return Number(this.#deleteIdentity.run(id).changes) > 0;
   }
@@ -62243,7 +62289,7 @@ function storePath(bot, dir = dataDir()) {
   return path21.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 52;
+var SCHEMA_VERSION = 53;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -62659,6 +62705,9 @@ var MessageStore = class _MessageStore {
           ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
         `);
       }
+    }
+    if (version < 53) {
+      db.exec(ROLE_WARNINGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
