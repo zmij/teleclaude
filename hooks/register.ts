@@ -65,6 +65,7 @@ import {
   withRole,
   withRoleStanding,
 } from "./envelope";
+import { PendingFrontDeskNotices, staleFrontDeskNotice } from "./front-desk-notice";
 import { type LimitWindow, limitsReport, limitWindows, usageLimitReset } from "./limits";
 import { type Meter, MeterPool, meterArgs } from "./meter";
 import {
@@ -4323,7 +4324,22 @@ export const register: Register = (on, options) => {
   // The owner's instructions per role (#255): the context block above reaches
   // the model once per conversation, so a change goes with the next prompt
   // that starts a turn (never into a running one).
-  on("prompt.submit", (_$, e, next) => {
+  // A front-desk notice is checked as its turn starts, not when it came: the
+  // session reads it once idle, and the role may have moved again meanwhile
+  // (hooks/front-desk-notice.ts). One no longer true is dropped.
+  on("prompt.submit", async ($, e, next) => {
+    const submitted =
+      e.turnId === undefined && e.origin.kind === "plugin"
+        ? submittedFrontDesk.get(e.text)
+        : undefined;
+    if (submitted !== undefined) {
+      submittedFrontDesk.delete(e.text);
+      const stale = await staleFrontDesk($, submitted.bot, submitted.event);
+      if (stale !== undefined) {
+        return { drop: `teleclaude: a front-desk notice no longer true was dropped (${stale}).` };
+      }
+      frontDeskNotices.markShown(submitted.bot, submitted.event.front);
+    }
     if (!guidanceChanged || e.turnId !== undefined || e.command !== undefined) {
       return next(e);
     }
@@ -4414,6 +4430,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       mainTurnRunning = false;
       applyPendingGuidance($);
+      deliverFrontDeskNotices($);
     }
     if (activeDraft !== undefined && e.turnId === activeDraft.turnId) {
       // Answered or interrupted: Telegram drops an unrefreshed draft by itself.
@@ -7215,6 +7232,7 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
         forgetIdentityNote($, bot);
         // Detached on purpose: it holds no role there any more.
         void rememberFrontDesk($, bot, false);
+        frontDeskNotices.drop(bot);
         void rememberLeads($, bot, () => []);
       }
       $.ui.toast(
@@ -7248,10 +7266,12 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
           : `teleclaude: this session is no longer ${bot}'s front desk. ${event.note}`,
       );
       void rememberFrontDesk($, bot, event.front);
-      // The session itself is told too, so it takes over or hands over (one per move).
-      const text = present(frontDeskEvent(bot, event), "agent", formatFrontDesk(bot, event));
-      meterPrompt(bot, text);
-      void $.prompt.submit({ text });
+      // The session itself is told too, so it takes over or hands over: once
+      // it is idle, and only if the notice is still true then.
+      frontDeskNotices.add(bot, event);
+      if (!mainTurnRunning) {
+        deliverFrontDeskNotices($);
+      }
       return;
     }
     case "role-lead": {
@@ -7996,6 +8016,66 @@ function formatSessionMessageFailed(
     "or send it again once its limits reset (nothing is retried or held by itself). " +
     "Nothing to answer here."
   );
+}
+
+/**
+ * The front desk's notices waiting for the session to be idle, one per bot
+ * (hooks/front-desk-notice.ts): the latest wins, and one that is no longer
+ * true when the session would read it is dropped.
+ */
+const frontDeskNotices = new PendingFrontDeskNotices<
+  Extract<SessionEvent, { type: "front-desk" }>
+>();
+
+/**
+ * Front-desk notices submitted and not yet started, by their text: the
+ * engine runs a plugin's prompt once the session is idle, and the
+ * `prompt.submit` hook checks each against who holds the role then.
+ */
+const submittedFrontDesk = new Map<
+  string,
+  { bot: string; event: Extract<SessionEvent, { type: "front-desk" }> }
+>();
+
+const MAX_SUBMITTED_FRONT_DESK = 16;
+
+/** Hands the waiting front-desk notices to the session (the latest per bot). */
+function deliverFrontDeskNotices($: EngineInterface): void {
+  for (const [bot, event] of frontDeskNotices.take()) {
+    const text = present(frontDeskEvent(bot, event), "agent", formatFrontDesk(bot, event));
+    submittedFrontDesk.set(text, { bot, event });
+    // A notice another hook rewrote is never matched: keep only the recent ones.
+    for (const old of submittedFrontDesk.keys()) {
+      if (submittedFrontDesk.size <= MAX_SUBMITTED_FRONT_DESK) {
+        break;
+      }
+      submittedFrontDesk.delete(old);
+    }
+    meterPrompt(bot, text);
+    void $.prompt.submit({ text });
+  }
+}
+
+/**
+ * Why a front-desk notice is no longer true as the session would read it,
+ * asking the sidecar who holds the role now (`ctl sessions`); undefined:
+ * still true. The role may have moved again while the session was busy, or
+ * while it restarted.
+ */
+async function staleFrontDesk(
+  $: EngineInterface,
+  bot: string,
+  event: Extract<SessionEvent, { type: "front-desk" }>,
+): Promise<string | undefined> {
+  const listed = await ctl($, ["sessions"], bot);
+  if (!listed.ok) {
+    // The sidecar could not say: a notice that this session holds the role
+    // stands only while it is attached; any other goes as it came.
+    return event.front && !stateOf(bot).attached
+      ? "this session is not attached"
+      : staleFrontDeskNotice(event, undefined, frontDeskNotices.shown(bot));
+  }
+  return staleFrontDeskNotice(event, listed.sessions ?? [], frontDeskNotices.shown(bot));
 }
 
 /** The front desk moved (#225, step 5), in prose: teleclaude's notice to the old and the new one. */

@@ -260,7 +260,8 @@ the owner's own; files follow the same rule.
   being out of usage limits is not told. The first session to attach (after a sidecar restart,
   say) is told it took the role when another session is attached, or several have been; a session
   that held the role before a sidecar restart and comes back without it is told it no longer holds
-  it (`reason: "the sidecar restarted"`). It is
+  it (`reason: "the sidecar restarted"`). A notice that is no longer true when you would read it
+  (the role moved again while you were busy) is dropped, so the latest one you got stands. It is
   teleclaude's notice, not a message, so don't answer it. Taking the role: answer what comes to the front desk from now on
   (General in the owner's chat, new DMs); you may also get the old front desk's unanswered
   messages, marked `meant_for` it. Giving it up: finish what you are doing in this session's own
