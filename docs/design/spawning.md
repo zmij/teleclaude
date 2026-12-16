@@ -69,7 +69,9 @@ steps (to be polished later):
 7. **Name:** the wizard suggests one ([Naming](#naming)), and the owner can type another.
 
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
-extension fills in what it knows.
+extension fills in what it knows. With the form, `/spawn <name> [folder]` spawns at once when it is
+clear and opens the form pre-filled when something is missing or unclear; what counts as that is in
+[Wrapper extensions](wrapper-extensions.md#spawn-with-arguments).
 
 ## Naming
 
@@ -110,6 +112,11 @@ sessions.
 On restart, a transient spawn's clean folder is removed, and one with uncommitted or unpushed work
 is kept. A bare folder (no version control) can't be told dirty or clean, so it is kept. Kept
 folders are removed with the [cleanup commands](#cleanup).
+
+Planned: telling a folder clean moves out of the wrapper's core into extensions' wrapper parts
+(the GitHub part's `git status`), so the core keeps no Git. Without a provider that claims it, a
+folder is removed only when it is empty
+([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
 
 ## Cleanup
 
@@ -212,6 +219,8 @@ wrapper's core stays free of Git and GitHub. See [Wrapper extensions](wrapper-ex
 - **Records:** the wrapper keeps its spawns in its own state file. On start it revives the
   persistent ones; a transient one ends, and its folder is removed only when the wrapper made it
   and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).
+  Planned: the clean check moves to the GitHub extension's wrapper part, and without it only an
+  empty folder is removed ([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
 - An update waits until every session of the wrapper is idle.
 
 ## Open questions
