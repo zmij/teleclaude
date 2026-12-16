@@ -1,13 +1,14 @@
 name: Release plugin
 
 # Publishes the installable plugin (manifest, mod, bundled helpers, docs) to the
-# `release` branch on every push to master, as a new commit on top of the last. The marketplace entry in
+# `release` branch when it is run by hand on master (Actions → Release plugin →
+# Run workflow, or `.claude/skills/release-plugin/release.sh --publish`), as a new
+# commit on top of the last. Merges to master don't publish by themselves, so
+# several merged PRs go out as one release. The marketplace entry in
 # .claude-plugin/marketplace.json installs from that branch, so users get a
 # built plugin without needing Node tooling to build it.
 
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,8 @@ concurrency:
 
 jobs:
   release:
+    # Only master is released.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
       # SHA-256 repository: actions/checkout cannot fetch it (see ci.yml).
