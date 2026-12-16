@@ -10,6 +10,7 @@ import {
 } from "../shared/code-commands.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { CodeCommands, type CodeCommandsHost, type RunTarget } from "./code-commands.js";
+import { Dialogs } from "./dialogs.js";
 import { MessageStore } from "./store.js";
 
 const OWNER = 1001;
@@ -704,6 +705,190 @@ describe("CodeCommands", () => {
       `);
       await commands.run("echo", command, call(), target());
       expect(sent.map((one) => one.text)).toEqual(["pick is for pick runs (kind pick)"]);
+    });
+  });
+
+  describe("dialogs and prompts", () => {
+    let dialogs: Dialogs;
+    let endings: string[];
+
+    beforeEach(() => {
+      endings = [];
+      dialogs = new Dialogs({
+        store: store.dialogs,
+        onEnd: (dialog, reason) => endings.push(`${dialog.command} ${reason}`),
+        now: () => now,
+      });
+      commands.stop();
+      commands = new CodeCommands({
+        host: host(),
+        storage: store.apps,
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+        dialogs,
+      });
+    });
+
+    afterEach(() => dialogs.stop());
+
+    const key = { chatId: CHAT, threadId: undefined, userId: FRIEND };
+
+    it("opens, sets and ends a dialog, keeping the prompt sent before it", async () => {
+      const command = await spec(`
+        await call("send", { text: "Name?", forceReply: { placeholder: "a name" } });
+        const started = await call("dialog", { op: "start", state: { step: 1 }, timeout: 60 });
+        await call("dialog", { op: "set", state: { step: 2 } });
+        await call("send", { text: started.result.expires });
+      `);
+      await commands.run("ask", command, call(), target());
+      expect(dialogs.newestOf("ask", key)).toMatchObject({
+        state: { step: 2 },
+        prompt: 101,
+        chatType: "group",
+        timeoutMs: 60_000,
+      });
+      expect(sent[1]?.text).toBe(new Date(now + 60_000).toISOString());
+
+      const ender = await spec(`
+        const first = await call("dialog", { op: "end" });
+        const again = await call("dialog", { op: "end" });
+        const set = await call("dialog", { op: "set", state: 1 });
+        await call("send", { text: [first.result.ended, again.result.ended, set.error].join(" | ") });
+      `);
+      await commands.run("ask", ender, call(), target());
+      expect(sent.at(-1)?.text).toBe("true | false | no dialogue of /ask is open here");
+      expect(endings).toEqual([]);
+    });
+
+    it("refuses a bad state or timeout, and a start in an end run", async () => {
+      const command = await spec(`
+        const big = await call("dialog", { op: "start", state: "x".repeat(20000) });
+        const short = await call("dialog", { op: "start", timeout: 1 });
+        const op = await call("dialog", { op: "open" });
+        await call("send", { text: [big.error, short.error, op.error].join(" | ") });
+      `);
+      await commands.run("ask", command, call(), target());
+      expect(sent.at(-1)?.text).toBe(
+        "state must be JSON of at most 16384 bytes | timeout must be whole seconds from 10 to 86400 | op must be start, set or end",
+      );
+      const end = await spec(`
+        const again = await call("dialog", { op: "start" });
+        await call("send", { text: inv.kind + " " + inv.dialog.reason + ": " + again.error });
+      `);
+      await commands.run(
+        "ask",
+        end,
+        {
+          ...call(),
+          kind: "dialog-end",
+          dialog: { id: 1, started: "", expires: "", reason: "timeout" },
+        },
+        { ...target(), dialog: 1 },
+        { system: true },
+      );
+      expect(sent.at(-1)?.text).toBe(
+        "dialog-end timeout: a dialogue's end run cannot start another one there",
+      );
+      expect(dialogs.at(key)).toEqual([]);
+    });
+
+    it("acts on the run's own dialog, and opens several for a concurrent command", async () => {
+      const opener = await spec(`
+        const opened = await call("dialog", { op: "start", state: inv.args });
+        await call("send", { text: "Q " + inv.args, forceReply: true });
+        await call("send", { text: "opened " + opened.result.id });
+      `);
+      const concurrent = { ...(await spec("")), dialog: "concurrent" as const };
+      const opening = { ...concurrent, handler: opener.handler };
+      await commands.run("ask", opening, { ...call(), args: "a" }, target());
+      await commands.run("ask", opening, { ...call(), args: "b" }, target());
+      const [a, b] = dialogs.at(key);
+      expect([a?.state, a?.prompt, b?.state, b?.prompt]).toEqual(["a", 101, "b", 103]);
+      // A dialog-message run of the first: set and end act on it, not on the newest.
+      const answer = await spec(`
+        await call("dialog", { op: "set", state: "a2" });
+        const ended = await call("dialog", { op: "end" });
+        await call("send", { text: "ended " + ended.result.ended });
+      `);
+      await commands.run(
+        "ask",
+        { ...concurrent, handler: answer.handler },
+        { ...call(), kind: "dialog-message", text: "x" },
+        { ...target(), dialog: a?.id ?? 0 },
+      );
+      expect(dialogs.at(key).map((one) => one.state)).toEqual(["b"]);
+      expect(endings).toEqual([]);
+      // Without concurrent, a second start restarts the command's own silently.
+      await commands.run("ask", opener, { ...call(), args: "c" }, target());
+      expect(dialogs.at(key).map((one) => one.state)).toEqual(["c"]);
+      expect(endings).toEqual([]);
+    });
+
+    it("an end run goes even past the command's access and rate", async () => {
+      const end = await spec(`await call("send", { text: "tidied" });`, { access: "owner" });
+      const refused = await commands.run("ask", end, call(), target());
+      expect(refused).toEqual({ ok: false, refused: "/ask is not for you." });
+      await commands.run("ask", end, { ...call(), kind: "dialog-end" }, target(), {
+        system: true,
+      });
+      expect(sent.map((one) => one.text)).toEqual(["tidied"]);
+    });
+
+    it("sends a prompt: private plain, in groups selective and replying to the person", async () => {
+      const prompt = await spec(`await call("send", { text: "Name?", forceReply: true });`);
+      await commands.run(
+        "ask",
+        prompt,
+        { ...call(OWNER), chat: { id: OWNER, type: "private" } },
+        { ...target(OWNER), chatId: OWNER },
+      );
+      expect(sent[0]?.options).toEqual({ forceReply: {} });
+      await commands.run("ask", prompt, call(), target());
+      expect(sent[1]?.options).toEqual({ replyTo: 55, forceReply: { selective: true } });
+      // A press has no message of the person's to reply to: it mentions them instead.
+      await commands.run(
+        "ask",
+        prompt,
+        {
+          ...call(),
+          kind: "button",
+          button: { label: "go", text: "Go" },
+          user: { id: FRIEND, name: "Ann", access: "group" },
+        },
+        target(),
+      );
+      expect(sent[2]?.options).toEqual({
+        forceReply: { selective: true },
+        mention: { userId: FRIEND, name: "Ann" },
+      });
+    });
+
+    it("refuses forceReply with buttons, ephemeral, to the owner, or in an inline run", async () => {
+      const command = await spec(`
+        const buttons = await call("send", { text: "a", forceReply: true, buttons: [[{ text: "Skip" }]] });
+        const ephemeral = await call("send", { text: "b", forceReply: true, ephemeral: true });
+        const owner = await call("send", { text: "c", forceReply: true, to: "owner" });
+        const long = await call("send", { text: "d", forceReply: { placeholder: "x".repeat(65) } });
+        await call("log", { text: "x" });
+        await call("send", { text: [buttons.error, ephemeral.error, owner.error, long.error].join(" | ") });
+      `);
+      await commands.run("ask", command, call(), target());
+      expect(sent.map((one) => one.text)).toEqual([
+        "forceReply does not go with buttons: Telegram takes one or the other under a message | " +
+          "forceReply does not go with ephemeral | forceReply is not for messages to the owner | " +
+          "forceReply.placeholder must be a non-empty text of up to 64 characters",
+      ]);
+      const inline = await spec(`
+        const started = await call("dialog", { op: "start" });
+        await call("inline", { results: [{ type: "article", title: "t", text: started.error }] });
+      `);
+      const answer = await commands.inline("ask", inline, {
+        user: { id: FRIEND, access: "group" },
+        inline: { query: "" },
+      });
+      expect(JSON.stringify(answer.results)).toContain("dialog is not for inline runs");
     });
   });
 });

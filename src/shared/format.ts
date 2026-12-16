@@ -30,6 +30,8 @@ export interface TgEntity {
   length: number;
   url?: string;
   language?: string;
+  /** text_mention: the person it names (by id, so no username is needed). */
+  user?: { id: number };
 }
 
 export interface Formatted {

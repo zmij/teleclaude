@@ -37,6 +37,7 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
+import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -110,7 +111,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 55;
+const SCHEMA_VERSION = 56;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -548,6 +549,7 @@ interface HistoryRow extends MediaRow {
   sender_name: string | null;
   text: string | null;
   action: string;
+  reason: string | null;
   forward_from: string | null;
   reply_to: number | null;
   reply_to_option: string | null;
@@ -581,6 +583,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } }),
     ...(row.action === "forward" && { delivered: true }),
     ...(row.action === "stale" && { stale: true }),
+    ...(row.action === "dialog" && row.reason !== null && { command: row.reason }),
     ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
     ...(row.sent_by !== null && { fromBot: row.sent_by }),
@@ -740,6 +743,8 @@ export class MessageStore {
   readonly allWatches: AllWatchStore;
   /** The budget alerts the owner was sent, so a restart doesn't send them again. */
   readonly budgetAlerts: BudgetAlertStore;
+  /** Code commands' open dialogs (docs/design/dialogs.md). */
+  readonly dialogs: DialogStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -765,6 +770,7 @@ export class MessageStore {
     this.settings = new BotSettingsStore(db);
     this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
+    this.dialogs = new DialogStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -844,6 +850,10 @@ export class MessageStore {
       // 54 → 55: the owner's changes to the group watch (`all_watch`, all-watch.ts).
       db.exec(ALL_WATCH_SCHEMA);
     }
+    if (version < 56) {
+      // 55 → 56: code commands' open dialogs (dialogs.ts).
+      db.exec(DIALOGS_SCHEMA);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -871,7 +881,7 @@ export class MessageStore {
       senderName(from) ?? null,
       messageText(message) ?? serviceText(message) ?? null,
       route.action,
-      route.action === "ignore" ? route.reason : null,
+      route.action === "ignore" ? route.reason : route.action === "dialog" ? route.command : null,
       message.is_topic_message ? (message.message_thread_id ?? null) : null,
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
       // A reply to an ephemeral message has no message id to point at (it is 0),
@@ -1251,6 +1261,19 @@ export class MessageStore {
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`,
       )
       .run(KEEP_FOREVER, chatId, messageId);
+  }
+
+  /**
+   * A person's edit of a message a code command's dialog took
+   * (docs/design/dialogs.md): the new text, marked edited.
+   */
+  recordDialogEdit(chatId: number, messageId: number, text: string, at = Date.now()): void {
+    this.#db
+      .prepare(
+        `UPDATE messages SET text = ?, edited_at = ?
+         WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`,
+      )
+      .run(text, at, chatId, messageId);
   }
 
   /** The status message's new text after an edit (no edit history: it changes often). */
@@ -1934,8 +1957,8 @@ export class MessageStore {
     const rows = this.#db
       .prepare(
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
+                action, reason, forward_from, reply_to, reply_to_option, read_at, sent_by,
+                bot_reaction, chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
                 keep_until, pinned_at, pinned_by, pinned_by_username,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id

@@ -295,6 +295,11 @@ export type Route =
    * bot, delivered to the session only because it carries a watched hashtag.
    */
   | { action: "tagged" }
+  /**
+   * Set by the sidecar, never by route(): plain text taken by a code
+   * command's open dialog (docs/design/dialogs.md), not routed.
+   */
+  | { action: "dialog"; command: string }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 
