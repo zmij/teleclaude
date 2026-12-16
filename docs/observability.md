@@ -1,6 +1,6 @@
 # Observability
 
-The sidecar writes its logs, metrics and (when turned on) traces as **OpenTelemetry** data in
+The switchboard writes its logs, metrics and (when turned on) traces as **OpenTelemetry** data in
 local files. teleclaude never sends
 telemetry anywhere: collecting it and shipping it to a log or metrics store is up to you, for
 example with an OpenTelemetry Collector.
@@ -23,7 +23,7 @@ OTLP specification's JSON mapping: lowerCamelCase keys, timestamps (`timeUnixNan
 strings, `severityNumber` as an integer (debug 5, info 9, warn 13, error 17), an `eventName`
 such as `polling.stopped`, and typed attributes. The resource carries `service.name`
 (`teleclaude-sidecar`), `service.version`, `service.instance.id`, `teleclaude.bot` and
-`process.pid`; `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` in the sidecar's environment
+`process.pid`; `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` in the switchboard's environment
 add to or override them.
 
 ## Collecting the logs
@@ -62,11 +62,11 @@ read into a logs pipeline is dropped.
 
 ## Metrics
 
-Every `metrics-interval` (default 30 s) the sidecar appends one line to `<bot>.metrics.jsonl`:
+Every `metrics-interval` (default 30 s) the switchboard appends one line to `<bot>.metrics.jsonl`:
 an OTLP/JSON `ExportMetricsServiceRequest` holding every metric, with the same resource as the
-logs. Sums and histograms are **cumulative** since the sidecar started (`startTimeUnixNano`), so
+logs. Sums and histograms are **cumulative** since the switchboard started (`startTimeUnixNano`), so
 a missed or rotated-away line loses nothing but resolution; a restart starts them from zero.
-A last snapshot is written when the sidecar stops.
+A last snapshot is written when the switchboard stops.
 
 Attributes are kept few and bounded: method names, update and event types, outcomes and
 reasons, never chat or user ids, names or content. Outcomes of Bot API calls are `ok`,
@@ -81,7 +81,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                 |
 | `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)            |
 | `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                    |
-| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the sidecar receiving it                  |
+| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it              |
 | `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)         |
 | `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                   |
 | `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))   |
@@ -103,7 +103,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions spent, per model and route                         |
 | `teleclaude.meters`                    | counter   |         | `teleclaude.route`,`teleclaude.message`   | Meters received ([Metering](metering.md))                              |
 | `teleclaude.build.info`                | gauge     |         |                                           | Always 1; the resource carries the version                             |
-| `teleclaude.start_time`                | gauge     | s       |                                           | When the sidecar started (Unix time)                                   |
+| `teleclaude.start_time`                | gauge     | s       |                                           | When the switchboard started (Unix time)                               |
 | `teleclaude.polling.active`            | gauge     |         |                                           | 1 while polling Telegram                                               |
 | `teleclaude.polling.last_ok`           | gauge     | s       |                                           | When `getUpdates` last succeeded (Unix time)                           |
 | `teleclaude.update.last`               | gauge     | s       |                                           | When the last update arrived (Unix time)                               |
@@ -126,7 +126,7 @@ A metric with nothing recorded yet is left out of the snapshot.
 
 `node dist/ctl.mjs metrics [--bot=<name>]` prints the current values as one JSON line, and
 `--format=prometheus` prints them in the Prometheus text format for reading (dots become
-underscores, counters end in `_total`). It is read-only and needs no session; the sidecar does
+underscores, counters end in `_total`). It is read-only and needs no session; the switchboard does
 not listen on any port.
 
 ## Traces
@@ -164,7 +164,7 @@ Levels control how many **events** are logged, not what they contain: `debug` ad
 
 Each widget request gives one `widget.query` record: the widget's id and type, the chat, message
 and viewer ids, the size of the request's data, and its `route`: `session` (it went to the
-attached session, whose handler answers it), or why the sidecar answered it empty at once
+attached session, whose handler answers it), or why the switchboard answered it empty at once
 (`display-only`, `stopped`, `inert`, `no-driver`, `not-allowed`, `unknown-widget`,
 `undelivered`). Then `widget.answered` says who answered (`answered_by`: `agent` (the session),
 `triage` or `delegate`) and how long it took (`latency_ms`), or `widget.auto_answered` that nobody did within
@@ -177,20 +177,20 @@ logged, only their sizes.
 
 ### Unrecognised input
 
-What Telegram sends that the sidecar doesn't read is logged at `info`, so new Bot API features
+What Telegram sends that the switchboard doesn't read is logged at `info`, so new Bot API features
 show up in the log instead of passing silently:
 
 - `telegram.update.unrecognised`: an update no handler takes, with its `update_type` and
   `chat_id` (if it has one).
 - `telegram.message.unrecognised`: a message with no text, caption, media or service field the
-  sidecar acts on (a dice, a location, a giveaway, …). Its `message_kind` names the fields that
+  switchboard acts on (a dice, a location, a giveaway, …). Its `message_kind` names the fields that
   aren't metadata (`none` if there are none), `fields` lists all its top-level field names, plus
   `chat_id` and `message_id`. The message is still stored as usual.
 
 Only field names and ids are logged, never values. Each kind is logged at most once an hour; the
-next record of that kind carries `held_back`, the number skipped in between. The sidecar
+next record of that kind carries `held_back`, the number skipped in between. The switchboard
 asks Telegram only for the update types it lists (Telegram sends nothing else when a bot names
-them), so a brand-new update type appears only once the sidecar asks for it.
+them), so a brand-new update type appears only once the switchboard asks for it.
 
 ### Permission relay events
 
@@ -210,7 +210,7 @@ alert (it is then sent instead); each carries the alert's `kind`. See [Alerts](#
 
 ## Alerts
 
-When the sidecar is in trouble it tells you, the bot's owner, in your private chat with the bot,
+When the switchboard is in trouble it tells you, the bot's owner, in your private chat with the bot,
 even when no session is attached, and the attached session too (as a toast in Claude Code):
 
 | Kind              | When                                                                                    | Clears when                     |
@@ -225,7 +225,7 @@ goes out with a sound, whatever `quiet-notices` says. When its condition clears,
 edited in place into one line, such as `✅ my_bot: Telegram errors 02:35–02:40, recovered`, so a
 short blip leaves one line in the chat rather than two messages; only if the alert can't be edited
 any more (Telegram refuses edits of old or deleted messages) does that line go out as a new, quiet
-notice. With the [status message](messages.md#the-status-message) on, each start and end is also noted under
+notice. With the [status board](messages.md#the-status-board) on, each start and end is also noted under
 its "Recent" events. At most one alert of a kind goes out per `cooldown` (default 30 minutes): a
 condition that comes back within it is logged and told to the session, but not sent to you again,
 and neither is its recovery. When Telegram refused the token, the alert itself can't be sent; it
@@ -255,7 +255,7 @@ telemetry: # top level; a bot can override any key under its own telemetry:
 
 ## Reading the logs from a session
 
-The `logs` tool (and `/teleclaude logs`) let the attached session troubleshoot the sidecar
+The `logs` tool (and `/teleclaude logs`) let the attached session troubleshoot the switchboard
 without loading the whole log into its context:
 
 - `mode: summary`: counts by level, event and component over the selected range. Start here.
@@ -274,6 +274,6 @@ without loading the whole log into its context:
 ## Checking the setup
 
 `/teleclaude doctor` (the `doctor` tool, `ctl doctor` for scripts) checks the config, Node, the
-build, the folders, the plugin's last start and each bot's sidecar, build, `getMe` and
+build, the folders, the plugin's last start and each bot's switchboard, build, `getMe` and
 transcription, with a fix for each problem. See
 [Troubleshooting](troubleshooting.md#the-doctor).

@@ -17,7 +17,7 @@ answer to "who answers, and where":
   `session_send`.
 
 A role with the `all` dispatch strategy already gives every holder a copy of its work. Its
-**response policy** says whether every holder answers, or the sidecar gathers their answers into
+**response policy** says whether every holder answers, or the switchboard gathers their answers into
 one.
 
 ## Syntax
@@ -49,7 +49,7 @@ it, in its own topic as well.
 - **Where it's recognised:** always in the owner's private chat (General or any topic); in groups
   only where the [group watch](#the-group-watch) is on.
 - **At the start only:** the prefix is the message's first word. `@all` later in the text is just
-  text. The sidecar strips the prefix; the recipients get the rest, and what the prefix named in
+  text. The switchboard strips the prefix; the recipients get the rest, and what the prefix named in
   the envelope.
 - **Never a person:** Telegram usernames are at least five characters, so `@all` never mentions a
   real account.
@@ -103,7 +103,7 @@ takes none away.
 
 ### Attribution
 
-With several sessions posting in one place, the sidecar marks who wrote each post with an italic
+With several sessions posting in one place, the switchboard marks who wrote each post with an italic
 first line naming the session and its model:
 
 > _design · opus reply_
@@ -139,10 +139,10 @@ roles:
 ```
 
 - **`each`** (the default): every holder answers, as above. This is how `all` dispatch works today.
-- **`collect`:** the sidecar gathers the holders' answers and posts one combined reply where the
+- **`collect`:** the switchboard gathers the holders' answers and posts one combined reply where the
   message came from.
   - A holder answers by sending to the fan-out (its id, no chat needed); under `collect` the
-    sidecar keeps that answer instead of posting it. A holder with nothing to add says so with an
+    switchboard keeps that answer instead of posting it. A holder with nothing to add says so with an
     empty answer (a pass), so the others' answers aren't kept waiting on it.
   - The combined reply is posted with the first answer and edited in place as more come, each part
     under its session's [attribution](#attribution) and with its own formatting (the owner's
@@ -157,8 +157,8 @@ roles:
     sent as a reply to the combined reply.
   - What a holder posts on its own (in its own topic, or where the text asked) is not collected.
   - **Kept in memory,** the simpler of the two options (the owner had no strong preference): no
-    schema change. A sidecar restart ends the collections: the combined reply keeps what it had,
-    and an answer naming a fan-out the sidecar no longer knows is posted on its own, where the
+    schema change. A switchboard restart ends the collections: the combined reply keeps what it had,
+    and an answer naming a fan-out the switchboard no longer knows is posted on its own, where the
     message came from, with its attribution.
 - **`one`** (later): the holders coordinate and one answers, through a **claim**. The first holder
   to call `claim` on the fan-out answers; the others get "claimed by X" and stay silent. A claim
@@ -255,7 +255,7 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    the loop guard. _Built:_ `src/sidecar/fan-out.ts` and `#fanOut` in `src/sidecar/server.ts`.
    Each fan-out is kept once in the bot's store (`src/sidecar/fan-out-store.ts`, schema 51: where
    the `@all` came from and who received it), for the bot's retention; answers naming it are
-   posted as replies to the `@all`. A bare `@all` does nothing. Wrapped sessions get their copy as
+   posted as replies to the `@all`. A bare `@all` does nothing. Runner sessions get their copy as
    a teleclaude event on their bridge, like interactive ones.
 2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
    private chat posts outside a session's own topic, and on group answers to the owner's `@all`.

@@ -57045,7 +57045,7 @@ var SidecarServer = class {
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
   /**
-   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-runners):
    * each wrapper's link hears of the folders of the other wrappers of its OS
    * user on its host, when they changed. Never across users or hosts.
    */

@@ -19,7 +19,7 @@ confirmation in Telegram, unless you configure the bot otherwise (below).
 
 Only the main session has them; a delegate agent escalates such requests.
 
-Before each action the sidecar checks that the chat is one sessions may act in (your private chat,
+Before each action the switchboard checks that the chat is one sessions may act in (your private chat,
 chats where an allowed user addressed the bot, groups the bot is a member of, or groups you added the
 bot to) and that the bot holds
 the admin right the action needs. A refusal names the missing right, for example
@@ -61,7 +61,7 @@ removed. The session gets a note, `contacts` lists the group even when nobody ha
 and you get a private message when someone else adds the bot to a group.
 
 Telegram reports a membership change only once, and keeps it for a day at most. If the bot was added
-to a group while its sidecar was not running, the sidecar asks Telegram for the bot's status there
+to a group while its switchboard was not running, the switchboard asks Telegram for the bot's status there
 the first time anything arrives from that group (and, at start, for groups it has stored messages
 from), then records it. A failed lookup is tried again ten minutes later at the earliest.
 

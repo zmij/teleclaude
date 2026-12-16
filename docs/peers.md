@@ -65,7 +65,7 @@ reply: a bot answering a bot could loop.
 
 ## Loop guards
 
-Per group, the sidecar holds back peer messages:
+Per group, the switchboard holds back peer messages:
 
 - over `rate-per-minute` in the last minute (default 10): stored with reason `peer-rate-limited`;
 - after `max-chain` delivered in a row with no person writing in the group (default 6): stored with

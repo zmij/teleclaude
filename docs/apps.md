@@ -52,7 +52,7 @@ two tested apps, `hello` and `dice`, are in
    2. In @BotFather, enable the bot's **main Mini App** with the URL
       `https://example.com/tlc/_tc/launch`.
    3. Add `direct-link: main-app` under `apps:` ([Direct links](#direct-links-apps-in-groups)),
-      and restart the sidecar.
+      and restart the switchboard.
 
    Nothing else needs BotFather: every app goes through this one main Mini App. (Only an
    [app's own direct link](#an-apps-own-direct-link), which is optional, is made there too.)
@@ -87,7 +87,7 @@ telegram:
 
 `public-url` must be HTTPS (session cookies are `Secure`). With the setup above an app mounted at
 `/proto/cats/` is at `https://example.com/tlc/proto/cats/`. `apps:` may also be in the bot's
-settings file; `webhooks:` stays in `config.yaml`. Restart the sidecar after changing either.
+settings file; `webhooks:` stays in `config.yaml`. Restart the switchboard after changing either.
 
 Optional limits: `max-apps` (scratch apps at once, default 30), `max-app-bytes` (the files of one
 version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may hold, default
@@ -128,7 +128,7 @@ command goes.
 An app's URL alone opens nothing but a short page saying to ask for a link. People get in through
 an **entry link** the bot sends them:
 
-- the session asks with `app_link` (`user_id` defaults to the owner); the sidecar sends a button to
+- the session asks with `app_link` (`user_id` defaults to the owner); the switchboard sends a button to
   the person's private chat, or ephemerally in a group when `chat_id` names one. The link **never
   reaches the session**, a tool result or the logs;
 - a link works **once**, for **10 minutes**, for that person and that app only;
@@ -228,7 +228,7 @@ bot's own, registered once with BotFather, whose URL is teleclaude's launcher,
      `https://t.me/<bot>/apps`.
   5. In the bot's config, `direct-link: <short name>`, such as `direct-link: apps`.
 
-Then restart the sidecar:
+Then restart the switchboard:
 
 ```yaml
 apps:
@@ -329,7 +329,7 @@ What it costs:
 
 `whoami` says `isolation: "sandbox"`. Ending the session (`_tc/logout`, discarding or moving the
 app, taking away the person's access) ends its page and its tokens. Tokens and capabilities are
-signed with a key derived from the bot token, so they survive a sidecar restart; nothing new is
+signed with a key derived from the bot token, so they survive a switchboard restart; nothing new is
 stored.
 
 ## Who may open an app
@@ -384,7 +384,7 @@ bad namespace or route.
 
 ## Storage
 
-An app keeps data in **namespaces** it declares, in the bot's store, answered by the sidecar alone
+An app keeps data in **namespaces** it declares, in the bot's store, answered by the switchboard alone
 (no model, no session needed):
 
 ```json
@@ -439,7 +439,7 @@ is forgotten (publishing the same id again before then keeps it).
 
 ## Routes
 
-Named routes at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handler's path):
+Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>_tc/api/<name>` (a `/<rest>` after the name is the handler's path):
 
 ```json
 {
@@ -499,7 +499,7 @@ telegram:
   repositories, read-only: _Metadata_, _Contents_, _Issues_ and _Pull requests_. A file or variable
   is read again after a minute; a command's token is kept for its lifetime, and read again early
   if GitHub refuses it.
-- Restart the sidecar after changing it.
+- Restart the switchboard after changing it.
 
 ### A GitHub App instead of a personal token
 
@@ -517,7 +517,7 @@ sessions ([GitHub tokens for sessions](github-tokens.md)); no `token-command` is
 3. **Generate a private key** (the app's page → Private keys) and keep the `.pem` file where only
    you can read it: `chmod 600 ~/.config/teleclaude/github-app.pem`. A key others may read is
    refused.
-4. **Add it to the bot's `apps`** (`name`, `app-id`, `key`) as above, and restart the sidecar.
+4. **Add it to the bot's `apps`** (`name`, `app-id`, `key`) as above, and restart the switchboard.
 
 The proxy only ever reads, whatever the token may do. The same App can also serve
 [GitHub sign-in](#github-sign-in), with `client-id` and `client-secret-file` on its entry.
@@ -565,7 +565,7 @@ const pulls = await app.api.call("gh", undefined, {
 Reads go through the bot's token ([GitHub routes](#github-routes)). A `github-user` route lets a
 person **sign in to GitHub as themselves** inside the Mini App, so apps can act in their name:
 approve a pull request (see [the design](design/github-user-sign-in.md)). The person's tokens
-stay in the sidecar, encrypted; the page only learns their login and avatar.
+stay in the switchboard, encrypted; the page only learns their login and avatar.
 
 **One-time setup** (the owner):
 
@@ -579,7 +579,7 @@ stay in the sidecar, encrypted; the page only learns their login and avatar.
    - Install it on the repositories apps act on (only those).
 2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`).
 3. Put the App in the bot's `extensions.github.apps`, with its `client-id` and
-   `client-secret-file`, add `user-auth` and restart the sidecar:
+   `client-secret-file`, add `user-auth` and restart the switchboard:
 
 ```yaml
 telegram:
@@ -658,7 +658,7 @@ Telegram.WebApp.showConfirm(`Approve #${pr.number} as @${me.login}?`, async (yes
 
 **Approve** (`actions: [approve]` in the bot's config) acts with the person's own token, so GitHub
 records the review as theirs and branch protection counts it as theirs. Before submitting, the
-sidecar reads the pull request with that token and checks it. A refusal is an error whose code
+switchboard reads the pull request with that token and checks it. A refusal is an error whose code
 says why:
 
 | Code            | Status | Why                                                              |
@@ -675,7 +675,7 @@ says why:
 | `github`        | 502    | GitHub refused the review or didn't answer                       |
 
 Each attempt by a signed-in person leaves an audit row in the bot's store (who, which app, which
-pull request and commit, the outcome; no token, no text) and an `info` log line. The sidecar can't
+pull request and commit, the outcome; no token, no text) and an `info` log line. The switchboard can't
 see the page's confirmation dialog; what protects the write is the app session, the
 `X-Teleclaude` header every write needs (a cross-site page can't send it), and the checks above.
 
@@ -736,9 +736,9 @@ changes, comment).
 
 ## Model routes
 
-A route can be answered by a model. Here a **route** is an endpoint of the app's API (what
-`app.api.call("summary")` calls), and its `handler.type` says who answers it, with the values of
-the [route vocabulary](delegation.md#routes): `triage`, `delegate` or `agent` (a session; the one
+A route can be answered by a model. Here a **route** is an **app endpoint**, an endpoint of the
+app's API (what `app.api.call("summary")` calls), and its `handler.type` says who answers it, with
+the values of the [answer modes](delegation.md#answer-modes): `triage`, `delegate` or `agent` (a session; the one
 that published the app, or the one the route's `session` or `role` names). `deterministic` has no place
 here: a fixed answer is a [`static-json`](#routes) route. In [widgets](widgets.md) the same choice
 is the `route:` key of a type's handler.
@@ -801,7 +801,7 @@ also on `error.body`). An answer after the deadline is refused.
 End to end, with the `summary` route above:
 
 1. The page calls it: `const { text } = await app.api.call("summary", { hunk })`.
-2. The sidecar hands the request to the route's model as an `app-request`, with the request id
+2. The switchboard hands the request to the route's model as an `app-request`, with the request id
    and `{"hunk": …}` as the person's data.
 3. The model answers with `app_answer`: `{request: "<id>", status: 200, body: {text: "…"}}`.
 4. The call returns `{text: "…"}`. With another status it throws an `AppError` instead.
@@ -824,13 +824,13 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
 - **`app_push`** (the session, or an app's helper agent for its own app): `app`, `channel`,
   `type` (a-z, 0-9, `_ . -`), `data` (any JSON, at most 64KiB), `user` for the `user` channel
   (someone who may open the app). A named channel (a-z, 0-9, `-`) needs `access` the first time
-  it is used; the sidecar keeps it (across restarts, until the app is discarded), and a later
+  it is used; the switchboard keeps it (across restarts, until the app is discarded), and a later
   `access` changes it. The result gives the event's id and how many open pages got it.
 - **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
   `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
   right lets read it; per-person namespaces only to that person.
 - **Missed events**: each app keeps its last 500 events (10 minutes, 4MiB). A page that
-  reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the sidecar
+  reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the switchboard
   restarted) the stream starts with a `reset` event, and the page should read its state again.
 - **Limits**: at most 4 streams per person per app, 30 connections a minute. A keep-alive comment
   goes out every 25 seconds, and each time the person is checked again: a stream ends when their
@@ -848,7 +848,7 @@ board", app: board } }`;
 - from a session: `app_publish` with `command: { name, description }`; `app_discard` removes it.
   It can't take a configured command, teleclaude's own, or one of the session's project.
 
-The sidecar answers the command itself, with no session involved: someone who may open the app
+The switchboard answers the command itself, with no session involved: someone who may open the app
 gets a fresh entry link in their private chat (ephemerally in a group, when Telegram allows it;
 otherwise in their private chat); anyone else gets a short refusal.
 
@@ -865,7 +865,7 @@ apps:
       access: public # owner (default), public, or {users, dm, group, chats}
 ```
 
-The sidecar takes a snapshot of each folder at start-up and on `apps` with `action: reload`; it
+The switchboard takes a snapshot of each folder at start-up and on `apps` with `action: reload`; it
 never serves the folder live. An `app.json` in the folder may add routes and a CSP, but the
 config's mount and access win. Sessions can't publish over, move or discard a permanent app, and a
 scratch app in a permanent app's way is discarded. Permanent apps are served with `no-cache` and an
@@ -921,7 +921,7 @@ enforces the manifest; it doesn't install, audit or update anything. The same ho
 
 ## Lifetime
 
-Scratch apps belong to the bot, not the session: they survive session changes and sidecar
+Scratch apps belong to the bot, not the session: they survive session changes and switchboard
 restarts. They are discarded at their `expires`, or after `unused-after` (default 7 days) with no
 visit and no publish; the owner is told a day before and when it goes. A discarded app's URL
 answers 410 for a week.
@@ -953,14 +953,14 @@ const diff = await app.api.call("diff");
 - `connect()` finds the app's mount, asks `<mount>_tc/whoami`, and returns the app, its version,
   the person and the link's `param`, if any. The person: `user.access` (`owner`, `dm`, `group`,
   `both`, `chat`, `user` or `public`: how they may open the app), `user.id` (absent when the
-  sidecar doesn't know who opened the page), and `user.firstName` / `user.username` when the bot has
+  switchboard doesn't know who opened the page), and `user.firstName` / `user.username` when the bot has
   seen them, from Telegram's launch data or the person's messages: display only, never trust them.
   `telegram` says whether the page runs inside Telegram, and `isolation` which kind of app it is.
 - `api.call(route, body?, options?)` calls a route (`options`: `method`, `path`, `timeoutMs`,
   `signal`); errors are `AppError` with a `code` (`bad_request`, `unauthorized`, `forbidden`,
   `not_found`, `gone`, `too_large`, `unprocessable`, `rate_limited`, `unavailable`, `timeout` or
   `server`), the HTTP `status` (0 when the request never got an answer), `retryAfter` (seconds,
-  when the sidecar says) and, for a model's refusal, its `body`. An async model route's
+  when the switchboard says) and, for a model's refusal, its `body`. An async model route's
   answer is awaited by itself, up to `timeoutMs` or 10 minutes: it comes as an event, and
   `_tc/requests` is asked as a fallback (every 15 seconds while the stream is open, every 1 to 5
   seconds while it isn't).
@@ -1001,7 +1001,7 @@ is.
 - **Entry links and session cookies** are stored hashed and never logged; at `info` the log has
   the app id and the person's id. Sandboxed apps' bearer tokens and file capabilities aren't
   stored at all (they are signed) and never logged.
-- **GitHub tokens** stay in the sidecar: requests are built from a fixed list of read-only paths
+- **GitHub tokens** stay in the switchboard: requests are built from a fixed list of read-only paths
   and query parameters on `https://api.github.com` (no redirects followed), for repositories the
   bot's config allows; the token is never logged, sent to a page or shown to the model, and a
   failing `token-command`'s output is never logged.
@@ -1010,7 +1010,7 @@ is.
   or the logs. The client secret is read from its file and never logged. A sign-in completes only
   in the app session that started it (state, PKCE, the session cookie).
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
-  sidecar; the data itself is never stored or logged, only why it was refused.
+  switchboard; the data itself is never stored or logged, only why it was refused.
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,
   never as HTML.
 - **Storage** is checked against the namespace's rights on every request, never against what the
@@ -1023,6 +1023,6 @@ is.
 - **Events** go only to streams whose person may see them (the channel's audience, the
   namespace's read right, the person a `user` event is for), checked when the event is sent and
   again with every keep-alive. Public visitors get no `user`, `storage` or restricted
-  named-channel events. Events live in the sidecar's memory only and are never logged; the log
+  named-channel events. Events live in the switchboard's memory only and are never logged; the log
   has the app, channel, type and how many pages got it. The store keeps only each named channel's
   access; data an app needs to keep belongs in its storage namespaces.

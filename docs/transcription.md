@@ -59,9 +59,9 @@ Then install it from a Claude Code session:
 /teleclaude transcription install
 ```
 
-or just let the bot's sidecar do it: when it starts and the folder is missing or empty, it installs
+or just let the bot's switchboard do it: when it starts and the folder is missing or empty, it installs
 in the background (polling Telegram meanwhile) and logs each step. A failed install is not retried
-until the sidecar starts again or you run the install command.
+until the switchboard starts again or you run the install command.
 
 The install creates a Python virtual environment in the folder, installs faster-whisper (with
 `av<16`, as PyAV 16 breaks its audio decoding), the CUDA libraries if wanted, and downloads the
@@ -87,7 +87,7 @@ switch the config:
 ```
 
 A download only fetches the model: set `transcribe.model` in the config to use it, and restart the
-bot's sidecar (`/teleclaude restart`). The names are the ones faster-whisper knows (`tiny`, `base`,
+bot's switchboard (`/teleclaude restart`). The names are the ones faster-whisper knows (`tiny`, `base`,
 `small`, `medium`, `large-v1`, `large-v2`, `large-v3` and `large`, `large-v3-turbo` and `turbo`,
 the `.en` and `distil-` variants). `remove-model` never deletes the configured model; aliases
 (`turbo` and `large-v3-turbo`) share one download. Both need the environment installed. While an

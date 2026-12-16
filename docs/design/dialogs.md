@@ -59,7 +59,7 @@ handled as backlogs are.
 **Edits.** While a dialogue is open, the person's edit of a message it took goes to the
 command as a `dialog-message` run with `edited: true` and the new text; the stored message takes the new
 text too. What an edit means (redo the step, or ignore it) is the command's to decide. Edits of
-any other message are not acted on, as before: the sidecar asks Telegram for edits
+any other message are not acted on, as before: the switchboard asks Telegram for edits
 (`edited_message`) only for this.
 
 ## Its lifetime
@@ -72,11 +72,11 @@ any other message are not acted on, as before: the sidecar asks Telegram for edi
 - An ending that the command did not ask for (`cancelled`, `timeout`, `replaced`, `refused`)
   runs the command once more, kind `dialog-end`, with `invocation.dialog.reason`, so
   it can tidy up: edit its form to say it expired, take the buttons away. That run cannot start a
-  new dialogue for the same key. It is the sidecar's run, not the person's: it goes even when
+  new dialogue for the same key. It is the switchboard's run, not the person's: it goes even when
   the person may no longer run the command (reason `refused`), and does not count against the
   command's `rate`.
-- Dialogues live in the store, so a sidecar restart keeps them; an expiry that fell while
-  the sidecar was down is handled when it starts.
+- Dialogues live in the store, so a switchboard restart keeps them; an expiry that fell while
+  the switchboard was down is handled when it starts.
 
 ## What a run sees
 
@@ -120,7 +120,7 @@ at all. There a prompt is always `selective`, so it opens only for the person th
 Telegram's `selective` targets the sender of the message replied to and the people the text
 mentions. So the prompt replies to the person's own message (the command, or the answer the
 dialogue took) unless the send names another `reply`; when there is no such message (a run of
-a button press) or it replies elsewhere, the sidecar puts the person's name before the text as a
+a button press) or it replies elsewhere, the switchboard puts the person's name before the text as a
 `text_mention` (linked by id, so it works for people without a username). The returned id is kept
 as the dialogue's `prompt` (and a reply to it answers this dialogue), also when the prompt
 was sent before `start` in the same run.
@@ -142,7 +142,7 @@ taken by the command: its `command` field names it.
 
 The `dialog-message` runs count against the command's run limits like any other run. A dialogue's
 runs (its `dialog-message` runs and its end run) go one at a time, in order, per chat, topic and person:
-the sidecar starts the next when the last has ended, so a quick double message is handled in
+the switchboard starts the next when the last has ended, so a quick double message is handled in
 order. The command's own runs and its button presses run as they do today, beside them.
 
 ## Shared dialogues (planned)

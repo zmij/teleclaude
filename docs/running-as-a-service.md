@@ -4,18 +4,18 @@ This guide sets up a computer so that a Claude Code session for a project is alw
 able to talk to you through your Telegram bot. It covers Linux (systemd user services) and macOS
 (launchd agents), in two variants that share everything but the command the service starts:
 
-- **Remote control:** `claude remote-control` runs in the project directory as a long-lived
+- **Remote Control:** `claude remote-control` runs in the project directory as a long-lived
   server. You open its sessions from claude.ai/code or the Claude mobile app, and attach one to
   the bot.
 - **Headless:** an interactive `claude` runs in a terminal nobody looks at (a detached `screen` or
   `tmux`), attached to the bot from its first prompt. Telegram is the only way in.
 
-The plugin's headless wrapper, [`teleclaude run`](#the-teleclaude-wrapper), replaces the
+The plugin's runner, [`teleclaude run`](#the-teleclaude-runner), replaces the
 `screen` for the headless variant, and [`teleclaude service`](#the-short-way-teleclaude-service)
 writes and starts the service for either variant. A guided setup around them (the bot, the owner,
 the plugin) is planned; see [its design](design/service-setup.md).
 
-In both, the teleclaude plugin is loaded into the session and starts the bot's sidecar on demand,
+In both, the teleclaude plugin is loaded into the session and starts the bot's switchboard on demand,
 and each service sets which bot its sessions use, so two projects can use two different bots on the
 same machine.
 
@@ -26,9 +26,9 @@ Once the plugin is installed ([1](#1-prerequisites) and [2](#2-install-the-plugi
 user unit on Linux, a launchd agent on macOS. It starts at once and at each login.
 
 ```sh
-# The headless wrapper, with its config (see "The wrapper config" below):
+# The runner, with its config (see "The runner config" below):
 teleclaude service install --config ~/src/myproject/.teleclaude.yaml
-# Or remote control in a folder, for the Claude app:
+# Or Remote Control in a folder, for the Claude app:
 teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   -- --spawn worktree --permission-mode acceptEdits
 ```
@@ -46,7 +46,7 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   the versioned folder it resolves to, nor fnm's per-shell `fnm_multishells`. Install prints the
   `PATH` it wrote; `--path <PATH>` sets your own instead.
 - **Its folder** is the config's `dir:`, else the config's folder (`--dir` wins). `--bot` goes to
-  `teleclaude run --bot` (or `TELECLAUDE_BOT` for remote control); arguments after `--` go to
+  `teleclaude run --bot` (or `TELECLAUDE_BOT` for Remote Control); arguments after `--` go to
   claude.
 - **`--dry-run`** prints the file and the commands and changes nothing. Running `install` again
   rewrites the file and restarts the service. `teleclaude service --help` lists the options.
@@ -75,9 +75,9 @@ teleclaude service uninstall myproject # stops it and deletes its unit or plist
   out by hand (`launchctl bootout gui/$(id -u)/<label>` and delete the plist; on Linux
   `systemctl --user disable --now <unit>`, delete it, `systemctl --user daemon-reload`).
 - **Logs:** on Linux the journal (`journalctl --user -u teleclaude-<name>.service`); on macOS
-  `~/Library/Logs/teleclaude-<name>.err.log`, where the wrapper writes (the `.out.log` stays
+  `~/Library/Logs/teleclaude-<name>.err.log`, where the runner writes (the `.out.log` stays
   empty). `uninstall` keeps them and says where they are.
-- **A sidecar restart doesn't restart claude:** the wrapper links to the new sidecar again and the
+- **A switchboard restart doesn't restart claude:** the runner links to the new switchboard again and the
   session reattaches within seconds (tested on macOS).
 
 The sections below are the same setups by hand, and what to know about each.
@@ -113,7 +113,7 @@ same key under `EnvironmentVariables` (macOS), rather than installing from the m
 
 ## 3. Choose the command
 
-### Remote control
+### Remote Control
 
 ```sh
 claude remote-control --name myproject --spawn worktree --permission-mode acceptEdits
@@ -125,8 +125,8 @@ The plugin delivers a Telegram message by submitting it to the session as a prom
 the way you would type one, and the session answers with the teleclaude tools. So the session has
 to stay alive and idle between messages, as an interactive `claude` does:
 
-- **`teleclaude run`** (the plugin's headless wrapper): works; see
-  [The teleclaude wrapper](#the-teleclaude-wrapper) below.
+- **`teleclaude run`** (the plugin's runner): works; see
+  [The teleclaude runner](#the-teleclaude-runner) below.
 - **Interactive `claude` in a detached `screen` or `tmux`:** works; this is the setup below.
 - **`claude -p "…"`:** does not work. The session ends once its answer is printed, so later
   messages have no session to go to.
@@ -241,7 +241,7 @@ systemd-run --user --unit=claude-try --collect -p WorkingDirectory="$PWD" \
 systemctl --user stop claude-try   # stops screen and the session; the bot is left unattached
 ```
 
-### The teleclaude wrapper
+### The teleclaude runner
 
 The plugin ships `teleclaude`, an executable that runs Claude Code headless, with no terminal and
 no `screen`. In the project folder:
@@ -258,8 +258,8 @@ current turn finish (`--stop-timeout`, 60 s by default) and then stops. It sets 
 bash is installed (`--shell` or `--keep-shell` change that), because zsh's word splitting often
 makes the agent run a command twice. `teleclaude --help` lists the rest.
 
-claude's own arguments come from two places only: the [wrapper config](#the-wrapper-config) and
-what follows `--`, such as `teleclaude run -- --permission-mode auto`. The flags the wrapper sets
+claude's own arguments come from two places only: the [runner config](#the-runner-config) and
+what follows `--`, such as `teleclaude run -- --permission-mode auto`. The flags the runner sets
 itself are refused there with an error: `-p`, `--input-format`, `--output-format`, `--verbose`,
 `--include-partial-messages`, `--permission-prompt-tool`, `--append-system-prompt`, `--resume`,
 `--continue` and `--session-id`.
@@ -270,7 +270,7 @@ Claude Code sessions have `teleclaude` on `PATH` already. For your shell and for
 updates need nothing more (`/teleclaude install-cli remove` deletes it). Nothing is written there
 unless you ask.
 
-As a systemd unit, the wrapper replaces the `screen` line and restarts `claude` itself:
+As a systemd unit, the runner replaces the `screen` line and restarts `claude` itself:
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --bot my_bot -- --permission-mode acceptEdits
@@ -280,14 +280,14 @@ Restart=on-failure
 Its log goes to the journal (`journalctl --user -u claude-myproject -f`): starts, exits and the
 session id, never message text; `--debug` adds the type of every event `claude` emits.
 
-#### The wrapper config
+#### The runner config
 
 A session's settings can live in a file instead of on the command line: `.teleclaude.yaml` in the
-folder the wrapper starts in, read when it is there, or any file you name with `--config <path>`
+folder the runner starts in, read when it is there, or any file you name with `--config <path>`
 (under `~/.config/`, or in a repository of your own):
 
 ```yaml
-dir: ~/src/project # the session's working folder; default: the folder the wrapper starts in
+dir: ~/src/project # the session's working folder; default: the folder the runner starts in
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
 harness:
@@ -305,20 +305,20 @@ commands: # the Claude Code commands and skills your menu offers as /h_ entries;
   menu: [compact, code-review] # in this order; a session's own list under sessions: <name>: [...]
 custody: # opt-in: run the sessions on plans the custodian holds (credential custody, below)
   plans: [sfp] # they start on the first, /plans switches; a session's own list under sessions: <name>: [...]
-spawn: # sessions this wrapper starts on request (below)
+spawn: # sessions this runner starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
   models: # optional filters on the models spawns may name, per provider (below); none: all
     anthropic: { allow: ["*"], deny: ["*haiku*"] } # globs (* and ?); deny wins
     codex: { allow: ["gpt-6*"] }
-extensions: # the extensions whose wrapper parts this wrapper runs (below); none without it
+extensions: # the extensions whose runner parts this runner runs (below); none without it
   github: # Git worktrees for spawns; every key optional
     repo: owner/repo # else from the origin remote (a github.com URL)
     checkout: ~/src/project # the repository worktrees come from; default: the session's folder
     branch: "{type}/{number}-{slug}" # an issue's new branch; {number} is required
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
-    my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
+    my_bot: { roles: [designer] } # the first is the runner's own: its owner's chat is the terminal
     other_bot: {} # no roles: the bot's default role
 ```
 
@@ -333,7 +333,7 @@ harness:
 ```
 
 Every key is optional. Paths starting with `~` are taken from your home folder, other relative
-paths from the config file's folder. The file is checked when the wrapper starts: an unknown key, a
+paths from the config file's folder. The file is checked when the runner starts: an unknown key, a
 value of the wrong kind, an unknown effort level or an invalid role stops it with a message naming
 the file and the key (exit code 2).
 
@@ -341,15 +341,15 @@ the file and the key (exit code 2).
 `--model`, `--effort` and `--settings` after `--`. Folders, plugins and tool lists add up: claude
 gets the config's and the ones after `--`. A flag after `--` replaces the same flag in
 `harness.args` (`teleclaude run -- --permission-mode plan` beats the example's `auto`). The flags
-the wrapper sets itself are refused in `harness.args` as they are after `--`.
+the runner sets itself are refused in `harness.args` as they are after `--`.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
-wrapper's own: `--bot` picks it, else it is the first listed (without bots in the config, the
+runner's own: `--bot` picks it, else it is the first listed (without bots in the config, the
 project's bot). `--role` sets the roles on that bot only, replacing the config's for it; the other
-bots keep the config's. `--bot` naming a bot the config doesn't list makes that one the wrapper's
+bots keep the config's. `--bot` naming a bot the config doesn't list makes that one the runner's
 own, with `--role`'s roles only, and the listed ones are attached too.
 
-Only the wrapper's own bot is the session's terminal: your private chat with it is where the
+Only the runner's own bot is the session's terminal: your private chat with it is where the
 session's turns, drafts, questions and permission requests go, and the bot config's `wrapper:`
 settings are that bot's. On the other bots the session is attached like any other session: your
 private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
@@ -357,21 +357,21 @@ private chat with them reaches it as ordinary Telegram messages, which it answer
 
 #### Spawned sessions
 
-A wrapper also starts new interactive sessions when you ask ([design](design/spawning.md)): send
+A runner also starts new interactive sessions when you ask ([design](design/spawning.md)): send
 `/spawn <name> [folder]` in your private chat with the bot, in the topic of the session whose
-wrapper should start it (or anywhere, when only one wrapper runs). The wrapper runs the new one
+runner should start it (or anywhere, when only one runner runs). The runner runs the new one
 next to its own, with the same harness, model, bots and config (and the custody plans of the
 session it was asked from), in its own topic. It runs in a new
-folder `<spawn.root>/<name>` (no folder given), in the wrapper's own (`.`), or in an existing
+folder `<spawn.root>/<name>` (no folder given), in the runner's own (`.`), or in an existing
 folder named by its absolute path; lines after the first are its first message, passed as you
 wrote them. The bot answers with buttons for how long it lives (persistent or transient, the
-wrapper's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
-you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
-one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
-lose: empty, or, with the GitHub extension's wrapper part on, a Git work tree of its own with
-nothing uncommitted, unpushed or stashed. Without that part the wrapper keeps no Git of its own, so
-a folder the session filled (a clone, a `git init`) is kept. The wrapper's log
-names each spawn's lines (`[name]`); its state file lists the spawns. The wrapper stops once all its
+runner's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
+you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the runner restarts; a transient
+one does not, and on that restart its folder goes when the runner made it and it holds nothing to
+lose: empty, or, with the GitHub extension's runner part on, a Git work tree of its own with
+nothing uncommitted, unpushed or stashed. Without that part the runner keeps no Git of its own, so
+a folder the session filled (a clone, a `git init`) is kept. The runner's log
+names each spawn's lines (`[name]`); its state file lists the spawns. The runner stops once all its
 sessions have stopped, and an update waits until every one of them is idle.
 
 ```ini
@@ -379,41 +379,41 @@ ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.
 ```
 
 A session's `spawn` tool may also name the spawn's model (`model`, claude's `--model` for that
-session only, kept when it is revived) and a folder an extension makes (below). Both need a wrapper
+session only, kept when it is revived) and a folder an extension makes (below). Both need a runner
 of this version or later; an older one is never sent them, and the request is refused with why.
 
-Wrappers of the same OS user on the same machine see each other's busy folders through the
-sidecar: a spawn into a folder a session of another such wrapper runs in is refused, naming that
+Runners of the same OS user on the same machine see each other's busy folders through the
+switchboard: a spawn into a folder a session of another such runner runs in is refused, naming that
 session. Other users' and other machines' folders are never shared.
 
 #### Models for spawned sessions
 
-A spawned session may ask for its own model. The wrapper offers what its providers list now, never
+A spawned session may ask for its own model. The runner offers what its providers list now, never
 a stored list:
 
-- **Anthropic:** the models Claude Code itself lists (its answer to the wrapper's `initialize`
+- **Anthropic:** the models Claude Code itself lists (its answer to the runner's `initialize`
   request, the one that also brings the `/h_` menu's commands), from a session on Anthropic
   models; until one has answered, the built-in `opus`, `sonnet` and `haiku`.
 - **Codex:** the Codex proxy's model list (`/v1/models`), where the proxy is installed, answering
   and signed in ([Codex models](codex.md)); otherwise Codex is listed as unavailable, with the
   reason. When the list can't be had, the models the tiers stand for.
 
-The wrapper asks at start and about once a day. A list that falls back to the built-in one is
+The runner asks at start and about once a day. A list that falls back to the built-in one is
 marked as such. `spawn.models` filters each provider's list with glob patterns (`*` and `?`, case
 matters): `allow` keeps only the matches, `deny` takes matches out, and deny wins; a provider
 without a filter offers everything it lists, and a key other than `anthropic` or `codex` is an
 error. A spawn whose model the filters take out, or that no available provider offers, is refused
 with the reason. A model only the other provider offers runs there: a Codex model in an Anthropic
-wrapper's spawn runs through the proxy (without custody plans, which are Claude plans), and a
-Claude model in a Codex wrapper's spawn runs on Anthropic. The wrapper tells the sidecar the list,
+runner's spawn runs through the proxy (without custody plans, which are Claude plans), and a
+Claude model in a Codex runner's spawn runs on Anthropic. The runner tells the switchboard the list,
 grouped by provider, for the spawn form.
 
-#### Wrapper extensions
+#### Runner extensions
 
-Some extensions have a part that runs in the wrapper, on its machine and as its OS user
-([design](design/wrapper-extensions.md)). A wrapper runs a part only when its wrapper config has
+Some extensions have a part that runs in the runner, on its machine and as its OS user
+([design](design/wrapper-extensions.md)). A runner runs a part only when its runner config has
 the extension's section under `extensions:`; a mistake in a section turns only that extension off,
-said in the wrapper's log at start.
+said in the runner's log at start.
 
 **GitHub** (`extensions.github`) makes Git worktrees for spawned sessions, in the checkout (the
 session's folder, or `checkout:`), at `<spawn.root>/<name>`. A session asks for one with its
@@ -439,18 +439,18 @@ made goes only when it is merged (`git branch -d`).
 
 #### Credential custody
 
-With `custody:` in the wrapper config, the wrapper's sessions run on plans (Claude `setup-token`s)
-held by your custodian instead of your login in `~/.claude`: at each start of `claude` the wrapper
+With `custody:` in the runner config, the runner's sessions run on plans (Claude `setup-token`s)
+held by your custodian instead of your login in `~/.claude`: at each start of `claude` the runner
 asks the custodian for the session's plan and puts its token in that `claude`'s environment alone.
-The custodian is started by the first wrapper that needs it, in a systemd scope of its own on
-Linux, so restarting the wrapper's service leaves it running. `/plans` in the session's topic shows
+The custodian is started by the first runner that needs it, in a systemd scope of its own on
+Linux, so restarting the runner's service leaves it running. `/plans` in the session's topic shows
 its plan and switches it to another of its list, between turns; when a plan runs out, the pause
 notice offers the next one (below). Setting it up, the files and the keys:
 [credential custody](configuration.md#credential-custody).
 
 #### Your private chat as the session's terminal
 
-Under the wrapper, your private chat with the bot is the session's terminal:
+Under the runner, your private chat with the bot is the session's terminal:
 
 - **What you write there goes to the session** as your own input, one turn at a time: messages sent
   while it works wait their turn (up to 20). Voice messages go in as their transcript (when
@@ -487,7 +487,7 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   of lines) and goes when the turn ends; only your press counts. The draft may carry one of
   Telegram's own too. With `--progress none` there is no progress line: use `/stop`.
 - **API errors** that are passing (a connection lost mid-answer, an overloaded or failing server)
-  don't end the work: the wrapper tells the session to go on where it left off, after 5 s, then
+  don't end the work: the runner tells the session to go on where it left off, after 5 s, then
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a
   message of yours, ends the wait. A plain rate limit (a 429 from the API) is retried the same
   way. Errors retrying can't fix (sign-in, billing) are reported and left to you.
@@ -496,13 +496,13 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   meanwhile; at the reset the session is told to continue, then your messages follow. It goes on
   sooner when a usage reading taken during the pause shows room again (you moved the machine's
   Claude login to another subscription, say): the notice then says "▶️ Usage is available again".
-  The wrapper reads the same `/usage` reading the session's budget fact comes from, so this can
+  The runner reads the same `/usage` reading the session's budget fact comes from, so this can
   take up to `facts.budget-every` (15 min by default). Resume now
   goes on at once (if the limit has really lifted); Cancel, or `/stop`, doesn't go on, and your
   waiting messages go. A session on a [custody plan](configuration.md#switching-plans) doesn't go on
   early on that reading (it is the account-wide login's, not the plan's); its notice names the plan
   and, when the session has another, offers 🔀 Switch to it: your press moves the session, and the
-  wrapper's other sessions on that plan, to the next plan, and they go on there. The wrapper also reports the session's usage to the sidecar, so with
+  runner's other sessions on that plan, to the next plan, and they go on there. The runner also reports the session's usage to the switchboard, so with
   several sessions the front desk fails over to one with headroom (below).
 - **`/plans`** (sessions on [custody plans](configuration.md#switching-plans) only) shows the plan the
   session runs on, with a button per other plan of its list; `/plans <name>` switches. The session
@@ -511,7 +511,7 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   on disk across a restart, and a turn a restart cuts off (or one claude stops in) ends
   "✗ interrupted by restart". Once the session is back you're asked whether to go on with it
   (▶️ Continue) or drop it with what waited (🗑 Drop); a message of yours goes on too, `/stop`
-  drops. When Claude Code installs a newer teleclaude, the wrapper restarts itself on it as soon
+  drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
   it on the version it started with.
 - **Stalls.** When a turn gets no output from Claude's API for 2 minutes, or a command runs for
@@ -533,33 +533,33 @@ Under the wrapper, your private chat with the bot is the session's terminal:
 When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
 your chat, named after the project folder (`--name` sets another name), and only that topic is its
 terminal; your other topics stay as they are. Everything else (groups, other people, your messages
-while the wrapper is down) reaches the session as in any other session, and it answers those with
-the teleclaude tools. The topic's name ends with a coarse status: 🟢 while the wrapper runs, ⏳ while a
-question or permission request waits for you, 🔴 once the wrapper is gone (each rename posts a
+while the runner is down) reaches the session as in any other session, and it answers those with
+the teleclaude tools. The topic's name ends with a connection dot: 🟢 while the runner runs, ⏳ while a
+question or permission request waits for you, 🔴 once the runner is gone (each rename posts a
 service message, so there are no other states).
 
-With several sessions on one bot, `--role front-desk` gives the wrapped session the `front-desk`
+With several sessions on one bot, `--role front-desk` gives the runner session the `front-desk`
 role ([roles](routing.md#roles); `--role` is repeatable, for any role the bot config defines): the
-sidecar gives it General and the messages no session has of its own when the role is free, or
+switchboard gives it General and the messages no session has of its own when the role is free, or
 held by a session that doesn't hold the role. Those reach it as teleclaude
 events, as in any other session; only its own topic is its terminal. The front desk and its
 switchovers are for several sessions only: the session that takes the role is told so (the first
-to attach after a sidecar restart too, once several sessions have been attached), and a session
+to attach after a switchboard restart too, once several sessions have been attached), and a session
 alone on the bot never hears about it. A person's `/teleclaude role remove front-desk`, sent
 to the session, or your `/role` in its topic, overrides it (the latest command wins). `/frontdesk` in a session's topic moves the role by hand,
-and that choice survives a sidecar restart: the session gets the role back when it reconnects
+and that choice survives a switchboard restart: the session gets the role back when it reconnects
 (not on a deliberate `/teleclaude connect`; a failover on usage limits forgets the choice). Choosing
 a session that is out of limits works, with a warning saying until when its messages wait.
-The sidecar prefers the session holding the front-desk role with the most usage left, and when the
+The switchboard prefers the session holding the front-desk role with the most usage left, and when the
 front desk runs out of its usage limits the role moves to another holder ("Front desk is now b (a is out of limits
 until 14:05)" in Status), with its unanswered messages. If none has headroom, the front desk's
-messages are kept until one has ([Kept work](routing.md#kept-work)). The role doesn't switch back when the limit resets.
+messages wait in its role queue until one has ([The role queue](routing.md#the-role-queue)). The role doesn't switch back when the limit resets.
 See [the design](design/multi-session.md#choosing-the-front-desk).
 
 ## 5. macOS: a launchd agent
 
 The short way is [`teleclaude service install`](#the-short-way-teleclaude-service): it writes the
-plist in the shape tested below ([the wrapper on macOS](#the-teleclaude-wrapper-on-macos)) with a
+plist in the shape tested below ([the runner on macOS](#the-teleclaude-runner-on-macos)) with a
 minimal `PATH`, loads it and starts it:
 
 ```sh
@@ -623,10 +623,10 @@ launchctl kickstart -k gui/$(id -u)/com.example.claude-myproject   # restart lat
 launchctl bootout gui/$(id -u)/com.example.claude-myproject        # stop and unload
 ```
 
-### The teleclaude wrapper on macOS
+### The teleclaude runner on macOS
 
-For a **headless** session, run the [teleclaude wrapper](#the-teleclaude-wrapper) (after
-`/teleclaude install-cli`) with its [config](#the-wrapper-config), not `screen`:
+For a **headless** session, run the [teleclaude runner](#the-teleclaude-runner) (after
+`/teleclaude install-cli`) with its [config](#the-runner-config), not `screen`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -666,26 +666,26 @@ For a **headless** session, run the [teleclaude wrapper](#the-teleclaude-wrapper
 Tested on macOS 26 (Apple Silicon) with Homebrew's node:
 
 - **`PATH` is required**, with node on it (Homebrew's `/opt/homebrew/bin`, or fnm's default
-  alias). launchd's own is `/usr/bin:/bin:/usr/sbin:/sbin`. Without node there, the wrapper and
+  alias). launchd's own is `/usr/bin:/bin:/usr/sbin:/sbin`. Without node there, the runner and
   `claude` still start, but the plugin's bridge inside the session doesn't: `/teleclaude connect`
-  prints "the bridge for my_bot did not come up", and the session runs unattached. The wrapper says
+  prints "the bridge for my_bot did not come up", and the session runs unattached. The runner says
   so in its log and the bot tells you in the session's topic about a minute later.
-- **A folder:** `WorkingDirectory`, or `dir:` in the wrapper config. launchd starts in `/`.
-- **`KeepAlive` `<true/>`** is fine: the wrapper restarts `claude` itself, and launchd only
-  restarts the wrapper. A killed wrapper takes `claude` and the bridge with it, and comes back
+- **A folder:** `WorkingDirectory`, or `dir:` in the runner config. launchd starts in `/`.
+- **`KeepAlive` `<true/>`** is fine: the runner restarts `claude` itself, and launchd only
+  restarts the runner. A killed runner takes `claude` and the bridge with it, and comes back
   resuming the same session.
 - **Graceful stops:** `bootout` and `kickstart -k` send SIGTERM, so the current turn finishes and
   the session is resumed on the next start.
-- **A sidecar restart** doesn't restart `claude`: the wrapper logs "the link to the sidecar
+- **A switchboard restart** doesn't restart `claude`: the runner logs "the link to the sidecar
   dropped; linking again", then "linked", and the session is attached again within seconds.
-- **Logs:** the wrapper writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
+- **Logs:** the runner writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
   `tail -f ~/Library/Logs/claude-myproject.err.log`.
 - **No terminal needed:** no `TERM` or `LANG`.
 - **Your user-level hooks load** in the headless session, as in any other (a terminal's Stop hook,
   for example): harmless, but they run.
 - **Installed with `teleclaude service`:** install, a second install (it unloads the agent and
   waits for launchd to let go), `status`, `restart` and `uninstall` all tried.
-- **Not yet tried on macOS:** the wrapper's self-update on a new plugin release under launchd, and
+- **Not yet tried on macOS:** the runner's self-update on a new plugin release under launchd, and
   sleep and wake.
 
 A launch agent runs while you are logged in. Keep the Mac awake for as long as you want to reach
@@ -703,19 +703,19 @@ control:
 Then message the bot. The message reaches Claude once its current turn ends; Claude replies through
 the bot, in the same chat and thread.
 
-`/teleclaude status` shows the bot, whether its sidecar is polling and which sessions are
+`/teleclaude status` shows the bot, whether its switchboard is polling and which sessions are
 attached; `/teleclaude disconnect` detaches. If another program starts polling the same bot,
 teleclaude pauses and tells the attached sessions; `/teleclaude resume` takes the bot back.
 
 Several sessions can attach to one bot at once, each with its own topic in your private chat with
 the bot (from the second one on). One of them is the **front desk**: it gets General, other
 people's private chats, and whatever is not routed to a particular session. Give the service's
-sessions the `front-desk` role (`--role front-desk` on the wrapper, `/teleclaude role add
+sessions the `front-desk` role (`--role front-desk` on the runner, `/teleclaude role add
 front-desk`, or your `/role add front-desk` in a session's topic) to let them take that role; each
 session keeps its own watches, delegation and widget handlers. Where each message goes, and how
 to steer it, is in [Routing](routing.md).
 
-Each session has an identity with the bot, kept per project and name (the wrapper's `--name`, or
+Each session has an identity with the bot, kept per project and name (the runner's `--name`, or
 the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
 handlers a session sets belong to that identity: a session that comes back (a restart, a crash, a
 new session in the same project) gets them back, and after `/clear` the model is told what it
@@ -726,11 +726,11 @@ still holds. A second live session under the same identity is refused unless you
 ## 7. Restarts and upgrades
 
 Restarting the service ends its running sessions; the conversations are kept. A session that
-comes back under the same session id reattaches to its bot by itself: with remote control, when
+comes back under the same session id reattaches to its bot by itself: with Remote Control, when
 you next message it from the app; headless, as soon as `--continue` brings it back. A new session
-needs `/teleclaude connect`. The bot's sidecar exits on its own 15 minutes after the last session
+needs `/teleclaude connect`. The bot's switchboard exits on its own 15 minutes after the last session
 disconnects and starts again when a session needs it. The [custodian](configuration.md#credential-custody),
-when you use custody, is restarted on the new version by the first wrapper of that version
+when you use custody, is restarted on the new version by the first runner of that version
 that needs it.
 
 To update the plugin:
@@ -748,8 +748,8 @@ teleclaude service restart myproject                            # either, if it 
 - **No `/teleclaude` command:** check that the plugin is installed (`claude plugin list`) and
   that the service was restarted afterwards.
 - **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
-  sidecar log":** `node` is not on the service's `PATH`. Under the wrapper the session still runs,
-  unattached; the wrapper's log and a notice in the session's topic say so.
+  sidecar log":** `node` is not on the service's `PATH`. Under the runner the session still runs,
+  unattached; the runner's log and a notice in the session's topic say so.
 - **Wrong bot, or "several bots are configured":** set `TELECLAUDE_BOT` in the service, or map
   the project under `projects` in `config.yaml`.
 - **A headless service exits at once:** look at its screen (`screen -r claude-myproject`) or the
@@ -757,5 +757,5 @@ teleclaude service restart myproject                            # either, if it 
   or there is no conversation to `--continue`.
 - **Did the plugin load?** `~/.local/state/teleclaude/plugin-start.log` gets a line each time it
   starts in a session.
-- **Sidecar problems:** its log is `teleclaude/<bot>.log` in `$XDG_RUNTIME_DIR` on Linux, or in
+- **Switchboard problems:** its log is `teleclaude/<bot>.log` in `$XDG_RUNTIME_DIR` on Linux, or in
   `$TMPDIR/teleclaude-<uid>/` on macOS; see [Troubleshooting](troubleshooting.md).

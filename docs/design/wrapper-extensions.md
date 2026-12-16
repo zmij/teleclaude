@@ -1,67 +1,67 @@
-# Wrapper extensions and the spawn form's folder step: design
+# Runner extensions and the spawn form's folder step: design
 
 Status: step 1 built ([Step 1, as built](#step-1-as-built)), the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 marked as the owner's are binding. Builds on [Spawning sessions](spawning.md),
-[Extensions](extensions.md), [the headless wrapper](headless-wrapper.md) and
-[Dialogues](dialogs.md). The **wrapper**, **wrapper config**, **bot config** and the other words are
+[Extensions](extensions.md), [the runner](headless-wrapper.md) and
+[Dialogues](dialogs.md). The **runner**, **runner config**, **bot config** and the other words are
 used as defined in the [glossary](../glossary.md).
 
-`/spawn` becomes a **pre-filled form**: one message lists every field with a default (wrapper,
+`/spawn` becomes a **pre-filled form**: one message lists every field with a default (runner,
 folder, lifetime, roles, first message, name, model), a button per field turns the message into
 that field's picker, and typed values go through a ForceReply prompt inside a code-command
 dialogue. The prototype is the `/spawnw` code command; its UX is what the real command keeps. Its
 data is a snapshot, though, and its worktree options (ongoing work, an issue, a pull request, a new
 branch, an existing worktree) do nothing. This document makes the folder step real.
 
-Worktrees need Git and GitHub, and the wrapper's core must not know either:
+Worktrees need Git and GitHub, and the runner's core must not know either:
 
 > teleclaude runs in any directory: a GitHub repository, a repository under another version
 > control system, or no version control at all. [...] Everything that knows a particular service
 > lives in an extension. ([Extensions](extensions.md#the-principle))
 
-So the wrapper gets a small extension SDK of its own, and the GitHub extension supplies a
-wrapper-side part through it (the owner's decision).
+So the runner gets a small extension SDK of its own, and the GitHub extension supplies a
+runner-side part through it (the owner's decision).
 
-**Terms.** An extension's sidecar-side part, the module a bot's sidecar loads
-([Extensions](extensions.md)), is the extension's **head**. The modules that wrappers load for the
-same extension are its **wrapper parts**: one in each wrapper that turns it on. An extension has
-one head per bot and any number of wrapper parts, and they talk over the wrappers' links
-([The head and its wrapper parts](#the-head-and-its-wrapper-parts)).
+**Terms.** An extension's **switchboard part** is the module a bot's switchboard loads
+([Extensions](extensions.md)). The modules that runners load for the same extension are its
+**runner parts**: one in each runner that turns it on. An extension has one switchboard part per
+bot and any number of runner parts, and they talk over the runners' links
+([The switchboard part and its runner parts](#the-switchboard-part-and-its-runner-parts)).
 
-## What a wrapper is, for the sidecar
+## What a runner is, for the switchboard
 
-**A wrapper is a capability on the link, not a kind of process** (the owner's decision). A link
+**A runner is a capability on the link, not a kind of process** (the owner's decision). A link
 whose `wrap` declares it can spawn (`spawnProtocol: 2`, with the extensions it runs) is a spawn
-target, and the sidecar treats any such link as a wrapper. The rules that say "only a wrapper
-spawns" ([Spawning sessions](spawning.md#who-spawns)) stay true, with "wrapper" meaning a link
+target, and the switchboard treats any such link as a runner. The rules that say "only a runner
+spawns" ([Spawning sessions](spawning.md#who-spawns)) stay true, with "runner" meaning a link
 with the capability.
 
-- **Today** only the headless wrapper (`teleclaude run`) declares it.
+- **Today** only the runner (`teleclaude run`) declares it.
 - **Possibly later** (not in the [steps](#steps)): the plugin in an interactive Claude Code
-  session declares it too and becomes a wrapper, starting and supervising headless sessions.
-- **One wrapper per project, as now.** A wrapper manages several sessions: its own and its
-  spawns. Merging wrappers into one per OS user and machine is deliberately not done: a crash would
+  session declares it too and becomes a runner, starting and supervising headless sessions.
+- **One runner per project, as now.** A runner manages several sessions: its own and its
+  spawns. Merging runners into one per OS user and machine is deliberately not done: a crash would
   take every session down, and config, custody plans and budgets are per project and session. If
   parts shared per machine, such as the Codex proxy or extensions, get expensive, they can later
-  move to a per-machine helper the wrappers share, the way the
+  move to a per-machine helper the runners share, the way the
   [custodian](credential-custody.md) works.
-- **Busy folders are shared instead.** What one wrapper per machine would give, a view of every
-  session's folder there, comes through the sidecar
-  ([Busy folders across wrappers](#busy-folders-across-wrappers)), without the single point of
+- **Busy folders are shared instead.** What one runner per machine would give, a view of every
+  session's folder there, comes through the switchboard
+  ([Busy folders across runners](#busy-folders-across-runners)), without the single point of
   failure.
 
-## What a wrapper extension is
+## What a runner extension is
 
-- **A wrapper part of an extension.** An extension that has something to do on the wrapper's host
-  ships a second module beside its head: `extensions/<name>/wrapper.ts` next to
+- **A runner part of an extension.** An extension that has something to do on the runner's host
+  ships a second module beside its switchboard part: `extensions/<name>/wrapper.ts` next to
   `extensions/<name>/index.ts`. The GitHub extension's is `extensions/github/wrapper.ts`. There
-  is no wrapper-only extension: the name is the extension's, one name on both sides.
-- **Bundled into the wrapper.** The build bundles every `extensions/*/wrapper.ts` into
-  `dist/teleclaude.mjs`, the wrapper's bundle. A wrapper part imports only the wrapper SDK and pure
-  shared helpers, never its head's modules, so the wrapper stays small and the two sides meet only
-  over the link. Loading from other paths comes later, as for heads.
-- **Turned on per wrapper.** A wrapper activates a part only when its wrapper config has the
+  is no runner-only extension: the name is the extension's, one name on both sides.
+- **Bundled into the runner.** The build bundles every `extensions/*/wrapper.ts` into
+  `dist/teleclaude.mjs`, the runner's bundle. A runner part imports only the runner SDK and pure
+  shared helpers, never its switchboard part's modules, so the runner stays small and the two sides meet only
+  over the link. Loading from other paths comes later, as for switchboard parts.
+- **Turned on per runner.** A runner activates a part only when its runner config has the
   extension's section, under `extensions:` as in the bot config:
 
   ```yaml
@@ -69,18 +69,18 @@ with the capability.
   extensions:
     github:
       repo: zmij/teleclaude # else from the origin remote
-      checkout: ~/gitrepo/teleclaude # the repository worktrees come from; else the wrapper's folder
+      checkout: ~/gitrepo/teleclaude # the repository worktrees come from; else the runner's folder
       branch: "{type}/{number}-{slug}" # a new branch for an issue
-      bot: tcldbot # whose head it talks to; else the wrapper's own bot
+      bot: tcldbot # whose switchboard part it talks to; else the runner's own bot
   ```
 
   Without the section the code is in the bundle but never runs. A mistake in the section turns only
   that extension off, logged at start and shown in the owner's `/spawns`, the way a bad section
-  turns a head off.
-- **Runs as the wrapper.** In the wrapper's process, as the wrapper's OS user, on the wrapper's
-  host: a wrapper on the Mac makes its worktrees on the Mac, as the Mac's user. It has the rights
-  the wrapper has, no more. The sidecar never runs it and never touches the folders it makes.
-- **Opaque to the wrapper's core.** The core knows folder providers, lists and specs; it does not
+  turns a switchboard part off.
+- **Runs as the runner.** In the runner's process, as the runner's OS user, on the runner's
+  host: a runner on the Mac makes its worktrees on the Mac, as the Mac's user. It has the rights
+  the runner has, no more. The switchboard never runs it and never touches the folders it makes.
+- **Opaque to the runner's core.** The core knows folder providers, lists and specs; it does not
   know what a worktree, a branch or an issue is.
 
 ## The SDK surface
@@ -89,8 +89,8 @@ Kept minimal: what the folder step needs, and nothing for later.
 
 ```ts
 interface WrapperExtensionDefinition<C = unknown> {
-  name: string; // the extension's, as its head names it
-  version: number; // its wrapper protocol, for the head (below)
+  name: string; // the extension's, as its switchboard part names it
+  version: number; // its runner protocol, for the switchboard part (below)
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
   activate: (sdk: WrapperExtensionSdk<C>) => void | Promise<void>;
   deactivate?: () => void | Promise<void>;
@@ -99,19 +99,19 @@ interface WrapperExtensionDefinition<C = unknown> {
 interface WrapperExtensionSdk<C> {
   readonly name: string;
   readonly config: C;
-  readonly log: ExtensionLog; // the wrapper's log, prefixed with the extension's name
+  readonly log: ExtensionLog; // the runner's log, prefixed with the extension's name
   readonly wrapper: { name: string; folder: string; root: string; host: string; user: string };
   /**
-   * The folders sessions run in now: this wrapper's own and its spawns', and those of the other
-   * wrappers of the same OS user on the same machine (`wrapper` names them; below).
+   * The folders sessions run in now: this runner's own and its spawns', and those of the other
+   * runners of the same OS user on the same machine (`wrapper` names them; below).
    */
   busy: () => { name: string; folder: string; wrapper?: string }[];
-  /** The extension's head on its bot (below). */
+  /** The extension's switchboard part on its bot (below). */
   head: {
     call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
     emit: (event: string, data: unknown) => void;
   };
-  /** What the head may call, and the events it may send. */
+  /** What the switchboard part may call, and the events it may send. */
   methods: {
     register: (name: string, handler: (input: unknown, from: HeadPeer) => Promise<unknown>) => void;
   };
@@ -120,8 +120,8 @@ interface WrapperExtensionSdk<C> {
 }
 ```
 
-`ConfigPlace` and `ExtensionLog` are the head SDK's, reused. There is no storage: the GitHub
-part needs none, since its caches live in its head ([below](#where-issue-and-pr-lists-come-from)),
+`ConfigPlace` and `ExtensionLog` are the switchboard part's SDK, reused. There is no storage: the GitHub
+part needs none, since its caches live in its switchboard part ([below](#where-issue-and-pr-lists-come-from)),
 and the spawn records keep what cleanup needs. Storage is added when a part needs it.
 
 ### Folder providers
@@ -148,14 +148,14 @@ interface FolderProvider {
   /** For cleanup: how a folder it prepared stands, and removing it. */
   state: (kept: unknown) => Promise<FolderState>;
   remove: (kept: unknown) => Promise<void>;
-  /** Optional: whether a root folder the wrapper made is one this provider can judge. */
+  /** Optional: whether a root folder the runner made is one this provider can judge. */
   claims?: (folder: string) => Promise<unknown | undefined>;
 }
 
 interface FolderOffer {
   label: string; // "Worktree"
   about: string; // "of zmij/teleclaude, for ongoing work, an issue, a PR or a branch"
-  default?: true; // the form's default folder for this wrapper
+  default?: true; // the form's default folder for this runner
   scope?: string; // "github:zmij/teleclaude": offers with the same scope list together
   options: {
     id: string; // "ongoing" | "issue" | "pr" | "branch" | "existing"
@@ -174,7 +174,7 @@ interface Resolved {
 }
 
 interface PreparedFolder {
-  path: string; // absolute, on the wrapper's host
+  path: string; // absolute, on the runner's host
   created: boolean; // whether the provider made it: only those are ever removed
   label: string; // for the answer and /spawns: "worktree on feat/292-..."
   kept: unknown; // what state() and remove() get back later, up to 4 KB as JSON
@@ -186,7 +186,7 @@ the core's (`empty`, `clean`, `dirty`, `bare`, `missing`).
 
 ### The GitHub extension's provider
 
-The wrapper part offers the "worktree" kind when its checkout is a Git repository whose `repo` is
+The runner part offers the "worktree" kind when its checkout is a Git repository whose `repo` is
 known (the config's, else the `origin` remote's). Its options:
 
 - **Ongoing work:** a worktree at `<spawn.root>/<name>`, detached at `origin/<default branch>`; the
@@ -202,32 +202,32 @@ known (the config's, else the `origin` remote's). Its options:
 - **New branch:** a typed name, from `origin/<default branch>`.
 - **Existing worktree:** one of `git worktree list --porcelain`, minus the main checkout. Each is
   shown with its branch, and those in `busy()` are shown locked with the session's name, and
-  cannot be picked. The list spans the owner's wrappers
-  ([Worktrees across wrappers](#worktrees-across-wrappers)).
+  cannot be picked. The list spans the owner's runners
+  ([Worktrees across runners](#worktrees-across-runners)).
 
 `prepare` runs `git fetch` and `git worktree add` in the checkout, or returns an existing
-worktree's path with `created: false`. `state` holds the Git check that leaves the wrapper's core
+worktree's path with `created: false`. `state` holds the Git check that leaves the runner's core
 ([Cleanup without Git in the core](#cleanup-without-git-in-the-core)): nothing uncommitted,
 unpushed or stashed on its branch is `clean`. `remove` runs `git worktree remove` without
 `--force`, and deletes the branch only when it is merged (`git branch -d`).
 
 The part offers the same check for root folders: a provider may also claim a root folder the
-wrapper made (`claims(folder)`: a Git work tree of its own), and then cleanup asks its `state`.
+runner made (`claims(folder)`: a Git work tree of its own), and then cleanup asks its `state`.
 
-## The head and its wrapper parts
+## The switchboard part and its runner parts
 
-An extension's head and its wrapper parts talk over a two-way channel on the wrappers' links. The
+An extension's switchboard part and its runner parts talk over a two-way channel on the runners' links. The
 core carries it without reading it: it knows the extension's name, a method or event name, and
 an opaque JSON payload.
 
-### Wrapper part to head
+### Runner part to switchboard part
 
-- **`head.call(method, input)`**: a call with a result, answered by a method the head registered.
-- **`head.emit(event, data)`**: a one-way event to the head, handled by its `on(event)`.
+- **`head.call(method, input)`**: a call with a result, answered by a method the switchboard part registered.
+- **`head.emit(event, data)`**: a one-way event to the switchboard part, handled by its `on(event)`.
 
-### Head to wrapper parts
+### Switchboard part to runner parts
 
-The head SDK gains `wrappers`, and the same two registrations:
+The switchboard part's SDK gains `wrappers`, and the same two registrations:
 
 ```ts
 interface ExtensionSdk {
@@ -240,49 +240,49 @@ interface ExtensionSdk {
   };
   on: (event: string, handler: (data: unknown, from: WrapperPeer) => void) => void;
   wrappers: {
-    /** The attached wrappers that run this extension's part. */
+    /** The attached runners that run this extension's part. */
     list: () => WrapperPeer[];
-    /** A call to one wrapper part, with its result. */
+    /** A call to one runner part, with its result. */
     call: (
       wrapper: string,
       method: string,
       input: unknown,
       options?: { timeoutMs?: number },
     ) => Promise<unknown>;
-    /** An event to all of its wrapper parts, or to one. */
+    /** An event to all of its runner parts, or to one. */
     emit: (event: string, data: unknown, to?: string) => void;
   };
 }
 
 interface WrapperPeer {
-  wrapper: string; // the wrapper's identity
+  wrapper: string; // the runner's identity
   name: string; // its session's name
   host: string;
   user: string; // the proven OS user
   owner: boolean; // the owner's account, or a trusted user's (`share.trusted`)
   version: number; // its part's `version`
-  teleclaude: string; // the wrapper's teleclaude version
+  teleclaude: string; // the runner's teleclaude version
 }
 
 interface HeadPeer {
-  bot: string; // the head is the bot's: one per bot
+  bot: string; // the switchboard part is the bot's: one per bot
 }
 ```
 
-**Peers.** Each side sees who the other is: a head's handlers get the wrapper (identity, name,
-host, proven user, owner or not, versions), a wrapper part's handlers get the bot. An extension
+**Peers.** Each side sees who the other is: a switchboard part's handlers get the runner (identity, name,
+host, proven user, owner or not, versions), a runner part's handlers get the bot. An extension
 talks only to its own parts: the SDK fills in the extension's name, and the core routes by it,
-never to another extension's head or parts. A wrapper reports the parts it runs, with their
+never to another extension's switchboard part or parts. A runner reports the parts it runs, with their
 versions, in `wrap` (`extensions: [{name, version}]`); the core refuses traffic for an extension
-the wrapper did not report, or that is off on the bot.
+the runner did not report, or that is off on the bot.
 
 **On the link** it is three messages, opaque to the core:
 
 ```
-wrapper → sidecar  {type: "extension-call", id, sessionId, extension, method, input, timeoutMs?}
+runner → switchboard  {type: "extension-call", id, sessionId, extension, method, input, timeoutMs?}
                    → reply {extensionCall: {result} | {error}}
-sidecar → wrapper  event {type: "extension-call", call, extension, method, input, deadline}
-wrapper → sidecar  {type: "extension-call-answer", id, sessionId, call, result? | error?}
+switchboard → runner  event {type: "extension-call", call, extension, method, input, deadline}
+runner → switchboard  {type: "extension-call-answer", id, sessionId, call, result? | error?}
 both ways          {type: "extension-event", extension, event, data}  (a request one way, an event the other)
 ```
 
@@ -291,52 +291,52 @@ both ways          {type: "extension-event", extension, event, data}  (a request
   them the call is refused at once.
 - **Timeouts:** 10 s by default, up to 60 s on request; a call past its deadline rejects with
   `timeout`, and a late answer is dropped. Events are best effort: in order per link, never queued
-  for a wrapper that is away, never answered.
+  for a runner that is away, never answered.
 - **Missing or old peers:** a call rejects with a reason the caller can act on: `no-head` (the
-  extension is off on the bot, or the sidecar is older and refuses the request type), `no-part`
-  (that wrapper does not run the part, or has gone), `unknown-method`. A head that needs a newer
-  part checks `version` in `wrappers.list()` and skips or adapts to older ones; a wrapper part
-  does the same with what its head answers. An event to a missing peer is dropped.
-- **Relays and other users.** The channel is link traffic, so a wrapper on another host uses it
-  through `teleclaude relay`, and another OS user's wrapper through the shared socket, with the
-  gates they already pass (`share.users`, `share.trusted`). The head sees the peer's proven user
+  extension is off on the bot, or the switchboard is older and refuses the request type), `no-part`
+  (that runner does not run the part, or has gone), `unknown-method`. A switchboard part that needs a newer
+  part checks `version` in `wrappers.list()` and skips or adapts to older ones; a runner part
+  does the same with what its switchboard part answers. An event to a missing peer is dropped.
+- **Relays and other users.** The channel is link traffic, so a runner on another host uses it
+  through `teleclaude relay`, and another OS user's runner through the shared socket, with the
+  gates they already pass (`share.users`, `share.trusted`). The switchboard part sees the peer's proven user
   and host, and `owner` is false for a user who is not trusted.
-- **Security:** the head runs with the sidecar's rights, a wrapper part with its wrapper user's.
+- **Security:** the switchboard part runs with the switchboard's rights, a runner part with its runner user's.
   Each side treats what the other sends as untrusted input and validates it, as a tool validates
-  its input: the head applies its own rules to every call (the GitHub head: only configured
-  `repos`), and a wrapper part checks what the head sends before acting on it (a branch name from
+  its input: the switchboard part applies its own rules to every call (the GitHub switchboard part: only configured
+  `repos`), and a runner part checks what the switchboard part sends before acting on it (a branch name from
   a pull request is a branch name typed by someone outside). No token goes over the channel; a
   session still gets one only through `github_token`. A method is not a session tool: no model
   sees it.
 
 This is the "calling an extension's methods" item that [Extensions](extensions.md#mini-apps-using-extensions)
-plans for Mini Apps, brought forward with wrapper parts as its first callers, and two-way.
+plans for Mini Apps, brought forward with runner parts as its first callers, and two-way.
 
 ### How the GitHub extension uses it
 
-- **Wrapper part to head:** `open-items` (the issue and PR lists,
+- **Runner part to switchboard part:** `open-items` (the issue and PR lists,
   [below](#where-issue-and-pr-lists-come-from)) and `issue-branch` (the type and slug for an
   issue, [below](#the-branchs-slug)).
-- **Head to wrapper parts, a possible use** (not in the [steps](#steps)): the head sees a pull
+- **Switchboard part to runner parts, a possible use** (not in the [steps](#steps)): the switchboard part sees a pull
   request merged (its webhook or its poll) and emits `pr-merged` (`repo`, `number`, `branch`) to
-  its wrapper parts. A part with a worktree on that branch that is clean and not busy offers it for
+  its runner parts. A part with a worktree on that branch that is clean and not busy offers it for
   cleanup, in its session's topic, with buttons.
 
-One more call comes to the head SDK, generic: `helpers.ask({task, data, model?, timeoutMs})`, a
+One more call comes to the switchboard part's SDK, generic: `helpers.ask({task, data, model?, timeoutMs})`, a
 task for the `triage` helper, as a code command's `push(..., "triage", {wait: true})`
 ([commands](../commands.md#handing-tasks-to-a-model)), with `data` passed as data, never
 instructions. It fails at once when no session is attached.
 
 ## The choices exchange
 
-The form is the sidecar's; the options are the wrapper's. The sidecar's core carries a generic,
-paged exchange to the wrapper over the link and renders what comes back, without knowing what a
-worktree is. It is the `spawn` event's pattern: an event to the wrapper's link, an answer request
+The form is the switchboard's; the options are the runner's. The switchboard's core carries a generic,
+paged exchange to the runner over the link and renders what comes back, without knowing what a
+worktree is. It is the `spawn` event's pattern: an event to the runner's link, an answer request
 back, with a deadline.
 
 ```
-sidecar → wrapper  {type: "spawn-query", request, query, deadline}
-wrapper → sidecar  {type: "spawn-query-answer", id, sessionId, request, answer} | {..., error}
+switchboard → runner  {type: "spawn-query", request, query, deadline}
+runner → switchboard  {type: "spawn-query-answer", id, sessionId, request, answer} | {..., error}
 ```
 
 Three queries:
@@ -344,19 +344,19 @@ Three queries:
 - **`{what: "options"}`**: what the form needs to fill its defaults.
 
   ```
-  { folder, root,                    // absolute, on the wrapper's host; shown, never used by the sidecar
+  { folder, root,                    // absolute, on the runner's host; shown, never used by the switchboard
     lifetime,                        // spawn.default
-    roles, model: {name, provider},  // the wrapper's own
+    roles, model: {name, provider},  // the runner's own
     models: [string],                // spawn.models (below)
     kinds: [{extension, kind, ...FolderOffer}] }
   ```
 
-  Asked once when the form opens or its wrapper changes, and kept with the form.
+  Asked once when the form opens or its runner changes, and kept with the form.
 - **`{what: "list", extension, kind, option, offset, limit}`**: one page.
 
   ```
   { items: [{id, label, detail?, unavailable?,    // unavailable: why it can't be picked ("in use by tcld-dev-mac")
-             path?}],                              // a folder on the wrapper's host, to collapse duplicates
+             path?}],                              // a folder on the runner's host, to collapse duplicates
     more: boolean, total?: number,
     asOf?: ISO time,                               // when the data is a cache, and how old
     note?: string }                                // "GitHub is not answering: type the number"
@@ -374,106 +374,106 @@ needs no stack of cursors in the form's state, and both sources page by offset: 
 local list, and issues and PRs come from a cache ([below](#where-issue-and-pr-lists-come-from)).
 Typing a number or a name stays as the fallback in every list (the option's `typed`).
 
-**Timeouts.** `options` and `list` wait 10 s, `resolve` 15 s; past that the form says the wrapper
-did not answer and keeps what it had. A wrapper that does not answer `options` at all gets the
+**Timeouts.** `options` and `list` wait 10 s, `resolve` 15 s; past that the form says the runner
+did not answer and keeps what it had. A runner that does not answer `options` at all gets the
 plain kinds only.
 
-**Bounds.** The sidecar checks every answer as it checks any request: labels up to 64 characters,
+**Bounds.** The switchboard checks every answer as it checks any request: labels up to 64 characters,
 `detail`, `summary` and `note` up to 200, at most `limit` items, a spec up to 4 KB of JSON. Every
 string is escaped when the form shows it. Issue and PR titles are written by people outside: they
 are shown, never handed to a session.
 
-**Other hosts and users.** The exchange is ordinary link traffic, so a wrapper on another host
-answers through `teleclaude relay`, and another OS user's wrapper through the shared socket. Paths
-in the answers are labels for the owner to read. The sidecar never writes into a user's folders: the
-wrapper makes them, as its own user.
+**Other hosts and users.** The exchange is ordinary link traffic, so a runner on another host
+answers through `teleclaude relay`, and another OS user's runner through the shared socket. Paths
+in the answers are labels for the owner to read. The switchboard never writes into a user's folders: the
+runner makes them, as its own user.
 
-### Worktrees across wrappers
+### Worktrees across runners
 
-The "existing worktree" list spans the owner's wrappers (the owner's decision), not only the one
+The "existing worktree" list spans the owner's runners (the owner's decision), not only the one
 the form targets.
 
-- **Only wrappers report worktrees.** Sessions are spawned only by wrappers, so a host or user
-  where no wrapper runs has nothing to offer and reports nothing (the owner's decision). The merged
-  list is the wrappers' own lists, nothing else.
-- **Who is asked.** Every attached wrapper whose `options` offer the same `extension`, `kind` and
+- **Only runners report worktrees.** Sessions are spawned only by runners, so a host or user
+  where no runner runs has nothing to offer and reports nothing (the owner's decision). The merged
+  list is the runners' own lists, nothing else.
+- **Who is asked.** Every attached runner whose `options` offer the same `extension`, `kind` and
   `scope` (for GitHub, the same repository). Each lists its own host's and user's worktrees. The
   core compares `scope` as an opaque string; it does not know it is a repository.
 - **Locked** means one of two things, said in the item's `unavailable`: a running session is in it
-  ("in use by tcld-dev-mac"), that wrapper's or another wrapper's of the same OS user on the same
-  machine ([below](#busy-folders-across-wrappers)); or that wrapper can't take a spawn there now (it
+  ("in use by tcld-dev-mac"), that runner's or another runner's of the same OS user on the same
+  machine ([below](#busy-folders-across-runners)); or that runner can't take a spawn there now (it
   is stopping, or the worktree is broken: its folder is gone, or Git marks it prunable). Locked
   items show, and can't be picked.
-- **The same worktree from two wrappers.** Two wrappers of one user on one machine with the same
+- **The same worktree from two runners.** Two runners of one user on one machine with the same
   repository list the same worktrees. Items carry their `path`, and the core collapses items with
-  the same host, user and path into one: under the targeted wrapper when it is among them, else
+  the same host, user and path into one: under the targeted runner when it is among them, else
   the first that listed it. Both see the same busy folders, so it is locked in both or in neither.
-- **Picking another wrapper's worktree changes the target.** The spawn goes to the wrapper that
-  listed it, on its host and as its user. The form says so ("Wrapper changed to 🍎 tcld-dev-mac:
-  the worktree is on the Mac"), and the wrapper's defaults follow, as when the wrapper is changed
+- **Picking another runner's worktree changes the target.** The spawn goes to the runner that
+  listed it, on its host and as its user. The form says so ("Runner changed to 🍎 tcld-dev-mac:
+  the worktree is on the Mac"), and the runner's defaults follow, as when the runner is changed
   by hand: roles, model, lifetime and the suggested name. The folder stays the pick, and its
-  `resolve` goes to that wrapper.
-- **Paging: per-wrapper offsets.** The merged list is the wrappers' lists one after another: the
-  targeted wrapper first, then the others in the order they linked. The first
-  round asks each wrapper for page one in parallel and keeps each one's `total`; from then on the
+  `resolve` goes to that runner.
+- **Paging: per-runner offsets.** The merged list is the runners' lists one after another: the
+  targeted runner first, then the others in the order they linked. The first
+  round asks each runner for page one in parallel and keeps each one's `total`; from then on the
   form's state holds the page number and those totals, and a page is the slices of one or two
-  wrappers it covers, each asked by its own offset. This is simpler than a merged cursor: there is
-  no sort key to agree on across hosts, no stack of cursors in the state, and each wrapper pages
-  its own local list exactly as before. Grouped by wrapper is also how the owner reads it: which
+  runners it covers, each asked by its own offset. This is simpler than a merged cursor: there is
+  no sort key to agree on across hosts, no stack of cursors in the state, and each runner pages
+  its own local list exactly as before. Grouped by runner is also how the owner reads it: which
   machine a worktree is on matters more than its name. A list that shifts between two pages may
   show an item twice or skip one; `resolve` checks the pick anyway, and ↻ asks again.
-- **A slow wrapper.** The picker shows once every wrapper answered page one, or after 3 s,
-  whichever is first; a wrapper still out shows as one line ("🍎 tcld-dev-mac: still listing…"),
+- **A slow runner.** The picker shows once every runner answered page one, or after 3 s,
+  whichever is first; a runner still out shows as one line ("🍎 tcld-dev-mac: still listing…"),
   and its answer, when it comes within the 10 s deadline, updates the picker in place while it is
   still showing. Past 10 s it is left out, with a "did not answer" line, until ↻. Later pages
-  ask only the wrappers they cover, with the same 10 s each.
+  ask only the runners they cover, with the same 10 s each.
 
-### Busy folders across wrappers
+### Busy folders across runners
 
-Wrappers of the same OS user on the same machine see each other's busy folders through the
-sidecar (the owner's decision), so a worktree in use by another wrapper's session shows as locked
+Runners of the same OS user on the same machine see each other's busy folders through the
+switchboard (the owner's decision), so a worktree in use by another runner's session shows as locked
 in both lists.
 
-- **Reported:** each wrapper reports the folders its running sessions are in (absolute, resolved
+- **Reported:** each runner reports the folders its running sessions are in (absolute, resolved
   through symbolic links), with the sessions' names: in `wrap`, and again with a `busy-folders`
   request whenever the set changes (a spawn starts or ends, a session exits).
-- **Shared:** the sidecar groups wrappers by proven OS user and host, and sends each a
+- **Shared:** the switchboard groups runners by proven OS user and host, and sends each a
   `busy-folders` event with the others' folders in its group when they change. It passes them on
   and never reads them: the folders are labels, and the core does not ask what is in them.
-- **Used:** `busy()` in the wrapper SDK returns them beside the wrapper's own, so a provider
-  locks them; and the wrapper's core refuses a spawn into a folder busy in its group, as it
+- **Used:** `busy()` in the runner SDK returns them beside the runner's own, so a provider
+  locks them; and the runner's core refuses a spawn into a folder busy in its group, as it
   refuses one into a folder whose session it runs already.
 - **Only within a group.** Another OS user's or another machine's folders are never sent: a path
   means nothing there, and it is no business of another user's.
 - **Stale for a moment.** A session that starts between the report and the pick is caught by the
-  wrapper's refusal at spawn time; the form shows that refusal on the folder field.
+  runner's refusal at spawn time; the form shows that refusal on the folder field.
 
 ## Where issue and PR lists come from
 
 Three places could answer "the open issues of zmij/teleclaude":
 
-1. **The head, asked by the sidecar's core directly.** It holds the Apps and mints tokens,
+1. **The switchboard part, asked by the switchboard's core directly.** It holds the Apps and mints tokens,
    and its watches already poll the same repositories. But the core would have to send one list
-   query to the wrapper and another to an extension, by kind: the core starts to know which
-   options are GitHub's. And only the wrapper knows which repository its folder is.
-2. **The wrapper part, calling GitHub itself** with a token from `github_token`, as `teleclaude
-   git-credential` does. It works, but each wrapper caches and spends rate on its own, the token
-   sits on the wrapper's host for listing, and the bot's watches and the wrappers don't share what
+   query to the runner and another to an extension, by kind: the core starts to know which
+   options are GitHub's. And only the runner knows which repository its folder is.
+2. **The runner part, calling GitHub itself** with a token from `github_token`, as `teleclaude
+   git-credential` does. It works, but each runner caches and spends rate on its own, the token
+   sits on the runner's host for listing, and the bot's watches and the runners don't share what
    they know.
-3. **The wrapper part, asking its head** (a call, `open-items`). The wrapper stays the
+3. **The runner part, asking its switchboard part** (a call, `open-items`). The runner stays the
    single provider of the form's options and adds what only it knows (which issue already has a
-   worktree here, which worktree is busy); the head does the GitHub calls with tokens that
+   worktree here, which worktree is busy); the switchboard part does the GitHub calls with tokens that
    never leave it.
 
-**Recommended: 3.** The core sees one provider per wrapper, tokens stay in `Secret` in the sidecar,
-one cache serves every wrapper of the bot, and the requests count against the budget the
+**Recommended: 3.** The core sees one provider per runner, tokens stay in `Secret` in the switchboard,
+one cache serves every runner of the bot, and the requests count against the budget the
 extension already keeps for its watches. The extra hop is local, or the ssh channel already open.
 
-**The cache** (in the head): per repository, the open issues and the open pull requests,
+**The cache** (in the switchboard part): per repository, the open issues and the open pull requests,
 the 300 most recently updated of each (three REST pages of 100; issues without the PRs the issues
 endpoint mixes in). Kept for 60 s; refreshed with `If-None-Match`, so an unchanged list costs a
 `304`, which GitHub does not count against the rate limit. A refresh that fails keeps serving the
-old list, with `asOf`. The wrapper part pages over the list it gets back; a number typed beyond the
+old list, with `asOf`. The runner part pages over the list it gets back; a number typed beyond the
 300 is looked up on its own (`issue`, `pull` by number). Installation tokens allow 5,000 requests
 an hour per installation; a form costs at most two or three requests a minute, so the cap is for
 watches, and a hit limit is treated as an outage.
@@ -484,7 +484,7 @@ A good slug is short and says what the issue is about; titles can be long, non-E
 ("feat(wrapper): ..."). So the slug is a model's suggestion (the owner's decision), cheap and
 optional:
 
-- **Who:** the GitHub head's `issue-branch` method, called once by the wrapper part's
+- **Who:** the GitHub switchboard part's `issue-branch` method, called once by the runner part's
   `resolve` when the owner picks an issue. It asks the `triage` helper (`helpers.ask`): the bot's
   small model, or `extensions.github.slug.model` in the bot config; `slug: false` turns it off.
 - **What it asks:** "a kebab-case slug of at most five words for this issue title", with the title
@@ -493,7 +493,7 @@ optional:
   error, no attached session, or no answer in 8 s, and the slug is the deterministic one (the
   title without its prefix, ASCII-folded, its first words: the core's `slugOf`); a title that
   leaves nothing gets none (`feat/292`).
-- **Cached** in the head's storage per repository and issue, with the title it was made from, so
+- **Cached** in the switchboard part's storage per repository and issue, with the title it was made from, so
   a second pick costs nothing and a renamed issue gets a new one.
 - **Editable:** the form shows the branch it makes, and the owner can type another before
   spawning (`Resolved.edit`).
@@ -507,24 +507,24 @@ folder: {kind: "extension", extension: "github", spec: {...}}  // besides same, 
 model?: string                                                  // claude's --model for this session
 ```
 
-- **The folder spec** is opaque to the sidecar and the wrapper's core: the sidecar checks only that
-  `extension` is a name and `spec` is JSON up to 4 KB. The wrapper hands it to the provider's
+- **The folder spec** is opaque to the switchboard and the runner's core: the switchboard checks only that
+  `extension` is a name and `spec` is JSON up to 4 KB. The runner hands it to the provider's
   `prepare`, which checks it again: it came through Telegram's form state, or from a session's
   `spawn` tool, which may name it as well (`{option: "issue", number: 292}`: the same shape
   `resolve` makes, so "spawn a session for issue 292" works without the form). The record keeps
   `{extension, kept}` beside `cwd`, so cleanup goes back to the same provider.
 - **The model** is checked as a model name (letters, digits, `.`, `-`, `_`, `:`, `[`, `]`, up to
   100) and replaces the config's `model.name` for that session only, as an argument, never through
-  a shell. The form's list is the wrapper's `spawn.models` (a new key; by default the config's
+  a shell. The form's list is the runner's `spawn.models` (a new key; by default the config's
   model and `opus`, `sonnet`, `haiku`, or the Codex tiers with `model.provider: codex`), with
   "Other…" typed.
-- **The deadline.** A spawn with an extension's folder may need a fetch, so the sidecar waits
+- **The deadline.** A spawn with an extension's folder may need a fetch, so the switchboard waits
   120 s for its answer instead of 30. The form says "preparing the worktree…" meanwhile.
 - **The answer** gains `label` (the provider's), shown to the owner and in `/spawns`.
 
-**Telling old from new.** `wrap` gains `spawnProtocol: 2`, sent by a wrapper that takes the extended
-request and the choices exchange. The sidecar sends neither `model` nor an extension folder to a
-wrapper without it (an older wrapper's parser drops the one and refuses the other), and the form
+**Telling old from new.** `wrap` gains `spawnProtocol: 2`, sent by a runner that takes the extended
+request and the choices exchange. The switchboard sends neither `model` nor an extension folder to a
+runner without it (an older runner's parser drops the one and refuses the other), and the form
 shows only the plain kinds for it.
 
 ## `/spawn` with arguments
@@ -535,59 +535,59 @@ unclear, it opens the form instead, pre-filled with what was given, and a note o
 needs the owner (the owner's decision). Missing or unclear means:
 
 - **No arguments:** bare `/spawn` is the form with its defaults.
-- **No wrapper can be chosen:** outside a session's topic with more than one wrapper attached, or
-  in the topic of a session no wrapper runs (refused today).
+- **No runner can be chosen:** outside a session's topic with more than one runner attached, or
+  in the topic of a session no runner runs (refused today).
 - **The name:** not a valid name (lowercase letters, digits and dashes, up to 40), or one the
-  chosen wrapper already runs a session by.
+  chosen runner already runs a session by.
 - **The folder:** not `.`, left out, or an absolute path: a relative path, `~/...`, a word, more
-  than two words on the first line; an absolute path with `..`; or a path the wrapper refuses
+  than two words on the first line; an absolute path with `..`; or a path the runner refuses
   because it is not there. A refusal the form can fix comes back as the form, with the
-  wrapper's reason as the note, instead of a refusal.
+  runner's reason as the note, instead of a refusal.
 - **The first message:** longer than 16,000 characters.
 
 A left-out folder is not unclear (a new one under the root), nor is a left-out first message. A
-wrapper that is gone, or a spawn that fails for another reason, is refused as today.
+runner that is gone, or a spawn that fails for another reason, is refused as today.
 
 ## Cleanup without Git in the core
 
-The wrapper's core runs `git status` today to tell a transient spawn's root folder clean before
-removing it. That moves into the GitHub wrapper part (the owner's decision), and the core keeps no
+The runner's core runs `git status` today to tell a transient spawn's root folder clean before
+removing it. That moves into the GitHub runner part (the owner's decision), and the core keeps no
 Git:
 
 - **A folder an extension prepared:** its provider's `state` and `remove`, from the record's
   `{extension, kept}`.
-- **A root folder the wrapper made:** when a provider claims it (`claims`: the GitHub part does
+- **A root folder the runner made:** when a provider claims it (`claims`: the GitHub part does
   for a Git work tree of its own), that provider's `state`; else the core's own check, which is
   only `empty`, `missing` or `bare`.
-- **What is removed:** only what the wrapper made, and only when `empty`, or `clean` by a
+- **What is removed:** only what the runner made, and only when `empty`, or `clean` by a
   provider. Everything else is kept, and `/spawn clean` asks first for it, as for a bare folder
   today. So without the GitHub part, a root folder the session cloned or ran `git init` in is
   kept.
 
 ## Failure modes
 
-- **The extension is off on the wrapper:** no worktree kind in `options`; a request naming it is
+- **The extension is off on the runner:** no worktree kind in `options`; a request naming it is
   refused ("this wrapper has no github extension"). A spawn record whose provider is gone is
   revived from its `cwd` as any other; its folder is never removed (the core can't tell it clean),
   and `/spawns` says why.
-- **An old wrapper** (no `spawnProtocol: 2`): the form offers same, root and path, no model field, and
+- **An old runner** (no `spawnProtocol: 2`): the form offers same, root and path, no model field, and
   spawns as step 1 does.
-- **The extension is on the wrapper, off on the bot** (calls to the head fail with `no-head`; so
-  they do with an older sidecar): the issue and PR
+- **The extension is on the runner, off on the bot** (calls to the switchboard part fail with `no-head`; so
+  they do with an older switchboard): the issue and PR
   pickers offer only typing a number. Ongoing work, a new branch and existing worktrees need no
   GitHub API and work.
 - **GitHub outage or rate limit:** the stale cache with its age, else no list and a `note`. A typed
   PR number still works (`git fetch origin pull/<n>/head` needs no API); a typed issue number gets
   a branch without the slug (`feat/292`).
 - **A worktree in use:** shown locked in the list; picking it, or a spec naming it, is refused
-  with the session's name. "In use" is what the listing wrapper's `busy()` sees: its own
-  sessions' folders and those of the other wrappers of its user on its machine
-  ([Busy folders across wrappers](#busy-folders-across-wrappers)). A spawn into a busy folder is
+  with the session's name. "In use" is what the listing runner's `busy()` sees: its own
+  sessions' folders and those of the other runners of its user on its machine
+  ([Busy folders across runners](#busy-folders-across-runners)). A spawn into a busy folder is
   refused.
-- **A wrapper part missing or old:** the head's calls to it fail with `no-part`, and its events
-  are dropped; the head reads each part's `version` and leaves out what an older part can't do.
-- **A wrapper slow or gone while listing:** its worktrees are left out, said so, until ↻; a pick
-  from a wrapper that has gone since is refused by the form ("tcld-dev-mac is not attached").
+- **A runner part missing or old:** the switchboard part's calls to it fail with `no-part`, and its events
+  are dropped; the switchboard part reads each part's `version` and leaves out what an older part can't do.
+- **A runner slow or gone while listing:** its worktrees are left out, said so, until ↻; a pick
+  from a runner that has gone since is refused by the form ("tcld-dev-mac is not attached").
 - **The slug model fails:** the deterministic slug, silently; the branch stays editable.
 - **A branch checked out elsewhere:** `resolve` looks it up in `git worktree list`. In a free
   worktree, it offers that worktree instead (the summary says so); in a busy one, it refuses with
@@ -597,8 +597,8 @@ Git:
 
 ## Security
 
-- **The wrapper runs as its own user.** Its extension parts have its rights and touch only its
-  folders. The sidecar makes and removes no folder of any user's.
+- **The runner runs as its own user.** Its extension parts have its rights and touch only its
+  folders. The switchboard makes and removes no folder of any user's.
 - **Telegram input is untrusted.** Typed branch names, paths and numbers, and the whole spec, are
   checked where they are used:
   - numbers: `^[1-9][0-9]{0,8}$`;
@@ -608,10 +608,10 @@ Git:
 
   Git runs through `execFile` with an argument list, values after `--`, `GIT_TERMINAL_PROMPT=0`,
   and a timeout; never a shell, never a string built from input.
-- **The head and its wrapper parts don't trust each other's input.** The head has the sidecar's
-  rights, a wrapper part its wrapper user's; each validates what the other sends, and an extension
-  reaches only its own parts ([The head and its wrapper parts](#the-head-and-its-wrapper-parts)).
-- **Tokens stay in the sidecar,** in `Secret`, for the lists. A worktree's fetch and push use the
+- **The switchboard part and its runner parts don't trust each other's input.** The switchboard part has the switchboard's
+  rights, a runner part its runner user's; each validates what the other sends, and an extension
+  reaches only its own parts ([The switchboard part and its runner parts](#the-switchboard-part-and-its-runner-parts)).
+- **Tokens stay in the switchboard,** in `Secret`, for the lists. A worktree's fetch and push use the
   credential helper the checkout already has (`teleclaude git-credential`), as sessions do today.
   No token is put in a spec, a record, a log line, an answer or a session's input; git's error
   text is scrubbed of URLs with credentials before it goes anywhere.
@@ -622,18 +622,18 @@ Git:
 
 ## Steps
 
-1. **The wrapper SDK and the GitHub wrapper part, with the extended request.** The SDK and the
-   `extensions:` key in the wrapper config; the GitHub part's provider with ongoing work, a new
+1. **The runner SDK and the GitHub runner part, with the extended request.** The SDK and the
+   `extensions:` key in the runner config; the GitHub part's provider with ongoing work, a new
    branch, existing worktrees, and issues and PRs by number; `prepare`, `state` and `remove`; the
    spec and `model` in `SpawnSpec`, `spawnProtocol: 2` in `wrap`; the core's `git status` moved
-   into the part (`claims`, `state`); busy folders shared between the wrappers of one user on one
+   into the part (`claims`, `state`); busy folders shared between the runners of one user on one
    machine (`busy-folders`). Usable at once through the `spawn` tool ("a session for
    issue 292").
-2. **The channel, the choices exchange and the form.** The channel between a head and its wrapper
+2. **The channel, the choices exchange and the form.** The channel between a switchboard part and its runner
    parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `wrappers`,
-   `methods`, `on` in the two SDKs); the GitHub head's `open-items` with its cache, `helpers.ask`
-   and `issue-branch`; `spawn-query` on the link; the form in the sidecar,
-   with the prototype's UX, paged lists merged across wrappers and dialogues for typed values,
+   `methods`, `on` in the two SDKs); the GitHub switchboard part's `open-items` with its cache, `helpers.ask`
+   and `issue-branch`; `spawn-query` on the link; the form in the switchboard,
+   with the prototype's UX, paged lists merged across runners and dialogues for typed values,
    behind a name of its own while it settles.
 3. **`/spawn` is the form.** The bot's built-in `/spawn` (owner only) opens it, replacing the
    help text, and `/spawn` with arguments opens it when something is missing or unclear; the
@@ -644,9 +644,9 @@ Git:
 - **The SDK** is `src/wrapper-sdk/index.ts`: `WrapperExtensionDefinition` (`name`, `version`,
   `parseConfig`, `activate`, `deactivate`), and `WrapperExtensionSdk` with `name`, `config`, `log`,
   `wrapper` (name, folder, root, host, user), `busy()` and `folders.provide`, and the provider types
-  above. `ConfigPlace` and `ExtensionLog` are the head SDK's. `head`, `methods` and `on` are not
+  above. `ConfigPlace` and `ExtensionLog` are the switchboard part's SDK. `head`, `methods` and `on` are not
   there yet: a comment in the interface marks where step 2 adds them.
-- **Loading** (`src/wrapper/extensions.ts`): a part starts only for a section under the wrapper
+- **Loading** (`src/wrapper/extensions.ts`): a part starts only for a section under the runner
   config's `extensions:`; a bad section, an unknown name or a throw in `activate` turns only that
   part off, logged at start. `/spawns` does not exist yet, so the log is the only place it shows.
   One folder provider per extension: a spawn's folder names the extension, not the kind.
@@ -661,7 +661,7 @@ Git:
   - **Ongoing work, a new branch, an existing worktree** as designed. A branch that is checked out
     already gets its worktree (`created: false`), or is refused with the session's name when one
     runs there.
-  - **Issues by number, deviation:** without the head there is no title, so the type is `feat` and
+  - **Issues by number, deviation:** without the switchboard part there is no title, so the type is `feat` and
     there is no slug: `feat/292` from the default template (`{slug}` goes with the separator
     before it). The form's `edit` and a spec's `branch` name another branch, checked as any typed
     one. Step 2 fills in the type and the slug through `issue-branch`.
@@ -683,14 +683,14 @@ Git:
     --branch`; paths `plainAbsolute`. A `git worktree add` that fails removes what it made.
 - **The extended request:** `SpawnFolder` gains `{kind: "extension", extension, spec}` (a spec up
   to 4 KB of JSON) and `SpawnSpec` gains `model`, checked in `parseSpawnSpec` on both sides; the
-  wrapper parses the event's spec again. The record keeps `extension: {name, kept}`, `label` and
+  runner parses the event's spec again. The record keeps `extension: {name, kept}`, `label` and
   `model` (revived with it); the answer carries `label`. `wrap` gains `spawnProtocol: 2` and
   `extensions: [{name, version}]`.
-  - **Deviation:** the sidecar refuses, with the reason, a spawn with a model or an extension's
-    folder for a wrapper without `spawnProtocol: 2`, and one naming an extension the wrapper did not
+  - **Deviation:** the switchboard refuses, with the reason, a spawn with a model or an extension's
+    folder for a runner without `spawnProtocol: 2`, and one naming an extension the runner did not
     report, rather than dropping the model: a session asked for that model, and silently getting
     another is worse than a refusal.
-  - The 120 s deadline is the sidecar's, for an extension's folder. "Preparing the worktree…" is
+  - The 120 s deadline is the switchboard's, for an extension's folder. "Preparing the worktree…" is
     the form's (step 2).
   - Only the `spawn` tool (`ctl spawn --folder=extension --extension=… --folder-spec=<json>
     --model=…`) asks for them; the owner's `/spawn <name> [folder]` is unchanged until the form.
@@ -699,7 +699,7 @@ Git:
   when it isn't, `models()`, and a built-in `fallback`); the `ModelCatalog` asks them at start and
   about daily, one refresh at a time.
   - **Anthropic:** the `models` of claude's `initialize` answer (`value` and `resolvedModel`,
-    without `default`), which the wrapper already asks each session for (the `/h_` menu's
+    without `default`), which the runner already asks each session for (the `/h_` menu's
     commands come in it), from sessions on Anthropic only; the daily refresh asks again. Chosen
     over a separate `claude -p` (a model call, and a session the plugin would attach) and over a
     list in the code (stale on every release). Until a session answered: `opus`, `sonnet`,
@@ -710,34 +710,34 @@ Git:
   - **Filters:** `spawn.models: {anthropic: {allow, deny}, codex: {allow, deny}}`, globs (`*`, `?`)
     over the whole name; allow limits, deny removes and wins; none offers everything; an unknown
     provider key is a config error. No bot-config filter.
-  - **Enforced** in the wrapper's `takeSpawn`: a model is taken by an available provider that
-    offers it after the filters, the wrapper's own first; else the spawn is refused, saying whether
+  - **Enforced** in the runner's `takeSpawn`: a model is taken by an available provider that
+    offers it after the filters, the runner's own first; else the spawn is refused, saying whether
     the filters took it out or what each provider offers. A spawn on the other provider runs
     there: a Codex one gets the proxy's environment (its model as the main one) and no custody
-    plans; an Anthropic one in a Codex wrapper gets none of the proxy's. The record keeps
-    `provider` when it is not the wrapper's own.
-  - **Told to the sidecar** for the form: `wrap` gains `models`, and `spawn-models` (from the
-    wrapper's own link only) replaces it when it changes, as
+    plans; an Anthropic one in a Codex runner gets none of the proxy's. The record keeps
+    `provider` when it is not the runner's own.
+  - **Told to the switchboard** for the form: `wrap` gains `models`, and `spawn-models` (from the
+    runner's own link only) replaces it when it changes, as
     `[{provider, available, reason?, models, fallback?: true}]`: up to 8 providers, 64 models each,
-    a reason of up to 200 characters. The sidecar keeps it per wrapper (`spawnWrapperFor` returns
+    a reason of up to 200 characters. The switchboard keeps it per runner (`spawnWrapperFor` returns
     it); the `options` query's `models` will be this, grouped, rather than `[string]`.
 - **Cleanup:** the core's Git check is gone (`folderState` is `missing`, `empty` or `bare`). An
   extension's folder goes to its provider's `state` and `remove`, and is kept when the extension
   is off; a root folder with files goes to a provider that `claims` it, else is kept. A root folder
   a provider judged clean is removed by the core, which made it.
-- **Busy folders, deviation in the shape:** a wrapper has one link per session, so its report is
-  `{instance, wrapper, seq, folders}`: `instance` tells one wrapper process's links from
+- **Busy folders, deviation in the shape:** a runner has one link per session, so its report is
+  `{instance, wrapper, seq, folders}`: `instance` tells one runner process's links from
   another's, and `seq` orders its reports. It goes in every `wrap`, and in `busy-folders` (on one
-  link) when a session starts or ends. The sidecar groups wrappers' links by proven OS user and
+  link) when a session starts or ends. The switchboard groups runners' links by proven OS user and
   host (`src/sidecar/busy-folders.ts`), keeps each instance's latest report, and sends each link
   that reports a `busy-folders` event with the other instances' folders when that changes. Only
-  wrappers on the same bot's sidecar share: the links go to the wrapper's own bot. The core
+  runners on the same bot's switchboard share: the links go to the runner's own bot. The core
   refuses a spawn into a folder (an explicit path, or an existing folder a provider picked) that
-  a session of another wrapper of its group runs in; as before, it does not refuse its own
-  wrapper's folders (`same` is that by choice), while the GitHub part locks worktrees busy in its
-  own wrapper too.
+  a session of another runner of its group runs in; as before, it does not refuse its own
+  runner's folders (`same` is that by choice), while the GitHub part locks worktrees busy in its
+  own runner too.
 
 ## Open questions
 
 None at the moment. The owner's answers to the earlier ones are folded in above: `/spawn` with
-arguments, cleanup without Git in the core, worktrees across wrappers, and the branch's slug.
+arguments, cleanup without Git in the core, worktrees across runners, and the branch's slug.

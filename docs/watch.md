@@ -1,6 +1,6 @@
 # Watches
 
-A watch lets a bot's sidecar follow something outside Telegram and route what happens there,
+A watch lets a bot's switchboard follow something outside Telegram and route what happens there,
 the same way a [hashtag watch](tags.md) routes a tagged message:
 
 - `agent`: the session itself (the front desk, or the session `session:` names; the default);
@@ -117,11 +117,11 @@ Posts of other events, drafts and issues carry no buttons. The config is refused
 watch's route is `deterministic`, the bot has `apps:`, `extensions.github.user-auth` with
 `actions: [approve]`, and the repository in `extensions.github.repos`. The app itself (and its `github-user`
 route for the repository) is checked when a post goes out: if the button can't be made then, the
-post goes out without it (with the link, if any) and the sidecar logs
+post goes out without it (with the link, if any) and the switchboard logs
 `watch.approve_button_failed`.
 
 Helper routes take their definition as everywhere else: `instructions` (or `instructions-file`)
-and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#routes).
+and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#answer-modes).
 
 ## What each route does
 
@@ -134,7 +134,7 @@ and `model`, or a `triage:` / `delegate:` map. See [delegation](delegation.md#ro
 - **delegate:** a helper agent with the instructions. It can post to the watch's chat (the
   `reply` tool with `chat_id`) and read that chat's history and topics. It can't reach the main
   session, change code or act on GitHub.
-- **deterministic:** the sidecar posts the `text` to `chat` (and `topic`) silently, with no
+- **deterministic:** the switchboard posts the `text` to `chat` (and `topic`) silently, with no
   model involved.
 
 Only the deterministic route runs without a session: triage and delegate run in the session's
@@ -178,7 +178,7 @@ and a watch that takes releases alone makes only that one.
 - **Unchanged repositories:** an unchanged request is repeated with its ETag, and GitHub answers
   `304`.
 - **Restarts:** the store keeps the cursor and the states seen (schema 31). After a restart, the
-  sidecar reports what happened while it was down, without a second first look.
+  switchboard reports what happened while it was down, without a second first look.
 
 ## GitHub's limit
 
@@ -243,7 +243,7 @@ chat id and a thread id, with a `route`, `instructions`, `model`, `from` and `ev
 and `reset` (drop all of the session's). A session cannot set `stranger` or an
 `instructions-file`: those are the config's. A topic the config watches keeps the config's
 watch. The watch's messages go to the session that set it (or the one its `session` names). The
-watches belong to the session's identity: the plugin sends them again after a sidecar restart, and
+watches belong to the session's identity: the plugin sends them again after a switchboard restart, and
 the session gets them back when it attaches again; they end when it disconnects
 (`/teleclaude disconnect` or `forget`) or resets them.
 
@@ -269,7 +269,7 @@ than the bot's `stale-after` are handed over as one backlog notice per topic ins
 ## Webhooks
 
 Instead of polling, GitHub can deliver a repository's events as they happen. That needs a
-listener reachable from GitHub: one bot's sidecar runs a small HTTP server, usually on
+listener reachable from GitHub: one bot's switchboard runs a small HTTP server, usually on
 `127.0.0.1` with a tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, ...) in front of it.
 The same listener serves [Mini Apps](apps.md).
 
@@ -302,7 +302,7 @@ watch:
   deliveries for its own watches only: a repository watched with `source: webhook` must be on the
   bot that hosts the listener.
 - **The secret:** GitHub signs every delivery with it (`X-Hub-Signature-256`, an HMAC-SHA256 of the
-  body). `secret-file` points to a file holding it, read when the sidecar starts, with one trailing
+  body). `secret-file` points to a file holding it, read when the switchboard starts, with one trailing
   newline or spaces trimmed. The file must be readable by its owner only (`chmod 600`); otherwise,
   or when it is missing, the listener refuses every delivery and `status` says why. The secret is
   at least 16 characters, and never appears in a log or in status. `webhooks:` is refused in a
@@ -311,13 +311,13 @@ watch:
   correctly signed. Without a usable secret the answer is `403`, with a wrong or missing signature
   `401`. A `ping` is answered `200`. Issue, pull request and release events are answered `202` and handled
   after the answer; other events are answered `204` and ignored. A delivery id seen before (one of
-  the last 1000, since the sidecar started) is answered again but not handled twice.
+  the last 1000, since the switchboard started) is answered again but not handled twice.
 - **Routing:** an issue or pull request opened, closed (merged, for a pull request that was) or
   reopened, or a release published, goes to the repository's route exactly as a polled event does, queued when no session
   is attached. A delivery for a repository that is polled, or not watched, is ignored, so no event
   arrives twice.
 - **No fallback poll:** a webhook repository is never polled, so it costs none of the anonymous
-  budget. A delivery missed while the sidecar was down can be redelivered from the webhook's
+  budget. A delivery missed while the switchboard was down can be redelivered from the webhook's
   "Recent Deliveries" page on GitHub.
 - **Health:** `GET <base-path>/health` answers `ok`, for checking the tunnel.
 
@@ -337,7 +337,7 @@ On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (i
   Contents read permission it comes with), or no release ever arrives. GitHub's default, "Just the push event", delivers
   only pushes, which no watch takes.
 
-The sidecar answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the
+The switchboard answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the
 last delivery.
 
 ## Status
