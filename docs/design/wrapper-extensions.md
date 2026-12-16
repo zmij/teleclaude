@@ -1,6 +1,7 @@
 # Wrapper extensions and the spawn form's folder step: design
 
-Status: designed, not built ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
+Status: step 1 built ([Step 1, as built](#step-1-as-built)), the rest designed
+([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 marked as the owner's are binding. Builds on [Spawning sessions](spawning.md),
 [Extensions](extensions.md), [the headless wrapper](headless-wrapper.md) and
 [Dialogues](dialogs.md). The **wrapper**, **wrapper config**, **bot config** and the other words are
@@ -637,6 +638,104 @@ Git:
 3. **`/spawn` is the form.** The bot's built-in `/spawn` (owner only) opens it, replacing the
    help text, and `/spawn` with arguments opens it when something is missing or unclear; the
    `/spawnw` prototype goes.
+
+### Step 1, as built
+
+- **The SDK** is `src/wrapper-sdk/index.ts`: `WrapperExtensionDefinition` (`name`, `version`,
+  `parseConfig`, `activate`, `deactivate`), and `WrapperExtensionSdk` with `name`, `config`, `log`,
+  `wrapper` (name, folder, root, host, user), `busy()` and `folders.provide`, and the provider types
+  above. `ConfigPlace` and `ExtensionLog` are the head SDK's. `head`, `methods` and `on` are not
+  there yet: a comment in the interface marks where step 2 adds them.
+- **Loading** (`src/wrapper/extensions.ts`): a part starts only for a section under the wrapper
+  config's `extensions:`; a bad section, an unknown name or a throw in `activate` turns only that
+  part off, logged at start. `/spawns` does not exist yet, so the log is the only place it shows.
+  One folder provider per extension: a spawn's folder names the extension, not the kind.
+- **Bundling, deviation:** the parts are listed in `src/wrapper/parts.ts`, which imports each
+  `extensions/<name>/wrapper.ts`, so esbuild bundles them into `dist/teleclaude.mjs` and the type
+  check and tests see them as ordinary imports. A test checks the list against the
+  `extensions/*/wrapper.ts` files, so a new part can't be left out silently. A generated entry
+  would need a build step the tests and the type check don't run.
+- **The GitHub part** (`extensions/github/wrapper.ts`, `worktrees.ts`, `git.ts`): `repo`,
+  `checkout`, `branch` and `bot` (read and checked; `bot` is for the channel in step 2). Its offer
+  needs a checkout that is a Git work tree and a known `repo`.
+  - **Ongoing work, a new branch, an existing worktree** as designed. A branch that is checked out
+    already gets its worktree (`created: false`), or is refused with the session's name when one
+    runs there.
+  - **Issues by number, deviation:** without the head there is no title, so the type is `feat` and
+    there is no slug: `feat/292` from the default template (`{slug}` goes with the separator
+    before it). The form's `edit` and a spec's `branch` name another branch, checked as any typed
+    one. Step 2 fills in the type and the slug through `issue-branch`.
+  - **Pull requests by number, without the API:** `git ls-remote` gives `refs/pull/<n>/head` and
+    origin's branches; when exactly one branch other than the default one is at the pull request's
+    head, the worktree goes on that branch (local, else tracking origin's); else it is a fork's,
+    and the head is fetched into a local `pr/<n>` that tracks nothing. No pull request: refused.
+  - **Lists:** `existing` pages the checkout's linked worktrees with busy and broken ones locked;
+    `issue` and `pr` give an empty page with a note to type the number.
+  - **`state`:** a worktree is clean with nothing uncommitted, nothing on `HEAD` that no remote
+    has, and no stash made on its branch (a repository's stashes are shared by its worktrees); a
+    claimed root folder gets the core's former check (`status`, `log --branches --not --remotes`,
+    `stash list`). **`remove`:** `git worktree remove` without `--force`, then `git branch -d` only
+    for a branch the part made (`createdBranch` in `kept`); an existing branch is never deleted.
+  - **Safety:** Git through `execFile` with argument lists, values after `--` where Git takes it
+    (`check-ref-format` takes none: a name never starts with `-`), `GIT_TERMINAL_PROMPT=0`, a
+    timeout, and errors scrubbed of URLs with credentials and GitHub token shapes. Numbers
+    `^[1-9][0-9]{0,8}$`; branch names as in [Security](#security), then `git check-ref-format
+    --branch`; paths `plainAbsolute`. A `git worktree add` that fails removes what it made.
+- **The extended request:** `SpawnFolder` gains `{kind: "extension", extension, spec}` (a spec up
+  to 4 KB of JSON) and `SpawnSpec` gains `model`, checked in `parseSpawnSpec` on both sides; the
+  wrapper parses the event's spec again. The record keeps `extension: {name, kept}`, `label` and
+  `model` (revived with it); the answer carries `label`. `wrap` gains `spawnProtocol: 2` and
+  `extensions: [{name, version}]`.
+  - **Deviation:** the sidecar refuses, with the reason, a spawn with a model or an extension's
+    folder for a wrapper without `spawnProtocol: 2`, and one naming an extension the wrapper did not
+    report, rather than dropping the model: a session asked for that model, and silently getting
+    another is worse than a refusal.
+  - The 120 s deadline is the sidecar's, for an extension's folder. "Preparing the worktree…" is
+    the form's (step 2).
+  - Only the `spawn` tool (`ctl spawn --folder=extension --extension=… --folder-spec=<json>
+    --model=…`) asks for them; the owner's `/spawn <name> [folder]` is unchanged until the form.
+- **Models, discovered** (`src/wrapper/models.ts`), replacing the stored `spawn.models` list the
+  sections above describe. Each provider is a `ModelSource` (`name`, `available()` with a reason
+  when it isn't, `models()`, and a built-in `fallback`); the `ModelCatalog` asks them at start and
+  about daily, one refresh at a time.
+  - **Anthropic:** the `models` of claude's `initialize` answer (`value` and `resolvedModel`,
+    without `default`), which the wrapper already asks each session for (the `/h_` menu's
+    commands come in it), from sessions on Anthropic only; the daily refresh asks again. Chosen
+    over a separate `claude -p` (a model call, and a session the plugin would attach) and over a
+    list in the code (stale on every release). Until a session answered: `opus`, `sonnet`,
+    `haiku`, marked as the fallback.
+  - **Codex:** the proxy's `GET /v1/models` (`{data: [{id}]}`, with its local key), only when
+    `proxyHealth` is `ready`; otherwise unavailable with the reason (not installed, not
+    answering, not signed in). Its fallback is the models the tiers stand for.
+  - **Filters:** `spawn.models: {anthropic: {allow, deny}, codex: {allow, deny}}`, globs (`*`, `?`)
+    over the whole name; allow limits, deny removes and wins; none offers everything; an unknown
+    provider key is a config error. No bot-config filter.
+  - **Enforced** in the wrapper's `takeSpawn`: a model is taken by an available provider that
+    offers it after the filters, the wrapper's own first; else the spawn is refused, saying whether
+    the filters took it out or what each provider offers. A spawn on the other provider runs
+    there: a Codex one gets the proxy's environment (its model as the main one) and no custody
+    plans; an Anthropic one in a Codex wrapper gets none of the proxy's. The record keeps
+    `provider` when it is not the wrapper's own.
+  - **Told to the sidecar** for the form: `wrap` gains `models`, and `spawn-models` (from the
+    wrapper's own link only) replaces it when it changes, as
+    `[{provider, available, reason?, models, fallback?: true}]`: up to 8 providers, 64 models each,
+    a reason of up to 200 characters. The sidecar keeps it per wrapper (`spawnWrapperFor` returns
+    it); the `options` query's `models` will be this, grouped, rather than `[string]`.
+- **Cleanup:** the core's Git check is gone (`folderState` is `missing`, `empty` or `bare`). An
+  extension's folder goes to its provider's `state` and `remove`, and is kept when the extension
+  is off; a root folder with files goes to a provider that `claims` it, else is kept. A root folder
+  a provider judged clean is removed by the core, which made it.
+- **Busy folders, deviation in the shape:** a wrapper has one link per session, so its report is
+  `{instance, wrapper, seq, folders}`: `instance` tells one wrapper process's links from
+  another's, and `seq` orders its reports. It goes in every `wrap`, and in `busy-folders` (on one
+  link) when a session starts or ends. The sidecar groups wrappers' links by proven OS user and
+  host (`src/sidecar/busy-folders.ts`), keeps each instance's latest report, and sends each link
+  that reports a `busy-folders` event with the other instances' folders when that changes. Only
+  wrappers on the same bot's sidecar share: the links go to the wrapper's own bot. The core
+  refuses a spawn into a folder (an explicit path, or an existing folder a provider picked) that
+  a session of another wrapper of its group runs in; as before, it does not refuse its own
+  wrapper's folders (`same` is that by choice), while the GitHub part locks worktrees busy in its
+  own wrapper too.
 
 ## Open questions
 

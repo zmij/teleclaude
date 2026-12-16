@@ -255,6 +255,63 @@ describe("a shared socket", () => {
     expect(sent).toEqual([]);
   });
 
+  it("shares busy folders between one user's wrappers only, never across users", async () => {
+    const report = (instance: string, wrapper: string, folder: string) => ({
+      instance,
+      wrapper,
+      seq: 1,
+      folders: [{ name: wrapper, folder }],
+    });
+    const wrapOn = async (
+      connection: SidecarConnection,
+      sessionId: string,
+      busy: ReturnType<typeof report>,
+    ) => {
+      const events: SessionEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      await connection.request({
+        type: "wrap",
+        sessionId,
+        name: sessionId,
+        spawnProtocol: 2,
+        busy,
+      });
+      return events;
+    };
+    const lastBusy = (events: SessionEvent[]) =>
+      events.filter((event) => event.type === "busy-folders").at(-1);
+    const owner = await SidecarConnection.connect(privateSocket);
+    open.push(owner);
+    const ownerEvents = await wrapOn(owner, "o1", report("owner-1", "mine", "/home/owner/a"));
+    const aliceOne = await wrapOn(
+      await asAlice(),
+      "a1",
+      report("alice-1", "alice-front", "/home/alice/a"),
+    );
+    const aliceTwo = await wrapOn(
+      await asAlice(),
+      "a2",
+      report("alice-2", "alice-back", "/home/alice/b"),
+    );
+    await vi.waitFor(() =>
+      expect(lastBusy(aliceOne)).toEqual({
+        type: "busy-folders",
+        folders: [{ name: "alice-back", folder: "/home/alice/b", wrapper: "alice-back" }],
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(lastBusy(aliceTwo)).toEqual({
+        type: "busy-folders",
+        folders: [{ name: "alice-front", folder: "/home/alice/a", wrapper: "alice-front" }],
+      }),
+    );
+    // The owner's wrapper hears of none of alice's folders, and she of none of the owner's.
+    expect(lastBusy(ownerEvents)).toEqual({ type: "busy-folders", folders: [] });
+    for (const events of [aliceOne, aliceTwo]) {
+      expect(JSON.stringify(events)).not.toContain("/home/owner");
+    }
+  });
+
   it("does not gate spawns: an untrusted user's session may ask (#258 adds gating later)", async () => {
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });

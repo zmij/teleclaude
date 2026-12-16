@@ -64,6 +64,8 @@ describe("parseWrapperConfig", () => {
       model: "opus",
       effort: "high",
       bots: new Map([["my_bot", { roles: ["designer", "reviewer"] }]]),
+      extensions: new Map(),
+      spawnModels: new Map(),
     });
   });
 
@@ -76,8 +78,18 @@ describe("parseWrapperConfig", () => {
       denyTools: [],
       args: [],
     };
-    expect(parse("")).toEqual({ ...empty, bots: new Map() });
-    expect(parse("# nothing\n")).toEqual({ ...empty, bots: new Map() });
+    expect(parse("")).toEqual({
+      ...empty,
+      bots: new Map(),
+      extensions: new Map(),
+      spawnModels: new Map(),
+    });
+    expect(parse("# nothing\n")).toEqual({
+      ...empty,
+      bots: new Map(),
+      extensions: new Map(),
+      spawnModels: new Map(),
+    });
     expect(parse("teleclaude: { bots: { a: , b: {} } }\nspawn:\n").bots).toEqual(
       new Map([
         ["a", { roles: [] }],
@@ -245,16 +257,18 @@ describe("effectiveRun", () => {
       roles: ["x"],
       others: [],
       configArgs: [],
-      spawn: { root: "/spawns", lifetime: "persistent" },
+      spawn: { root: "/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
+      extensions: new Map(),
     });
     expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
       cwd: "/work/launch",
       roles: [],
       others: [],
       configArgs: [],
-      spawn: { root: "/work/spawns", lifetime: "persistent" },
+      spawn: { root: "/work/spawns", lifetime: "persistent", models: new Map() },
       provider: "anthropic",
+      extensions: new Map(),
     });
   });
 
@@ -262,11 +276,69 @@ describe("effectiveRun", () => {
     expect(
       effectiveRun(run(), parse("spawn: { root: ~/work/spawns, default: transient }"), "/launch")
         .spawn,
-    ).toEqual({ root: "/home/u/work/spawns", lifetime: "transient" });
+    ).toEqual({
+      root: "/home/u/work/spawns",
+      lifetime: "transient",
+      models: new Map(),
+    });
     expect(effectiveRun(run(), parse("spawn: { root: spawned }"), "/launch").spawn).toEqual({
       root: "/etc/wrap/spawned",
       lifetime: "persistent",
+      models: new Map(),
     });
+  });
+
+  it("takes spawn.models: allow and deny patterns per provider", () => {
+    const models = effectiveRun(
+      run(),
+      parse(
+        "spawn:\n  models:\n    anthropic: { allow: ['claude-*', opus], deny: ['*haiku*'] }\n    codex: { deny: ['gpt-?-mini'] }\n",
+      ),
+      "/l",
+    ).spawn.models;
+    expect(models).toEqual(
+      new Map([
+        ["anthropic", { allow: ["claude-*", "opus"], deny: ["*haiku*"] }],
+        ["codex", { deny: ["gpt-?-mini"] }],
+      ]),
+    );
+    expect(parse("spawn: { models: { codex: } }").spawnModels).toEqual(new Map([["codex", {}]]));
+    expect(() => parse("spawn: { models: { openai: {} } }")).toThrow(
+      /unknown key spawn\.models\.openai/,
+    );
+    expect(() => parse("spawn: { models: [opus] }")).toThrow(/spawn\.models must be a mapping/);
+    expect(() => parse("spawn: { models: { anthropic: { only: [x] } } }")).toThrow(
+      /unknown key spawn\.models\.anthropic\.only/,
+    );
+    expect(() => parse("spawn: { models: { anthropic: { deny: ['rm -rf'] } } }")).toThrow(
+      /is not a model pattern/,
+    );
+  });
+
+  it("keeps each extension's section for its wrapper part, checking only the names", () => {
+    const config = parse(
+      "extensions:\n  github: { repo: zmij/teleclaude, checkout: ~/src }\n  other:\n",
+    );
+    expect(config.extensions).toEqual(
+      new Map([
+        [
+          "github",
+          {
+            value: { repo: "zmij/teleclaude", checkout: "~/src" },
+            where: "/etc/wrap/proj.yaml: extensions.github",
+            baseDir: "/etc/wrap",
+          },
+        ],
+        [
+          "other",
+          { value: null, where: "/etc/wrap/proj.yaml: extensions.other", baseDir: "/etc/wrap" },
+        ],
+      ]),
+    );
+    expect(effectiveRun(run(), config, "/l").extensions).toBe(config.extensions);
+    expect(() => parse("extensions: { Bad_Name: {} }")).toThrow(/is not an extension's name/);
+    expect(() => parse("extensions: [github]")).toThrow(/extensions must be a mapping/);
+    expect(parse("extensions:").extensions).toEqual(new Map());
   });
 
   it("takes the config's folder, claude, bot, roles and claude arguments", () => {
@@ -299,9 +371,14 @@ describe("effectiveRun", () => {
         "--max-turns",
         "5",
       ],
-      spawn: { root: "/etc/src/spawns", lifetime: "persistent" },
+      spawn: {
+        root: "/etc/src/spawns",
+        lifetime: "persistent",
+        models: new Map(),
+      },
       provider: "anthropic",
       model: "opus",
+      extensions: new Map(),
     });
   });
 

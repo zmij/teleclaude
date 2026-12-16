@@ -1274,6 +1274,178 @@ describe("sidecar IPC with several sessions", () => {
         });
       });
 
+      it("sends an extension's folder or a model only to a wrapper that takes them", async () => {
+        const wrapAs = async (sessionId: string, extra: Record<string, unknown>) => {
+          const connection = await SidecarConnection.connect(socketPath);
+          open.push(connection);
+          const events: SessionEvent[] = [];
+          connection.onEvent((event) => events.push(event));
+          await connection.request({ type: "wrap", sessionId, name: sessionId, ...extra });
+          return { connection, events };
+        };
+        const old = await wrapAs("old", {});
+        const worktree = {
+          folder: {
+            kind: "extension",
+            extension: "github",
+            spec: { option: "issue", number: 292 },
+          },
+        } as const;
+        // Asked of the old wrapper: refused here, never sent to it.
+        const a = await session("a");
+        await ctl({ type: "attach", sessionId: "a" });
+        await expect(
+          ctl({ type: "spawn", sessionId: "a", wrapper: "old", spec: worktree }),
+        ).rejects.toMatchObject({ message: expect.stringMatching(/older and takes no extension/) });
+        await expect(
+          ctl({
+            type: "spawn",
+            sessionId: "a",
+            wrapper: "old",
+            spec: { folder: { kind: "root" }, model: "opus" },
+          }),
+        ).rejects.toMatchObject({ message: expect.stringMatching(/older and takes no model/) });
+        expect(old.events.some((e) => e.type === "spawn")).toBe(false);
+        const plain = await wrapAs("plain", { spawnProtocol: 2, extensions: [] });
+        await expect(
+          ctl({ type: "spawn", sessionId: "a", wrapper: "plain", spec: worktree }),
+        ).rejects.toMatchObject({ message: expect.stringMatching(/has no github extension/) });
+        expect(plain.events.some((e) => e.type === "spawn")).toBe(false);
+        const able = await wrapAs("able", {
+          spawnProtocol: 2,
+          extensions: [{ name: "github", version: 1 }],
+        });
+        const asked = ctl({
+          type: "spawn",
+          sessionId: "a",
+          wrapper: "able",
+          spec: { ...worktree, model: "opus" },
+        });
+        const event = await spawnEvent(able.events);
+        expect(event.spec).toEqual({ ...worktree, model: "opus" });
+        await able.connection.request({
+          type: "spawn-answer",
+          sessionId: "able",
+          request: event.request,
+          started: {
+            name: "issue-292",
+            folder: "/work/spawns/issue-292",
+            lifetime: "persistent",
+            label: "worktree on feat/292",
+          },
+        });
+        expect((await asked).spawn).toEqual({
+          name: "issue-292",
+          folder: "/work/spawns/issue-292",
+          lifetime: "persistent",
+          label: "worktree on feat/292",
+          wrapper: "able",
+        });
+        expect(a.events.some((e) => e.type === "spawn")).toBe(false);
+      });
+
+      it("shares busy folders between the wrappers of one user on one host", async () => {
+        const report = (instance: string, wrapper: string, seq: number, folders: string[]) => ({
+          instance,
+          wrapper,
+          seq,
+          folders: folders.map((folder) => ({ name: folder.split("/").pop() ?? "", folder })),
+        });
+        const wrapWith = async (sessionId: string, busy?: ReturnType<typeof report>) => {
+          const connection = await SidecarConnection.connect(socketPath);
+          open.push(connection);
+          const events: SessionEvent[] = [];
+          connection.onEvent((event) => events.push(event));
+          await connection.request({
+            type: "wrap",
+            sessionId,
+            name: sessionId,
+            spawnProtocol: 2,
+            ...(busy !== undefined && { busy }),
+          });
+          return { connection, events };
+        };
+        const lastBusy = (events: SessionEvent[]) =>
+          events.filter((e) => e.type === "busy-folders").at(-1);
+        const front = await wrapWith("front", report("one", "front", 1, ["/w/front"]));
+        // The same wrapper process's spawn: its own folders are never "another's".
+        const spawned = await wrapWith(
+          "fix-ci",
+          report("one", "front", 2, ["/w/front", "/w/fix-ci"]),
+        );
+        const back = await wrapWith("back", report("two", "back", 1, ["/w/back"]));
+        // An older wrapper reports nothing and hears nothing.
+        const older = await wrapWith("older");
+        await vi.waitFor(() =>
+          expect(lastBusy(back.events)).toEqual({
+            type: "busy-folders",
+            folders: [
+              { name: "front", folder: "/w/front", wrapper: "front" },
+              { name: "fix-ci", folder: "/w/fix-ci", wrapper: "front" },
+            ],
+          }),
+        );
+        await vi.waitFor(() =>
+          expect(lastBusy(front.events)).toEqual({
+            type: "busy-folders",
+            folders: [{ name: "back", folder: "/w/back", wrapper: "back" }],
+          }),
+        );
+        expect(lastBusy(spawned.events)).toEqual(lastBusy(front.events));
+        // A change is passed on.
+        await back.connection.request({
+          type: "busy-folders",
+          sessionId: "back",
+          busy: report("two", "back", 2, ["/w/back", "/w/review"]),
+        });
+        await vi.waitFor(() =>
+          expect(lastBusy(front.events)).toMatchObject({
+            folders: [
+              { name: "back", folder: "/w/back" },
+              { name: "review", folder: "/w/review" },
+            ],
+          }),
+        );
+        // Only from the wrapper's own link.
+        await expect(
+          front.connection.request({
+            type: "busy-folders",
+            sessionId: "back",
+            busy: report("two", "back", 3, []),
+          }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+        // A wrapper that goes takes its folders with it.
+        back.connection.close();
+        await vi.waitFor(() =>
+          expect(lastBusy(front.events)).toEqual({ type: "busy-folders", folders: [] }),
+        );
+        expect(older.events.some((e) => e.type === "busy-folders")).toBe(false);
+      });
+
+      it("keeps the models a wrapper offers, from wrap and spawn-models", async () => {
+        const models = [{ provider: "anthropic", available: true, models: ["opus"] }];
+        const wrapped = await SidecarConnection.connect(socketPath);
+        open.push(wrapped);
+        await wrapped.request({ type: "wrap", sessionId: "m", name: "models", models });
+        expect(server.spawnWrapperFor(undefined)).toEqual({ ok: true, name: "models", models });
+        const next = [
+          { provider: "anthropic", available: true, models: ["opus", "sonnet"] },
+          { provider: "codex", available: false, reason: "not signed in", models: [] },
+        ];
+        await wrapped.request({ type: "spawn-models", sessionId: "m", models: next });
+        expect(server.spawnWrapperFor(undefined)).toEqual({
+          ok: true,
+          name: "models",
+          models: next,
+        });
+        // Only from the wrapper's own link.
+        const other = await SidecarConnection.connect(socketPath);
+        open.push(other);
+        await expect(
+          other.request({ type: "spawn-models", sessionId: "m", models: [] }),
+        ).rejects.toMatchObject({ code: "not-attached" });
+      });
+
       it("takes spawns only from attached sessions", async () => {
         await session("a");
         await expect(

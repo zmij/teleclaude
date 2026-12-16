@@ -339,10 +339,12 @@ const options = {
   deadline: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
-  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root or an
-  // absolute path) and whether it is revived (persistent or transient); --name, --roles too.
+  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root, an
+  // absolute path, or extension: --extension names it and --folder-spec gives its spec as JSON)
+  // and whether it is revived (persistent or transient); --name, --roles and --model too.
   wrapper: { type: "string" },
   folder: { type: "string" },
+  "folder-spec": { type: "string" },
   lifetime: { type: "string" },
   // handoff: the session whose held messages go (#225); --target names where.
   "from-session": { type: "string" },
@@ -1109,10 +1111,24 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       // A new session, started by a wrapper (docs/design/spawning.md); its first message on stdin.
       const message = await readStdin();
       const where = values.folder ?? "root";
-      const folder =
-        where === "same" || where === "root"
-          ? { kind: where }
-          : { kind: "path" as const, path: path.resolve(sessionProject(), where) };
+      let folder: unknown;
+      if (where === "same" || where === "root") {
+        folder = { kind: where };
+      } else if (where === "extension") {
+        // An extension's folder (docs/design/wrapper-extensions.md): its spec, opaque here.
+        if (values.extension === undefined || values["folder-spec"] === undefined) {
+          throw new Error("--folder=extension needs --extension and --folder-spec (JSON)");
+        }
+        let spec: unknown;
+        try {
+          spec = JSON.parse(values["folder-spec"]);
+        } catch {
+          throw new Error("--folder-spec must be JSON");
+        }
+        folder = { kind: "extension", extension: values.extension, spec };
+      } else {
+        folder = { kind: "path", path: path.resolve(sessionProject(), where) };
+      }
       return {
         type: "spawn",
         sessionId,
@@ -1123,6 +1139,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
           ...(values.roles !== undefined && { roles: parseRoleList(values.roles) }),
           ...(message.trim() !== "" && { message }),
           ...(values.lifetime !== undefined && { lifetime: values.lifetime }),
+          ...(values.model !== undefined && { model: values.model }),
         }),
       };
     }

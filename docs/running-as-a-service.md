@@ -308,6 +308,14 @@ custody: # opt-in: run the sessions on plans the custodian holds (credential cus
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
+  models: # optional filters on the models spawns may name, per provider (below); none: all
+    anthropic: { allow: ["*"], deny: ["*haiku*"] } # globs (* and ?); deny wins
+    codex: { allow: ["gpt-6*"] }
+extensions: # the extensions whose wrapper parts this wrapper runs (below); none without it
+  github: # Git worktrees for spawns; every key optional
+    repo: owner/repo # else from the origin remote (a github.com URL)
+    checkout: ~/src/project # the repository worktrees come from; default: the session's folder
+    branch: "{type}/{number}-{slug}" # an issue's new branch; {number} is required
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the wrapper's own: its owner's chat is the terminal
@@ -360,13 +368,74 @@ wrote them. The bot answers with buttons for how long it lives (persistent or tr
 wrapper's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
 you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the wrapper restarts; a transient
 one does not, and on that restart its folder goes when the wrapper made it and it holds nothing to
-lose (empty, or a git work tree with nothing uncommitted, unpushed or stashed). The wrapper's log
+lose: empty, or, with the GitHub extension's wrapper part on, a Git work tree of its own with
+nothing uncommitted, unpushed or stashed. Without that part the wrapper keeps no Git of its own, so
+a folder the session filled (a clone, a `git init`) is kept. The wrapper's log
 names each spawn's lines (`[name]`); its state file lists the spawns. The wrapper stops once all its
 sessions have stopped, and an update waits until every one of them is idle.
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml
 ```
+
+A session's `spawn` tool may also name the spawn's model (`model`, claude's `--model` for that
+session only, kept when it is revived) and a folder an extension makes (below). Both need a wrapper
+of this version or later; an older one is never sent them, and the request is refused with why.
+
+Wrappers of the same OS user on the same machine see each other's busy folders through the
+sidecar: a spawn into a folder a session of another such wrapper runs in is refused, naming that
+session. Other users' and other machines' folders are never shared.
+
+#### Models for spawned sessions
+
+A spawned session may ask for its own model. The wrapper offers what its providers list now, never
+a stored list:
+
+- **Anthropic:** the models Claude Code itself lists (its answer to the wrapper's `initialize`
+  request, the one that also brings the `/h_` menu's commands), from a session on Anthropic
+  models; until one has answered, the built-in `opus`, `sonnet` and `haiku`.
+- **Codex:** the Codex proxy's model list (`/v1/models`), where the proxy is installed, answering
+  and signed in ([Codex models](codex.md)); otherwise Codex is listed as unavailable, with the
+  reason. When the list can't be had, the models the tiers stand for.
+
+The wrapper asks at start and about once a day. A list that falls back to the built-in one is
+marked as such. `spawn.models` filters each provider's list with glob patterns (`*` and `?`, case
+matters): `allow` keeps only the matches, `deny` takes matches out, and deny wins; a provider
+without a filter offers everything it lists, and a key other than `anthropic` or `codex` is an
+error. A spawn whose model the filters take out, or that no available provider offers, is refused
+with the reason. A model only the other provider offers runs there: a Codex model in an Anthropic
+wrapper's spawn runs through the proxy (without custody plans, which are Claude plans), and a
+Claude model in a Codex wrapper's spawn runs on Anthropic. The wrapper tells the sidecar the list,
+grouped by provider, for the spawn form.
+
+#### Wrapper extensions
+
+Some extensions have a part that runs in the wrapper, on its machine and as its OS user
+([design](design/wrapper-extensions.md)). A wrapper runs a part only when its wrapper config has
+the extension's section under `extensions:`; a mistake in a section turns only that extension off,
+said in the wrapper's log at start.
+
+**GitHub** (`extensions.github`) makes Git worktrees for spawned sessions, in the checkout (the
+session's folder, or `checkout:`), at `<spawn.root>/<name>`. A session asks for one with its
+`spawn` tool: folder `extension`, extension `github`, and a spec:
+
+- `{"option": "ongoing"}`: a worktree detached at origin's default branch.
+- `{"option": "issue", "number": 292}`: a new branch from `branch:`, from origin's default branch.
+  For now it is `feat/292`: the issue's title, its type and its slug come with a later step.
+  `"branch": "fix/292-x"` names another.
+- `{"option": "pr", "number": 301}`: the pull request's branch when it is one of origin's, else a
+  local `pr/301` from the fetched head (a fork's), tracking nothing.
+- `{"option": "branch", "branch": "feat/x"}`: that branch: the local one, origin's (tracked), or a
+  new one from origin's default branch.
+- `{"option": "existing", "path": "/abs/worktree"}`: an existing worktree of the checkout, as it
+  is; never removed at cleanup.
+
+A branch that is checked out in a worktree already gets that worktree, unless a session runs there.
+Branch names are checked (letters, digits, `.`, `_`, `/`, `-`; no `..`) and Git runs without a
+shell, without prompts, with its errors scrubbed of credentials. Fetches use the checkout's own
+credentials (`teleclaude git-credential`, when it is set up). At cleanup a transient spawn's
+worktree goes with `git worktree remove` (never forced) when it is clean, and a branch the part
+made goes only when it is merged (`git branch -d`).
 
 #### Credential custody
 

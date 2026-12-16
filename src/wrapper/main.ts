@@ -11,6 +11,7 @@ import {
   open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -49,9 +50,18 @@ import {
   proveUser,
   resolveTarget,
 } from "../shared/sidecar.js";
-import type { SpawnLifetime } from "../shared/spawn.js";
+import {
+  type BusyReport,
+  type OtherBusyFolder,
+  type ProviderModels,
+  parseSpawnSpec,
+  SPAWN_PROTOCOL,
+  type SpawnLifetime,
+  type WrapperExtensionInfo,
+} from "../shared/spawn.js";
 import { readBuild } from "../shared/version.js";
 import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
+import { BusyFolders } from "./busy.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
@@ -67,8 +77,12 @@ import {
   planProblem,
   plansFor,
 } from "./custody.js";
+import { WrapperExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
+import { withoutFlags } from "./harness-args.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
+import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { WRAPPER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
 import {
@@ -88,10 +102,10 @@ import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
 import {
-  type FolderState,
   prepareSpawn,
   revival,
   type SpawnFiles,
+  type SpawnFolders,
   type SpawnRecord,
   spawnRecordsOf,
 } from "./spawns.js";
@@ -115,6 +129,7 @@ import {
   type EffectiveRun,
   effectiveRun,
   findWrapperConfig,
+  type ModelProvider,
   WrapperConfigError,
 } from "./wrapper-config.js";
 
@@ -281,17 +296,12 @@ function stateFile(cwd: string, spawned?: string): string {
   return path.join(homedir(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 
-/** Runs git in `dir`; its output, or undefined when it fails. No shell. */
-function git(dir: string, args: string[]): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    execFile("git", ["-C", dir, ...args], { timeout: 30_000 }, (error, stdout) =>
-      resolve(error === null ? stdout : undefined),
-    );
-  });
-}
-
-/** How a folder stands, for what a restart does with a transient spawn's (see FolderState). */
-async function folderState(dir: string): Promise<FolderState> {
+/**
+ * How a folder stands as far as the core tells, for what a restart does with a
+ * transient spawn's: no version control here (an extension's provider judges
+ * a folder it claims; docs/design/wrapper-extensions.md#cleanup-without-git-in-the-core).
+ */
+async function folderState(dir: string): Promise<"missing" | "empty" | "bare"> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -301,23 +311,16 @@ async function folderState(dir: string): Promise<FolderState> {
     }
     throw error;
   }
-  if (entries.length === 0) {
-    return "empty";
+  return entries.length === 0 ? "empty" : "bare";
+}
+
+/** A folder through symbolic links, as busy folders are reported; the path when it can't be. */
+async function resolvedFolder(dir: string): Promise<string> {
+  try {
+    return await realpath(dir);
+  } catch {
+    return path.resolve(dir);
   }
-  // Only a work tree of its own counts: a folder inside another repository is bare here.
-  const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === undefined || path.resolve(top) !== path.resolve(dir)) {
-    return "bare";
-  }
-  const status = await git(dir, ["status", "--porcelain"]);
-  const unpushed = await git(dir, ["log", "--branches", "--not", "--remotes", "--oneline"]);
-  const stashed = await git(dir, ["stash", "list"]);
-  if (status === undefined || unpushed === undefined || stashed === undefined) {
-    return "dirty";
-  }
-  return status.trim() === "" && unpushed.trim() === "" && stashed.trim() === ""
-    ? "clean"
-    : "dirty";
 }
 
 const spawnFiles: SpawnFiles = {
@@ -328,6 +331,7 @@ const spawnFiles: SpawnFiles = {
   },
   remove: (dir) => rm(dir, { recursive: true, force: true }),
   folderState,
+  realpath: resolvedFolder,
 };
 
 /**
@@ -507,9 +511,10 @@ async function runWrapper(run: RunArgs): Promise<number> {
     return 2;
   }
   // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
+  const readSettings = () => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
   let codexEnvironment: Record<string, string | undefined> | undefined;
   if (effective.provider === "codex") {
-    const settings = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
+    const settings = await readSettings();
     if (settings === undefined) {
       process.stderr.write(
         "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n",
@@ -518,6 +523,67 @@ async function runWrapper(run: RunArgs): Promise<number> {
     }
     codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
   }
+  // What this instance has at hand, reported with each session's facts.
+  const capabilitiesEnv =
+    effective.capabilities === undefined
+      ? undefined
+      : { TELECLAUDE_CAPABILITIES: effective.capabilities.join(",") };
+  /**
+   * claude's environment for a spawned session on a provider: Codex's (through the
+   * proxy, its model as the main one) or none of it; the capabilities either way.
+   */
+  const spawnEnv = async (
+    provider: ModelProvider,
+    model: string | undefined,
+  ): Promise<Record<string, string | undefined> | undefined> => {
+    if (provider !== "codex") {
+      return capabilitiesEnv;
+    }
+    const settings = await readSettings();
+    if (settings === undefined) {
+      throw new Error("the Codex proxy isn't installed here (teleclaude proxy install)");
+    }
+    return {
+      ...codexEnv(settings, codexModels(model ?? effective.model, effective.tiers)),
+      ...capabilitiesEnv,
+    };
+  };
+  // The models spawns may name (docs/design/wrapper-extensions.md): discovered per provider,
+  // filtered by spawn.models; never stored.
+  const anthropicModels = new ClaudeModelSource();
+  const modelsProxy = proxyDeps();
+  const catalog = new ModelCatalog({
+    sources: [
+      anthropicModels,
+      proxyModelSource(
+        {
+          health: () => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)),
+          settings: readSettings,
+          get: async (url, headers) => {
+            const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+            return {
+              status: response.status,
+              body: response.ok ? await response.json() : undefined,
+            };
+          },
+        },
+        [...new Set(Object.values(codexModels(undefined, effective.tiers)))],
+      ),
+    ],
+    filters: effective.spawn.models,
+    log,
+    onChange: () => {
+      for (const session of sessions.values()) {
+        session.link.reportModels();
+      }
+    },
+  });
+  /** A session on Anthropic listed Claude's models: the catalog asks again when they changed. */
+  const onClaudeModels = (models: string[]): void => {
+    if (anthropicModels.report(models)) {
+      void catalog.refresh();
+    }
+  };
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
   const updatedFrom = process.env[UPDATED_FROM_ENV];
@@ -546,6 +612,37 @@ async function runWrapper(run: RunArgs): Promise<number> {
 
   // The wrapper's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
+  // Their folders, shared with this user's other wrappers here through the sidecar.
+  const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
+  /** The busy folders changed: told on one link (the sidecar shares them per wrapper). */
+  const busyChanged = (): void => {
+    const linked = [...sessions.values()].find((session) => session.link.linked);
+    linked?.link.reportBusy();
+  };
+  const markBusy = async (session: string, folder: string): Promise<void> => {
+    busy.set(session, await resolvedFolder(folder));
+    busyChanged();
+  };
+  // The extensions' wrapper parts the config turns on (docs/design/wrapper-extensions.md).
+  const extensions = await WrapperExtensions.start({
+    parts: WRAPPER_PARTS,
+    sections: effective.extensions,
+    wrapper: {
+      name,
+      folder: cwd,
+      root: effective.spawn.root,
+      host: hostname(),
+      user: userInfo().username,
+    },
+    busy: () => busy.entries(),
+    log,
+    debug,
+  });
+  const spawnFolders: SpawnFolders = {
+    provider: (extension) => extensions.provider(extension),
+    claim: (folder) => extensions.claim(folder),
+    busyElsewhere: (folder) => busy.elsewhere(folder),
+  };
   // The spawns it keeps, in its own state: persistent ones come back when it starts again.
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = (): Promise<void> =>
@@ -555,11 +652,18 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
-    const plans = plansFor(custody, record.name, record.plans);
+    const provider = record.provider ?? effective.provider ?? "anthropic";
+    // Custody plans are Claude plans: a session on Codex models runs without them.
+    const plans = provider === "codex" ? undefined : plansFor(custody, record.name, record.plans);
+    const env = await spawnEnv(provider, record.model);
+    await markBusy(record.name, record.cwd);
     const running = startSession(common, {
       name: record.name,
       cwd: record.cwd,
       roles: record.roles ?? roles,
+      provider,
+      ...(env !== undefined && { env }),
+      ...(record.model !== undefined && { model: record.model }),
       ...(plans !== undefined && { plans }),
       state: spawnState,
       saved: await spawnState.load(),
@@ -578,24 +682,51 @@ async function runWrapper(run: RunArgs): Promise<number> {
         if (controller.signal.aborted) {
           throw new Error("the wrapper is stopping");
         }
+        // Checked again here: the sidecar is not the only judge of what a spawn may ask.
+        const spec = parseSpawnSpec(event.spec);
+        // Its model: one an available provider offers here, after spawn.models.
+        const own = effective.provider ?? "anthropic";
+        let provider: ModelProvider = own;
+        if (spec.model !== undefined) {
+          if (!catalog.checked) {
+            await catalog.refresh();
+          }
+          const chosen = catalog.choose(spec.model, own);
+          if ("error" in chosen) {
+            throw new Error(chosen.error);
+          }
+          provider = chosen.provider as ModelProvider;
+        }
         const prepared = await prepareSpawn(
-          event.spec,
+          spec,
           { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
           new Set([...sessions.keys(), ...records.map((record) => record.name)]),
           spawnFiles,
           new Date(),
+          spawnFolders,
         );
         // Its plans: its own in the config, else the ones of the session it was asked from.
-        const plans = plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
+        const plans =
+          provider === "codex"
+            ? undefined
+            : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
         const record: SpawnRecord = {
           ...prepared.record,
           ...(plans !== undefined && { plans }),
+          ...(provider !== own && { provider }),
         };
         records.push(record);
         await keepRecords();
         await startSpawn(record, prepared.message);
-        log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
-        return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
+        log(
+          `the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}${record.label === undefined ? "" : ` (${record.label})`}`,
+        );
+        return {
+          name: record.name,
+          folder: record.cwd,
+          lifetime: record.lifetime,
+          ...(record.label !== undefined && { label: record.label }),
+        };
       });
       spawning = next.catch(() => undefined);
       return next;
@@ -629,28 +760,35 @@ async function runWrapper(run: RunArgs): Promise<number> {
         .map(([session]) => session),
     spawnDefault: effective.spawn.lifetime,
     menu: (session) => menuFor(effective.menu, session),
-    ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
-      env: {
-        ...codexEnvironment,
-        // What this instance has at hand, reported with each session's facts.
-        ...(effective.capabilities !== undefined && {
-          TELECLAUDE_CAPABILITIES: effective.capabilities.join(","),
-        }),
-      },
-    }),
     onPress: (label) => codex?.onPress(label) ?? false,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
+        if (busy.delete(session)) {
+          busyChanged();
+        }
       }
     },
+    spawnProtocol: SPAWN_PROTOCOL,
+    extensions: () => extensions.list(),
+    busy: () => busy.report(),
+    onBusy: (folders) => busy.setOthers(folders),
+    models: () => catalog.list(),
+    onClaudeModels,
   };
   let codex: CodexSignIn | undefined;
   const ownPlans = plansFor(custody, name);
+  await markBusy(name, cwd);
+  const ownEnv =
+    codexEnvironment === undefined && capabilitiesEnv === undefined
+      ? undefined
+      : { ...codexEnvironment, ...capabilitiesEnv };
   const own = startSession(common, {
     name,
     cwd,
     roles,
+    provider: effective.provider ?? "anthropic",
+    ...(ownEnv !== undefined && { env: ownEnv }),
     ...(ownPlans !== undefined && { plans: ownPlans }),
     state,
     saved,
@@ -690,19 +828,22 @@ async function runWrapper(run: RunArgs): Promise<number> {
   // end, and their clean folders go.
   const revived: SpawnRecord[] = [];
   for (const record of records) {
-    const what = await revival(record, spawnFiles).catch(
+    const what = await revival(record, spawnFiles, spawnFolders).catch(
       (error: unknown) => ({ kind: "keep", why: (error as Error).message }) as const,
     );
     if (what.kind === "revive") {
       log(`reviving spawn ${record.name} in ${record.cwd}`);
       revived.push(record);
-      await startSpawn(record);
+      // Kept when it can't start now (a Codex spawn without the proxy): it comes back next time.
+      await startSpawn(record).catch((error: unknown) =>
+        log(`spawn ${record.name} can't start now: ${(error as Error).message}`),
+      );
       continue;
     }
     if (what.kind === "remove") {
       log(`transient spawn ${record.name} ended; removing its folder ${record.cwd}`);
-      await spawnFiles
-        .remove(record.cwd)
+      await what
+        .remove()
         .catch((error: unknown) =>
           log(`removing ${record.cwd} failed: ${(error as Error).message}`),
         );
@@ -715,6 +856,19 @@ async function runWrapper(run: RunArgs): Promise<number> {
     records = revived;
     void keepRecords();
   }
+
+  // The models: asked on start, and about daily (claude's again from a session on Anthropic,
+  // which answers through onClaudeModels).
+  void catalog.refresh();
+  const modelsTimer = setInterval(() => {
+    for (const session of sessions.values()) {
+      if (session.provider === "anthropic") {
+        session.conversation.askAgain();
+      }
+    }
+    void catalog.refresh();
+  }, MODELS_REFRESH_MS);
+  modelsTimer.unref();
 
   // A newly installed plugin version: once nothing runs, stop and start again on it.
   const ownRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -762,9 +916,11 @@ async function runWrapper(run: RunArgs): Promise<number> {
     await Promise.all(running.map((session) => session.done));
   }
   controller.abort();
+  clearInterval(modelsTimer);
   if (checking !== undefined) {
     clearInterval(checking);
   }
+  await extensions.stop();
   await state.flushed();
   if (upgradeTo !== undefined) {
     log(`stopped; starting ${entryOf(upgradeTo)}`);
@@ -802,12 +958,22 @@ interface SessionCommon {
   spawnDefault: SpawnLifetime;
   /** The `h_` entries a session's menu offers (`commands`), by its name. */
   menu(name: string): string[];
-  /** More of claude's environment: Codex's. */
-  env?: Record<string, string | undefined>;
   /** A press under one of the wrapper's own messages (Codex's); true when it was taken. */
   onPress?: (label: string) => boolean;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
+  /** The spawn protocol its links declare (SPAWN_PROTOCOL). */
+  spawnProtocol: number;
+  /** The extensions' wrapper parts it runs. */
+  extensions(): WrapperExtensionInfo[];
+  /** Its busy folders now. */
+  busy(): BusyReport;
+  /** The other wrappers' busy folders, as the sidecar tells them. */
+  onBusy(folders: OtherBusyFolder[]): void;
+  /** The models it offers for spawns, by provider. */
+  models(): ProviderModels[];
+  /** A session on Anthropic listed Claude's models (its `initialize` answer). */
+  onClaudeModels(models: string[]): void;
 }
 
 /** One session of the wrapper: its own, or a spawned one. */
@@ -822,11 +988,19 @@ interface SessionSpec {
   debug(line: string): void;
   /** Its first input, when it is new. */
   first?: string;
+  /** claude's `--model` for it, over the config's and the command line's. */
+  model?: string;
+  /** Who answers it: Anthropic, or Codex through the proxy. */
+  provider: ModelProvider;
+  /** More of claude's environment: Codex's, the capabilities. */
+  env?: Record<string, string | undefined>;
   /** The custody plans it may run on; it runs on the first. Absent: no custody. */
   plans?: string[];
 }
 
 interface RunningSession {
+  /** Who answers it. */
+  provider: ModelProvider;
   /** Its custody plans, which the sessions it spawns inherit. */
   plans?: string[];
   /** Follows another session's switch off a plan that ran out (see Conversation.followSwitch). */
@@ -861,6 +1035,11 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onSpawn: common.onSpawn(spec.name),
       spawnDefault: common.spawnDefault,
       harness: true,
+      spawnProtocol: common.spawnProtocol,
+      extensions: common.extensions,
+      busy: common.busy,
+      onBusy: common.onBusy,
+      models: common.models,
     },
   );
   // The custody plan it runs on: the owner's choice (kept in its state) while in its list.
@@ -871,7 +1050,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   // claude's environment, which its bridges read the budget with. On a plan there is none to
   // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
   const readBudget = budgetReader(
-    { ...process.env, ...common.env, ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }) },
+    { ...process.env, ...spec.env, ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }) },
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
   );
@@ -887,7 +1066,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       debug,
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       processes: claudeProcesses(),
-      plugins: pluginCli(common.claude, spec.cwd, common.env),
+      plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(onPlans &&
         spec.plans !== undefined &&
@@ -915,6 +1094,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       onWaiting: (waiting) => link.setWaiting(waiting),
       onLimits: (reading) => link.reportLimits(reading),
       onMenu: (menu) => link.reportMenu(menu),
+      // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
+      ...(spec.provider === "anthropic" && { onModels: common.onClaudeModels }),
       menu: common.menu(spec.name),
     },
   );
@@ -949,6 +1130,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     },
   };
   const running: RunningSession = {
+    provider: spec.provider,
     link,
     conversation: talk,
     done: Promise.resolve(),
@@ -961,7 +1143,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   // A key in the wrapper's environment would win over the plan's token: told once per condition.
   const warning = keyWarning(
     credentials === undefined ? undefined : plan,
-    { ...process.env, ...common.env },
+    { ...process.env, ...spec.env },
     spec.saved.custodyWarning,
   );
   if (warning.text !== undefined) {
@@ -991,7 +1173,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             ...common.others.map((other): [string, string[]] => [other.bot, other.roles]),
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
-          ...(common.env !== undefined && { env: common.env }),
+          ...(spec.env !== undefined && { env: spec.env }),
           ...(onPlans && {
             // Asked at each launch: the plan chosen by then, its token as it is now.
             credentials: async () => {
@@ -1000,8 +1182,15 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
             },
             relaunch,
           }),
-          configArgs: common.configArgs,
-          extraArgs: common.extraArgs,
+          // A spawn's own model replaces the config's and the command line's.
+          configArgs:
+            spec.model === undefined
+              ? common.configArgs
+              : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
+          extraArgs:
+            spec.model === undefined
+              ? common.extraArgs
+              : withoutFlags(common.extraArgs, MODEL_FLAG),
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
           appendSystemPrompt: WRAPPED_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
@@ -1024,6 +1213,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   })();
   return running;
 }
+
+/** claude's model flag, which a spawn's own model replaces. */
+const MODEL_FLAG: ReadonlySet<string> = new Set(["--model"]);
 
 /** On the way out, how long what the last turn left may take to reach Telegram. */
 const SETTLE_MS = 15_000;

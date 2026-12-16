@@ -65,13 +65,20 @@ import {
 } from "./session-facts.js";
 import { SETTINGS_ACTIONS, type SettingsAction, type SettingsReport } from "./settings.js";
 import {
+  type BusyReport,
+  type OtherBusyFolder,
+  type ProviderModels,
+  parseBusyReport,
+  parseProviderModels,
   parseSpawnSpec,
   parseSpawnStarted,
+  parseWrapperExtensions,
   SPAWN_LIFETIMES,
   type SpawnEvent,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
+  type WrapperExtensionInfo,
 } from "./spawn.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
@@ -715,6 +722,13 @@ export type SessionEvent =
    * wrapper's link, which answers with `spawn-answer` before the deadline.
    */
   | SpawnEvent
+  /**
+   * The busy folders of the other wrappers of this wrapper's OS user on its
+   * host (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * only to wrappers' links, whenever they change. Labels: the sidecar never
+   * reads what is in them.
+   */
+  | { type: "busy-folders"; folders: OtherBusyFolder[] }
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -905,7 +919,25 @@ type RequestKind =
        * the owner's chat's command menu lists them while it is wrapped.
        */
       harness?: boolean;
+      /**
+       * The spawn protocol it takes (SPAWN_PROTOCOL: an extension's folder and
+       * a model in a spawn request); absent: the first.
+       */
+      spawnProtocol?: number;
+      /** The extensions' wrapper parts it runs, with their versions. */
+      extensions?: WrapperExtensionInfo[];
+      /** The folders its sessions run in now, shared with its user's other wrappers on its host. */
+      busy?: BusyReport;
+      /** The models it offers for spawns, by provider (discovered, filtered). */
+      models?: ProviderModels[];
     }
+  /** A wrapper's models for spawns changed: only from a wrapper's link. */
+  | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
+  /**
+   * A wrapper's busy folders changed (a spawn started or ended, a session
+   * exited): only from a wrapper's link.
+   */
+  | { id: number; type: "busy-folders"; sessionId: string; busy: BusyReport }
   /**
    * The wrapper's coarse status, shown in the session topic's name (where the
    * owner's chat has topics): online, or waiting for the owner (a question or
@@ -3092,6 +3124,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (record.harness !== undefined && typeof record.harness !== "boolean") {
         throw new ProtocolError("harness must be a boolean");
       }
+      const { spawnProtocol, extensions, busy } = record;
+      if (
+        spawnProtocol !== undefined &&
+        (typeof spawnProtocol !== "number" ||
+          !Number.isSafeInteger(spawnProtocol) ||
+          spawnProtocol < 1)
+      ) {
+        throw new ProtocolError("spawnProtocol must be a whole number");
+      }
+      let parts: WrapperExtensionInfo[] | undefined;
+      let report: BusyReport | undefined;
+      let offered: ProviderModels[] | undefined;
+      try {
+        parts = extensions === undefined ? undefined : parseWrapperExtensions(extensions);
+        report = busy === undefined ? undefined : parseBusyReport(busy);
+        offered = record.models === undefined ? undefined : parseProviderModels(record.models);
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
       return {
         id,
         type,
@@ -3099,7 +3150,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
         ...(record.harness === true && { harness: true }),
+        ...(spawnProtocol !== undefined && { spawnProtocol: spawnProtocol as number }),
+        ...(parts !== undefined && { extensions: parts }),
+        ...(report !== undefined && { busy: report }),
+        ...(offered !== undefined && { models: offered }),
       };
+    }
+    case "spawn-models": {
+      try {
+        return { id, type, sessionId, models: parseProviderModels(record.models) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
+    }
+    case "busy-folders": {
+      try {
+        return { id, type, sessionId, busy: parseBusyReport(record.busy) };
+      } catch (error) {
+        throw new ProtocolError((error as Error).message);
+      }
     }
     case "wrap-redact": {
       const { messageId } = record;

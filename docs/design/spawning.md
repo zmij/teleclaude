@@ -1,6 +1,8 @@
 # Spawning sessions: design
 
-Status: step 1 built (a wrapper spawns on the user's request; see [Steps](#steps)), the rest designed
+Status: step 1 built (a wrapper spawns on the user's request; see [Steps](#steps)), and the first
+part of step 4 (the wrapper SDK and the GitHub wrapper part: [Wrapper
+extensions](wrapper-extensions.md#step-1-as-built)); the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the headless wrapper](headless-wrapper.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **wrapper**, **wrapper config**, **bot
@@ -115,10 +117,9 @@ On restart, a transient spawn's clean folder is removed, and one with uncommitte
 is kept. A bare folder (no version control) can't be told dirty or clean, so it is kept. Kept
 folders are removed with the [cleanup commands](#cleanup).
 
-Planned: telling a folder clean moves out of the wrapper's core into extensions' wrapper parts
-(the GitHub part's `git status`), so the core keeps no Git. Without a provider that claims it, a
-folder is removed only when it is empty
-([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
+Telling a folder clean is the extensions' wrapper parts' (the GitHub part's `git status`), so the
+core keeps no Git: without a provider that claims it, a folder is removed only when it is empty
+([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core); built in its step 1).
 
 ## Cleanup
 
@@ -221,8 +222,8 @@ wrapper's core stays free of Git and GitHub. See [Wrapper extensions](wrapper-ex
 - **Records:** the wrapper keeps its spawns in its own state file. On start it revives the
   persistent ones; a transient one ends, and its folder is removed only when the wrapper made it
   and it is empty or a clean git work tree of its own (nothing uncommitted, unpushed or stashed).
-  Planned: the clean check moves to the GitHub extension's wrapper part, and without it only an
-  empty folder is removed ([Wrapper extensions](wrapper-extensions.md#cleanup-without-git-in-the-core)).
+  Since [Wrapper extensions](wrapper-extensions.md#step-1-as-built), step 1, the clean check is the
+  GitHub extension's wrapper part's, and without it only an empty folder is removed.
 - An update waits until every session of the wrapper is idle.
 
 ## Open questions

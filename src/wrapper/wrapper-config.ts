@@ -11,10 +11,12 @@ import { BOT_NAME } from "../shared/config.js";
 import { PLAN_NAME } from "../shared/custody.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { parseCapabilities } from "../shared/session-facts.js";
-import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
+import { SPAWN_EXTENSION, SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
+import type { WrapperExtensionSection } from "./extensions.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
+import { MODEL_PATTERN, type ModelFilter } from "./models.js";
 import { type MenuChoice, menuName } from "./session-commands.js";
 import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
@@ -74,6 +76,16 @@ export interface WrapperConfig {
   /** `spawn.default`: a spawn's lifetime when the request names none. */
   spawnDefault?: SpawnLifetime;
   /**
+   * `spawn.models`: per provider, glob filters on the discovered models a spawn may
+   * name (docs/design/wrapper-extensions.md); a provider without one offers them all.
+   */
+  spawnModels: Map<string, ModelFilter>;
+  /**
+   * `extensions`: the extensions whose wrapper parts this wrapper runs, each with its
+   * section, checked by the part itself when it starts (docs/design/wrapper-extensions.md).
+   */
+  extensions: Map<string, WrapperExtensionSection>;
+  /**
    * `capabilities`: what this instance has at hand (`codex`, `xcode`;
    * docs/design/session-metadata.md), reported with the session's facts.
    */
@@ -104,6 +116,7 @@ const TOP_KEYS = [
   "capabilities",
   "custody",
   "commands",
+  "extensions",
 ];
 
 /** Parses a wrapper config's text; paths are taken relative to the file's folder. */
@@ -125,6 +138,8 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
     denyTools: [],
     args: [],
     bots: new Map(),
+    extensions: new Map(),
+    spawnModels: new Map(),
   };
   if (raw === null || raw === undefined) {
     return config;
@@ -238,7 +253,7 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
   }
   if (top.spawn !== undefined) {
     const spawn = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
-    known(spawn, ["root", "default"], "spawn.", fail);
+    known(spawn, ["root", "default", "models"], "spawn.", fail);
     if (spawn.root !== undefined) {
       config.spawnRoot = place(spawn.root, "spawn.root");
     }
@@ -248,6 +263,44 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
         fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
       }
       config.spawnDefault = lifetime as SpawnLifetime;
+    }
+    if (spawn.models !== undefined && spawn.models !== null) {
+      const providers = mapping(spawn.models, "spawn.models", fail);
+      known(providers, MODEL_PROVIDERS, "spawn.models.", fail);
+      for (const [provider, value] of Object.entries(providers)) {
+        const where = `spawn.models.${provider}`;
+        const filter = value === null ? {} : mapping(value, where, fail);
+        known(filter, ["allow", "deny"], `${where}.`, fail);
+        const patterns = (key: "allow" | "deny"): string[] | undefined => {
+          if (filter[key] === undefined) {
+            return undefined;
+          }
+          return list(filter[key], `${where}.${key}`, fail).map((item, index) => {
+            const pattern = text_(item, `${where}.${key}[${index}]`, fail);
+            if (!MODEL_PATTERN.test(pattern)) {
+              fail(
+                `${where}.${key}: "${pattern}" is not a model pattern (a model name's letters, digits, ., -, _, :, [ and ], with * and ?)`,
+              );
+            }
+            return pattern;
+          });
+        };
+        const allow = patterns("allow");
+        const deny = patterns("deny");
+        config.spawnModels.set(provider, {
+          ...(allow !== undefined && { allow }),
+          ...(deny !== undefined && { deny }),
+        });
+      }
+    }
+  }
+  if (top.extensions !== undefined && top.extensions !== null) {
+    // Each section is its extension's to check; only the names are checked here.
+    for (const [name, value] of Object.entries(mapping(top.extensions, "extensions", fail))) {
+      if (!SPAWN_EXTENSION.test(name)) {
+        fail(`extensions: "${name}" is not an extension's name (a-z, 0-9 and -)`);
+      }
+      config.extensions.set(name, { value, where: `${file}: extensions.${name}`, baseDir: base });
     }
   }
   if (top.custody !== undefined) {
@@ -397,7 +450,7 @@ export interface EffectiveRun {
    * under (`spawn.root`, else `spawns` next to the session's folder), and a spawn's
    * lifetime when the request names none (`spawn.default`, else persistent).
    */
-  spawn: { root: string; lifetime: SpawnLifetime };
+  spawn: { root: string; lifetime: SpawnLifetime; models: ReadonlyMap<string, ModelFilter> };
   /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
   provider: ModelProvider;
   /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
@@ -410,6 +463,8 @@ export interface EffectiveRun {
   custody?: CustodyChoice;
   /** `commands`: the `h_` entries the owner's menu offers; undefined: none. */
   menu?: MenuChoice;
+  /** `extensions`: the extensions' sections, for their wrapper parts. */
+  extensions: ReadonlyMap<string, WrapperExtensionSection>;
 }
 
 /**
@@ -474,6 +529,7 @@ export function effectiveRun(
     spawn: {
       root: config?.spawnRoot ?? path.join(path.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
+      models: config?.spawnModels ?? new Map(),
     },
     provider,
     ...(config?.model !== undefined && { model: config.model }),
@@ -481,6 +537,7 @@ export function effectiveRun(
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
     ...(config?.custody !== undefined && { custody: config.custody }),
     ...(config?.menu !== undefined && { menu: config.menu }),
+    extensions: config?.extensions ?? new Map(),
   };
 }
 

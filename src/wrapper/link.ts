@@ -12,7 +12,15 @@ import {
   type SessionEvent,
   type WrapResult,
 } from "../shared/protocol.js";
-import type { SpawnEvent, SpawnLifetime, SpawnResult } from "../shared/spawn.js";
+import type {
+  BusyReport,
+  OtherBusyFolder,
+  ProviderModels,
+  SpawnEvent,
+  SpawnLifetime,
+  SpawnResult,
+  WrapperExtensionInfo,
+} from "../shared/spawn.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 import type { MenuEntry } from "./session-commands.js";
@@ -79,6 +87,11 @@ export class SidecarLink implements TelegramOut {
   readonly #onSpawn: SpawnHandler | undefined;
   readonly #spawnDefault: SpawnLifetime | undefined;
   readonly #harness: boolean;
+  readonly #spawnProtocol: number | undefined;
+  readonly #extensions: (() => WrapperExtensionInfo[]) | undefined;
+  readonly #busy: (() => BusyReport) | undefined;
+  readonly #onBusy: ((folders: OtherBusyFolder[]) => void) | undefined;
+  readonly #models: (() => ProviderModels[]) | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -107,6 +120,16 @@ export class SidecarLink implements TelegramOut {
       spawnDefault?: SpawnLifetime;
       /** It takes the harness commands: the owner's chat's menu lists them (`wrap` with `harness`). */
       harness?: boolean;
+      /** The spawn protocol it takes (SPAWN_PROTOCOL): an extension's folder and a model. */
+      spawnProtocol?: number;
+      /** The extensions' wrapper parts it runs, told in `wrap`. */
+      extensions?: () => WrapperExtensionInfo[];
+      /** Its wrapper's busy folders now, told in `wrap` (and with reportBusy). */
+      busy?: () => BusyReport;
+      /** The other wrappers' busy folders (of its user, on its host), as the sidecar tells them. */
+      onBusy?: (folders: OtherBusyFolder[]) => void;
+      /** The models the wrapper offers for spawns now, told in `wrap` (and with reportModels). */
+      models?: () => ProviderModels[];
     },
   ) {
     this.#deps = deps;
@@ -117,6 +140,39 @@ export class SidecarLink implements TelegramOut {
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
     this.#harness = options.harness === true;
+    this.#spawnProtocol = options.spawnProtocol;
+    this.#extensions = options.extensions;
+    this.#busy = options.busy;
+    this.#onBusy = options.onBusy;
+    this.#models = options.models;
+  }
+
+  /** The wrapper's models for spawns changed: told to the sidecar (when linked; else at the next `wrap`). */
+  reportModels(): void {
+    const wrapped = this.#wrapped;
+    const models = this.#models?.();
+    if (wrapped === undefined || models === undefined) {
+      return;
+    }
+    wrapped.connection
+      .request({ type: "spawn-models", sessionId: wrapped.sessionId, models })
+      .catch((error: unknown) =>
+        this.#deps.debug(`reporting the models failed: ${(error as Error).message}`),
+      );
+  }
+
+  /** The wrapper's busy folders changed: told to the sidecar (when linked; else at the next `wrap`). */
+  reportBusy(): void {
+    const wrapped = this.#wrapped;
+    const busy = this.#busy?.();
+    if (wrapped === undefined || busy === undefined) {
+      return;
+    }
+    wrapped.connection
+      .request({ type: "busy-folders", sessionId: wrapped.sessionId, busy })
+      .catch((error: unknown) =>
+        this.#deps.debug(`reporting the busy folders failed: ${(error as Error).message}`),
+      );
   }
 
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
@@ -214,6 +270,8 @@ export class SidecarLink implements TelegramOut {
             this.#onPress?.(event);
           } else if (event.type === "spawn" && connection !== undefined) {
             void this.#spawn(connection, sessionId, event);
+          } else if (event.type === "busy-folders") {
+            this.#onBusy?.(busyFoldersOf(event.folders));
           }
         });
         const reply = await connection.request({
@@ -222,6 +280,10 @@ export class SidecarLink implements TelegramOut {
           name: this.#name,
           ...(this.#spawnDefault !== undefined && { spawnDefault: this.#spawnDefault }),
           ...(this.#harness && { harness: true }),
+          ...(this.#spawnProtocol !== undefined && { spawnProtocol: this.#spawnProtocol }),
+          ...(this.#extensions !== undefined && { extensions: this.#extensions() }),
+          ...(this.#busy !== undefined && { busy: this.#busy() }),
+          ...(this.#models !== undefined && { models: this.#models() }),
         });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };
@@ -527,4 +589,20 @@ export class SidecarLink implements TelegramOut {
     controller.abort();
     return this.#wrapped;
   }
+}
+
+/** The other wrappers' busy folders off an event: only well-formed entries. */
+function busyFoldersOf(value: unknown): OtherBusyFolder[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(
+    (item): item is OtherBusyFolder =>
+      item !== null &&
+      typeof item === "object" &&
+      typeof item.name === "string" &&
+      typeof item.folder === "string" &&
+      item.folder.startsWith("/") &&
+      typeof item.wrapper === "string",
+  );
 }

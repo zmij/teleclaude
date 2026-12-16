@@ -2705,3 +2705,49 @@ describe("Conversation on custody plans: switching", () => {
     expect(out.sent).toHaveLength(0);
   });
 });
+
+describe("Conversation: Claude's models", () => {
+  it("reports the initialize answer's models, without a menu, and asks again on request", () => {
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const reported: string[][] = [];
+    const conversation = new Conversation(
+      {
+        out: new FakeOut(),
+        now: () => clock.now,
+        setTimer: clock.setTimer,
+        log: () => {},
+        debug: () => {},
+      },
+      { progress: "line", drafts: false, onModels: (models) => reported.push(models) },
+    );
+    expect(conversation.askAgain()).toBe(false);
+    conversation.attach((line) => stdin.push(line), { connecting: false });
+    const answer = (models: unknown[]) => {
+      const asked = stdin
+        .map((line) => JSON.parse(line) as { type: string; request_id?: string })
+        .filter((line) => line.type === "control_request")
+        .at(-1);
+      conversation.onOutput({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: asked?.request_id,
+          response: { commands: [], models },
+        },
+      });
+    };
+    expect(stdin.filter((line) => line.includes('"initialize"'))).toHaveLength(1);
+    answer([
+      { value: "default" },
+      { value: "opus", resolvedModel: "claude-opus-4-7" },
+      { value: "sonnet" },
+    ]);
+    expect(reported).toEqual([["opus", "claude-opus-4-7", "sonnet"]]);
+    expect(conversation.askAgain()).toBe(true);
+    expect(stdin.filter((line) => line.includes('"initialize"'))).toHaveLength(2);
+    // An answer listing none reports nothing.
+    answer([]);
+    expect(reported).toHaveLength(1);
+  });
+});
