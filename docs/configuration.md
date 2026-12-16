@@ -389,9 +389,10 @@ telegram:
         talks-to: [playground] # optional: profiles its sessions may session_send to; default its own; the front desk always
         owner-terminal: true # optional: its sessions may post to your DM and answer @all; default false
         socket: /run/teleclaude/playground.sock # optional: the link's socket; default in the runtime folder
-        plan: main # optional: a custody plan (step 2)
-        model: sonnet # optional: what its sessions start on (step 2)
-        models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may use (step 2)
+        container: true # optional: its runner runs in a container (bypassPermissions); default false: the harness's sandbox, prompts relayed to you
+        plan: main # optional: the custody plan its runner takes, one of yours
+        model: sonnet # optional: what its sessions start on
+        models: { allow: ["claude-sonnet-*"], deny: [] } # optional: models it may run on; needs model
         digest: { at: "20:00", to: dm } # optional: a daily digest (step 3)
         apps: { max: 50, max-size: 20MiB } # optional: app quotas (step 4)
       lobby:
@@ -409,8 +410,9 @@ telegram:
   mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
   playground` (put it as the forced command of the key in `authorized_keys`).
 - **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
-- `plan`, `model`, `models`, `digest` and `apps` are read and checked now and used by the later
-  steps of the design.
+- **Its runner** hosts the profile's sessions: `teleclaude run --sandbox playground`, usually in a
+  container. [Sandboxes](sandboxes.md) says how to run one, and its config.
+- `digest` and `apps` are read and checked now and used by the later steps of the design.
 
 ## Target sessions
 

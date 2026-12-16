@@ -7437,7 +7437,7 @@ var require_public_api = __commonJS({
       return doc;
     }
     __name(parseDocument, "parseDocument");
-    function parse3(src, reviver, options2) {
+    function parse4(src, reviver, options2) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options2));
     }
-    __name(parse3, "parse");
+    __name(parse4, "parse");
     function stringify(value, replacer, options2) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7480,7 +7480,7 @@ var require_public_api = __commonJS({
       return new Document.Document(value, _replacer, options2).toString(options2);
     }
     __name(stringify, "stringify");
-    exports.parse = parse3;
+    exports.parse = parse4;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument;
     exports.stringify = stringify;
@@ -7545,7 +7545,7 @@ var require_filter = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.matchFilter = matchFilter;
-    exports.parse = parse3;
+    exports.parse = parse4;
     exports.preprocess = preprocess;
     var filterQueryCache = /* @__PURE__ */ new Map();
     function matchFilter(filter) {
@@ -7553,7 +7553,7 @@ var require_filter = __commonJS({
       const queries = Array.isArray(filter) ? filter : [filter];
       const key = queries.join(",");
       const predicate = (_a = filterQueryCache.get(key)) !== null && _a !== void 0 ? _a : (() => {
-        const parsed = parse3(queries);
+        const parsed = parse4(queries);
         const pred = compile(parsed);
         filterQueryCache.set(key, pred);
         return pred;
@@ -7561,10 +7561,10 @@ var require_filter = __commonJS({
       return (ctx) => predicate(ctx);
     }
     __name(matchFilter, "matchFilter");
-    function parse3(filter) {
+    function parse4(filter) {
       return Array.isArray(filter) ? filter.map((q) => q.split(":")) : [filter.split(":")];
     }
-    __name(parse3, "parse");
+    __name(parse4, "parse");
     function compile(parsed) {
       const preprocessed = parsed.flatMap((q) => check(q, preprocess(q)));
       const ltree = treeify(preprocessed);
@@ -11563,7 +11563,7 @@ var require_ms = __commonJS({
       options2 = options2 || {};
       var type = typeof val;
       if (type === "string" && val.length > 0) {
-        return parse3(val);
+        return parse4(val);
       } else if (type === "number" && isFinite(val)) {
         return options2.long ? fmtLong(val) : fmtShort(val);
       }
@@ -11571,7 +11571,7 @@ var require_ms = __commonJS({
         "val is not a non-empty string or a valid number. val=" + JSON.stringify(val)
       );
     };
-    function parse3(str) {
+    function parse4(str) {
       str = String(str);
       if (str.length > 100) {
         return;
@@ -11627,7 +11627,7 @@ var require_ms = __commonJS({
           return void 0;
       }
     }
-    __name(parse3, "parse");
+    __name(parse4, "parse");
     function fmtShort(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d) {
@@ -22810,7 +22810,7 @@ import path13 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
-var import_yaml = __toESM(require_dist(), 1);
+var import_yaml2 = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile as readFile2, stat } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
@@ -22918,7 +22918,7 @@ __name(parseRoleList, "parseRoleList");
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse3) {
+function collectUnknownKeys(parse4) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -22926,7 +22926,7 @@ function collectUnknownKeys(parse3) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse3(), warnings, scoped };
+    return { value: parse4(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -24511,6 +24511,73 @@ function isReactionEmoji(emoji) {
 __name(isReactionEmoji, "isReactionEmoji");
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
+  }
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
+}
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk) {
+    this.#buffer += chunk;
+    const values2 = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+      }
+      if (line !== "") {
+        values2.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values2;
+  }
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
+  }
+};
+function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch (error) {
+    throw new NdjsonError(`malformed JSON line: ${error.message}`);
+  }
+}
+__name(parseLine, "parseLine");
+
+// src/shared/custody.ts
+var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
 import { chmod, lstat, mkdir as mkdir2 } from "node:fs/promises";
@@ -24570,6 +24637,7 @@ var PROFILE_KEYS = [
   "talks-to",
   "owner-terminal",
   "front-desk",
+  "container",
   "plan",
   "model",
   "models",
@@ -24718,9 +24786,13 @@ function parseProfile(name, value, where, help) {
   });
   const instructions = help.instructions(profile, where);
   const githubApp = text2(profile["github-app"], `${where}.github-app`, help, APP_NAME);
-  const plan = text2(profile.plan, `${where}.plan`, help);
+  const plan = text2(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text2(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
+  const models = profile.models === void 0 || profile.models === null ? void 0 : parseModels(profile.models, `${where}.models`, help);
+  if (models !== void 0 && model === void 0) {
+    help.fail(`${where}: models needs model, the one its sessions start on`);
+  }
   return {
     name,
     // The front desk is one session, whoever it serves.
@@ -24732,9 +24804,10 @@ function parseProfile(name, value, where, help) {
     talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
+    container: flag2(profile.container, `${where}.container`, help),
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
-    ...profile.models !== void 0 && profile.models !== null && { models: parseModels(profile.models, `${where}.models`, help) },
+    ...models !== void 0 && { models },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -24925,11 +24998,11 @@ function describeTrusted(trusted) {
 __name(describeTrusted, "describeTrusted");
 var DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
 var SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
-function relayCommand(ssh, bot) {
-  return `${ssh.command} relay ${bot}`;
+function relayCommand(ssh, bot, sandbox) {
+  return `${ssh.command} relay ${bot}${sandbox === void 0 ? "" : ` --sandbox ${sandbox}`}`;
 }
 __name(relayCommand, "relayCommand");
-function sshArgs(ssh, bot) {
+function sshArgs(ssh, bot, sandbox) {
   return [
     "-T",
     "-o",
@@ -24937,7 +25010,7 @@ function sshArgs(ssh, bot) {
     "-o",
     "ServerAliveInterval=30",
     ssh.destination,
-    relayCommand(ssh, bot)
+    relayCommand(ssh, bot, sandbox)
   ];
 }
 __name(sshArgs, "sshArgs");
@@ -25744,7 +25817,7 @@ async function loadConfig(file = defaultConfigPath()) {
 }
 __name(loadConfig, "loadConfig");
 async function loadClientConfig(file = defaultConfigPath(), env = process.env) {
-  if (env.TELECLAUDE_SOCKET) {
+  if (env.TELECLAUDE_SOCKET || env.TELECLAUDE_SANDBOX && env.TELECLAUDE_SSH) {
     try {
       await stat(file);
     } catch {
@@ -25757,7 +25830,7 @@ __name(loadClientConfig, "loadClientConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(managed.text);
+    raw = (0, import_yaml2.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -25823,7 +25896,7 @@ function parseConfigBody(text5, source, managed, options2) {
   const readSettings = options2.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text5);
+    raw = (0, import_yaml2.parse)(text5);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -26737,7 +26810,12 @@ function parseFacts(value, where) {
 __name(parseFacts, "parseFacts");
 function withRemoteFromEnv(config, env = process.env) {
   const socket = env.TELECLAUDE_SOCKET;
-  if (socket === void 0 || socket === "") {
+  const sandbox = env.TELECLAUDE_SANDBOX;
+  if (sandbox !== void 0 && sandbox !== "" && !/^[a-z][a-z0-9-]{0,31}$/.test(sandbox)) {
+    throw new ConfigError("TELECLAUDE_SANDBOX must name a sandbox profile");
+  }
+  const ssh = sandbox === void 0 || sandbox === "" || socket !== void 0 && socket !== "" ? void 0 : env.TELECLAUDE_SSH;
+  if ((socket === void 0 || socket === "") && (ssh === void 0 || ssh === "")) {
     if (config === void 0) {
       throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
     }
@@ -26745,16 +26823,23 @@ function withRemoteFromEnv(config, env = process.env) {
   }
   const named = env.TELECLAUDE_BOT;
   if (named === void 0 || named === "") {
-    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+    throw new ConfigError(
+      `${ssh === void 0 ? "TELECLAUDE_SOCKET" : "TELECLAUDE_SSH"} needs TELECLAUDE_BOT, the bot's name`
+    );
   }
   const environment = named.startsWith("test:") ? "test" : "production";
   const name = environment === "test" ? named.slice(5) : named;
   if (!BOT_NAME.test(name)) {
     throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
   }
-  const bot = remoteBot(environment, name, {
-    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET")
-  });
+  const remote = ssh !== void 0 && ssh !== "" ? {
+    ssh: parseSshRemote(ssh, env.TELECLAUDE_SSH_COMMAND || void 0, "TELECLAUDE_SSH"),
+    sandbox
+  } : {
+    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
+    ...sandbox !== void 0 && sandbox !== "" && { sandbox }
+  };
+  const bot = remoteBot(environment, name, remote);
   const bots = new Map(config?.bots ?? []);
   bots.set(bot.name, bot);
   return {
@@ -27002,9 +27087,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse3) {
+function asConfigError(parse4) {
   try {
-    return parse3();
+    return parse4();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -28601,7 +28686,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text5);
+    raw = (0, import_yaml2.parse)(text5);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -29320,67 +29405,6 @@ __name(removeLauncher, "removeLauncher");
 // src/shared/client.ts
 import { connect } from "node:net";
 
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk) {
-    this.#buffer += chunk;
-    const values2 = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values2.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values2;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error) {
-    throw new NdjsonError(`malformed JSON line: ${error.message}`);
-  }
-}
-__name(parseLine, "parseLine");
-
 // src/shared/extension-channel.ts
 var MAX_CHANNEL_PAYLOAD = 64 * 1024;
 
@@ -29878,7 +29902,7 @@ function harnessOf(env) {
 }
 __name(harnessOf, "harnessOf");
 function modeOf(env) {
-  if (env.TELECLAUDE_RUNNER === "1") {
+  if (env.TELECLAUDE_RUNNER === "1" || env.TELECLAUDE_RUNNER === "sandbox") {
     return "headless";
   }
   if (env.CLAUDE_CODE_ENVIRONMENT_KIND === "bridge") {
@@ -30760,6 +30784,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
+        ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -31927,7 +31952,7 @@ function historyRange(options2, now = Date.now()) {
 __name(historyRange, "historyRange");
 
 // src/shared/project.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 var FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 function parseProjectFile(text5, where, baseDir) {
@@ -31941,7 +31966,7 @@ function parseProjectFile(text5, where, baseDir) {
   if (match !== null) {
     let front;
     try {
-      front = (0, import_yaml2.parse)(match[1] ?? "");
+      front = (0, import_yaml3.parse)(match[1] ?? "");
     } catch (error) {
       throw new ConfigError(
         `${where}: the frontmatter is not valid YAML: ${error.message}`
@@ -32060,7 +32085,7 @@ function localIdentity() {
 __name(localIdentity, "localIdentity");
 var MAX_STDERR = 4096;
 async function connectOverSsh(ssh, bot, deps = {}) {
-  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot));
+  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot, deps.sandbox));
   const { stdin, stdout, stderr } = child;
   if (stdin === null || stdout === null) {
     child.kill();
@@ -32088,7 +32113,11 @@ async function connectOverSsh(ssh, bot, deps = {}) {
   const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
-    await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    if (deps.sandbox === void 0) {
+      await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    } else {
+      await connection.request({ type: "health", sessionId: "auth" });
+    }
   } catch (error) {
     connection.close();
     if (error instanceof SwitchboardError) {
@@ -32136,11 +32165,14 @@ function targetPaths(bot) {
 __name(targetPaths, "targetPaths");
 async function connectToBot(bot, deps = {}) {
   if (bot.remote?.ssh !== void 0) {
-    return connectOverSsh(bot.remote.ssh, bot.name, deps);
+    return connectOverSsh(bot.remote.ssh, bot.name, {
+      ...deps,
+      ...bot.remote.sandbox !== void 0 && { sandbox: bot.remote.sandbox }
+    });
   }
   const socket = targetPaths(bot).socket;
   const connection = await SwitchboardConnection.connect(socket);
-  if (bot.remote !== void 0) {
+  if (bot.remote !== void 0 && bot.remote.sandbox === void 0) {
     try {
       await proveUser(connection, socket, deps.relay === true);
     } catch (error) {
@@ -34390,7 +34422,7 @@ async function main() {
         ok: false,
         bot: target2.bot.name,
         error: "restart-failed",
-        message: target2.bot.remote.ssh !== void 0 ? `${target2.bot.name}'s switchboard runs on another host (${target2.bot.remote.ssh.destination}): restart it there` : `${target2.bot.name}'s switchboard is another user's: only they restart it`
+        message: target2.bot.remote.ssh !== void 0 ? `${target2.bot.name}'s switchboard runs on another host (${target2.bot.remote.ssh.destination}): restart it there` : target2.bot.remote.sandbox !== void 0 ? `${target2.bot.name}'s switchboard is the owner's: a sandbox never restarts it` : `${target2.bot.name}'s switchboard is another user's: only they restart it`
       });
       return 1;
     }
@@ -34480,7 +34512,7 @@ async function main() {
   try {
     const downloadDir = body.type === "download" ? body.dir : void 0;
     const original = body;
-    const sameHost = target.bot.remote !== void 0 && target.bot.remote.ssh === void 0;
+    const sameHost = target.bot.remote !== void 0 && target.bot.remote.ssh === void 0 && target.bot.remote.sandbox === void 0;
     if (target.bot.remote !== void 0) {
       body = await asContents(connection, body, sameHost);
     }
@@ -34501,7 +34533,7 @@ async function main() {
         path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path)
       };
     }
-    if (target.bot.remote?.ssh !== void 0 && reply.handOff !== void 0) {
+    if ((target.bot.remote?.ssh !== void 0 || target.bot.remote?.sandbox !== void 0) && reply.handOff !== void 0) {
       reply.handOff = await fetchHandOff(
         connection,
         body.sessionId,

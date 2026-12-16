@@ -7437,7 +7437,7 @@ var require_public_api = __commonJS({
       return doc;
     }
     __name(parseDocument, "parseDocument");
-    function parse3(src, reviver, options) {
+    function parse4(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
-    __name(parse3, "parse");
+    __name(parse4, "parse");
     function stringify(value, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7480,7 +7480,7 @@ var require_public_api = __commonJS({
       return new Document.Document(value, _replacer, options).toString(options);
     }
     __name(stringify, "stringify");
-    exports.parse = parse3;
+    exports.parse = parse4;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument;
     exports.stringify = stringify;
@@ -7608,7 +7608,7 @@ function parseLine(line) {
 __name(parseLine, "parseLine");
 
 // src/shared/config.ts
-var import_yaml = __toESM(require_dist(), 1);
+var import_yaml2 = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7654,7 +7654,7 @@ var DEFAULT_ROLES = {
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse3) {
+function collectUnknownKeys(parse4) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -7662,7 +7662,7 @@ function collectUnknownKeys(parse3) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse3(), warnings, scoped };
+    return { value: parse4(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -8881,6 +8881,10 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 // src/shared/paths.ts
 import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir } from "node:fs/promises";
@@ -8940,6 +8944,7 @@ var PROFILE_KEYS = [
   "talks-to",
   "owner-terminal",
   "front-desk",
+  "container",
   "plan",
   "model",
   "models",
@@ -9088,9 +9093,13 @@ function parseProfile(name, value, where, help) {
   });
   const instructions = help.instructions(profile, where);
   const githubApp = text2(profile["github-app"], `${where}.github-app`, help, APP_NAME);
-  const plan = text2(profile.plan, `${where}.plan`, help);
+  const plan = text2(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text2(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
+  const models = profile.models === void 0 || profile.models === null ? void 0 : parseModels(profile.models, `${where}.models`, help);
+  if (models !== void 0 && model === void 0) {
+    help.fail(`${where}: models needs model, the one its sessions start on`);
+  }
   return {
     name,
     // The front desk is one session, whoever it serves.
@@ -9102,9 +9111,10 @@ function parseProfile(name, value, where, help) {
     talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
+    container: flag2(profile.container, `${where}.container`, help),
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
-    ...profile.models !== void 0 && profile.models !== null && { models: parseModels(profile.models, `${where}.models`, help) },
+    ...models !== void 0 && { models },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -9291,11 +9301,11 @@ function thisHostName(name) {
 __name(thisHostName, "thisHostName");
 var DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
 var SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
-function relayCommand(ssh, bot) {
-  return `${ssh.command} relay ${bot}`;
+function relayCommand(ssh, bot, sandbox) {
+  return `${ssh.command} relay ${bot}${sandbox === void 0 ? "" : ` --sandbox ${sandbox}`}`;
 }
 __name(relayCommand, "relayCommand");
-function sshArgs(ssh, bot) {
+function sshArgs(ssh, bot, sandbox) {
   return [
     "-T",
     "-o",
@@ -9303,7 +9313,7 @@ function sshArgs(ssh, bot) {
     "-o",
     "ServerAliveInterval=30",
     ssh.destination,
-    relayCommand(ssh, bot)
+    relayCommand(ssh, bot, sandbox)
   ];
 }
 __name(sshArgs, "sshArgs");
@@ -9860,7 +9870,7 @@ async function loadConfig(file = defaultConfigPath()) {
 }
 __name(loadConfig, "loadConfig");
 async function loadClientConfig(file = defaultConfigPath(), env = process.env) {
-  if (env.TELECLAUDE_SOCKET) {
+  if (env.TELECLAUDE_SOCKET || env.TELECLAUDE_SANDBOX && env.TELECLAUDE_SSH) {
     try {
       await stat(file);
     } catch {
@@ -9873,7 +9883,7 @@ __name(loadClientConfig, "loadClientConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(managed.text);
+    raw = (0, import_yaml2.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -9939,7 +9949,7 @@ function parseConfigBody(text4, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -10853,7 +10863,12 @@ function parseFacts(value, where) {
 __name(parseFacts, "parseFacts");
 function withRemoteFromEnv(config, env = process.env) {
   const socket = env.TELECLAUDE_SOCKET;
-  if (socket === void 0 || socket === "") {
+  const sandbox = env.TELECLAUDE_SANDBOX;
+  if (sandbox !== void 0 && sandbox !== "" && !/^[a-z][a-z0-9-]{0,31}$/.test(sandbox)) {
+    throw new ConfigError("TELECLAUDE_SANDBOX must name a sandbox profile");
+  }
+  const ssh = sandbox === void 0 || sandbox === "" || socket !== void 0 && socket !== "" ? void 0 : env.TELECLAUDE_SSH;
+  if ((socket === void 0 || socket === "") && (ssh === void 0 || ssh === "")) {
     if (config === void 0) {
       throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
     }
@@ -10861,16 +10876,23 @@ function withRemoteFromEnv(config, env = process.env) {
   }
   const named = env.TELECLAUDE_BOT;
   if (named === void 0 || named === "") {
-    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+    throw new ConfigError(
+      `${ssh === void 0 ? "TELECLAUDE_SOCKET" : "TELECLAUDE_SSH"} needs TELECLAUDE_BOT, the bot's name`
+    );
   }
   const environment = named.startsWith("test:") ? "test" : "production";
   const name = environment === "test" ? named.slice(5) : named;
   if (!BOT_NAME.test(name)) {
     throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
   }
-  const bot = remoteBot(environment, name, {
-    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET")
-  });
+  const remote = ssh !== void 0 && ssh !== "" ? {
+    ssh: parseSshRemote(ssh, env.TELECLAUDE_SSH_COMMAND || void 0, "TELECLAUDE_SSH"),
+    sandbox
+  } : {
+    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
+    ...sandbox !== void 0 && sandbox !== "" && { sandbox }
+  };
+  const bot = remoteBot(environment, name, remote);
   const bots = new Map(config?.bots ?? []);
   bots.set(bot.name, bot);
   return {
@@ -11118,9 +11140,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse3) {
+function asConfigError(parse4) {
   try {
-    return parse3();
+    return parse4();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -12717,7 +12739,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -13324,6 +13346,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
+        ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -13798,7 +13821,7 @@ function realLegacyHost() {
 __name(realLegacyHost, "realLegacyHost");
 
 // src/shared/project.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 // src/shared/ssh-relay.ts
@@ -13812,7 +13835,7 @@ function localIdentity() {
 __name(localIdentity, "localIdentity");
 var MAX_STDERR = 4096;
 async function connectOverSsh(ssh, bot, deps = {}) {
-  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot));
+  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot, deps.sandbox));
   const { stdin, stdout, stderr } = child;
   if (stdin === null || stdout === null) {
     child.kill();
@@ -13840,7 +13863,11 @@ async function connectOverSsh(ssh, bot, deps = {}) {
   const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
-    await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    if (deps.sandbox === void 0) {
+      await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    } else {
+      await connection.request({ type: "health", sessionId: "auth" });
+    }
   } catch (error) {
     connection.close();
     if (error instanceof SwitchboardError) {
@@ -13939,11 +13966,14 @@ function targetPaths(bot) {
 __name(targetPaths, "targetPaths");
 async function connectToBot(bot, deps = {}) {
   if (bot.remote?.ssh !== void 0) {
-    return connectOverSsh(bot.remote.ssh, bot.name, deps);
+    return connectOverSsh(bot.remote.ssh, bot.name, {
+      ...deps,
+      ...bot.remote.sandbox !== void 0 && { sandbox: bot.remote.sandbox }
+    });
   }
   const socket = targetPaths(bot).socket;
   const connection = await SwitchboardConnection.connect(socket);
-  if (bot.remote !== void 0) {
+  if (bot.remote !== void 0 && bot.remote.sandbox === void 0) {
     try {
       await proveUser(connection, socket, deps.relay === true);
     } catch (error) {

@@ -7437,7 +7437,7 @@ var require_public_api = __commonJS({
       return doc;
     }
     __name(parseDocument3, "parseDocument");
-    function parse2(src, reviver, options) {
+    function parse3(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
-    __name(parse2, "parse");
+    __name(parse3, "parse");
     function stringify(value2, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7480,7 +7480,7 @@ var require_public_api = __commonJS({
       return new Document.Document(value2, _replacer, options).toString(options);
     }
     __name(stringify, "stringify");
-    exports.parse = parse2;
+    exports.parse = parse3;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument3;
     exports.stringify = stringify;
@@ -8454,12 +8454,12 @@ function resultPage(title, lines, link) {
 __name(resultPage, "resultPage");
 
 // extensions/github/config-edit.ts
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { readFile as readFile2 } from "node:fs/promises";
 
 // src/shared/config.ts
 import { readFileSync, statSync } from "node:fs";
-var import_yaml = __toESM(require_dist(), 1);
+var import_yaml2 = __toESM(require_dist(), 1);
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -8503,7 +8503,7 @@ var DEFAULT_ROLES = {
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse2) {
+function collectUnknownKeys(parse3) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -8511,7 +8511,7 @@ function collectUnknownKeys(parse2) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse2(), warnings, scoped };
+    return { value: parse3(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -9730,6 +9730,15 @@ function isReactionEmoji(emoji) {
 }
 __name(isReactionEmoji, "isReactionEmoji");
 
+// src/shared/custody.ts
+var import_yaml = __toESM(require_dist(), 1);
+
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+
+// src/shared/custody.ts
+var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 // src/shared/sandboxes.ts
 var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -9745,6 +9754,7 @@ var PROFILE_KEYS = [
   "talks-to",
   "owner-terminal",
   "front-desk",
+  "container",
   "plan",
   "model",
   "models",
@@ -9893,9 +9903,13 @@ function parseProfile(name, value2, where, help) {
   });
   const instructions = help.instructions(profile, where);
   const githubApp = text2(profile["github-app"], `${where}.github-app`, help, APP_NAME2);
-  const plan = text2(profile.plan, `${where}.plan`, help);
+  const plan = text2(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text2(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
+  const models = profile.models === void 0 || profile.models === null ? void 0 : parseModels(profile.models, `${where}.models`, help);
+  if (models !== void 0 && model === void 0) {
+    help.fail(`${where}: models needs model, the one its sessions start on`);
+  }
   return {
     name,
     // The front desk is one session, whoever it serves.
@@ -9907,9 +9921,10 @@ function parseProfile(name, value2, where, help) {
     talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
+    container: flag2(profile.container, `${where}.container`, help),
     ...plan !== void 0 && { plan },
     ...model !== void 0 && { model },
-    ...profile.models !== void 0 && profile.models !== null && { models: parseModels(profile.models, `${where}.models`, help) },
+    ...models !== void 0 && { models },
     ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
     ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps2(profile.apps, `${where}.apps`, help) },
     ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
@@ -10528,7 +10543,7 @@ var OLD_DELEGATE_MODES = {
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(managed.text);
+    raw = (0, import_yaml2.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -10578,7 +10593,7 @@ function parseConfigBody(text4, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -11684,9 +11699,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse2) {
+function asConfigError(parse3) {
   try {
-    return parse2();
+    return parse3();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -13283,7 +13298,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -13360,7 +13375,7 @@ function checkRouteRoles(bot, where) {
 __name(checkRouteRoles, "checkRouteRoles");
 
 // src/shared/config-edit.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 import { randomBytes } from "node:crypto";
 import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path2 from "node:path";
@@ -13407,7 +13422,7 @@ __name(writeExclusive, "writeExclusive");
 async function readConfigDocument(file) {
   const original = await readFile(file, "utf8");
   const info = await stat(file);
-  const doc = (0, import_yaml2.parseDocument)(original, { keepSourceTokens: false });
+  const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
@@ -13443,14 +13458,14 @@ __name(writeConfigEdit, "writeConfigEdit");
 
 // extensions/github/config-edit.ts
 async function configuredAppNames(file, section) {
-  const doc = (0, import_yaml3.parseDocument)(await readFile2(file, "utf8"));
+  const doc = (0, import_yaml4.parseDocument)(await readFile2(file, "utf8"));
   const access = accessPath(doc.getIn(section, true), section);
   const apps = doc.getIn([...access, "apps"], true);
-  return (0, import_yaml3.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
+  return (0, import_yaml4.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
 }
 __name(configuredAppNames, "configuredAppNames");
 function nameOf(item) {
-  if (!(0, import_yaml3.isMap)(item)) {
+  if (!(0, import_yaml4.isMap)(item)) {
     return [];
   }
   const name = item.get("name");
@@ -13458,13 +13473,13 @@ function nameOf(item) {
 }
 __name(nameOf, "nameOf");
 function accessPath(bot, section) {
-  if (!(0, import_yaml3.isMap)(bot)) {
+  if (!(0, import_yaml4.isMap)(bot)) {
     throw new ConfigEditError(
       `${section.join(".")} isn't in the config file (a bot from managed-bots.yaml can't take Apps)`
     );
   }
   const legacy = bot.get("github", true);
-  if (legacy !== void 0 && legacy !== null && !((0, import_yaml3.isScalar)(legacy) && legacy.value === null)) {
+  if (legacy !== void 0 && legacy !== null && !((0, import_yaml4.isScalar)(legacy) && legacy.value === null)) {
     return [...section, "github"];
   }
   return [...section, "extensions", "github"];
@@ -13482,11 +13497,11 @@ function check(text4, file, section) {
   if (invalid !== void 0) {
     throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
   }
-  const doc = (0, import_yaml3.parseDocument)(text4);
+  const doc = (0, import_yaml4.parseDocument)(text4);
   const at = accessPath(doc.getIn(section, true), section);
   const node = doc.getIn(at, true);
   try {
-    parseGithubAccess((0, import_yaml3.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
+    parseGithubAccess((0, import_yaml4.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
   } catch (error) {
     throw new ConfigEditError(
       `the bot's GitHub section wouldn't load: ${error.message}`
@@ -13499,14 +13514,14 @@ async function addGithubApp(input) {
   const { original, mode, doc } = await readConfigDocument(file);
   const access = accessPath(doc.getIn(section, true), section);
   const accessNode = doc.getIn(access, true);
-  if (accessNode !== void 0 && !(0, import_yaml3.isMap)(accessNode)) {
+  if (accessNode !== void 0 && !(0, import_yaml4.isMap)(accessNode)) {
     doc.setIn(access, doc.createNode({}));
   }
   const apps = doc.getIn([...access, "apps"], true);
-  if (apps !== void 0 && apps !== null && !(0, import_yaml3.isSeq)(apps)) {
+  if (apps !== void 0 && apps !== null && !(0, import_yaml4.isSeq)(apps)) {
     throw new ConfigEditError(`${[...access, "apps"].join(".")} isn't a list; fix it first`);
   }
-  if ((0, import_yaml3.isSeq)(apps)) {
+  if ((0, import_yaml4.isSeq)(apps)) {
     if (apps.items.some((item) => nameOf(item).includes(entry.name))) {
       throw new ConfigEditError(`the bot already has a GitHub App named ${entry.name}`);
     }
@@ -13517,9 +13532,9 @@ async function addGithubApp(input) {
   let webhookSecret = "none";
   if (input.webhookSecretFile !== void 0) {
     const webhooks = doc.getIn([...section, "webhooks"], true);
-    if ((0, import_yaml3.isMap)(webhooks)) {
+    if ((0, import_yaml4.isMap)(webhooks)) {
       const github = webhooks.get("github", true);
-      if (github === void 0 || github === null || (0, import_yaml3.isScalar)(github) && github.value === null) {
+      if (github === void 0 || github === null || (0, import_yaml4.isScalar)(github) && github.value === null) {
         doc.setIn(
           [...section, "webhooks", "github"],
           doc.createNode({ "secret-file": input.webhookSecretFile })

@@ -106,6 +106,8 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
   [Widgets](docs/widgets.md).
 - **Inline mode:** `@bot <query>` in any chat, answered from the config. [Inline mode](docs/inline.md).
 - **Managed bots:** create bots from a session through a manager bot. [Managed bots](docs/managed-bots.md).
+- **Sandboxes:** people you let build with the bot, each with a session of their own in a container.
+  [Sandboxes](docs/sandboxes.md).
 
 ### Operations
 
