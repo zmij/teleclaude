@@ -216,6 +216,9 @@ people, the owner's other topics) still arrives as teleclaude events and is answ
 tools, as described above. When the owner's chat has topics, only your own topic is the
 terminal: as the front desk (the session that gets what no rule routes elsewhere; see below),
 General and the owner's messages outside any topic arrive as teleclaude events too. The owner's `/stop` interrupts your current turn.
+The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reload_plugins` and
+`/reload_skills` are the wrapper's and never reach you; when the owner asks to install or manage
+plugins from the chat, point them there.
 
 ## On another OS user's sidecar
 

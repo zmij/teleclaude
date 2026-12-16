@@ -1620,6 +1620,89 @@ describe("sidecar with Telegram, store and sessions", () => {
     expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "help", "status"]);
   });
 
+  it("lists the wrapper's harness commands in the owner's menu while a wrapper takes them", async () => {
+    await attachedSession("a");
+    await request({
+      type: "commands",
+      sessionId: "a",
+      commands: { plugin: { description: "The project's own /plugin" } },
+    });
+    const ownerMenu = () =>
+      telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands ?? [];
+    await vi.waitFor(() => expect(ownerMenu()).toContain("plugin"));
+    telegram.menus.length = 0;
+    // A wrapper that doesn't take them changes nothing.
+    const plain = await SidecarConnection.connect(socketPath);
+    connections.push(plain);
+    await plain.request({ type: "wrap", sessionId: "a", name: "a" });
+    expect(telegram.menus).toEqual([]);
+
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
+    // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
+    expect(ownerMenu().slice(-3)).toEqual(["budget_alert", "reload_plugins", "reload_skills"]);
+    expect(ownerMenu().filter((command) => command === "plugin")).toHaveLength(1);
+    for (const menu of telegram.menus.filter((entry) => entry.scope !== `chat:${OWNER}`)) {
+      expect(menu.commands).not.toContain("reload_plugins");
+    }
+
+    // Once no wrapper takes them, they leave the menu.
+    telegram.menus.length = 0;
+    wrapper.close();
+    await vi.waitFor(() => expect(telegram.menus.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(ownerMenu()).not.toContain("reload_plugins"));
+  });
+
+  it("deletes the owner's message with a secret for the session's wrapper, and blanks it in the store", async () => {
+    await attachedSession("a");
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    const wrapped: SessionEvent[] = [];
+    wrapper.onEvent((event) => wrapped.push(event));
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    const secret = dm(OWNER, "sk-FAKE-secret");
+    await telegram.receive(secret);
+    await vi.waitFor(() =>
+      expect(wrapped.some((e) => e.type === "message" && e.text === "sk-FAKE-secret")).toBe(true),
+    );
+    const text = () => {
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      try {
+        return db
+          .prepare("SELECT text, deleted_at FROM messages WHERE chat_id = ? AND message_id = ?")
+          .get(OWNER, secret.message_id) as { text: string | null; deleted_at: number | null };
+      } finally {
+        db.close();
+      }
+    };
+    expect(text().text).toBe("sk-FAKE-secret");
+
+    // Only the session's wrapper, only the owner's messages.
+    await expect(
+      request({ type: "wrap-redact", sessionId: "a", messageId: secret.message_id }),
+    ).rejects.toThrow(/only the session's wrapper/);
+    const other = dm(FRIEND, "not the owner's");
+    await telegram.receive(other);
+    await expect(
+      wrapper.request({ type: "wrap-redact", sessionId: "a", messageId: other.message_id }),
+    ).rejects.toThrow(/not one of the owner's messages/);
+
+    await wrapper.request({ type: "wrap-redact", sessionId: "a", messageId: secret.message_id });
+    expect(telegram.apiCalls).toContainEqual({
+      method: "deleteMessage",
+      params: { chat_id: OWNER, message_id: secret.message_id },
+    });
+    expect(text().text).toBeNull();
+    expect(text().deleted_at).not.toBeNull();
+    expect(
+      store
+        .history({ chatId: OWNER, range: { kind: "last", count: 20 }, limit: 20 })
+        .messages.some((m) => m.text?.includes("sk-FAKE-secret")),
+    ).toBe(false);
+  });
+
   it("refuses project commands that clash with teleclaude's own", async () => {
     await attachedSession("a");
     await expect(

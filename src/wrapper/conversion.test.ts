@@ -111,6 +111,14 @@ class FakeOut implements TelegramOut {
     this.calls.push(`transcribe ${messageId}`);
     return this.transcript;
   }
+
+  /** Whether redact succeeds. */
+  redacts = true;
+
+  async redact(messageId: number): Promise<boolean> {
+    this.calls.push(`redact ${messageId}`);
+    return this.redacts;
+  }
 }
 
 /** A clock and timers moved by hand. */
@@ -260,7 +268,7 @@ describe("Conversation: harness commands", () => {
     expect(stdin).toEqual([]);
     expect(out.sent[0]?.text).toMatch(/^Installed plugins:/);
     expect(out.sent[1]?.text).toBe(
-      "✓ notes@acme enabled.\nThe session uses it once its plugins are reloaded.",
+      "✓ notes@acme enabled.\nThe session sees the change once its plugins are reloaded.",
     );
     // Its Reload button reloads the session's plugins.
     const reload = out.sent[1]?.buttons?.[0]?.[0];
@@ -282,6 +290,89 @@ describe("Conversation: harness commands", () => {
     expect(out.edits.at(-1)?.id).toBe(menu?.id);
     expect(out.edits.at(-1)?.text).toMatch(/^notes@acme\nVersion: 1\.2\.0/);
     expect(stdin).toEqual([]);
+  });
+
+  it("installs, searches and manages marketplaces itself: nothing reaches claude", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const { out, stdin, conversation } = setup("line", false, cli);
+    const plugin = (args: string) =>
+      conversation.onOwnerMessage(owner(`/plugin ${args}`, { command: { name: "plugin", args } }));
+    await plugin("install tool1 local");
+    await plugin("marketplace");
+    await plugin("marketplace add acme/more");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(cli.calls).toContainEqual([
+      "plugin",
+      "install",
+      "tool1@acme",
+      "--scope",
+      "local",
+      "--json",
+    ]);
+    // /plugin install opens the menu at the plugin's page, with Reload plugins.
+    const installed = out.sent.find((m) => m.text.startsWith("✓ tool1@acme installed (local)."));
+    expect(installed?.text).toContain("tool1@acme\nVersion: 1.0.0");
+    expect(installed?.buttons?.flat().map((b) => b.text)).toContain("Reload plugins");
+    expect(out.sent.some((m) => /^Marketplaces:\n• acme \(acme\/plugins\)/.test(m.text))).toBe(
+      true,
+    );
+    expect(cli.calls).toContainEqual(["plugin", "marketplace", "add", "acme/more"]);
+    await plugin("search linting");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(out.sent.at(-1)?.text).toMatch(/^Plugins matching “linting”: 1 to install/);
+    expect(stdin).toEqual([]);
+  });
+
+  it("takes a plugin's secret option from the owner's message, deletes it, and never gives it to claude", async () => {
+    const cli = new FakeCli(PLUGINS, [
+      {
+        pluginId: "svc@acme",
+        name: "svc",
+        marketplaceName: "acme",
+        options: { apiKey: { type: "string", title: "API key", required: true, sensitive: true } },
+      },
+    ]);
+    const { out, stdin, conversation } = setup("line", false, cli);
+    await conversation.onOwnerMessage(
+      owner("/plugin install svc", { command: { name: "plugin", args: "install svc" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(out.sent.at(-1)?.text).toContain("API key (required)");
+    await conversation.onOwnerMessage(owner("sk-FAKE-secret", { messageId: 77 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(out.calls).toContain("redact 77");
+    expect(cli.options.get("svc@acme")?.values.get("apiKey")).toBe("sk-FAKE-secret");
+    expect(stdin).toEqual([]);
+    expect(out.sent.some((m) => m.text.includes("sk-FAKE-secret"))).toBe(false);
+    expect(out.edits.some((m) => m.text.includes("sk-FAKE-secret"))).toBe(false);
+    // Once nothing is asked, the owner's messages are claude's again.
+    await conversation.onOwnerMessage(owner("hello"));
+    expect(stdin).toEqual([userLine("hello")]);
+  });
+
+  it("tells the owner when a secret's message could not be deleted", async () => {
+    const cli = new FakeCli(PLUGINS, [
+      {
+        pluginId: "svc@acme",
+        name: "svc",
+        marketplaceName: "acme",
+        options: { apiKey: { type: "string", title: "API key", sensitive: true } },
+      },
+    ]);
+    const { out, conversation } = setup("line", false, cli);
+    out.redacts = false;
+    await conversation.onOwnerMessage(
+      owner("/plugin install svc", { command: { name: "plugin", args: "install svc" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.onOwnerMessage(owner("sk-FAKE-secret", { messageId: 78 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toContain(
+      "⚠️ The message with the secret could not be deleted from the chat: delete it yourself.",
+    );
   });
 
   it("says plugin commands aren't available without the CLI, and shows usage", async () => {

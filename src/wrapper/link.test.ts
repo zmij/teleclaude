@@ -74,6 +74,7 @@ function setup(
     chatId: 7,
   },
   refuseSends = 0,
+  harness = false,
 ) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
@@ -103,6 +104,7 @@ function setup(
       onMessage: (message) => messages.push(message),
       onDraftStopped: (draftId) => stops.push(draftId),
       onPress: (event) => presses.push(event),
+      ...(harness && { harness }),
     },
   );
   const controller = new AbortController();
@@ -118,6 +120,20 @@ const message: OwnerMessage = {
 };
 
 describe("SidecarLink", () => {
+  it("says on wrap that it takes the harness commands, when it does", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7 }, 0, true);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "wrap",
+      sessionId: "s1",
+      name: "project",
+      harness: true,
+    });
+    controller.abort();
+    await running;
+  });
+
   it("wraps the session once its id is known, then passes the owner's messages on", async () => {
     const { link, connections, messages, controller, running } = setup();
     expect(connections).toHaveLength(0);

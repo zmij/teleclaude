@@ -862,6 +862,11 @@ type RequestKind =
       name: string;
       /** The lifetime its config gives a spawn that names none (`spawn.default`). */
       spawnDefault?: SpawnLifetime;
+      /**
+       * The wrapper takes the harness commands ({@link WRAPPER_COMMANDS}):
+       * the owner's chat's command menu lists them while it is wrapped.
+       */
+      harness?: boolean;
     }
   /**
    * The wrapper's coarse status, shown in the session topic's name (where the
@@ -878,6 +883,14 @@ type RequestKind =
    * Only the session's wrapper.
    */
   | { id: number; type: "wrap-check"; sessionId: string; notify?: boolean }
+  /**
+   * The owner's message in the wrapped session's chat (or topic) held a
+   * secret (a plugin's sensitive option, which the wrapper hands only to
+   * Claude Code's CLI): the sidecar deletes it from Telegram and blanks its
+   * text in the store, so no history shows it. Only the session's wrapper,
+   * only the owner's messages in its own chat or topic.
+   */
+  | { id: number; type: "wrap-redact"; sessionId: string; messageId: number }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /**
@@ -1826,6 +1839,18 @@ export interface HistoryResult {
 
 /** Telegram allows this many commands in a menu. */
 export const MAX_SESSION_COMMANDS = 50;
+
+/**
+ * The harness commands the headless wrapper takes in the owner's chat
+ * (src/wrapper/harness-commands.ts): the owner's chat's command menu lists
+ * them while a wrapper that takes them (`wrap` with `harness`) is linked.
+ * The sidecar holds the list, so a wrapper can't put other words in the menu.
+ */
+export const WRAPPER_COMMANDS: readonly { command: string; description: string }[] = [
+  { command: "plugin", description: "Plugins and marketplaces (wrapped session)" },
+  { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
+  { command: "reload_skills", description: "Reload the session's skills (wrapped session)" },
+];
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
 /** The shortest deadline a multicast takes: one second. */
@@ -2949,13 +2974,24 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       ) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
       }
+      if (record.harness !== undefined && typeof record.harness !== "boolean") {
+        throw new ProtocolError("harness must be a boolean");
+      }
       return {
         id,
         type,
         sessionId,
         name: field(record, "name", LIMITS.label),
         ...(spawnDefault !== undefined && { spawnDefault: spawnDefault as SpawnLifetime }),
+        ...(record.harness === true && { harness: true }),
       };
+    }
+    case "wrap-redact": {
+      const { messageId } = record;
+      if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+        throw new ProtocolError("messageId must be a positive whole number");
+      }
+      return { id, type, sessionId, messageId };
     }
     case "wrap-check": {
       const { notify } = record;
