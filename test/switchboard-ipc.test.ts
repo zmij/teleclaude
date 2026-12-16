@@ -2663,7 +2663,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     expect(texts(b.events)).toEqual([]);
   });
 
-  it("rule 3: the owner's press goes to the message's creator, a vote to the poll's", async () => {
+  it("rule 3: the owner's press goes to the message's origin session, a vote to the poll's", async () => {
     await start();
     const { a, b } = await two();
     const id = await sent("b", OWNER_CHAT, "pick one");
@@ -2800,7 +2800,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         ["to beta's", { session: "beta", reason: "offline" }],
       ]),
     );
-    // Presses for an away creator are held all the same.
+    // Presses for an away origin session are held all the same.
     server.notifyAttached({
       type: "button-press",
       chatId: OWNER_CHAT,

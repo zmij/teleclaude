@@ -144,6 +144,11 @@ teleclaude tools and `/teleclaude`, and drives the [bridge](#bridge) and [ctl](#
 **Name** (of a session). Unique among the attached sessions of a bot, kept with the identity.
 Routes name sessions by it (`session:`).
 
+<a id="origin"></a>**Origin.** The routing rule for events on what a session made: a button press, poll vote, widget
+request or Mini App event goes to the session that made the buttons, poll, widget or app, its
+**origin session** ([Routing](routing.md#how-an-update-is-routed)). Not a creator: in these docs a
+creator is always a person.
+
 **Owner.** The person in the bot's `owner-id`: the only one who reaches sessions other than the
 front desk in private chats (unless `dms:` names a session for other people's chats), and who may
 use the owner-only commands.

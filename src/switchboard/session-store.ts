@@ -248,7 +248,7 @@ export const IDENTITY_SETTINGS_SCHEMA = `
  * What each session made (schema 43, #225): messages it sent and polls it
  * created, by `chat:message` or `poll:<id>`, with the identity it was attached
  * under. Replies, button presses, votes and reactions on them go back to that
- * session while it is attached (creator and reply routing), across switchboard
+ * session while it is attached (origin and reply routing), across switchboard
  * restarts. Pruned with the bot's message retention, and with the identity.
  */
 export const MADE_BY_SCHEMA = `

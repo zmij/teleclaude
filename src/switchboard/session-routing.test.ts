@@ -25,7 +25,7 @@ describe("decideRoute (#225, step 4)", () => {
       session: "a",
     });
     expect(decideRoute({ reply: here("b") })).toMatchObject({ rule: "reply", session: "b" });
-    expect(decideRoute({ creator: here("c") })).toMatchObject({ rule: "creator", session: "c" });
+    expect(decideRoute({ origin: here("c") })).toMatchObject({ rule: "origin", session: "c" });
     expect(decideRoute({ watch: here("d") })).toMatchObject({ rule: "watch", session: "d" });
   });
 
@@ -38,15 +38,15 @@ describe("decideRoute (#225, step 4)", () => {
     });
   });
 
-  it("applies the rules in order: topic, reply, creator, watch", () => {
-    const all = { topic: here("t"), reply: here("r"), creator: here("c"), watch: here("w") };
+  it("applies the rules in order: topic, reply, origin, watch", () => {
+    const all = { topic: here("t"), reply: here("r"), origin: here("c"), watch: here("w") };
     expect(decideRoute(all)).toMatchObject({ rule: "topic", session: "t" });
     expect(decideRoute({ ...all, topic: undefined })).toMatchObject({ rule: "reply" });
     expect(decideRoute({ ...all, topic: undefined, reply: undefined })).toMatchObject({
-      rule: "creator",
+      rule: "origin",
     });
     expect(
-      decideRoute({ ...all, topic: undefined, reply: undefined, creator: undefined }),
+      decideRoute({ ...all, topic: undefined, reply: undefined, origin: undefined }),
     ).toMatchObject({ rule: "watch" });
   });
 
@@ -56,7 +56,7 @@ describe("decideRoute (#225, step 4)", () => {
       rule: "front-desk",
       meantFor: { session: "b", reason: "not-owner" },
     });
-    expect(decideRoute({ creator: away("b"), notOwner: true, event: true })).toEqual({
+    expect(decideRoute({ origin: away("b"), notOwner: true, event: true })).toEqual({
       action: "deliver",
       rule: "front-desk",
       meantFor: { session: "b", reason: "not-owner" },
@@ -89,21 +89,21 @@ describe("decideRoute (#225, step 4)", () => {
     expect(decideRoute({ topic: away("c"), offline: rule })).toMatchObject({ action: "hold" });
   });
 
-  it("always holds events for an away creator", () => {
-    expect(decideRoute({ creator: away("b"), offline: "front-desk", event: true })).toEqual({
+  it("always holds events for an away origin session", () => {
+    expect(decideRoute({ origin: away("b"), offline: "front-desk", event: true })).toEqual({
       action: "hold",
-      rule: "creator",
+      rule: "origin",
       identity: "id-b",
       name: "b",
     });
   });
 
-  it("puts a route's target session after topic and reply, before creator and watch", () => {
+  it("puts a route's target session after topic and reply, before origin and watch", () => {
     const all = {
       topic: here("t"),
       reply: here("r"),
       target: here("g"),
-      creator: here("c"),
+      origin: here("c"),
       watch: here("w"),
     };
     expect(decideRoute({ target: here("g") })).toEqual({

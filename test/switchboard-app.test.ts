@@ -7931,10 +7931,10 @@ lines.on("line", async (line) => {
       });
     });
 
-    it("routes requests to the widget's creator, else the front desk (#225)", async () => {
+    it("routes requests to the session that made the widget, else the front desk (#225)", async () => {
       const a = await attachedSession("a");
       await widget({ kind: "create", layoutPath: await layout("w.html") });
-      // A second session beside a leaves the widget with a, its creator.
+      // A second session beside a leaves the widget with a, which made it.
       const b = await attachedSession("b");
       await telegram.widgetQuery(query(7000, OWNER, "to-a"));
       await vi.waitFor(() =>

@@ -120,7 +120,7 @@ export interface WidgetInfo {
   sentAt: number;
   /** The session that created it. */
   createdBy: string;
-  /** The session that owns it now: its creator, or the last session that took it over. */
+  /** The session that owns it now: the session that made it, or the last one that took it over. */
   owner: string;
   createdAt: number;
   updatedAt: number;

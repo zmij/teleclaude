@@ -3229,7 +3229,7 @@ function upgradeToBaseline(db: DatabaseSync, version: number, file: string): voi
   if (version < 42) {
     upgradeToIdentities(db, (at) => uuidv7(at));
   }
-  db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for creator and reply routing
+  db.exec(MADE_BY_SCHEMA); // 42 → 43: what each session made, for origin and reply routing
   db.exec(HELD_MESSAGES_SCHEMA); // 43 → 44: messages held for detached sessions
   upgradeIdentityNames(db); // 44 → 45: identities named on purpose
   upgradeFrontDeskChoice(db); // 45 → 46: the owner's /frontdesk choice survives a restart

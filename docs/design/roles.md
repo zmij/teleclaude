@@ -43,10 +43,10 @@ A generic session gets no outside input by default. It is reached only through:
 - its harness's own UI, if it has one;
 - messages from other sessions (`session_send`);
 - explicit routes with an explicit strategy. Examples: the owner tells the session to post
-  something in a chat, and the replies go back to the session that posted it (its creator); an app
+  something in a chat, and the replies go back to the session that posted it (its origin); an app
   the session published sends that session the app's events; a route whose `session:` names it.
 
-The first two are the routes that already follow a message's creator and an app's publisher today
+The first two are the routes that already follow a message's origin and an app's publisher today
 (rules 2 and 4 in [Routing](../routing.md#how-an-update-is-routed)); a route's `session:` naming a
 generic session counts as explicit routing too.
 
@@ -324,7 +324,7 @@ A sketch, not a plan:
   switchboard adopts them (the plugin's copy wins) and tells the session when the owner changes them
   from Telegram, so the plugin stores the new set.
 - **Routing** (`src/switchboard/server.ts`, `routing.ts`): target resolution resolves `role:` to a
-  holder through the role's strategy, after the topic and reply rules and before the creator rule,
+  holder through the role's strategy, after the topic and reply rules and before the origin rule,
   as `session:` does. The front desk's picking (`one-active`) becomes the general strategy, and the catch-all
   stays the front desk.
 - **Commands:** `/role` in the owner's private chat on the switchboard, with `/frontdesk` as its

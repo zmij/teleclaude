@@ -37,7 +37,7 @@ export const WIDGETS_SCHEMA = `
 /**
  * 16 → 17: a widget's declared type (its layout file's name for older ones),
  * whether it is interactive (all older ones were sent with allow_queries) and
- * the session owning it (its creator, until another session takes it over).
+ * the session owning it (the one that made it, until another session takes it over).
  */
 export function upgradeWidgets(db: DatabaseSync): void {
   const columns = db.prepare("PRAGMA table_info(widgets)").all() as { name: string }[];

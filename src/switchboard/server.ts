@@ -907,7 +907,7 @@ export const NO_SESSION_REPLY = "No Claude session is attached to this bot.";
 const MAX_RUNNER_DRAFTS = 64;
 /** Runner messages with buttons remembered for routing a press. */
 const MAX_RUNNER_BUTTONS = 256;
-/** Messages, polls and the like remembered with the session that made them (creator routing). */
+/** Messages, polls and the like remembered with the session that made them (origin routing). */
 const MAX_CREATED = 1024;
 /** Events every attached session hears of, not only the front desk. */
 const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
@@ -916,12 +916,12 @@ const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
   "degraded",
 ]);
 
-/** The creator-routing key of an app a session published. */
+/** The origin-routing key of an app a session published. */
 function appKey(appId: string): string {
   return `app:${appId}`;
 }
 
-/** The creator-routing key of a message the bot sent. */
+/** The origin-routing key of a message the bot sent. */
 function createdKey(chatId: number, messageId: number): string {
   return `${chatId}:${messageId}`;
 }
@@ -1216,7 +1216,7 @@ export class SwitchboardServer {
   /** Messages with buttons that runners sent (`chat:message`), newest last: whose a press is. */
   readonly #runnerButtons = new Map<string, ConnectionId>();
   /**
-   * Who made what (creator and reply routing, #225): messages sessions sent
+   * Who made what (origin and reply routing, #225): messages sessions sent
    * (`chat:message`) and polls (`poll:<id>`), by harness session id, newest
    * last. The store keeps the same by identity ({@link SessionRecorder.noteMade}),
    * so it outlives a switchboard restart; this covers sessions without one.
@@ -4327,13 +4327,13 @@ export class SwitchboardServer {
       }
       return;
     }
-    const key = this.#creatorOf(event);
-    let creator = key === undefined ? undefined : this.#madeByTarget(key);
+    const key = this.#originOf(event);
+    let origin = key === undefined ? undefined : this.#madeByTarget(key);
     let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
-    if (event.type === "widget-query" && creator?.session === undefined) {
-      // A widget's request waits only moments: with its creator away, the
+    if (event.type === "widget-query" && origin?.session === undefined) {
+      // A widget's request waits only moments: with its origin away, the
       // front desk answers it rather than nobody.
-      creator = undefined;
+      origin = undefined;
     }
     if (
       SHORT_LIVED_EVENTS.has(event.type) &&
@@ -4346,7 +4346,7 @@ export class SwitchboardServer {
     }
     const decision = decideRoute({
       target,
-      creator,
+      origin,
       notOwner:
         event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
       offline: (identity) => this.#offlineRule(identity),
@@ -4409,8 +4409,8 @@ export class SwitchboardServer {
     this.#write(attached.connection, { type: "event", event: noted });
   }
 
-  /** The creator-routing key of what an event is about, if it has one. */
-  #creatorOf(event: SessionEvent): string | undefined {
+  /** The origin-routing key of what an event is about, if it has one. */
+  #originOf(event: SessionEvent): string | undefined {
     switch (event.type) {
       case "button-press":
         return event.ephemeral === true ? undefined : createdKey(event.chatId, event.messageId);
@@ -4428,7 +4428,7 @@ export class SwitchboardServer {
     }
   }
 
-  /** Remembers which session made a message or poll, for creator and reply routing. */
+  /** Remembers which session made a message or poll, for origin and reply routing. */
   #noteCreated(sessionId: string, keys: string[]): void {
     const identity = this.#identities.get(sessionId)?.id;
     if (identity !== undefined && keys.length > 0) {
@@ -7093,7 +7093,7 @@ export class SwitchboardServer {
         try {
           const apps = await run(request.action);
           if (request.action.kind === "publish" && apps.app !== undefined) {
-            // Its requests go to the session that published it (creator routing, #225).
+            // Its requests go to the session that published it (origin routing, #225).
             this.#noteCreated(sessionId, [appKey(apps.app.id)]);
           }
           this.#write(connection, { type: "response", id, ok: true, apps });
@@ -7316,7 +7316,7 @@ export class SwitchboardServer {
             this.#notePosted(sessionId, widgetChat, action.threadId);
           }
           if (request.action.kind === "create" && widget.widget !== undefined) {
-            // Its requests go to the session that made it (creator routing, #225).
+            // Its requests go to the session that made it (origin routing, #225).
             this.#noteCreated(sessionId, [
               createdKey(widget.widget.chatId, widget.widget.messageId),
             ]);
@@ -7543,7 +7543,7 @@ export class SwitchboardServer {
           }
         }
         if (request.toUserId === undefined) {
-          // Replies, presses and reactions come back to this session (creator and reply routing).
+          // Replies, presses and reactions come back to this session (origin and reply routing).
           this.#noteCreated(
             sessionId,
             sent.messageIds.map((messageId) => createdKey(chatId, messageId)),

@@ -377,7 +377,7 @@ instructions, its helpers, its permissions. A project session can run with broad
 its code without a stranger reaching it privately, unless the front desk or the owner passes a
 message on, marked as data.
 
-**Groups** keep the normal order for everyone with access: topic binding, reply, creator, watches,
+**Groups** keep the normal order for everyone with access: topic binding, reply, origin, watches,
 dispatch, then the front desk. A group is shared and visible, its topics are bound on purpose,
 and the group allowlist already decides who may speak there. Others' votes on a session's group
 poll, or presses on its buttons there, go to that session as today, marked as data.
@@ -406,7 +406,7 @@ first rule that applies:
    welcome or guard answer) goes to that session, by name; what it names with `role:` goes to the
    role's holder as its dispatch picks ([Routing](../routing.md#roles)). Deterministic routes run
    on the switchboard and take none. See [Target sessions](#target-sessions).
-4. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
+4. **Origin.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
    bot inline, so they go to the front desk (or to the code command that answers them, as today).
 5. **Watch owner.** A message matched by a session's tag or topic watch goes to that session.
@@ -508,7 +508,7 @@ icon from the first emoji of its name, so a leading mark showed twice.
 ### Built in step 4
 
 One routing function (`src/switchboard/session-routing.ts`) applies the rules in order: the session's
-own topic, reply, creator, watch owner, front desk. In private chats only the owner reaches a
+own topic, reply, origin, watch owner, front desk. In private chats only the owner reaches a
 session: anyone else's message, reply or press goes to the front desk, with a note naming the
 session it concerned (`meant_for`, the session's name in the payload as data). Per session:
 
@@ -517,14 +517,14 @@ session it concerned (`meant_for`, the session's name in the payload as data). P
   desk's); a closed topic ends the watch of each session that had it, and each is told;
 - delegation: decided in each session's plugin, so each session's helpers see what was routed to
   it;
-- widget requests go to the widget's creator while it is attached (else the front desk: they wait
+- widget requests go to the session that made the widget while it is attached (else the front desk: they wait
   only moments); app requests to the session that published the app;
 - bot commands: the menu merges every session's (the front desk's winning a name); a `/` command
   goes to the session whose topic the owner types it in, else whose message it replies to, else to
   the session or role its `session:` or `role:` names, else to the front desk.
 
 The offline rule is built: `offline: hold | front-desk` per bot, and `/teleclaude offline` per
-session (kept in its settings). Presses, votes and app events for an away creator are always held
+session (kept in its settings). Presses, votes and app events for an away origin session are always held
 (`held_messages` keeps them beside messages).
 
 ## Watches
@@ -611,7 +611,7 @@ or passed to the front desk). The detach and the reattach themselves are noted i
 forum topic bound to a detached session is closed for real when the bot may manage topics, and
 reopened on reattach; otherwise it gets the same reply.
 
-Button presses, votes and app events for an offline creator are always held. The front desk
+Button presses, votes and app events for an offline origin session are always held. The front desk
 cannot answer for state it does not own.
 
 ## Inter-session messages
