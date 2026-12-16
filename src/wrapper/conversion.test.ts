@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeCli, PLUGINS } from "../../test/fixtures/fake-plugin-cli.js";
+import type { BudgetFact } from "../shared/budget.js";
 import type { WrapperProgress } from "../shared/config.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import {
@@ -16,6 +17,7 @@ import {
   FIRST_RETRY_MS,
   formatSpan,
   interruptLine,
+  LIMIT_CHECK_MS,
   LIMIT_CONTINUE_PROMPT,
   LIMIT_RESUME_SLACK_MS,
   type LimitsReading,
@@ -36,6 +38,7 @@ import {
   type TelegramOut,
   type TurnRecord,
   TYPING_REFRESH_MS,
+  usageAvailable,
   usageLimitOf,
   userLine,
 } from "./conversion.js";
@@ -151,7 +154,12 @@ class Clock {
   }
 }
 
-function setup(progress: WrapperProgress = "line", drafts = false, plugins?: PluginCli) {
+function setup(
+  progress: WrapperProgress = "line",
+  drafts = false,
+  plugins?: PluginCli,
+  readBudget?: () => Promise<BudgetFact | undefined>,
+) {
   const out = new FakeOut();
   const clock = new Clock();
   const stdin: string[] = [];
@@ -166,6 +174,7 @@ function setup(progress: WrapperProgress = "line", drafts = false, plugins?: Plu
       log: (line) => logs.push(line),
       debug: () => {},
       ...(plugins !== undefined && { plugins }),
+      ...(readBudget !== undefined && { readBudget }),
     },
     {
       progress,
@@ -1534,6 +1543,153 @@ describe("Conversation at a usage limit (#225, step 6)", () => {
     });
     conversation.onOutput(result());
     expect(conversation.paused).toBe(true);
+  });
+});
+
+describe("Conversation's usage-limit pause ends early when usage is available again", () => {
+  const limitHit = (conversation: Conversation, resetsAtMs: number) => {
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(rateLimitEvent("rejected", Math.round(resetsAtMs / 1000), 1));
+    conversation.onOutput(apiFailure("rate_limit"));
+    conversation.onOutput(result());
+  };
+  const fact = (at: number, percent: number): BudgetFact => ({
+    source: "claude",
+    windows: [{ kind: "seven_day", percent }],
+    limited: percent >= 100,
+    at,
+  });
+  /** The read the timer started, and what follows it, are done. */
+  const flush = async (conversation: Conversation) => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+  };
+  /** A conversation whose budget reads are what `next` holds at the time. */
+  const watched = () => {
+    const state: { next: () => Promise<BudgetFact | undefined>; reads: number } = {
+      next: async () => undefined,
+      reads: 0,
+    };
+    const parts = setup("line", false, undefined, () => {
+      state.reads += 1;
+      return state.next();
+    });
+    return { ...parts, budget: state };
+  };
+
+  it("tells a full window or a reading of credits alone from usage available", () => {
+    expect(usageAvailable(fact(1, 3))).toBe(true);
+    expect(usageAvailable(fact(1, 100))).toBe(false);
+    expect(usageAvailable({ source: "claude", windows: [], limited: false, at: 1 })).toBe(false);
+  });
+
+  it("goes on once a reading taken after the pause shows usage available", async () => {
+    const { out, clock, stdin, conversation, budget } = watched();
+    const resetsAt = clock.now + 2 * 86_400_000;
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, resetsAt);
+    await conversation.settled();
+    const startedAt = clock.now;
+    const notice = out.sent[0];
+    expect(notice?.text).toMatch(/at the reset, or sooner once usage is available again\.$/);
+    await conversation.onOwnerMessage(owner("later"));
+    await conversation.settled();
+
+    // A reading from before the pause (the cache) does not count, however low.
+    budget.next = async () => fact(startedAt - 1, 3);
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(conversation.paused).toBe(true);
+    // Nor does a new one that is still full.
+    budget.next = async () => fact(clock.now, 100);
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(conversation.paused).toBe(true);
+    expect(stdin).toHaveLength(1);
+
+    // The login moved to a subscription with room.
+    budget.next = async () => fact(clock.now, 3);
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+    expect(budget.reads).toBe(3);
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+    expect(out.edits.at(-1)).toEqual({
+      id: notice?.id,
+      text: "▶️ Usage is available again: going on.",
+      removeButtons: true,
+    });
+    conversation.onOutput(result());
+    expect(stdin[2]).toBe(userLine("later"));
+    // Neither the checks nor the reset timer do anything more.
+    clock.advance(3 * 86_400_000);
+    await flush(conversation);
+    expect(budget.reads).toBe(3);
+    expect(stdin).toHaveLength(3);
+  });
+
+  it("goes on on a rate-limit event that is not limited", async () => {
+    const { out, clock, stdin, conversation } = watched();
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 86_400_000);
+    await conversation.settled();
+    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
+    await conversation.settled();
+    expect(conversation.paused).toBe(false);
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+    expect(out.edits.at(-1)?.text).toBe("▶️ Usage is available again: going on.");
+  });
+
+  it("keeps looking after a failed read", async () => {
+    const { clock, logs, conversation, budget } = watched();
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 86_400_000);
+    await conversation.settled();
+    budget.next = async () => {
+      throw new Error("claude /usage: timed out");
+    };
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(logs).toContain("reading the usage budget failed: claude /usage: timed out");
+    budget.next = async () => fact(clock.now, 3);
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(conversation.paused).toBe(false);
+  });
+
+  it("waits for the reset when the limit stops the turn after an early end", async () => {
+    const { out, clock, stdin, conversation, budget } = watched();
+    await conversation.onOwnerMessage(owner("work"));
+    limitHit(conversation, clock.now + 86_400_000);
+    await conversation.settled();
+    budget.next = async () => fact(clock.now, 3);
+    clock.advance(LIMIT_CHECK_MS);
+    await flush(conversation);
+    expect(stdin[1]).toBe(userLine(LIMIT_CONTINUE_PROMPT));
+
+    // The reading was wrong: the limit stops the turn that went on.
+    limitHit(conversation, clock.now + 86_400_000);
+    await conversation.settled();
+    expect(conversation.paused).toBe(true);
+    expect(out.sent.at(-1)?.text).toMatch(/goes on by itself at the reset\.$/);
+    const reads = budget.reads;
+    clock.advance(10 * LIMIT_CHECK_MS);
+    conversation.onOutput(rateLimitEvent("allowed", Math.round(clock.now / 1000) + 3600, 0.03));
+    await flush(conversation);
+    expect(conversation.paused).toBe(true);
+    expect(budget.reads).toBe(reads);
+
+    // A turn that goes through makes readings count again.
+    conversation.onButtonPress(press(out.sent.at(-1)?.id ?? 0, "limit:2:resume"));
+    await conversation.settled();
+    conversation.onOutput({ type: "system", subtype: "init", session_id: "s" });
+    conversation.onOutput(assistant(text("Done.")));
+    conversation.onOutput(result());
+    await conversation.settled();
+    await conversation.onOwnerMessage(owner("more"));
+    limitHit(conversation, clock.now + 86_400_000);
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toMatch(/or sooner once usage is available again\.$/);
   });
 });
 

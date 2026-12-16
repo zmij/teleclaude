@@ -166,7 +166,10 @@ window's `utilization` as a fraction); the wrapper reports each to the sidecar a
 usage reading. When the latest one is `rejected` (and overage doesn't cover it), or the error's
 text is claude's "usage limit reached", it is a usage limit: the wrapper pauses with a silent
 "⏸ Paused until 14:05 (usage limit)" and ▶️ Resume now / ✖ Cancel, queues the owner's messages,
-and at the reset (plus 30 s) tells claude the limit lifted and to continue. Otherwise it is a
+and at the reset (plus 30 s) tells claude the limit lifted and to continue, or sooner when a
+reading taken during the pause shows usage available (the login moved to another subscription,
+say): an allowed `rate_limit_event`, or the account's `/usage` budget reading, which it shares
+with the session's bridges and looks at each minute. Otherwise it is a
 plain 429 and is retried like a transient kind. See
 [limits and failover](multi-session.md#as-built-step-6).
 
