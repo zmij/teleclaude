@@ -32721,6 +32721,10 @@ var options = {
   "custom-emoji": { type: "string" },
   "to-user": { type: "string" },
   "reply-to-ephemeral": { type: "string" },
+  // send, send-media, poll, widget: the message it replies to (an id, latest or none; not
+  // session-send's --reply-to, which names a multicast), and send's quote of it.
+  "reply-to-message": { type: "string" },
+  quote: { type: "string" },
   "notify-reactions": { type: "boolean" },
   silent: { type: "boolean" },
   buttons: { type: "string" },
@@ -32899,6 +32903,24 @@ function buttonOptions() {
   };
 }
 __name(buttonOptions, "buttonOptions");
+function replyOptions(quoting) {
+  const raw = values["reply-to-message"];
+  if (values.quote !== void 0 && !quoting) {
+    throw new Error("--quote goes only with send");
+  }
+  if (raw === void 0) {
+    if (values.quote !== void 0) {
+      throw new Error("--quote needs --reply-to-message");
+    }
+    return {};
+  }
+  const reply = raw === "latest" || raw === "none" ? raw : integer("reply-to-message", raw);
+  if (reply === void 0 || typeof reply === "number" && reply <= 0) {
+    throw new Error("--reply-to-message must be a message id, latest or none");
+  }
+  return { reply, ...values.quote !== void 0 && { quote: values.quote } };
+}
+__name(replyOptions, "replyOptions");
 function ephemeralOptions() {
   const toUserId = integer("to-user", values["to-user"]);
   const replyToEphemeral = integer("reply-to-ephemeral", values["reply-to-ephemeral"]);
@@ -33289,7 +33311,8 @@ async function request(verb, sessionId) {
         sessionId,
         ...chatId !== void 0 && { chatId },
         ...threadId !== void 0 && { threadId },
-        ...ephemeralOptions()
+        ...ephemeralOptions(),
+        ...replyOptions(false)
       };
     }
     case "poll": {
@@ -33307,7 +33330,8 @@ async function request(verb, sessionId) {
         type: "poll-create",
         sessionId,
         poll: pollSpecFromTool(settings),
-        ...notify === true && { notifyReactions: true }
+        ...notify === true && { notifyReactions: true },
+        ...replyOptions(false)
       };
     }
     case "poll-close":
@@ -33427,7 +33451,8 @@ async function request(verb, sessionId) {
         ...formatOptions(),
         ...values.silent === true && { silent: true },
         ...values.via !== void 0 && { via: values.via },
-        ...values["fan-out"] !== void 0 && { fanOut: values["fan-out"] }
+        ...values["fan-out"] !== void 0 && { fanOut: values["fan-out"] },
+        ...replyOptions(true)
       };
     }
     case "session-send": {
@@ -33687,7 +33712,8 @@ async function request(verb, sessionId) {
         type: "widget",
         sessionId,
         ...chatId !== void 0 && { chatId },
-        action: parseWidgetAction(action)
+        action: parseWidgetAction(action),
+        ...replyOptions(false)
       };
     }
     case "permission": {

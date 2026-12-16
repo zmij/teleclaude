@@ -34283,6 +34283,7 @@ function parseResetsAt(value) {
 __name(parseResetsAt, "parseResetsAt");
 var MAX_CONTACTS = 200;
 var DEFAULT_CONTACTS = 50;
+var MAX_QUOTE_LENGTH = 1024;
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
@@ -35085,7 +35086,8 @@ function parseRequestKind(record2) {
         ...notifyReactions(record2) && { notifyReactions: true },
         ...ephemeralTarget(record2),
         ...buttonsOption(record2),
-        ...fanOutOption(record2)
+        ...fanOutOption(record2),
+        ...replyChoiceOption(record2, false)
       };
     }
     case "poll-create":
@@ -35095,7 +35097,8 @@ function parseRequestKind(record2) {
           type,
           sessionId,
           poll: parsePollSpec(record2.poll),
-          ...notifyReactions(record2) && { notifyReactions: true }
+          ...notifyReactions(record2) && { notifyReactions: true },
+          ...replyChoiceOption(record2, false)
         };
       } catch (error2) {
         throw error2 instanceof PollSpecError ? new ProtocolError(error2.message) : error2;
@@ -35296,7 +35299,8 @@ function parseRequestKind(record2) {
         ...formattingOption(record2),
         ...deliveryOption(record2),
         ...viaOption(record2),
-        ...fanOutOption(record2)
+        ...fanOutOption(record2),
+        ...replyChoiceOption(record2, true)
       };
     }
     case "forward": {
@@ -35421,7 +35425,11 @@ function parseRequestKind(record2) {
       const chatId = optionalInteger2(record2, "chatId");
       try {
         const action = parseWidgetAction(record2.action);
-        return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action };
+        const reply = replyChoiceOption(record2, false);
+        if (reply.reply !== void 0 && action.kind !== "create") {
+          throw new ProtocolError("reply goes only with a widget's create");
+        }
+        return { id, type, sessionId, ...chatId !== void 0 && { chatId }, action, ...reply };
       } catch (error2) {
         if (error2 instanceof WidgetError) {
           throw new ProtocolError(error2.message);
@@ -35833,6 +35841,41 @@ function parseSendTarget(value) {
   return { roles };
 }
 __name(parseSendTarget, "parseSendTarget");
+function replyChoiceOption(record2, quoting) {
+  const reply = record2.reply;
+  const quote = record2.quote;
+  if (reply === void 0) {
+    if (quote !== void 0) {
+      throw new ProtocolError("quote needs reply: the message it quotes");
+    }
+    return {};
+  }
+  if (reply !== "latest" && reply !== "none" && (typeof reply !== "number" || !Number.isSafeInteger(reply) || reply <= 0)) {
+    throw new ProtocolError("reply must be a positive message id, latest or none");
+  }
+  if (reply !== "none" && record2.toUserId !== void 0) {
+    throw new ProtocolError(
+      "reply does not go with toUserId: an ephemeral answer replies with replyToEphemeral"
+    );
+  }
+  if (reply !== "none" && record2.fanOut !== void 0) {
+    throw new ProtocolError(
+      "reply does not go with fanOut: an answer to a fan-out replies to the owner's @all"
+    );
+  }
+  if (quote !== void 0) {
+    if (!quoting) {
+      throw new ProtocolError("quote goes only with a text send");
+    }
+    if (typeof quote !== "string" || quote.trim() === "" || quote.length > MAX_QUOTE_LENGTH || reply === "none") {
+      throw new ProtocolError(
+        `quote must be 1-${MAX_QUOTE_LENGTH} characters of the replied message, with reply`
+      );
+    }
+  }
+  return { reply, ...typeof quote === "string" && { quote } };
+}
+__name(replyChoiceOption, "replyChoiceOption");
 function fanOutOption(record2) {
   const fanOut = record2.fanOut;
   if (fanOut === void 0) {
@@ -45910,6 +45953,9 @@ var Telegram = class {
         }
       }
     })();
+    if (replyParams(options).reply_parameters !== void 0) {
+      checkReplyLink(sent, options.replyTo, options.onReplyFallback);
+    }
     return sentId(sent, options.ephemeral);
   }
   async #sendAlbum(chatId, files, options, threadId) {
@@ -45931,6 +45977,10 @@ var Telegram = class {
       ...options.silent === true && { disable_notification: true },
       ...replyParams(options)
     });
+    const first = sent[0];
+    if (first !== void 0 && replyParams(options).reply_parameters !== void 0) {
+      checkReplyLink(first, options.replyTo, options.onReplyFallback);
+    }
     return sent.map((message) => message.message_id);
   }
   async react(chatId, messageId, reaction) {
@@ -45977,15 +46027,17 @@ var Telegram = class {
     const parts = splitFormatted({ text: text5, entities: options.entities ?? [] }, MAX_MESSAGE_LENGTH);
     for (const [index, { text: part2, entities }] of parts.entries()) {
       const target = ephemeral === void 0 || first ? ephemeral : { receiverId: ephemeral.receiverId };
-      const reply = first && ephemeral === void 0 && options.replyTo !== void 0 ? {
+      const replying = first && ephemeral === void 0 && options.replyTo !== void 0;
+      const reply = replying ? {
         reply_parameters: {
           message_id: options.replyTo,
-          allow_sending_without_reply: true
+          allow_sending_without_reply: true,
+          ...options.quote !== void 0 && { quote: options.quote }
         }
       } : {};
       first = false;
       const markup = replyMarkup !== void 0 && index === parts.length - 1 ? { reply_markup: replyMarkup } : {};
-      const extra = {
+      let extra = {
         ...ephemeralParams(target),
         ...reply,
         ...markup,
@@ -45995,23 +46047,45 @@ var Telegram = class {
         },
         ...options.silent === true && { disable_notification: true }
       };
+      const sendPart = /* @__PURE__ */ __name(async () => {
+        try {
+          return await this.#api.sendMessage(chatId, part2, {
+            ...thread !== void 0 && { message_thread_id: thread },
+            ...extra
+          });
+        } catch (error2) {
+          if (thread === void 0 || !isMissingThread(error2)) {
+            throw error2;
+          }
+          if (options.strictThread === true && ids.length === 0) {
+            throw new MissingThreadError(chatId, thread);
+          }
+          this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
+          thread = void 0;
+          return this.#api.sendMessage(chatId, part2, extra);
+        }
+      }, "sendPart");
+      let sent;
       try {
-        const sent = await this.#api.sendMessage(chatId, part2, {
-          ...thread !== void 0 && { message_thread_id: thread },
-          ...extra
-        });
-        ids.push(sentId(sent, target));
+        sent = await sendPart();
       } catch (error2) {
-        if (thread === void 0 || !isMissingThread(error2)) {
+        if (!replying || options.quote === void 0 || !isQuoteError(error2)) {
           throw error2;
         }
-        if (options.strictThread === true && ids.length === 0) {
-          throw new MissingThreadError(chatId, thread);
-        }
-        this.#log(`thread ${thread} in chat ${chatId} is gone; sending to the chat instead`);
-        thread = void 0;
-        ids.push(sentId(await this.#api.sendMessage(chatId, part2, extra), target));
+        options.onReplyFallback?.(
+          `Telegram refused the quote (${error2.message}): replied without it`,
+          true
+        );
+        extra = {
+          ...extra,
+          reply_parameters: { message_id: options.replyTo, allow_sending_without_reply: true }
+        };
+        sent = await sendPart();
       }
+      if (replying) {
+        checkReplyLink(sent, options.replyTo, options.onReplyFallback);
+      }
+      ids.push(sentId(sent, target));
     }
     return ids;
   }
@@ -46041,7 +46115,18 @@ var Telegram = class {
     if (message.poll === void 0) {
       throw new Error("Telegram returned no poll");
     }
-    return { messageId: message.message_id, poll: message.poll };
+    const asked = args.reply_parameters?.message_id;
+    let replyFallback;
+    if (asked !== void 0) {
+      checkReplyLink(message, asked, (reason) => {
+        replyFallback = reason;
+      });
+    }
+    return {
+      messageId: message.message_id,
+      poll: message.poll,
+      ...replyFallback !== void 0 && { replyFallback }
+    };
   }
   async stopPoll(chatId, messageId) {
     return await this.#api.stopPoll(chatId, messageId);
@@ -46358,6 +46443,23 @@ function customEmojiInfo(sticker) {
   };
 }
 __name(customEmojiInfo, "customEmojiInfo");
+function checkReplyLink(sent, replyTo, onFallback) {
+  if (replyTo === void 0 || onFallback === void 0) {
+    return;
+  }
+  const linked = sent?.reply_to_message?.message_id;
+  if (linked !== replyTo) {
+    onFallback(
+      `message ${replyTo} is gone or not in this chat, so Telegram sent it without the reply link`,
+      false
+    );
+  }
+}
+__name(checkReplyLink, "checkReplyLink");
+function isQuoteError(error2) {
+  return /quote/i.test(error2?.message ?? "");
+}
+__name(isQuoteError, "isQuoteError");
 function ephemeralParams(ephemeral) {
   if (ephemeral === void 0) {
     return {};
@@ -49512,7 +49614,10 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     ...ephemeral !== void 0 && { ephemeral },
     ...replyMarkup !== void 0 && { replyMarkup },
     ...captionEntities !== void 0 && { captionEntities },
-    ...request.replyTo !== void 0 && { replyTo: request.replyTo }
+    ...request.replyTo !== void 0 && {
+      replyTo: request.replyTo,
+      onReplyFallback: request.onReplyFallback
+    }
   });
 }
 __name(sendMedia, "sendMedia");
@@ -50062,7 +50167,8 @@ var PollManager = class {
   #now() {
     return this.#deps.now?.() ?? Date.now();
   }
-  async create(spec, chatId) {
+  /** Sends a poll, as a reply to `replyTo` when given. */
+  async create(spec, chatId, replyTo) {
     const now = this.#now();
     const closesAt = spec.closeAfterMs === void 0 ? void 0 : now + spec.closeAfterMs;
     const args = {
@@ -50087,9 +50193,12 @@ var PollManager = class {
       // Telegram closes it on time too, even while the sidecar is not running.
       ...closesAt !== void 0 && { close_date: Math.ceil(closesAt / 1e3) },
       ...spec.silent !== void 0 && { disable_notification: spec.silent },
-      ...spec.protectContent !== void 0 && { protect_content: spec.protectContent }
+      ...spec.protectContent !== void 0 && { protect_content: spec.protectContent },
+      ...replyTo !== void 0 && {
+        reply_parameters: { message_id: replyTo, allow_sending_without_reply: true }
+      }
     };
-    const { messageId, poll } = await this.#deps.telegram.sendPoll(args);
+    const { messageId, poll, replyFallback } = await this.#deps.telegram.sendPoll(args);
     this.#deps.store.insert({
       id: poll.id,
       chatId,
@@ -50109,7 +50218,8 @@ var PollManager = class {
     if (closesAt !== void 0) {
       this.#schedule(poll.id, closesAt);
     }
-    return this.results(poll.id);
+    const state = this.results(poll.id);
+    return replyFallback === void 0 ? state : { ...state, replyFallback };
   }
   /** A poll with who voted for what; throws for a poll the bot does not know. */
   results(id) {
@@ -53081,6 +53191,12 @@ var SidecarServer = class {
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
    */
   #deliveredTo = /* @__PURE__ */ new Map();
+  /**
+   * The latest message handed to each session in each place (`<chat>:<thread>`),
+   * for the default reply (docs/messages.md#replies): its id (none when it was
+   * ephemeral), when it came, and whether the session posted there since.
+   */
+  #latestDelivered = /* @__PURE__ */ new Map();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
   #attributed = /* @__PURE__ */ new Map();
   /**
@@ -55477,8 +55593,27 @@ var SidecarServer = class {
       places = /* @__PURE__ */ new Set();
       this.#deliveredTo.set(sessionId, places);
     }
+    let latest = this.#latestDelivered.get(sessionId);
+    if (latest === void 0) {
+      latest = /* @__PURE__ */ new Map();
+      this.#latestDelivered.set(sessionId, latest);
+    }
     for (const message of messages) {
-      places.add(placeKey(message.chat.id, message.chat.threadId));
+      const place = placeKey(message.chat.id, message.chat.threadId);
+      places.add(place);
+      latest.delete(place);
+      latest.set(place, {
+        messageId: message.ephemeral === void 0 ? message.messageId : void 0,
+        at: Date.now(),
+        posted: false
+      });
+    }
+    while (latest.size > MAX_DELIVERED_PLACES) {
+      const oldest = latest.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      latest.delete(oldest);
     }
     while (places.size > MAX_DELIVERED_PLACES) {
       const oldest = places.values().next().value;
@@ -55486,6 +55621,51 @@ var SidecarServer = class {
         break;
       }
       places.delete(oldest);
+    }
+  }
+  /**
+   * The message a session's post in a place replies to (docs/messages.md#replies):
+   * the one it names, the latest handed to the session there (`latest`, or by
+   * default while that one is being answered: within REPLY_WINDOW_MS and no
+   * post of the session's there since; in a private chat only when the
+   * conversation went on after it), or none. An error when `latest` has
+   * nothing to reply to.
+   */
+  #replyFor(sessionId, chatId, threadId, choice) {
+    if (choice === "none") {
+      return {};
+    }
+    if (typeof choice === "number") {
+      return { replyTo: choice };
+    }
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
+    if (choice === "latest") {
+      const where = `chat ${chatId}${threadId === void 0 ? "" : ` (thread ${threadId})`}`;
+      if (latest === void 0) {
+        return {
+          error: `no message was handed to this session in ${where}: give reply_to a message id, or leave it out`
+        };
+      }
+      if (latest.messageId === void 0) {
+        return {
+          error: `the latest message in ${where} was ephemeral: answer it without reply_to (it goes back ephemerally)`
+        };
+      }
+      return { replyTo: latest.messageId };
+    }
+    if (latest === void 0 || latest.messageId === void 0 || latest.posted || Date.now() - latest.at > REPLY_WINDOW_MS) {
+      return {};
+    }
+    if (chatId > 0 && this.#options.newerMessage?.(chatId, threadId, latest.messageId) !== true) {
+      return {};
+    }
+    return { replyTo: latest.messageId };
+  }
+  /** Notes a public post of a session's in a place: the default reply there is used up. */
+  #notePosted(sessionId, chatId, threadId) {
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
+    if (latest !== void 0) {
+      latest.posted = true;
     }
   }
   /** Whether the session was handed a message in a place since it last posted there; forgets it. */
@@ -57559,7 +57739,13 @@ var SidecarServer = class {
               );
               return;
             }
-            const poll = await polls.create(request.poll, chatId);
+            const reply = this.#replyFor(sessionId, chatId, request.poll.threadId, request.reply);
+            if ("error" in reply) {
+              this.#respond(connection, id, "poll-failed", reply.error);
+              return;
+            }
+            const poll = await polls.create(request.poll, chatId, reply.replyTo);
+            this.#notePosted(sessionId, chatId, request.poll.threadId);
             this.#noteCreated(sessionId, [
               `poll:${poll.id}`,
               createdKey(poll.chatId, poll.messageId)
@@ -57941,13 +58127,22 @@ var SidecarServer = class {
               ...file.kind !== void 0 && { kind: file.kind }
             }
           );
+          if (fanOut === void 0 && request.toUserId === void 0) {
+            const reply = this.#replyFor(sessionId, chatId, threadId, request.reply);
+            if ("error" in reply) {
+              this.#respond(connection, id, "send-failed", reply.error);
+              return;
+            }
+            replyTo = reply.replyTo;
+          }
           const attribution = this.#attributionFor(sessionId, chatId, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== void 0
           });
-          const { caption: _inCombined, fanOut: _answered, ...rest } = request;
+          const { caption: _inCombined, fanOut: _answered, reply: _reply, ...rest } = request;
+          const { reply: _choice, ...plain3 } = request;
           const sent = await media.send({
-            ...collecting === void 0 ? request : rest,
+            ...collecting === void 0 ? plain3 : rest,
             files,
             chatId,
             ...threadId !== void 0 && { threadId },
@@ -57958,6 +58153,9 @@ var SidecarServer = class {
             sent.collected = collected;
           }
           this.#noteAttributed(chatId, sent.messageIds, attribution);
+          if (sent.messageIds.length > 0) {
+            this.#notePosted(sessionId, chatId, threadId);
+          }
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
@@ -58251,8 +58449,21 @@ var SidecarServer = class {
           this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
           return;
         }
+        const widgetChat = request.chatId ?? this.#options.ownerChatId;
+        let action = request.action;
+        if (action.kind === "create") {
+          const reply = this.#replyFor(sessionId, widgetChat, action.threadId, request.reply);
+          if ("error" in reply) {
+            this.#respond(connection, id, "widget-failed", reply.error);
+            return;
+          }
+          action = { ...action, ...reply.replyTo !== void 0 && { replyTo: reply.replyTo } };
+        }
         try {
-          const widget = await run3(request.chatId ?? this.#options.ownerChatId, request.action);
+          const widget = await run3(widgetChat, action);
+          if (action.kind === "create") {
+            this.#notePosted(sessionId, widgetChat, action.threadId);
+          }
           if (request.action.kind === "create" && widget.widget !== void 0) {
             this.#noteCreated(sessionId, [
               createdKey(widget.widget.chatId, widget.widget.messageId)
@@ -58379,11 +58590,22 @@ var SidecarServer = class {
         }
         this.#answeredIn(sessionId, chatId);
         const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId, request);
+        const fromWrapper = this.#wrappers.get(sessionId)?.connection === connection;
+        const reply = fanOut !== void 0 || request.toUserId !== void 0 ? {} : this.#replyFor(
+          sessionId,
+          chatId,
+          threadId,
+          request.reply ?? (fromWrapper ? "none" : void 0)
+        );
+        if ("error" in reply) {
+          this.#respond(connection, id, "send-failed", reply.error);
+          return;
+        }
         let sent;
         let attribution;
         try {
           const messenger = this.#options.messenger;
-          const replyTo = toOrigin && request.toUserId === void 0 ? fanOut.messageId : void 0;
+          const replyTo = toOrigin && request.toUserId === void 0 ? fanOut.messageId : reply.replyTo;
           attribution = this.#attributionFor(sessionId, chatId, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== void 0
@@ -58392,7 +58614,8 @@ var SidecarServer = class {
             ...buttonsOf2(request),
             ...request.silent === true && { silent: true },
             ...request.via !== void 0 && { via: request.via },
-            ...replyTo !== void 0 && { replyTo }
+            ...replyTo !== void 0 && { replyTo },
+            ...reply.replyTo !== void 0 && request.quote !== void 0 && { quote: request.quote }
           };
           if (messenger.sendStyled !== void 0) {
             sent = await messenger.sendStyled(
@@ -58433,6 +58656,9 @@ var SidecarServer = class {
           return;
         }
         this.#noteAttributed(chatId, sent.messageIds, attribution);
+        if (sent.messageIds.length > 0 && !fromWrapper) {
+          this.#notePosted(sessionId, chatId, threadId);
+        }
         if (request.notifyReactions === true) {
           for (const messageId of sent.messageIds) {
             this.#options.reactions?.subscribe(chatId, messageId);
@@ -60407,6 +60633,7 @@ function withDefaultChat(action, chatId) {
 }
 __name(withDefaultChat, "withDefaultChat");
 var MAX_DELIVERED_PLACES = 64;
+var REPLY_WINDOW_MS = 10 * 6e4;
 var MAX_ATTRIBUTED = 2e3;
 function placeKey(chatId, threadId) {
   return `${chatId}:${threadId ?? ""}`;
@@ -65492,6 +65719,19 @@ var MessageStore = class _MessageStore {
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
   }
   /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  /**
+   * Whether the chat (and thread: none is the chat itself) holds a message
+   * newer than `messageId`, from anyone, the bot's own included: the
+   * conversation went on after it (docs/messages.md#replies). Ephemeral and
+   * deleted messages don't count.
+   */
+  hasNewerMessage(chatId, threadId, messageId) {
+    const row = this.#db.prepare(
+      `SELECT 1 FROM messages WHERE chat_id = ? AND thread_id IS ? AND message_id > ?
+         AND ephemeral_id IS NULL AND receiver_id IS NULL AND deleted_at IS NULL LIMIT 1`
+    ).get(chatId, threadId ?? null, messageId);
+    return row !== void 0;
+  }
   ephemeralReceivedAt(chatId, ephemeralId) {
     const row = this.#db.prepare(
       `SELECT received_at FROM messages WHERE chat_id = ? AND ephemeral_id = ?
@@ -68554,11 +68794,18 @@ var WidgetService = class {
       ...action.caption !== void 0 && { caption: action.caption },
       // Telegram doesn't let this change after sending.
       allow_queries: interactive,
-      ...action.silent === true && { disable_notification: true }
+      ...action.silent === true && { disable_notification: true },
+      ...action.replyTo !== void 0 && {
+        reply_parameters: { message_id: action.replyTo, allow_sending_without_reply: true }
+      }
     });
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
     }
+    let replyFallback;
+    checkReplyLink(sent, action.replyTo, (reason) => {
+      replyFallback = reason;
+    });
     const now = this.#now();
     const id = this.#deps.store.add({
       chatId,
@@ -68593,8 +68840,9 @@ var WidgetService = class {
       by: createdBy
     });
     return {
-      summary: `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}`,
-      widget: widgetInfo(widget)
+      summary: `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}` + (action.replyTo !== void 0 && replyFallback === void 0 ? `; a reply to message #${action.replyTo}` : ""),
+      widget: widgetInfo(widget),
+      ...replyFallback !== void 0 && { replyFallback }
     };
   }
   #update(widget, action) {
@@ -69391,6 +69639,8 @@ async function startSidecar(deps) {
     const plain3 = extras?.formatted !== void 0 ? { formatted: extras.formatted } : formatFor(text5, extras?.format);
     const styled = { ...plain3, formatted: withAttribution(plain3.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
+    const replyFallbacks = [];
+    let replyLinked = true;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = /* @__PURE__ */ __name((ephemeral) => withButtons2(
       chatId,
@@ -69405,7 +69655,14 @@ async function startSidecar(deps) {
           entities,
           linkPreview,
           silent: extras?.silent,
-          ...ephemeral === void 0 && extras?.replyTo !== void 0 && { replyTo: extras.replyTo }
+          ...ephemeral === void 0 && extras?.replyTo !== void 0 && {
+            replyTo: extras.replyTo,
+            ...extras.quote !== void 0 && { quote: extras.quote },
+            onReplyFallback: /* @__PURE__ */ __name((reason, linked) => {
+              replyFallbacks.push(reason);
+              replyLinked &&= linked;
+            }, "onReplyFallback")
+          }
         }),
         (reason) => {
           formatFallback = reason;
@@ -69439,6 +69696,14 @@ async function startSidecar(deps) {
       const messageIds = await sendWith(void 0);
       recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
       outcome = { messageIds, ...fallback !== void 0 && chatId < 0 && { fallback } };
+      if (extras?.replyTo !== void 0) {
+        if (replyLinked) {
+          outcome.repliedTo = extras.replyTo;
+        }
+        if (replyFallbacks.length > 0) {
+          outcome.replyFallback = replyFallbacks.join("; ");
+        }
+      }
     }
     if (formatFallback !== void 0) {
       outcome.formatFallback = formatFallback;
@@ -72947,7 +73212,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     describe: describe3,
     polls: {
-      create: /* @__PURE__ */ __name((spec, chatId) => polls.create(spec, chatId), "create"),
+      create: /* @__PURE__ */ __name((spec, chatId, replyTo) => polls.create(spec, chatId, replyTo), "create"),
       close: /* @__PURE__ */ __name((id) => polls.close(id, "session"), "close"),
       results: /* @__PURE__ */ __name((id) => polls.results(id), "results"),
       list: /* @__PURE__ */ __name((openOnly) => polls.list(openOnly), "list")
@@ -72965,6 +73230,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return queryLogs(logFiles(file, telemetry2.logFiles), query, { bot: bot.name });
     }, "logs"),
     contacts: /* @__PURE__ */ __name((kind, limit) => store.contacts(bot.ownerId, kind, limit), "contacts"),
+    newerMessage: /* @__PURE__ */ __name((chatId, threadId, messageId) => store.hasNewerMessage(chatId, threadId, messageId), "newerMessage"),
     history: readHistory,
     historyCount: /* @__PURE__ */ __name((query) => store.historyCount(query), "historyCount"),
     retention: {
@@ -73005,7 +73271,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           )
         };
         let formatFallback = captioned?.fallback;
-        const request = captioned === void 0 ? original : { ...original, caption: captioned.formatted.text };
+        let replyFallback;
+        const caption = captioned === void 0 ? original : { ...original, caption: captioned.formatted.text };
+        const request = {
+          ...caption,
+          onReplyFallback: /* @__PURE__ */ __name((reason) => {
+            replyFallback = reason;
+          }, "onReplyFallback")
+        };
         const entities = captioned?.formatted.entities ?? [];
         const send = /* @__PURE__ */ __name((ephemeral, keyboard) => withEntities(
           entities,
@@ -73071,7 +73344,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return {
           messageIds,
           ...fallback !== void 0 && request.chatId < 0 && { fallback },
-          ...formatFallback !== void 0 && { formatFallback }
+          ...formatFallback !== void 0 && { formatFallback },
+          ...request.replyTo !== void 0 && replyFallback === void 0 && { repliedTo: request.replyTo },
+          ...replyFallback !== void 0 && { replyFallback }
         };
       }, "send")
     },

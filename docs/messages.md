@@ -25,7 +25,8 @@ Messages reach the session between turns, never in the middle of one.
 
 ## Answers
 
-- Claude answers in the chat, and the thread or forum topic, the message came from.
+- Claude answers in the chat, and the thread or forum topic, the message came from; in a group,
+  or when other messages came in between, as a reply to that message (see [Replies](#replies)).
 - Sessions can send only to your private chat and to chats where an allowed user has addressed the
   bot.
 - Answers are plain text unless Claude asks for formatting (see [Formatting, link previews and
@@ -45,6 +46,38 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
 - **Silent messages:** `silent: true` on `send` (and `reply`, `send_media`, `poll`,
   `widget_create`) sends without a notification sound. The message still arrives, with its banner
   and unread badge; only the sound and vibration go. Useful for progress pings nobody needs to hear.
+
+### Replies
+
+In a group, a session's answer is sent as a Telegram reply to the message it answers, so in a busy
+group or topic everyone sees what it answers, and a peer bot that only reacts when mentioned or
+replied to sees it is meant. In a private chat it is, when other messages came in between. This
+holds for `send`, `send_media`, `poll` and `widget_create`.
+
+- **The default (groups, forum topics included):** a post replies to the latest message the
+  sidecar handed to that session in the same chat and thread, while that message is the one being
+  answered: it came within the last 10 minutes, and the session has not posted there since. So the
+  first post after a message replies to it and later ones don't; a post to another chat or thread,
+  or to one where nothing was handed to the session, is a plain message.
+- **Private chats** (yours, a session's topic in yours, and other people's) follow the same rule,
+  but reply only when the conversation interleaved: the bot's store holds another message of that
+  chat and thread newer than the one being answered, from anyone (the person, the bot itself,
+  another session or the wrapper). An answer that follows its message directly stays a plain
+  message, where it is clear what it answers.
+- Posts the headless wrapper makes by itself (queue and status notices, and the session text it
+  relays) never reply by default and leave the default to the session's answer.
+- **`reply_to`** on those tools changes it, in any chat: a message id of the target chat replies to that
+  message (anyone's, a peer bot's too; in a forum the post goes in the topic it is sent to);
+  `true` replies to the latest message handed to the session there even when the default would
+  not (refused when there is none); `false` sends a plain message (a new topic, a status post).
+- **`quote`** on `send` quotes part of the replied message (Telegram's partial quote). If Telegram
+  refuses it (the text is not in the message), the reply goes without the quote.
+- **A message that is gone** (deleted, or not in that chat) is no error: the post still goes out,
+  without the reply link (`allow_sending_without_reply`), and the tool result says so.
+- Ephemeral answers and answers to the owner's `@all` (`fan_out`) reply their own way; a
+  `reply_to` naming a message is refused with them.
+- From `ctl` the option is `--reply-to-message=<id>|latest|none` (with `--quote=<text>` on
+  `send`); `session_send`'s `--reply-to` is something else, the multicast an answer is for.
 
 ### Live drafts
 
