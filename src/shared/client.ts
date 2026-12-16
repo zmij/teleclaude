@@ -44,6 +44,7 @@ import {
   type WrapResult,
 } from "./protocol.js";
 import type { SessionFacts } from "./session-facts.js";
+import type { SettingsReport } from "./settings.js";
 import type { SpawnResult } from "./spawn.js";
 import type { StickersOutcome } from "./stickers.js";
 import type { TagsResult } from "./tags.js";
@@ -112,6 +113,7 @@ export interface Reply {
   bots?: BotsOutcome;
   inline?: InlineState;
   allWatch?: AllWatchReport;
+  runtimeSettings?: SettingsReport;
   widget?: WidgetOutcome;
   own?: OwnMessageOutcome;
   permission?: PermissionOutcome;
@@ -281,6 +283,9 @@ export class SidecarConnection {
         ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.inline !== undefined && { inline: message.inline }),
         ...(message.allWatch !== undefined && { allWatch: message.allWatch }),
+        ...(message.runtimeSettings !== undefined && {
+          runtimeSettings: message.runtimeSettings,
+        }),
         ...(message.widget !== undefined && { widget: message.widget }),
         ...(message.own !== undefined && { own: message.own }),
         ...(message.permission !== undefined && { permission: message.permission }),

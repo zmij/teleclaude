@@ -97,7 +97,7 @@ session on an API key or another gateway has no budget. `/teleclaude status` and
 as `5h 23% · week 41% (resets Mon 06:00) · credits $0/$100 this month`, with its age; the
 `sessions` list shows the fullest window, or `out of usage until 14:00`.
 [`/budget_alert on`](command-reference.md#in-telegram-the-bots-own-commands) tells you when an
-account's window reaches warning and critical.
+account's window reaches warning and critical (or `budget-alert: true` in the bot's config).
 
 The facts are shown in the `sessions` tool and `/teleclaude status` (each session's on one line),
 in `/teleclaude info` run in a session (that session's, with how old each periodic one is), and
@@ -471,8 +471,9 @@ telegram:
 Or from a session, with the `all_watch` tool: `list` shows the groups watched (the config's and
 yours) and configured ones you turned off, `add` turns it on in a group, `remove` turns it off.
 What the tool sets is kept in the bot's store, for every session and across restarts, and
-overrides the config group by group. Only your sessions may change it (sessions of other OS users
-only when trusted, `share.trusted`).
+overrides the config group by group, until [`/settings save`](configuration.md#saving-runtime-settings)
+writes it into the config. Only your sessions may change it (sessions of other OS users only when
+trusted, `share.trusted`).
 
 In a watched group your `@all` works as in your private chat: the recipients line is a quiet reply
 to it in the group, the answers reply to it (each under its [session's name](#who-wrote-it)), and

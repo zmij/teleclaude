@@ -105,7 +105,9 @@ others take its reading. A failure is cached for the round too; a CLI that isn't
 once in the bridge's log and not tried again. A session on an API key or another gateway has no
 budget and is not polled.
 
-**Alerts** (`/budget_alert on`, off by default, kept in the store's `bot_settings`, schema 54):
+**Alerts** (`/budget_alert on`, off by default or as the config's `budget-alert` says; the owner's
+choice is kept in the store's `bot_settings`, schema 54, and wins over the config until `/settings
+save` writes it there):
 the owner is told when an account's window reaches warning and again at critical: the severity
 Claude reports, else 75% and 90% (Claude's own meter). Once per account (the OS user, host and
 CLI), window and level, until the window's reset time passes or its level drops below it. What was

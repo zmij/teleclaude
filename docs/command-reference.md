@@ -54,6 +54,7 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude proxy install\|login\|status\|uninstall`         | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                           |
 | `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a sidecar with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                       |
 | `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                    |
+| `teleclaude settings [save] --bot=<bot> [--yes]`             | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))    |
 
 ## In Telegram: the bot's own commands
 
@@ -61,22 +62,23 @@ The sidecar answers these itself, without involving a session. This is the canon
 config and a project file (the commands a session brings when it attaches) refuse these names (a
 project file that names one has none of its commands loaded).
 
-| Command                            | Who            | What it does                                                                                                               |
-| ---------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                        |
-| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                       |
-| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                          |
-| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                 |
-| `/users`                           | you            | Who has access                                                                                                             |
-| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                            |
-| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                        |
-| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                           |
-| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk)) |
-| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                |
-| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                            |
-| `/handoff <to>`                    | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions))                      |
-| `/spawn <name> [folder]`           | you            | Start a new session in a wrapper ([Running as a service](running-as-a-service.md#spawned-sessions))                        |
-| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))      |
+| Command                            | Who            | What it does                                                                                                                        |
+| ---------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                 |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                |
+| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                                   |
+| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                          |
+| `/users`                           | you            | Who has access                                                                                                                      |
+| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                     |
+| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                 |
+| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                    |
+| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))          |
+| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                         |
+| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                     |
+| `/handoff <to>`                    | you            | Hand what is held for an away session to another ([Routing](routing.md#offline-and-limited-sessions))                               |
+| `/spawn <name> [folder]`           | you            | Start a new session in a wrapper ([Running as a service](running-as-a-service.md#spawned-sessions))                                 |
+| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))               |
+| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings)) |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
@@ -89,8 +91,15 @@ long it lives (persistent or transient, the wrapper's `spawn.default` marked); y
 `/budget_alert on` tells you in your private chat when an account's usage window (five hours,
 week, a model's week) reaches warning, and again at critical: the level Claude's `/usage` gives,
 else 75% and 90%. Each account, window and level is told once, until the window resets or its
-level drops below it, also across sidecar restarts. It is off by default and kept in the bot's store. (Telegram allows only
-letters, digits and `_` in command names, hence the underscore.)
+level drops below it, also across sidecar restarts. It is off by default (the config's
+`budget-alert`); your choice is kept in the bot's store and wins over the config until
+`/settings save` writes it there. (Telegram allows only letters, digits and `_` in command names,
+hence the underscore.)
+
+`/settings` lists the bot's runtime settings (changed by a tool or a command, kept in its store)
+that override its config, next to what the config says; `/settings save` asks with a Save button,
+then writes them into the config (a backup first, comments kept) and clears them from the store,
+so the config alone decides. See [Saving runtime settings](configuration.md#saving-runtime-settings).
 
 Under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper), these are the
 wrapper's, in the wrapped session's own chat or topic, and never reach the model (elsewhere they

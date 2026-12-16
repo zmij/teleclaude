@@ -1084,6 +1084,13 @@ ${text}`).bots.get("a");
     );
   });
 
+  it("tells the owner of budget windows only when budget-alert is on", () => {
+    expect(bot("")?.budgetAlert).toBeUndefined();
+    expect(bot("    budget-alert: false")?.budgetAlert).toBeUndefined();
+    expect(bot("    budget-alert: true")?.budgetAlert).toBe(true);
+    expect(() => bot("    budget-alert: on")).toThrow(/budget-alert must be true or false/);
+  });
+
   it("reads them for test-server bots too", () => {
     const config = parseConfig(`telegram-test:
   t:

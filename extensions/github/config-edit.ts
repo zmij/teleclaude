@@ -1,7 +1,7 @@
 /**
  * Adds a GitHub App the extension created to the bot's `extensions.github.apps`
- * in the private config file (README.md#creating-an-app). The first place
- * teleclaude edits config.yaml, so it goes carefully:
+ * in the private config file (README.md#creating-an-app), carefully
+ * (src/shared/config-edit.ts):
  *
  * - the file is edited as a YAML document, so its comments and layout stay;
  * - an App of the same name is refused, and so is a result the config parser
@@ -13,11 +13,16 @@
  * The entry names files, never secrets; nothing here logs or returns one.
  */
 
-import { randomBytes } from "node:crypto";
-import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { isMap, isScalar, isSeq, type ParsedNode, parseDocument, type YAMLMap } from "yaml";
 import { parseConfig } from "../../src/shared/config.js";
+import {
+  ConfigEditError,
+  documentText,
+  readConfigDocument,
+  writeConfigEdit,
+  writeExclusive,
+} from "../../src/shared/config-edit.js";
 import { parseGithubAccess } from "./access.js";
 
 /** An App's entry in `apps`, as written. */
@@ -52,8 +57,7 @@ export interface AddAppResult {
   webhookSecret: "set" | "kept" | "none";
 }
 
-/** A refusal: the file was left as it was (or put back); the message says why. */
-export class ConfigEditError extends Error {}
+export { ConfigEditError, writeExclusive };
 
 /** The names of the Apps already in the bot's section, as the file has it now. */
 export async function configuredAppNames(
@@ -92,16 +96,6 @@ function accessPath(bot: unknown, section: readonly [string, string]): string[] 
   return [...section, "extensions", "github"];
 }
 
-/** `YYYYMMDD-HHMMSS` (UTC), for the backup's name. */
-function stamp(ms: number): string {
-  return new Date(ms)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, "")
-    .replaceAll("-", "")
-    .replaceAll(":", "")
-    .replace("T", "-");
-}
-
 /** Checks a config text as the sidecar would load it, and the bot's GitHub section. */
 function check(text: string, file: string, section: readonly [string, string]): void {
   let bots: ReturnType<typeof parseConfig>;
@@ -127,48 +121,10 @@ function check(text: string, file: string, section: readonly [string, string]): 
   }
 }
 
-/** Writes text through a private temporary file and a rename, keeping the file's mode. */
-async function replaceFile(file: string, text: string, mode: number): Promise<void> {
-  const temp = path.join(
-    path.dirname(file),
-    `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
-  );
-  const handle = await open(temp, "wx", 0o600);
-  try {
-    await handle.writeFile(text, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await chmod(temp, mode & 0o777);
-    await rename(temp, file);
-  } catch (error) {
-    await rm(temp, { force: true });
-    throw error;
-  }
-}
-
-/** Writes a new private file; never replaces one. */
-export async function writeExclusive(file: string, text: string): Promise<void> {
-  const handle = await open(file, "wx", 0o600);
-  try {
-    await handle.writeFile(text, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-
 /** Adds the App's entry; throws a ConfigEditError when it can't (the file as it was). */
 export async function addGithubApp(input: AddAppInput): Promise<AddAppResult> {
   const { file, section, entry } = input;
-  const original = await readFile(file, "utf8");
-  const info = await stat(file);
-  const doc = parseDocument(original, { keepSourceTokens: false });
-  if (doc.errors.length > 0) {
-    throw new ConfigEditError(`${file} has YAML errors; fix them first`);
-  }
+  const { original, mode, doc } = await readConfigDocument(file);
   const access = accessPath(doc.getIn(section, true), section);
   const accessNode = doc.getIn(access, true);
   if (accessNode !== undefined && !isMap(accessNode)) {
@@ -203,25 +159,17 @@ export async function addGithubApp(input: AddAppInput): Promise<AddAppResult> {
       }
     }
   }
-  const text = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  const text = documentText(doc);
   // Checked before anything is written: a refusal leaves the file alone.
   check(text, file, section);
-  const backup = `${file}.bak-${stamp((input.now ?? Date.now)())}`;
-  try {
-    await writeExclusive(backup, original);
-  } catch (error) {
-    throw new ConfigEditError(
-      `couldn't write the backup ${backup}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`,
-    );
-  }
-  await replaceFile(file, text, info.mode);
-  try {
-    check(await (input.readBack ?? ((f) => readFile(f, "utf8")))(file), file, section);
-  } catch (error) {
-    await replaceFile(file, original, info.mode);
-    throw new ConfigEditError(
-      `${(error as Error).message}; the config was put back from ${backup}`,
-    );
-  }
+  const backup = await writeConfigEdit({
+    file,
+    original,
+    mode,
+    text,
+    check: (written) => check(written, file, section),
+    ...(input.now !== undefined && { now: input.now }),
+    ...(input.readBack !== undefined && { readBack: input.readBack }),
+  });
   return { backup, webhookSecret };
 }

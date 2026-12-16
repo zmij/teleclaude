@@ -4,7 +4,8 @@ import { BUDGET_SEVERITIES, type BudgetSeverity } from "../shared/budget.js";
 /**
  * Schema 54: the owner's own settings of the bot, changed by their commands
  * (not the config), one row per setting. The first is `budget-alert`
- * (`/budget_alert on|off`, off by default). Next to it, the budget alerts
+ * (`/budget_alert on|off`, winning over the config's `budget-alert`, off by
+ * default; `settings save` writes it to the config and drops it). Next to it, the budget alerts
  * the owner was sent (budget-alerts.ts): per account and window, the level
  * told and when that window resets, so a restart doesn't tell them again.
  */
@@ -30,13 +31,27 @@ export class BotSettingsStore {
     this.#db = db;
   }
 
-  /** Whether the owner is told of budget windows filling up. */
-  budgetAlert(): boolean {
-    return this.#get("budget-alert") === "on";
+  /**
+   * Whether the owner is told of budget windows filling up: their
+   * `/budget_alert`, else the config's `budget-alert` (`configured`).
+   */
+  budgetAlert(configured = false): boolean {
+    return this.budgetAlertOverride() ?? configured;
+  }
+
+  /** The owner's `/budget_alert`, when they set one (it wins over the config). */
+  budgetAlertOverride(): boolean | undefined {
+    const value = this.#get("budget-alert");
+    return value === undefined ? undefined : value === "on";
   }
 
   setBudgetAlert(on: boolean, now = Date.now()): void {
     this.#set("budget-alert", on ? "on" : "off", now);
+  }
+
+  /** Drops the owner's `/budget_alert`, so the config decides again. */
+  clearBudgetAlert(): void {
+    this.#delete("budget-alert");
   }
 
   /**
@@ -68,6 +83,10 @@ export class BotSettingsStore {
       | { value: string }
       | undefined;
     return row?.value;
+  }
+
+  #delete(key: string): void {
+    this.#db.prepare("DELETE FROM bot_settings WHERE key = ?").run(key);
   }
 
   #set(key: string, value: string, now: number): void {

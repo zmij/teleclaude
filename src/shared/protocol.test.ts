@@ -847,6 +847,34 @@ describe("all-watch requests", () => {
   });
 });
 
+describe("runtime-settings requests", () => {
+  const settings = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "runtime-settings", sessionId: "ctl", ...body });
+
+  it("parses list, and save with the fingerprint shown", () => {
+    expect(settings({ action: "list" })).toEqual({
+      id: 1,
+      type: "runtime-settings",
+      sessionId: "ctl",
+      action: "list",
+    });
+    expect(settings({ action: "save", expect: "0123abcd" })).toMatchObject({
+      action: "save",
+      expect: "0123abcd",
+    });
+  });
+
+  it.each([
+    [{}, /action must be one of/],
+    [{ action: "dump" }, /action must be one of/],
+    [{ action: "list", expect: "00" }, /list takes no expect/],
+    [{ action: "save" }, /save needs expect/],
+    [{ action: "save", expect: "not hex" }, /save needs expect/],
+  ])("refuses %j", (body, error) => {
+    expect(() => settings(body)).toThrow(error);
+  });
+});
+
 describe("topics requests", () => {
   it("take an optional chat and refuse a malformed one", () => {
     expect(parseRequest({ id: 1, type: "topics", sessionId: "s" })).toEqual({

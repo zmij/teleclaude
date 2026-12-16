@@ -91,12 +91,36 @@ export class MemoryAllWatches implements AllWatchKeeper {
  * Pure, so the server and its tests read it the same way.
  */
 export class AllWatch {
-  readonly #config: ReadonlySet<number>;
+  #config: ReadonlySet<number>;
   readonly #keeper: AllWatchKeeper;
 
   constructor(config: readonly number[], keeper: AllWatchKeeper) {
     this.#config = new Set(config);
     this.#keeper = keeper;
+  }
+
+  /** The groups the config watches, as the sidecar has it now. */
+  configured(): number[] {
+    return [...this.#config];
+  }
+
+  /** The owner's changes, each a group where they differ from the config. */
+  changes(): AllWatchChange[] {
+    return this.#keeper.list();
+  }
+
+  /**
+   * The config was written with the owner's changes (`settings save`): it
+   * becomes the config in force, and the changes it now holds are dropped,
+   * so the config alone decides (what is watched doesn't change).
+   */
+  adoptConfig(config: readonly number[]): void {
+    this.#config = new Set(config);
+    for (const change of this.#keeper.list()) {
+      if (this.#config.has(change.chatId) === change.watched) {
+        this.#keeper.delete(change.chatId);
+      }
+    }
   }
 
   /** Whether the owner's `@all` fans out in this group. */

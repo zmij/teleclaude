@@ -62,6 +62,7 @@ import {
   type ReportedFacts,
   type SessionFacts,
 } from "./session-facts.js";
+import { SETTINGS_ACTIONS, type SettingsAction, type SettingsReport } from "./settings.js";
 import {
   parseSpawnSpec,
   parseSpawnStarted,
@@ -1136,6 +1137,19 @@ type RequestKind =
       sessionId: string;
       action: AllWatchAction;
       chatId?: number;
+    }
+  /**
+   * The bot's runtime settings (docs/configuration.md#saving-runtime-settings):
+   * list shows the ones that override the config; save writes them into the
+   * config and drops them, when `expect` is the fingerprint list returned
+   * (what the owner confirmed). The owner's own (OWNER_ONLY_REQUESTS).
+   */
+  | {
+      id: number;
+      type: "runtime-settings";
+      sessionId: string;
+      action: SettingsAction;
+      expect?: string;
     }
   /**
    * The bot's inline mode (Bot API 10.5 setMySettings): status reads it; on
@@ -2464,6 +2478,7 @@ export type Response =
       bots?: BotsOutcome;
       inline?: InlineState;
       allWatch?: AllWatchReport;
+      runtimeSettings?: SettingsReport;
       own?: OwnMessageOutcome;
       widget?: WidgetOutcome;
       permission?: PermissionOutcome;
@@ -3938,6 +3953,22 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError(`${action} needs chatId, a group's chat id (negative)`);
       }
       return { id, type, sessionId, action: action as AllWatchAction, chatId };
+    }
+    case "runtime-settings": {
+      const { action, expect } = record;
+      if (typeof action !== "string" || !(SETTINGS_ACTIONS as readonly string[]).includes(action)) {
+        throw new ProtocolError(`action must be one of ${SETTINGS_ACTIONS.join(", ")}`);
+      }
+      if (action === "list") {
+        if (expect !== undefined) {
+          throw new ProtocolError("list takes no expect");
+        }
+        return { id, type, sessionId, action };
+      }
+      if (typeof expect !== "string" || !/^[0-9a-f]{1,64}$/.test(expect)) {
+        throw new ProtocolError("save needs expect, the fingerprint list returned");
+      }
+      return { id, type, sessionId, action: action as SettingsAction, expect };
     }
     case "inline": {
       const { action, placeholder } = record;
