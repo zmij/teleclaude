@@ -78,17 +78,18 @@ project file that names one has none of its commands loaded).
 | `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                         |
 | `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                     |
 | `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                               |
-| `/spawn <name> [folder]`           | you            | Start a new session in a runner ([Running as a service](running-as-a-service.md#spawned-sessions))                                  |
+| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))       |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))               |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings)) |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`
-(or `<from> -> <to>` for names with spaces). `/spawn` in a runner session's own topic goes to that
-session's runner; elsewhere to the only runner running, and with several it is refused. Its
-folder is a new one under the runner's spawn root when left out, `.` for the runner's own, or an
-absolute path; lines after the first are the new session's first message. The bot then asks how
-long it lives (persistent or transient, the runner's `spawn.default` marked); your press starts it.
+(or `<from> -> <to>` for names with spaces). `/spawn` opens a form with every field of the new session filled in
+(runner, folder, session, lifetime, roles, first message, name, model), a button per field to
+change it; in a runner session's own topic that session's runner is chosen. `/spawn <name>
+[folder]` with a clear request (the folder a new one when left out, `.` for the runner's own, or an
+absolute path) only asks how long it lives; otherwise it opens the form with a note on what needs
+you. Lines after the first are the new session's first message.
 
 `/budget_alert on` tells you in your private chat when an account's usage window (five hours,
 week, a model's week) reaches warning, and again at critical: the level Claude's `/usage` gives,

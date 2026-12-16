@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path24) {
-      const ctrl = callVisitor(key, node, visitor, path24);
+    function visit_(key, node, visitor, path25) {
+      const ctrl = callVisitor(key, node, visitor, path25);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path24, ctrl);
-        return visit_(key, ctrl, visitor, path24);
+        replaceNode(key, path25, ctrl);
+        return visit_(key, ctrl, visitor, path25);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path24 = Object.freeze(path24.concat(node));
+          path25 = Object.freeze(path25.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path24);
+            const ci = visit_(i, node.items[i], visitor, path25);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path24 = Object.freeze(path24.concat(node));
-          const ck = visit_("key", node.key, visitor, path24);
+          path25 = Object.freeze(path25.concat(node));
+          const ck = visit_("key", node.key, visitor, path25);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path24);
+          const cv = visit_("value", node.value, visitor, path25);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path24) {
-      const ctrl = await callVisitor(key, node, visitor, path24);
+    async function visitAsync_(key, node, visitor, path25) {
+      const ctrl = await callVisitor(key, node, visitor, path25);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path24, ctrl);
-        return visitAsync_(key, ctrl, visitor, path24);
+        replaceNode(key, path25, ctrl);
+        return visitAsync_(key, ctrl, visitor, path25);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path24 = Object.freeze(path24.concat(node));
+          path25 = Object.freeze(path25.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path24);
+            const ci = await visitAsync_(i, node.items[i], visitor, path25);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path24 = Object.freeze(path24.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path24);
+          path25 = Object.freeze(path25.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path25);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path24);
+          const cv = await visitAsync_("value", node.value, visitor, path25);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path24) {
+    function callVisitor(key, node, visitor, path25) {
       if (typeof visitor === "function")
-        return visitor(key, node, path24);
+        return visitor(key, node, path25);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path24);
+        return visitor.Map?.(key, node, path25);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path24);
+        return visitor.Seq?.(key, node, path25);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path24);
+        return visitor.Pair?.(key, node, path25);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path24);
+        return visitor.Scalar?.(key, node, path25);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path24);
+        return visitor.Alias?.(key, node, path25);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path24, node) {
-      const parent = path24[path24.length - 1];
+    function replaceNode(key, path25, node) {
+      const parent = path25[path25.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path24, value) {
+    function collectionFromPath(schema, path25, value) {
       let v = value;
-      for (let i = path24.length - 1; i >= 0; --i) {
-        const k = path24[i];
+      for (let i = path25.length - 1; i >= 0; --i) {
+        const k = path25[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path24) => path24 == null || typeof path24 === "object" && !!path24[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path25) => path25 == null || typeof path25 === "object" && !!path25[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path24, value) {
-        if (isEmptyPath(path24))
+      addIn(path25, value) {
+        if (isEmptyPath(path25))
           this.add(value);
         else {
-          const [key, ...rest] = path24;
+          const [key, ...rest] = path25;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path24) {
-        const [key, ...rest] = path24;
+      deleteIn(path25) {
+        const [key, ...rest] = path25;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path24, keepScalar) {
-        const [key, ...rest] = path24;
+      getIn(path25, keepScalar) {
+        const [key, ...rest] = path25;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path24) {
-        const [key, ...rest] = path24;
+      hasIn(path25) {
+        const [key, ...rest] = path25;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path24, value) {
-        const [key, ...rest] = path24;
+      setIn(path25, value) {
+        const [key, ...rest] = path25;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path24, value) {
+      addIn(path25, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path24, value);
+          this.contents.addIn(path25, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path24) {
-        if (Collection.isEmptyPath(path24)) {
+      deleteIn(path25) {
+        if (Collection.isEmptyPath(path25)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path24) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path25) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path24, keepScalar) {
-        if (Collection.isEmptyPath(path24))
+      getIn(path25, keepScalar) {
+        if (Collection.isEmptyPath(path25))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path24, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path25, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path24) {
-        if (Collection.isEmptyPath(path24))
+      hasIn(path25) {
+        if (Collection.isEmptyPath(path25))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path24) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path25) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path24, value) {
-        if (Collection.isEmptyPath(path24)) {
+      setIn(path25, value) {
+        if (Collection.isEmptyPath(path25)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path24), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path25), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path24, value);
+          this.contents.setIn(path25, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path24) => {
+    visit.itemAtPath = (cst, path25) => {
       let item = cst;
-      for (const [field, index] of path24) {
+      for (const [field, index] of path25) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path24) => {
-      const parent = visit.itemAtPath(cst, path24.slice(0, -1));
-      const field = path24[path24.length - 1][0];
+    visit.parentCollection = (cst, path25) => {
+      const parent = visit.itemAtPath(cst, path25.slice(0, -1));
+      const field = path25[path25.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path24, item, visitor) {
-      let ctrl = visitor(item, path24);
+    function _visit(path25, item, visitor) {
+      let ctrl = visitor(item, path25);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path24.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path25.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path24);
+            ctrl = ctrl(item, path25);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path24) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path25) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7547,17 +7547,17 @@ import {
   chmod as chmod6,
   lstat as lstat6,
   mkdir as mkdir5,
-  open as open7,
-  readdir as readdir4,
+  open as open8,
+  readdir as readdir5,
   readFile as readFile11,
   realpath as realpath3,
   rename as rename5,
   rm as rm8,
-  stat as stat8,
+  stat as stat9,
   writeFile as writeFile3
 } from "node:fs/promises";
-import { homedir as homedir5, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path23 from "node:path";
+import { homedir as homedir6, hostname as hostname2, userInfo as userInfo2 } from "node:os";
+import path24 from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { setTimeout as delay3 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -8538,8 +8538,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path24, pid) {
-    this.#path = path24;
+  constructor(path25, pid) {
+    this.#path = path25;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -9871,17 +9871,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open8 = stack.pop();
-      if (open8 === void 0 || open8.name !== name2) {
+      const open9 = stack.pop();
+      if (open9 === void 0 || open9.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open8.type === "") {
+      if (open9.type === "") {
         continue;
       }
-      if (!(open8.name === "code" && stack.at(-1)?.name === "pre" && open8.extra.language)) {
-        out.add(open8.type, open8.start, open8.extra);
+      if (!(open9.name === "code" && stack.at(-1)?.name === "pre" && open9.extra.language)) {
+        out.add(open9.type, open9.start, open9.extra);
       } else {
-        stack.at(-1).extra.language = open8.extra.language;
+        stack.at(-1).extra.language = open9.extra.language;
       }
       continue;
     }
@@ -9904,7 +9904,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open8) => open8.type !== "");
+  const unclosed = stack.filter((open9) => open9.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -14449,7 +14449,8 @@ __name(formatSettingsReport, "formatSettingsReport");
 var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
 var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
-var SPAWN_PROTOCOL = 3;
+var SPAWN_PROTOCOL = 4;
+var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
@@ -14484,8 +14485,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path24) {
-  return path24.startsWith("/") && path24.length <= 4096 && !path24.includes("\0") && !path24.split("/").includes("..");
+function plainAbsolute(path25) {
+  return path25.startsWith("/") && path25.length <= 4096 && !path25.includes("\0") && !path25.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -14495,11 +14496,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path24 } = where;
-    if (typeof path24 !== "string" || !plainAbsolute(path24)) {
+    const { path: path25 } = where;
+    if (typeof path25 !== "string" || !plainAbsolute(path25)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path24 };
+    folder = { kind: "path", path: path25 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -14518,7 +14519,7 @@ function parseSpawnSpec(value) {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model } = spec;
+  const { name, roles, message, model, resume } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
@@ -14542,6 +14543,9 @@ function parseSpawnSpec(value) {
       "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)"
     );
   }
+  if (resume !== void 0 && (typeof resume !== "string" || !SPAWN_RESUME.test(resume))) {
+    throw new Error("resume must be a conversation's id");
+  }
   const lifetime = lifetimeOf(spec.lifetime);
   return {
     folder,
@@ -14549,7 +14553,8 @@ function parseSpawnSpec(value) {
     ...roleList !== void 0 && { roles: roleList },
     ...message !== void 0 && { message },
     ...lifetime !== void 0 && { lifetime },
-    ...model !== void 0 && { model }
+    ...model !== void 0 && { model },
+    ...resume !== void 0 && { resume }
   };
 }
 __name(parseSpawnSpec, "parseSpawnSpec");
@@ -14581,13 +14586,35 @@ function text4(value, what, max, optional = false) {
   return value;
 }
 __name(text4, "text");
+function absolute(value, what) {
+  if (typeof value !== "string" || !value.startsWith("/") || value.length > 4096) {
+    throw new Error(`${what} must be an absolute path`);
+  }
+  return value;
+}
+__name(absolute, "absolute");
+function pageBounds(query) {
+  const { offset, limit } = query;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("query.offset must be a whole number from 0");
+  }
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SPAWN_PAGE) {
+    throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
+  }
+  return { offset, limit };
+}
+__name(pageBounds, "pageBounds");
 function parseSpawnQuery(value) {
   const query = record2(value, "query");
   if (query.what === "options") {
     return { what: "options" };
   }
+  if (query.what === "sessions") {
+    const { offset, limit } = pageBounds(query);
+    return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
+  }
   if (query.what !== "list" && query.what !== "resolve") {
-    throw new Error("query.what must be options, list or resolve");
+    throw new Error("query.what must be options, sessions, list or resolve");
   }
   const { extension, kind, option } = query;
   if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -14600,13 +14627,7 @@ function parseSpawnQuery(value) {
     throw new Error("query.option must be an option's id");
   }
   if (query.what === "list") {
-    const { offset, limit } = query;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
-      throw new Error("query.offset must be a whole number from 0");
-    }
-    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SPAWN_PAGE) {
-      throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
-    }
+    const { offset, limit } = pageBounds(query);
     return { what: "list", extension, kind, option, offset, limit };
   }
   const id = text4(query.id, "query.id", 4096, true);
@@ -18361,6 +18382,117 @@ ${DEVICE_CODE_HINT}`,
   }
 };
 
+// src/runner/conversations.ts
+import { open as open6, readdir as readdir2, stat as stat6 } from "node:fs/promises";
+import { homedir as homedir4 } from "node:os";
+import path15 from "node:path";
+var HEAD_BYTES = 64 * 1024;
+function conversationsDir(folder, configDir) {
+  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path15.join(homedir4(), ".claude");
+  return path15.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+}
+__name(conversationsDir, "conversationsDir");
+function openingLine(head) {
+  for (const line of head.split("\n")) {
+    if (line.trim() === "") {
+      continue;
+    }
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry === null || typeof entry !== "object") {
+      continue;
+    }
+    const record4 = entry;
+    if (record4.type !== "user" || record4.isMeta === true) {
+      continue;
+    }
+    const content = record4.message?.content;
+    const text5 = typeof content === "string" ? content : Array.isArray(content) ? content.map(
+      (part) => part !== null && typeof part === "object" && part.type === "text" && typeof part.text === "string" ? part.text : ""
+    ).join(" ") : "";
+    const plain2 = text5.replace(/\s+/g, " ").trim();
+    if (plain2 !== "" && !plain2.startsWith("<")) {
+      return plain2;
+    }
+  }
+  return void 0;
+}
+__name(openingLine, "openingLine");
+async function headOf(file) {
+  const handle = await open6(file, "r");
+  try {
+    const buffer = Buffer.alloc(HEAD_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+__name(headOf, "headOf");
+function when(ms) {
+  return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+}
+__name(when, "when");
+async function conversationFiles(folder, deps) {
+  const dir = conversationsDir(folder, deps.configDir);
+  let names;
+  try {
+    names = await readdir2(dir);
+  } catch {
+    return [];
+  }
+  const found = await Promise.all(
+    names.filter((name) => name.endsWith(".jsonl") && SPAWN_RESUME.test(name.slice(0, -6))).map(async (name) => {
+      const file = path15.join(dir, name);
+      try {
+        const info = await stat6(file);
+        return info.isFile() ? { id: name.slice(0, -6), file, mtime: info.mtimeMs } : void 0;
+      } catch {
+        return void 0;
+      }
+    })
+  );
+  return found.filter((entry) => entry !== void 0).sort((a, b) => b.mtime - a.mtime);
+}
+__name(conversationFiles, "conversationFiles");
+async function listConversations(folder, page, deps) {
+  const files = await conversationFiles(folder, deps);
+  const items = [];
+  for (const entry of files.slice(page.offset, page.offset + page.limit)) {
+    let opening;
+    try {
+      opening = openingLine(await headOf(entry.file));
+    } catch {
+      opening = void 0;
+    }
+    const who = deps.inUse(entry.id);
+    items.push({
+      id: entry.id,
+      label: when(entry.mtime),
+      detail: opening === void 0 ? entry.id : opening.slice(0, 200),
+      ...who !== void 0 && { unavailable: `running in ${who}` }
+    });
+  }
+  return { items, more: page.offset + page.limit < files.length, total: files.length };
+}
+__name(listConversations, "listConversations");
+async function resumeProblem(folder, id, deps) {
+  if (!SPAWN_RESUME.test(id)) {
+    return "that is not a conversation's id";
+  }
+  const found = (await conversationFiles(folder, deps)).some((entry) => entry.id === id);
+  if (!found) {
+    return `${folder} has no conversation ${id}`;
+  }
+  const who = deps.inUse(id);
+  return who === void 0 ? void 0 : `the conversation ${id} is running in ${who}`;
+}
+__name(resumeProblem, "resumeProblem");
+
 // src/runner/asks.ts
 var BUTTON_TEXT_MAX = 64;
 var MAX_SHOWN_INPUT = 1500;
@@ -18731,9 +18863,9 @@ var Asks = class {
     let text5;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
-      const open8 = pending.questions[pending.index];
-      if (open8 !== void 0) {
-        lines.push(`\u2753 ${plain(open8.question)}`);
+      const open9 = pending.questions[pending.index];
+      if (open9 !== void 0) {
+        lines.push(`\u2753 ${plain(open9.question)}`);
       }
       if (outcome !== void 0) {
         lines.push(outcome);
@@ -21707,9 +21839,9 @@ var Conversation = class {
     const pause = this.#pause;
     if (pause !== void 0) {
       const waiting = this.#queue.length;
-      const when = this.#untilText(pause.until);
+      const when2 = this.#untilText(pause.until);
       this.#enqueue(async () => {
-        await this.#deps.out.send(`\u23F8 Queued (${waiting} waiting): paused${when}.`, {
+        await this.#deps.out.send(`\u23F8 Queued (${waiting} waiting): paused${when2}.`, {
           silent: true
         });
       });
@@ -22268,7 +22400,7 @@ The session sees the change once its plugins are reloaded.` : text5,
       ...ranOut !== void 0 && { plan: ranOut }
     };
     this.#pause = pause;
-    const when = this.#untilText(until);
+    const when2 = this.#untilText(until);
     const watched = early && this.#deps.readBudget !== void 0 && plans === void 0;
     const by = until === void 0 ? watched ? " once usage is available again, or when you resume" : " when you resume" : watched ? " at the reset, or sooner once usage is available again" : " at the reset";
     this.#deps.log(
@@ -22276,7 +22408,7 @@ The session sees the change once its plugins are reloaded.` : text5,
     );
     this.#enqueue(async () => {
       const ids = await this.#deps.out.send(
-        `\u23F8 Paused${when} (usage limit${ranOut === void 0 ? "" : ` on plan ${ranOut}`}). Your messages wait; Claude goes on by itself${by}.`,
+        `\u23F8 Paused${when2} (usage limit${ranOut === void 0 ? "" : ` on plan ${ranOut}`}). Your messages wait; Claude goes on by itself${by}.`,
         { silent: true, buttons: pauseButtons(pause.n, next) }
       );
       pause.statusId = ids?.[ids.length - 1];
@@ -22439,9 +22571,9 @@ The session sees the change once its plugins are reloaded.` : text5,
         );
       }
     } else {
-      const when = this.busy || this.#asks.waiting ? " at the end of the turn" : "";
+      const when2 = this.busy || this.#asks.waiting ? " at the end of the turn" : "";
       this.#notify(
-        follow ? `\u{1F500} Plan ${ranOut} ran out: switching to ${plan}${when}.` : `\u{1F500} Switching to plan ${plan}${when}${also}.`
+        follow ? `\u{1F500} Plan ${ranOut} ran out: switching to ${plan}${when2}.` : `\u{1F500} Switching to plan ${plan}${when2}${also}.`
       );
     }
     this.#relaunchForSwitch();
@@ -23051,12 +23183,12 @@ function parseCredentialInput(text5) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path24) {
-  if (path24 === void 0) {
+function repoOfPath(path25) {
+  if (path25 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path24
+    path25
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -24037,8 +24169,8 @@ var RunnerPartChannel = class {
 };
 
 // extensions/github/runner.ts
-import { homedir as homedir4 } from "node:os";
-import path16 from "node:path";
+import { homedir as homedir5 } from "node:os";
+import path17 from "node:path";
 
 // src/runner-sdk/index.ts
 function defineRunnerExtension(definition) {
@@ -24157,8 +24289,8 @@ function issueBranch(template, values) {
 __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
-import { mkdir as mkdir3, readdir as readdir2, realpath as realpath2, rm as rm7, stat as stat6 } from "node:fs/promises";
-import path15 from "node:path";
+import { mkdir as mkdir3, readdir as readdir3, realpath as realpath2, rm as rm7, stat as stat7 } from "node:fs/promises";
+import path16 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS = ["ongoing", "issue", "pr", "branch", "existing"];
 function record3(value, what) {
@@ -24284,13 +24416,13 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path15.resolve(dir);
+    return path16.resolve(dir);
   }
 }
 __name(resolved, "resolved");
 async function exists(file) {
   try {
-    await stat6(file);
+    await stat7(file);
     return true;
   } catch {
     return false;
@@ -24381,6 +24513,8 @@ var GithubWorktrees = class {
     return {
       label: "Worktree",
       about: `of ${repo}, for ongoing work, an issue, a PR or a branch`,
+      // A repository's runner spawns into a worktree unless the owner picks otherwise.
+      default: true,
       scope: `github:${repo}`,
       options: [
         {
@@ -24415,7 +24549,8 @@ var GithubWorktrees = class {
           label: "Existing worktree",
           about: "one of the checkout's worktrees",
           takes: "list",
-          typed: { ask: "Type the worktree's path", placeholder: "/path/to/worktree" }
+          typed: { ask: "Type the worktree's path", placeholder: "/path/to/worktree" },
+          across: true
         }
       ]
     };
@@ -24435,7 +24570,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path15.basename(entry.path).slice(0, 64),
+        label: path16.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -24469,7 +24604,7 @@ var GithubWorktrees = class {
       const detail = [
         item.draft === true ? "draft" : void 0,
         item.author === void 0 ? void 0 : `by ${item.author}`,
-        there === void 0 ? void 0 : `worktree here: ${path15.basename(there.path)}`
+        there === void 0 ? void 0 : `worktree here: ${path16.basename(there.path)}`
       ].filter((part) => part !== void 0).join(", ");
       items.push({
         id: String(item.number),
@@ -24574,7 +24709,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path15.basename(entry.path)) ?? {}
+            ...suggest(path16.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -24633,7 +24768,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn4.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path15.join(spawn4.root, spawn4.name);
+    const dir = path16.join(spawn4.root, spawn4.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -24759,7 +24894,7 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir3(path15.dirname(dir), { recursive: true });
+    await mkdir3(path16.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
@@ -24777,7 +24912,7 @@ var GithubWorktrees = class {
     const folder = parseKept(kept);
     let entries;
     try {
-      entries = await readdir2(folder.path);
+      entries = await readdir3(folder.path);
     } catch {
       return "missing";
     }
@@ -24842,7 +24977,7 @@ __name(suggest, "suggest");
 // extensions/github/runner.ts
 var GITHUB_RUNNER_VERSION = 2;
 var KEYS2 = ["repo", "checkout", "branch", "bot"];
-function parseGithubRunnerSection(section, place, home = homedir4()) {
+function parseGithubRunnerSection(section, place, home = homedir5()) {
   const fail = /* @__PURE__ */ __name((message) => {
     throw new Error(`${place.where}: ${message}`);
   }, "fail");
@@ -24870,7 +25005,7 @@ function parseGithubRunnerSection(section, place, home = homedir4()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text5("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path16.join(home, checkoutText.slice(1)) : path16.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path17.join(home, checkoutText.slice(1)) : path17.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text5("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -24987,7 +25122,7 @@ __name(pluginCli, "pluginCli");
 
 // src/runner/processes.ts
 import { execFile as execFile6 } from "node:child_process";
-import { readdir as readdir3, readFile as readFile10 } from "node:fs/promises";
+import { readdir as readdir4, readFile as readFile10 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
 function shellQuote(text5) {
   return `'${text5.replace(/'/g, `'"'"'`)}'`;
@@ -25161,15 +25296,15 @@ function systemProcessTable() {
     return {
       list: /* @__PURE__ */ __name(async () => {
         const out = [];
-        for (const name of await readdir3("/proc")) {
+        for (const name of await readdir4("/proc")) {
           const pid = Number(name);
           if (!Number.isSafeInteger(pid) || pid <= 0) {
             continue;
           }
           try {
-            const stat9 = parseProcStat(await readFile10(`/proc/${pid}/stat`, "utf8"));
-            if (stat9 !== void 0) {
-              out.push({ pid, ...stat9 });
+            const stat10 = parseProcStat(await readFile10(`/proc/${pid}/stat`, "utf8"));
+            if (stat10 !== void 0) {
+              out.push({ pid, ...stat10 });
             }
           } catch {
           }
@@ -25209,7 +25344,7 @@ function systemProcessTable() {
 __name(systemProcessTable, "systemProcessTable");
 
 // src/runner/relay.ts
-import path17 from "node:path";
+import path18 from "node:path";
 async function relay(bot, deps, sandbox) {
   let target;
   try {
@@ -25236,7 +25371,7 @@ async function relay(bot, deps, sandbox) {
     sandboxSocket = sandboxSocketPath(
       target.bot.fileKey,
       profile,
-      path17.dirname(target.paths.socket)
+      path18.dirname(target.paths.socket)
     );
   }
   let connection;
@@ -25279,7 +25414,7 @@ __name(pipeBoth, "pipeBoth");
 
 // src/runner/runner-config.ts
 var import_yaml6 = __toESM(require_dist(), 1);
-import path18 from "node:path";
+import path19 from "node:path";
 
 // src/runner/supervisor.ts
 var PLAN_ENV = "TELECLAUDE_PLAN";
@@ -25624,7 +25759,7 @@ function parseRunnerConfig(text5, file, home) {
   }
   const top = mapping2(raw, "the file", fail);
   known2(top, TOP_KEYS, "", fail);
-  const base = path18.dirname(file);
+  const base = path19.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
@@ -25918,7 +26053,7 @@ function findRunnerConfig(given, launchDir, home, read) {
     }
     return parseRunnerConfig(text6, file2, home);
   }
-  const file = path18.join(launchDir, DEFAULT_RUNNER_CONFIG);
+  const file = path19.join(launchDir, DEFAULT_RUNNER_CONFIG);
   const text5 = read(file);
   return text5 === void 0 ? void 0 : parseRunnerConfig(text5, file, home);
 }
@@ -25970,7 +26105,7 @@ function effectiveRun(run4, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path18.join(path18.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path19.join(path19.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
       models: config?.spawnModels ?? /* @__PURE__ */ new Map()
     },
@@ -25986,9 +26121,9 @@ function effectiveRun(run4, config, launchDir) {
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path18.join(home, value.slice(1));
+    return path19.join(home, value.slice(1));
   }
-  return path18.resolve(base, value);
+  return path19.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping2(value, where, fail) {
@@ -26022,13 +26157,13 @@ function known2(value, keys, prefix, fail) {
 __name(known2, "known");
 
 // src/runner/sandbox.ts
-import path19 from "node:path";
+import path20 from "node:path";
 var RUNNER_SESSION = "sandbox-runner";
 var LINK_RETRY_MS = [1e3, 2e3, 5e3, 1e4, 3e4];
 var SANDBOX_DENIED_HARNESS_TOOLS = ["AskUserQuestion"];
 var SANDBOX_PROMPT = "You run headless under the teleclaude runner, as a sandbox session (see the teleclaude instructions for whose sandbox this is). Every message reaches you as a teleclaude event: answer with the teleclaude tools (send, reply), never only in your reply text, which nobody reads. Ask questions in the chat, not with AskUserQuestion. Your repositories are in the folders under your working folder; git push works through the configured credential helper. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 function slotFolder(workspace, creator) {
-  return path19.join(workspace, creator === void 0 ? "profile" : String(creator));
+  return path20.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
 __name(slotFolder, "slotFolder");
 function sandboxSessionName(profile, creator) {
@@ -26320,9 +26455,9 @@ var SandboxRunner = class {
     const controller = new AbortController();
     const signal = AbortSignal.any([this.#signal, controller.signal]);
     const folder = slotFolder(options.workspace, creator?.id);
-    const work = path19.join(folder, "work");
-    const configDir = path19.join(folder, "claude");
-    const stateFile2 = path19.join(folder, "runner.json");
+    const work = path20.join(folder, "work");
+    const configDir = path20.join(folder, "claude");
+    const stateFile2 = path20.join(folder, "runner.json");
     const slot = {
       key,
       ...creator !== void 0 && { creator },
@@ -26444,7 +26579,7 @@ var SandboxRunner = class {
       if (signal.aborted) {
         return;
       }
-      const dir = path19.join(work, folders.get(repo) ?? repo);
+      const dir = path20.join(work, folders.get(repo) ?? repo);
       let token;
       try {
         const reply = await this.#link.ask(
@@ -26466,7 +26601,7 @@ var SandboxRunner = class {
         GIT_TERMINAL_PROMPT: "0",
         ...token !== void 0 && { TELECLAUDE_GIT_TOKEN: token }
       };
-      const cloned = await this.#deps.files.isDirectory(path19.join(dir, ".git"));
+      const cloned = await this.#deps.files.isDirectory(path20.join(dir, ".git"));
       const result = cloned ? await this.#deps.git([...withToken, "fetch", "--prune", "origin"], { cwd: dir, env }) : await this.#deps.git([...withToken, "clone", `https://github.com/${repo}.git`, dir], {
         cwd: work,
         env
@@ -26544,8 +26679,8 @@ __name(settings, "settings");
 
 // src/runner/share.ts
 var import_yaml7 = __toESM(require_dist(), 1);
-import { chmod as chmod5, chown, mkdir as mkdir4, open as open6, stat as stat7 } from "node:fs/promises";
-import path20 from "node:path";
+import { chmod as chmod5, chown, mkdir as mkdir4, open as open7, stat as stat8 } from "node:fs/promises";
+import path21 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -26575,8 +26710,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path20.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path20.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path21.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path21.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -26584,7 +26719,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path20.dirname(socket);
+  const dir = path21.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -26651,8 +26786,8 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path20.dirname(dir);
-  const parentInfo = await stat7(parent).catch(() => void 0);
+  const parent = path21.dirname(dir);
+  const parentInfo = await stat8(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
   }
@@ -26737,7 +26872,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path20.isAbsolute(args.socket)) {
+    if (!path21.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -26829,8 +26964,8 @@ function relayCommandFor(bot, command) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text5) {
-  await mkdir4(path20.dirname(file), { recursive: true, mode: 448 });
-  const handle = await open6(file, "wx", 384);
+  await mkdir4(path21.dirname(file), { recursive: true, mode: 448 });
+  const handle = await open7(file, "wx", 384);
   try {
     await handle.writeFile(
       `# Written by teleclaude join: a bot whose switchboard another OS user runs.
@@ -26877,7 +27012,8 @@ function offerOf(extension, kind, offer) {
           ask: clip(option.typed.ask, MAX_CHOICE_TEXT),
           placeholder: clip(option.typed.placeholder, MAX_CHOICE_LABEL)
         }
-      }
+      },
+      ...option.across === true && { across: true }
     }))
   };
 }
@@ -26953,6 +27089,15 @@ async function answerSpawnQuery(deps, value) {
     };
     return options;
   }
+  if (query.what === "sessions") {
+    if (deps.conversations === void 0) {
+      return { items: [], more: false, total: 0 };
+    }
+    return pageOf(
+      await deps.conversations(query.folder, { offset: query.offset, limit: query.limit }),
+      query.limit
+    );
+  }
   const provider = deps.providers().find(
     ([extension, candidate]) => extension === query.extension && candidate.kind === query.kind
   )?.[1];
@@ -26976,7 +27121,7 @@ async function answerSpawnQuery(deps, value) {
 __name(answerSpawnQuery, "answerSpawnQuery");
 
 // src/runner/spawns.ts
-import path21 from "node:path";
+import path22 from "node:path";
 var NO_SPAWN_FOLDERS = {
   provider: /* @__PURE__ */ __name(() => void 0, "provider"),
   claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
@@ -26993,7 +27138,7 @@ function spawnRecordsOf(value) {
     }
     const raw = item;
     const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path21.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path22.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -27062,7 +27207,7 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
   }
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path21.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path22.join(context.root, candidate))
   );
   const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
     const who = folders.busyElsewhere(await files.realpath(dir));
@@ -27079,14 +27224,14 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path21.resolve(folder.path);
+      cwd = path22.resolve(folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       await refuseBusy(cwd);
       break;
     case "root":
-      cwd = path21.join(context.root, name);
+      cwd = path22.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -27173,17 +27318,17 @@ function judged(state, remove) {
 __name(judged, "judged");
 
 // src/runner/upgrade.ts
-import path22 from "node:path";
+import path23 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
 function entryOf(root) {
-  return path22.join(root, "dist", "teleclaude.mjs");
+  return path23.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list4;
   try {
-    list4 = JSON.parse(files.read(path22.join(configDir, "plugins", "installed_plugins.json")));
+    list4 = JSON.parse(files.read(path23.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -27210,8 +27355,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path22.join(configDir, "plugins", "cache") + path22.sep;
-  return path22.resolve(ownRoot).startsWith(cache);
+  const cache = path23.join(configDir, "plugins", "cache") + path23.sep;
+  return path23.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -27219,7 +27364,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path22.resolve(installed) === path22.resolve(ownRoot)) {
+  if (installed === void 0 || path23.resolve(installed) === path23.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -27353,13 +27498,13 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text5) => createHash4("sha256").update(text5).digest("hex")
   );
-  return path23.join(homedir5(), ".local", "state", "teleclaude", `runner-${key}.json`);
+  return path24.join(homedir6(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 __name(stateFile, "stateFile");
 async function folderState(dir) {
   let entries;
   try {
-    entries = await readdir4(dir);
+    entries = await readdir5(dir);
   } catch (error) {
     if (error.code === "ENOENT") {
       return "missing";
@@ -27373,12 +27518,12 @@ async function resolvedFolder(dir) {
   try {
     return await realpath3(dir);
   } catch {
-    return path23.resolve(dir);
+    return path24.resolve(dir);
   }
 }
 __name(resolvedFolder, "resolvedFolder");
 var spawnFiles = {
-  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat8(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat9(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
   exists: /* @__PURE__ */ __name(async (file) => await lstat6(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
     await mkdir5(dir, { recursive: true });
@@ -27439,7 +27584,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text5) {
-    await mkdir5(path23.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir5(path24.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile3(temp, text5, { mode: 384 });
     await rename5(temp, this.#file);
@@ -27451,7 +27596,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path23.join(homedir5(), ".claude");
+  return given !== void 0 && given !== "" ? given : path24.join(homedir6(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -27461,7 +27606,7 @@ async function restartOn(root) {
   const { node, replaced } = await reexecNodePath(
     process.execPath,
     process.env.PATH,
-    wellKnownNodeDirs(homedir5(), process.env)
+    wellKnownNodeDirs(homedir6(), process.env)
   );
   if (replaced) {
     log(`${process.execPath} is gone; running ${entry} with ${node}`);
@@ -27490,7 +27635,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path23.join(homedir5(), ".local", "bin", "claude");
+  const local = path24.join(homedir6(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -27505,7 +27650,7 @@ async function runRunner(run4) {
   let effective;
   let configFile;
   try {
-    const config = findRunnerConfig(run4.config, process.cwd(), homedir5(), readIfFile);
+    const config = findRunnerConfig(run4.config, process.cwd(), homedir6(), readIfFile);
     configFile = config?.file;
     if (run4.sandbox !== void 0 || config?.sandbox !== void 0) {
       return await runSandbox(run4, config);
@@ -27537,7 +27682,7 @@ async function runRunner(run4) {
     );
     return 2;
   }
-  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir5())), "readSettings");
+  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir6())), "readSettings");
   let codexEnvironment;
   if (effective.provider === "codex") {
     const settings2 = await readSettings();
@@ -27617,7 +27762,7 @@ async function runRunner(run4) {
   const shell = resolveShell(run4);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run4.name ?? (path23.basename(cwd) || "session");
+  const name = run4.name ?? (path24.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay3(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run4.updates ?? target.bot.runner?.updates ?? true;
   const debug = run4.debug ? log : () => {
@@ -27666,9 +27811,26 @@ async function runRunner(run4) {
   };
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = /* @__PURE__ */ __name(() => state.update({ spawns: records.length === 0 ? void 0 : records }), "keepRecords");
-  const startSpawn = /* @__PURE__ */ __name(async (record4, first) => {
+  const spawnStates = /* @__PURE__ */ new Map();
+  const conversationInUse = /* @__PURE__ */ __name((id) => {
+    if (state.data.sessionId === id) {
+      return name;
+    }
+    for (const [spawned, file] of spawnStates) {
+      if (sessions.has(spawned) && file.data.sessionId === id) {
+        return spawned;
+      }
+    }
+    return void 0;
+  }, "conversationInUse");
+  const startSpawn = /* @__PURE__ */ __name(async (record4, first, resume) => {
     await adoptLegacyStateFile(stateFile(record4.cwd, record4.name)).catch(() => false);
     const spawnState = new StateFile(stateFile(record4.cwd, record4.name), record4.cwd);
+    spawnStates.set(record4.name, spawnState);
+    if (resume !== void 0) {
+      await spawnState.load();
+      await spawnState.update({ sessionId: resume });
+    }
     const prefixed = /* @__PURE__ */ __name((line) => log(`[${record4.name}] ${line}`), "prefixed");
     const provider = record4.provider ?? effective.provider ?? "anthropic";
     const plans = provider === "codex" ? void 0 : plansFor(custody, record4.name, record4.plans);
@@ -27718,6 +27880,14 @@ async function runRunner(run4) {
         /* @__PURE__ */ new Date(),
         spawnFolders
       );
+      if (spec.resume !== void 0) {
+        const problem = await resumeProblem(prepared.record.cwd, spec.resume, {
+          inUse: conversationInUse
+        });
+        if (problem !== void 0) {
+          throw new Error(problem);
+        }
+      }
       const plans = provider === "codex" ? void 0 : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
       const record4 = {
         ...prepared.record,
@@ -27726,7 +27896,7 @@ async function runRunner(run4) {
       };
       records.push(record4);
       await keepRecords();
-      await startSpawn(record4, prepared.message);
+      await startSpawn(record4, prepared.message, spec.resume);
       log(
         `the owner spawned ${record4.name} (${record4.lifetime}) in ${record4.cwd}${record4.label === void 0 ? "" : ` (${record4.label})`}`
       );
@@ -27790,6 +27960,7 @@ async function runRunner(run4) {
           provider: effective.provider ?? "anthropic"
         },
         models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
+        conversations: /* @__PURE__ */ __name((folder, page) => listConversations(folder, page, { inUse: conversationInUse }), "conversations"),
         log
       },
       event.query
@@ -27879,7 +28050,7 @@ async function runRunner(run4) {
     void catalog.refresh();
   }, MODELS_REFRESH_MS);
   modelsTimer.unref();
-  const ownRoot = path23.resolve(path23.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path24.resolve(path24.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -27964,7 +28135,7 @@ async function runSandbox(run4, config) {
         `${target.bot.name} has no sandbox profile ${profile} here: give its socket (--socket, socket:)`
       );
     }
-    socket = sandboxSocketPath(target.bot.fileKey, entry, path23.dirname(target.paths.socket));
+    socket = sandboxSocketPath(target.bot.fileKey, entry, path24.dirname(target.paths.socket));
   }
   if (ssh !== void 0 && bot === void 0) {
     throw new RunnerConfigError("over ssh, name the bot (bot: in the config, or --bot)");
@@ -27999,7 +28170,7 @@ async function runSandbox(run4, config) {
         mkdir: /* @__PURE__ */ __name(async (dir) => {
           await mkdir5(dir, { recursive: true, mode: 448 });
         }, "mkdir"),
-        isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat8(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+        isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat9(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
         readJson: /* @__PURE__ */ __name(async (file) => {
           try {
             return JSON.parse(await readFile11(file, "utf8"));
@@ -28037,9 +28208,9 @@ async function runSandbox(run4, config) {
     {
       profile,
       ...bot !== void 0 && { bot },
-      workspace: run4.workspace ?? given?.workspace ?? path23.join(process.cwd(), "workspace"),
+      workspace: run4.workspace ?? given?.workspace ?? path24.join(process.cwd(), "workspace"),
       claude: resolveClaude(run4.claude ?? config?.claude),
-      pluginDir: path23.resolve(path23.dirname(script), ".."),
+      pluginDir: path24.resolve(path24.dirname(script), ".."),
       credentialHelper: /* @__PURE__ */ __name((name) => `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`, "credentialHelper"),
       ...shell !== void 0 && { shell },
       clientEnv,
@@ -28351,7 +28522,7 @@ ${parsed.usage ?? USAGE}
 }
 __name(main, "main");
 function serviceDeps() {
-  const home = homedir5();
+  const home = homedir6();
   const readText = /* @__PURE__ */ __name(async (file) => {
     try {
       return await readFile11(file, "utf8");
@@ -28379,14 +28550,14 @@ function serviceDeps() {
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
       try {
-        await stat8(file);
+        await stat9(file);
         return true;
       } catch {
         return false;
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text5) => {
-      await mkdir5(path23.dirname(file), { recursive: true });
+      await mkdir5(path24.dirname(file), { recursive: true });
       await writeFile3(file, text5, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
@@ -28395,7 +28566,7 @@ function serviceDeps() {
     removeFile: /* @__PURE__ */ __name((file) => rm8(file), "removeFile"),
     listDir: /* @__PURE__ */ __name(async (dir) => {
       try {
-        return await readdir4(dir);
+        return await readdir5(dir);
       } catch (error) {
         if (error.code === "ENOENT") {
           return [];
@@ -28417,10 +28588,10 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path23.join(home, ".local", "bin", "claude");
+      const local = path24.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path23.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path24.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
       return {
@@ -28471,7 +28642,7 @@ function proxyDeps() {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path23.join(dir, name);
+        const candidate = path24.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -28492,7 +28663,7 @@ function proxyDeps() {
     }, "download"),
     sha256: /* @__PURE__ */ __name(async (file) => createHash4("sha256").update(await readFile11(file)).digest("hex"), "sha256"),
     writePrivate: /* @__PURE__ */ __name(async (file, text5) => {
-      await mkdir5(path23.dirname(file), { recursive: true, mode: 448 });
+      await mkdir5(path24.dirname(file), { recursive: true, mode: 448 });
       await writeFile3(file, text5, { mode: 384 });
       await chmod6(file, 384);
     }, "writePrivate"),
@@ -28543,7 +28714,7 @@ __name(proxyDeps, "proxyDeps");
 async function tailLines(file, lines) {
   let handle;
   try {
-    handle = await open7(file, "r");
+    handle = await open8(file, "r");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -28634,7 +28805,7 @@ async function shareDeps() {
     configFile,
     loadConfig: /* @__PURE__ */ __name(async () => {
       try {
-        await stat8(configFile);
+        await stat9(configFile);
       } catch {
         return void 0;
       }

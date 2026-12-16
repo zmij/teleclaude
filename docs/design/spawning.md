@@ -1,9 +1,12 @@
 # Spawning sessions: design
 
-Status: step 1 built (a runner spawns on the user's request; see [Steps](#steps)), and the first
-parts of step 4 (the runner SDK and the GitHub runner part: [Runner
-extensions](runner-extensions.md#step-1-as-built); the channel between extension parts, the
-choices exchange and the GitHub lists: [step 2](runner-extensions.md#step-2-as-built)); the rest designed
+Status: step 1 built (a runner spawns on the user's request; see [Steps](#steps)), and of step 4
+the runner SDK and the GitHub runner part ([Runner extensions](runner-extensions.md#step-1-as-built)),
+the channel between extension parts, the choices exchange and the GitHub lists
+([step 2](runner-extensions.md#step-2-as-built)), and `/spawn` as the pre-filled form, with
+continuing a folder's earlier conversation ([step 3](runner-extensions.md#step-3-as-built)).
+The cleanup commands (`/spawns`, `/spawn end`, `/spawn clean`, `/clear`) and the fair share of
+the streaming budget are designed, not built
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
@@ -43,21 +46,23 @@ in Telegram, or asks a session, which helps them spawn.
 ## Which runner takes a request
 
 - **From a session's thread:** that session's runner. `/spawn` there opens the
-  [wizard](#the-wizard) with the current runner already selected; in the thread of a session no
-  runner runs, it is refused.
-- **From General** (or anywhere outside a session's thread): the wizard starts by choosing the
-  runner, and skips that step when only one runner can spawn. An ambiguous request is refused.
+  [form](#the-form) with the current runner already selected; in the thread of a session no
+  runner runs, the form asks for the runner, saying why.
+- **From General** (or anywhere outside a session's thread): the only runner, else the form
+  asks for the runner first.
 - **From a session's tool:** the runner the request names, else the session's own, else the only
   one; with several and none named it is refused.
 
 **Every runner takes spawns.** A runner with no `spawn:` key uses the defaults ([Config](#config));
 there is no gate. When no runner is attached, `/spawn` says so.
 
-## The wizard
+## The form
 
-Superseded by a pre-filled form (one message, every field with a default, a picker per field), as
-the `/spawnw` prototype shows it; its folder step is designed in
-[Runner extensions](runner-extensions.md). The wizard as first designed:
+`/spawn` is a pre-filled form: one message, every field with a default, a picker per field, as
+the `/spawnw` prototype showed it; its folder step is designed in
+[Runner extensions](runner-extensions.md), and it is built as
+[step 3 there](runner-extensions.md#step-3-as-built). It superseded the wizard, which was
+designed first as:
 
 `/spawn` in Telegram is a wizard: each step is a message with a reply keyboard of the choices. The
 steps (to be polished later):
@@ -102,6 +107,15 @@ When a spawn starts in an existing folder, the runner looks for a session to con
 lists that folder's Claude Code conversations (`~/.claude/projects/<folder>`) and offers the most
 recent ones, with their last activity, next to "fresh". When that folder's session is already
 running, the spawn is refused and the wizard points to its topic.
+
+**As built** (with the form): the form's Session field, for a folder that exists (the runner's
+own, a typed path, an existing worktree). The runner answers a `sessions` query (`spawn-query`,
+`{what: "sessions", folder, offset, limit}`, spawn protocol 4) with a page of the folder's
+conversations, most recent first: the last activity as the label, the first thing typed as the
+detail, and the one a running session of that runner holds locked (`running in <name>`). The
+spawn names it as `resume` (a conversation's id), which the switchboard sends only to a runner of
+protocol 4; the runner checks it is that folder's and not running, and starts the session on it
+(its state file's `sessionId`, so the first start is `--resume`d). A new folder starts fresh.
 
 ## Lifetime
 

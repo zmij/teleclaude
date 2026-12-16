@@ -359,14 +359,38 @@ private chat with them reaches it as ordinary Telegram messages, which it answer
 #### Spawned sessions
 
 A runner also starts new interactive sessions when you ask ([design](design/spawning.md)): send
-`/spawn <name> [folder]` in your private chat with the bot, in the topic of the session whose
-runner should start it (or anywhere, when only one runner runs). The runner runs the new one
-next to its own, with the same harness, model, bots and config (and the custody plans of the
-session it was asked from), in its own topic. It runs in a new
-folder `<spawn.root>/<name>` (no folder given), in the runner's own (`.`), or in an existing
-folder named by its absolute path; lines after the first are its first message, passed as you
-wrote them. The bot answers with buttons for how long it lives (persistent or transient, the
-runner's `spawn.default` marked as the default); your press starts it. You can also ask a session ("do this big job in another session"): it spawns one for
+`/spawn` in your private chat with the bot. The bot answers with a form, one message with every
+field filled in, and a button per field to change it:
+
+- **Runner:** which runner starts it, with its machine. In a session's own topic it is that
+  session's runner; with one runner, that one; otherwise you pick. Another OS user's runner that
+  the bot does not trust (`share.trusted`) is shown locked.
+- **Folder:** a new folder `<spawn.root>/<name>`, the runner's own, a path you type (it must
+  exist), or, with the GitHub extension's runner part, a worktree: for ongoing work (the default
+  then), an issue, a pull request, a new branch, or an existing worktree. Lists are paged, and
+  the existing worktrees span your runners of the same repository; picking another runner's
+  worktree makes that runner start it, and the form says so. An issue's branch can be edited
+  (✏️ Branch…).
+- **Session:** a fresh conversation, or one of the folder's earlier ones to continue (in a folder
+  that exists: the runner's own, a typed path, an existing worktree). One a session runs now is
+  locked.
+- **Lifetime:** persistent or transient (the runner's `spawn.default` by default).
+- **Roles:** its roles on the bot, by default the runner's session's; tap to switch each.
+- **First message:** none, or one you write, passed as you wrote it.
+- **Name:** suggested from the folder, the first message or the runner's name; or typed.
+- **Model:** the runner's, or another the runner offers ([below](#models-for-spawned-sessions)).
+
+A field you type (a path, a name, a message, an issue's number) is asked with a reply prompt;
+`/cancel` goes back to the form. 🚀 Spawn starts it: the form says what it does meanwhile
+("preparing the worktree…"), then the outcome; a refusal you can fix (a name taken, a folder that
+isn't there) brings the form back with the reason. ✖️ Cancel creates nothing.
+
+`/spawn <name> [folder]` fills in the form: when it is clear (a valid name, `.` for the runner's
+own folder, an absolute path, or nothing for a new folder, and a runner to choose), the bot only
+asks how long it lives and your press starts it; otherwise it opens the form with a note on what
+needs you. Lines after the first are its first message. The runner runs the new session next to
+its own, with the same harness, model, bots and config (and the custody plans of the session it
+was asked from), in its own topic. You can also ask a session ("do this big job in another session"): it spawns one for
 you with its `spawn` tool, its first message your request. A persistent spawn (the default, or `spawn.default`) comes back when the runner restarts; a transient
 one does not, and on that restart its folder goes when the runner made it and it holds nothing to
 lose: empty, or, with the GitHub extension's runner part on, a Git work tree of its own with

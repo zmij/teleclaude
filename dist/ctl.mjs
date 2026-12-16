@@ -30034,6 +30034,7 @@ __name(ago, "ago");
 var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
 var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
+var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
@@ -30088,7 +30089,7 @@ function parseSpawnSpec(value) {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model } = spec;
+  const { name, roles, message, model, resume } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
@@ -30112,6 +30113,9 @@ function parseSpawnSpec(value) {
       "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)"
     );
   }
+  if (resume !== void 0 && (typeof resume !== "string" || !SPAWN_RESUME.test(resume))) {
+    throw new Error("resume must be a conversation's id");
+  }
   const lifetime = lifetimeOf(spec.lifetime);
   return {
     folder,
@@ -30119,7 +30123,8 @@ function parseSpawnSpec(value) {
     ...roleList !== void 0 && { roles: roleList },
     ...message !== void 0 && { message },
     ...lifetime !== void 0 && { lifetime },
-    ...model !== void 0 && { model }
+    ...model !== void 0 && { model },
+    ...resume !== void 0 && { resume }
   };
 }
 __name(parseSpawnSpec, "parseSpawnSpec");

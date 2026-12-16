@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str += json2.slice(start, i);
-                const code = json2.substr(i + 2, 4);
-                switch (code) {
+                const code2 = json2.substr(i + 2, 4);
+                switch (code2) {
                   case "0000":
                     str += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str += "\\P";
                     break;
                   default:
-                    if (code.substr(0, 2) === "00")
-                      str += "\\x" + code.substr(2);
+                    if (code2.substr(0, 2) === "00")
+                      str += "\\x" + code2.substr(2);
                     else
                       str += json2.substr(i, 6);
                 }
@@ -2765,8 +2765,8 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs2 = new YAMLSeq.YAMLSeq(schema);
-      pairs2.tag = "tag:yaml.org,2002:pairs";
+      const pairs3 = new YAMLSeq.YAMLSeq(schema);
+      pairs3.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
         for (let it of iterable) {
@@ -2790,12 +2790,12 @@ ${cn.comment}` : item.comment;
           } else {
             key = it;
           }
-          pairs2.items.push(Pair.createPair(key, value, ctx));
+          pairs3.items.push(Pair.createPair(key, value, ctx));
         }
-      return pairs2;
+      return pairs3;
     }
     __name(createPairs, "createPairs");
-    var pairs = {
+    var pairs2 = {
       collection: "seq",
       default: false,
       tag: "tag:yaml.org,2002:pairs",
@@ -2803,7 +2803,7 @@ ${cn.comment}` : item.comment;
       createNode: createPairs
     };
     exports.createPairs = createPairs;
-    exports.pairs = pairs;
+    exports.pairs = pairs2;
     exports.resolvePairs = resolvePairs;
   }
 });
@@ -2816,7 +2816,7 @@ var require_omap = __commonJS({
     var toJS = require_toJS();
     var YAMLMap2 = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
@@ -2855,7 +2855,7 @@ var require_omap = __commonJS({
         return map2;
       }
       static from(schema, iterable, ctx) {
-        const pairs$1 = pairs.createPairs(schema, iterable, ctx);
+        const pairs$1 = pairs2.createPairs(schema, iterable, ctx);
         const omap2 = new this();
         omap2.items = pairs$1.items;
         return omap2;
@@ -2869,7 +2869,7 @@ var require_omap = __commonJS({
       default: false,
       tag: "tag:yaml.org,2002:omap",
       resolve(seq, onError) {
-        const pairs$1 = pairs.resolvePairs(seq, onError);
+        const pairs$1 = pairs2.resolvePairs(seq, onError);
         const seenKeys = [];
         for (const { key } of pairs$1.items) {
           if (identity.isScalar(key)) {
@@ -3248,7 +3248,7 @@ var require_schema3 = __commonJS({
     var int = require_int2();
     var merge = require_merge();
     var omap = require_omap();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var set = require_set();
     var timestamp = require_timestamp();
     var schema = [
@@ -3268,7 +3268,7 @@ var require_schema3 = __commonJS({
       binary.binary,
       merge.merge,
       omap.omap,
-      pairs.pairs,
+      pairs2.pairs,
       set.set,
       timestamp.intTime,
       timestamp.floatTime,
@@ -3294,7 +3294,7 @@ var require_tags = __commonJS({
     var binary = require_binary();
     var merge = require_merge();
     var omap = require_omap();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var schema$2 = require_schema3();
     var set = require_set();
     var timestamp = require_timestamp();
@@ -3320,7 +3320,7 @@ var require_tags = __commonJS({
       merge: merge.merge,
       null: _null.nullTag,
       omap: omap.omap,
-      pairs: pairs.pairs,
+      pairs: pairs2.pairs,
       seq: seq.seq,
       set: set.set,
       timestamp: timestamp.timestamp
@@ -3329,7 +3329,7 @@ var require_tags = __commonJS({
       "tag:yaml.org,2002:binary": binary.binary,
       "tag:yaml.org,2002:merge": merge.merge,
       "tag:yaml.org,2002:omap": omap.omap,
-      "tag:yaml.org,2002:pairs": pairs.pairs,
+      "tag:yaml.org,2002:pairs": pairs2.pairs,
       "tag:yaml.org,2002:set": set.set,
       "tag:yaml.org,2002:timestamp": timestamp.timestamp
     };
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code, message) {
+      constructor(name, pos, code2, message) {
         super();
         this.name = name;
-        this.code = code;
+        this.code = code2;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code, message) {
-        super("YAMLParseError", pos, code, message);
+      constructor(pos, code2, message) {
+        super("YAMLParseError", pos, code2, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code, message) {
-        super("YAMLWarning", pos, code, message);
+      constructor(pos, code2, message) {
+        super("YAMLWarning", pos, code2, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error2) => {
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = /* @__PURE__ */ __name((rel, code, msg) => onError(offset + rel, code, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code2, msg) => onError(offset + rel, code2, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code = ok ? parseInt(cc, 16) : NaN;
+      const code2 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code);
+        return String.fromCodePoint(code2);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code, message, warning) => {
+        this.onError = (source, code2, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code2, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code, message));
+            this.errors.push(new errors.YAMLParseError(pos, code2, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code2, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code, message);
+            onError(offset, code2, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code2, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head = source.substring(0, he);
+          const head2 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head }
+            { type: "block-scalar-header", offset, indent, source: head2 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head = source.substring(0, he);
+      const head2 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head;
+        header.source = head2;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head }
+          { type: "block-scalar-header", offset, indent, source: head2 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -15377,14 +15377,14 @@ var require_lib2 = __commonJS({
             if (typeof method !== "function") {
               throw new TypeError("Header pairs must be iterable");
             }
-            const pairs = [];
+            const pairs2 = [];
             for (const pair of init) {
               if (typeof pair !== "object" || typeof pair[Symbol.iterator] !== "function") {
                 throw new TypeError("Each header pair must be iterable");
               }
-              pairs.push(Array.from(pair));
+              pairs2.push(Array.from(pair));
             }
-            for (const pair of pairs) {
+            for (const pair of pairs2) {
               if (pair.length !== 2) {
                 throw new TypeError("Each header pair must be a name/value tuple");
               }
@@ -15424,13 +15424,13 @@ var require_lib2 = __commonJS({
        */
       forEach(callback) {
         let thisArg = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : void 0;
-        let pairs = getHeaders(this);
+        let pairs2 = getHeaders(this);
         let i = 0;
-        while (i < pairs.length) {
-          var _pairs$i = pairs[i];
+        while (i < pairs2.length) {
+          var _pairs$i = pairs2[i];
           const name = _pairs$i[0], value = _pairs$i[1];
           callback.call(thisArg, value, name, this);
-          pairs = getHeaders(this);
+          pairs2 = getHeaders(this);
           i++;
         }
       }
@@ -16121,8 +16121,8 @@ var require_lib2 = __commonJS({
       }
     }
     __name(destroyStream, "destroyStream");
-    fetch2.isRedirect = function(code) {
-      return code === 301 || code === 302 || code === 303 || code === 307 || code === 308;
+    fetch2.isRedirect = function(code2) {
+      return code2 === 301 || code2 === 302 || code2 === 303 || code2 === 307 || code2 === 308;
     };
     fetch2.Promise = global.Promise;
     module.exports = exports = fetch2;
@@ -23986,36 +23986,36 @@ var require_decoder = __commonJS({
       }
       __name(constructor, "constructor");
       function buildHuffmanTable(codeLengths, values2) {
-        var k = 0, code = [], i, j, length = 16;
+        var k = 0, code2 = [], i, j, length = 16;
         while (length > 0 && !codeLengths[length - 1])
           length--;
-        code.push({ children: [], index: 0 });
-        var p = code[0], q;
+        code2.push({ children: [], index: 0 });
+        var p = code2[0], q;
         for (i = 0; i < length; i++) {
           for (j = 0; j < codeLengths[i]; j++) {
-            p = code.pop();
+            p = code2.pop();
             p.children[p.index] = values2[k];
             while (p.index > 0) {
-              if (code.length === 0)
+              if (code2.length === 0)
                 throw new Error("Could not recreate Huffman Table");
-              p = code.pop();
+              p = code2.pop();
             }
             p.index++;
-            code.push(p);
-            while (code.length <= i) {
-              code.push(q = { children: [], index: 0 });
+            code2.push(p);
+            while (code2.length <= i) {
+              code2.push(q = { children: [], index: 0 });
               p.children[p.index] = q.children;
               p = q;
             }
             k++;
           }
           if (i + 1 < length) {
-            code.push(q = { children: [], index: 0 });
+            code2.push(q = { children: [], index: 0 });
             p.children[p.index] = q.children;
             p = q;
           }
         }
-        return code[0].children;
+        return code2[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
       function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
@@ -27148,12 +27148,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+    const code2 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+    const code2 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -27173,8 +27173,8 @@ function splitRanges(text7, max) {
     }
     if (cut < max / 2) {
       cut = max;
-      const code = text7.charCodeAt(start + cut - 1);
-      if (code >= 55296 && code <= 56319) {
+      const code2 = text7.charCodeAt(start + cut - 1);
+      if (code2 >= 55296 && code2 <= 56319) {
         cut--;
       }
     }
@@ -29954,13 +29954,13 @@ function parseCommandEntries(value, where, options = {}) {
       ],
       at
     );
-    const code = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code2 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code2 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code2 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -29978,7 +29978,7 @@ function parseCommandEntries(value, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code !== void 0) {
+      if (code2 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -30001,7 +30001,7 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code !== void 0 && { code },
+      ...code2 !== void 0 && { code: code2 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -32151,14 +32151,14 @@ function parseRolePick(value, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code2 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code,
+        ...code2,
         access: "owner",
-        limits: { ...code.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code2.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -33134,9 +33134,9 @@ var ChannelError = class extends Error {
     __name(this, "ChannelError");
   }
   code;
-  constructor(code, message) {
+  constructor(code2, message) {
     super(message);
-    this.code = code;
+    this.code = code2;
   }
 };
 function jsonLength(value) {
@@ -33955,11 +33955,27 @@ var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 var SPAWN_EXTENDED_PROTOCOL = 2;
 var SPAWN_QUERY_PROTOCOL = 3;
+var SPAWN_RESUME_PROTOCOL = 4;
+var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
 var SPAWN_ANSWER_MS = 3e4;
 var SPAWN_EXTENSION_ANSWER_MS = 12e4;
+function slugOf(text7) {
+  const words = text7.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
+  let slug = "";
+  for (const word of words.slice(0, 5)) {
+    const next = slug === "" ? word : `${slug}-${word}`;
+    if (next.length > 30) {
+      break;
+    }
+    slug = next;
+  }
+  slug = slug.slice(0, 30).replace(/-+$/, "");
+  return SPAWN_NAME.test(slug) ? slug : void 0;
+}
+__name(slugOf, "slugOf");
 function record(value, what) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`${what} must be an object`);
@@ -34011,7 +34027,7 @@ function parseSpawnSpec(value) {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model } = spec;
+  const { name, roles, message, model, resume } = spec;
   if (name !== void 0 && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
@@ -34035,6 +34051,9 @@ function parseSpawnSpec(value) {
       "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)"
     );
   }
+  if (resume !== void 0 && (typeof resume !== "string" || !SPAWN_RESUME.test(resume))) {
+    throw new Error("resume must be a conversation's id");
+  }
   const lifetime = lifetimeOf(spec.lifetime);
   return {
     folder,
@@ -34042,7 +34061,8 @@ function parseSpawnSpec(value) {
     ...roleList !== void 0 && { roles: roleList },
     ...message !== void 0 && { message },
     ...lifetime !== void 0 && { lifetime },
-    ...model !== void 0 && { model }
+    ...model !== void 0 && { model },
+    ...resume !== void 0 && { resume }
   };
 }
 __name(parseSpawnSpec, "parseSpawnSpec");
@@ -34209,7 +34229,8 @@ function parseOption(value) {
     label: required(option.label, "an option's label", MAX_CHOICE_LABEL),
     about: required(option.about, "an option's about", MAX_CHOICE_TEXT),
     takes,
-    ...typed !== void 0 && { typed }
+    ...typed !== void 0 && { typed },
+    ...option.across === true && { across: true }
   };
 }
 __name(parseOption, "parseOption");
@@ -34585,8 +34606,8 @@ function fullSetName(name, botUsername) {
   if (full.length > 64) {
     throw new Error(`the set name ${full} is longer than Telegram's 64 characters`);
   }
-  const short = full.slice(0, full.length - suffix.length);
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short) || short.includes("__") || short.endsWith("_")) {
+  const short2 = full.slice(0, full.length - suffix.length);
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(short2) || short2.includes("__") || short2.endsWith("_")) {
     throw new Error(
       "a set name starts with a letter and has only English letters, digits and single underscores"
     );
@@ -36657,9 +36678,9 @@ __name(field, "field");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
-  constructor(code, message) {
+  constructor(code2, message) {
     super(message);
-    this.code = code;
+    this.code = code2;
   }
   code;
   static {
@@ -37640,8 +37661,8 @@ async function connectOrStart(options) {
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
       });
-      child.on("exit", (code, signal) => {
-        state.exited ??= { code, signal };
+      child.on("exit", (code2, signal) => {
+        state.exited ??= { code: code2, signal };
       });
       child.on("error", (error2) => {
         state.exited ??= { code: null, signal: null, spawnError: error2.message };
@@ -38405,8 +38426,8 @@ function describeMedia(media) {
   if (media.emoji !== void 0) {
     parts.push(media.emoji);
   }
-  const head = KIND_NAMES[media.kind];
-  return `[${parts.length === 0 ? head : `${head} ${parts.join(", ")}`}]`;
+  const head2 = KIND_NAMES[media.kind];
+  return `[${parts.length === 0 ? head2 : `${head2} ${parts.join(", ")}`}]`;
 }
 __name(describeMedia, "describeMedia");
 function toDescription(media) {
@@ -38419,16 +38440,16 @@ function toDescription(media) {
   if (transcript === void 0) {
     return summary;
   }
-  const head = [
+  const head2 = [
     KIND_NAMES[media.kind],
     ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
   ].join(" ");
   return transcript.ok ? {
     ...summary,
-    description: `[${head}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    description: `[${head2}, transcribed] ${transcript.text || "(no speech recognised)"}`,
     transcription: "ok",
     transcript: transcript.text
-  } : { ...summary, description: `[${head}, transcription failed]`, transcription: "failed" };
+  } : { ...summary, description: `[${head2}, transcription failed]`, transcription: "failed" };
 }
 __name(toDescription, "toDescription");
 function formatBytes(bytes2) {
@@ -39947,13 +39968,13 @@ function answerResponse(answer2) {
   }
   const own = answer2.body;
   const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code = ANSWER_CODES[answer2.status] ?? "server";
+  const code2 = ANSWER_CODES[answer2.status] ?? "server";
   return {
     status: answer2.status,
     body: {
       error: {
-        code: typeof ownError?.code === "string" ? ownError.code : code,
-        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code
+        code: typeof ownError?.code === "string" ? ownError.code : code2,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code2
       },
       ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
     }
@@ -40930,8 +40951,8 @@ data: {}
 
 // src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code, message) {
-  return { ok: false, status, code, message };
+function refuse(status, code2, message) {
+  return { ok: false, status, code: code2, message };
 }
 __name(refuse, "refuse");
 function runStorage(store, target, request) {
@@ -41243,9 +41264,9 @@ async function copyFiles(dir, files, target, maxBytes) {
     }
   } catch (error2) {
     await rm2(target, { recursive: true, force: true });
-    const code = error2.code;
+    const code2 = error2.code;
     return {
-      error: code === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
+      error: code2 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
     };
   }
   return { files: out };
@@ -44133,8 +44154,8 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-function error(code, message) {
-  return { error: { code, message } };
+function error(code2, message) {
+  return { error: { code: code2, message } };
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
@@ -44222,13 +44243,13 @@ function withAttribution(formatted, line) {
   if (line === void 0 || line === "") {
     return formatted;
   }
-  const head = `${line}
+  const head2 = `${line}
 `;
-  const shift = head.length;
+  const shift = head2.length;
   const italic = { type: "italic", offset: 0, length: line.length };
   return {
     ...formatted,
-    text: formatted.text === "" ? line : `${head}${formatted.text}`,
+    text: formatted.text === "" ? line : `${head2}${formatted.text}`,
     entities: [
       italic,
       ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
@@ -45873,12 +45894,12 @@ __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head2 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head}: nothing metered.`;
+    return `${head2}: nothing metered.`;
   }
   const rows = report.rows.map((row) => `\u2022 ${row.key}: ${usageLine(row)}`);
-  return [head, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+  return [head2, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
@@ -46064,26 +46085,7 @@ function budgetAlertCommand(args, store, configured = false) {
   return word === "on" ? "Budget alerts are on: I tell you once at warning and once at critical for each usage window, again after it resets." : "Budget alerts are off.";
 }
 __name(budgetAlertCommand, "budgetAlertCommand");
-var SPAWN_USAGE = "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a runner (teleclaude): in a session's own topic, that session's runner starts it; elsewhere, the only runner running. The folder is a new one under the runner's spawn root when left out, . for the runner's own folder, or an absolute path. Lines after the first are the new session's first message.";
-function parseSpawnArgs(args) {
-  const newline = args.indexOf("\n");
-  const head = (newline === -1 ? args : args.slice(0, newline)).trim();
-  const message = newline === -1 ? "" : args.slice(newline + 1).trim();
-  const words = head.split(/\s+/).filter((word) => word !== "");
-  if (words.length === 0 || words.length > 2) {
-    return { error: SPAWN_USAGE };
-  }
-  const [name, where] = words;
-  const folder = where === void 0 ? { kind: "root" } : where === "." ? { kind: "same" } : { kind: "path", path: where };
-  try {
-    return {
-      spec: parseSpawnSpec({ folder, name, ...message !== "" && { message } })
-    };
-  } catch (error2) {
-    return { error: `Not spawned: ${error2.message}.` };
-  }
-}
-__name(parseSpawnArgs, "parseSpawnArgs");
+var SPAWN_USAGE = "Send /spawn in your private chat with the bot to start a new session in a runner (teleclaude): a form with every field filled in (runner, folder, session, lifetime, roles, first message, name, model), each with a button to change it. /spawn <name> [folder] spawns at once when that is clear (. for the runner's own folder, an absolute path, or nothing for a new one); lines after the first are the new session's first message. In a session's own topic, that session's runner is chosen.";
 var ROLE_USAGE = "Send /role in a session's own topic to see its roles; /role add <role>, /role remove <role> and /role lead <role> there change them. /frontdesk is /role lead front-desk.";
 var HANDOFF_USAGE = "Send /handoff <to> in a session's own topic, or /handoff <from> <to> (/handoff <from> -> <to> for names with spaces) in your private chat with the bot, to hand what is held for a session to another.";
 function parseHandoffArgs(args) {
@@ -46997,8 +46999,8 @@ function numberValue(value) {
 __name(numberValue, "numberValue");
 
 // src/switchboard/telemetry.ts
-function classifyApiError(code) {
-  switch (code) {
+function classifyApiError(code2) {
+  switch (code2) {
     case 400:
       return "bad_request";
     case 401:
@@ -47011,7 +47013,7 @@ function classifyApiError(code) {
     case 429:
       return "rate_limited";
     default:
-      return code !== void 0 && code >= 500 ? "server" : "error";
+      return code2 !== void 0 && code2 >= 500 ? "server" : "error";
   }
 }
 __name(classifyApiError, "classifyApiError");
@@ -49927,8 +49929,8 @@ ${loaded.skills.join("\n\n")}`);
         return [`extension ${loaded.name}: off (${loaded.error})`];
       }
       const status = this.#statusOf(loaded);
-      const head = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
-      return [head, ...(status.lines ?? []).map((line) => `  ${line}`)];
+      const head2 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head2, ...(status.lines ?? []).map((line) => `  ${line}`)];
     });
   }
   /** Each extension's health, for doctor. */
@@ -50120,6 +50122,490 @@ var FanOuts = class {
   }
 };
 
+// src/switchboard/form-engine.ts
+function formDialogName(name) {
+  return `builtin:${name}`;
+}
+__name(formDialogName, "formDialogName");
+function pairs(items) {
+  const rows = [];
+  for (let index = 0; index < items.length; index += 2) {
+    rows.push(items.slice(index, index + 2));
+  }
+  return rows;
+}
+__name(pairs, "pairs");
+var FORM_PROMPT_MS = 6e5;
+var FORM_PAGE = 8;
+function pageOf(items, page2) {
+  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
+  const at = Math.min(Math.max(0, page2), pages - 1);
+  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
+}
+__name(pageOf, "pageOf");
+function pager(page2, pages, more, go) {
+  const row = [];
+  if (page2 > 0) {
+    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
+  }
+  if (page2 > 0 || more) {
+    row.push({
+      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
+      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
+    });
+  }
+  if (more) {
+    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
+  }
+  return row;
+}
+__name(pager, "pager");
+function pagedRows(buttons, paging) {
+  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
+}
+__name(pagedRows, "pagedRows");
+var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
+var HOME = { id: "form" };
+var FormEngine = class {
+  static {
+    __name(this, "FormEngine");
+  }
+  #definition;
+  #port;
+  #live;
+  #nextId = 1;
+  /** The latest step queued, of any form. */
+  #last = Promise.resolve();
+  constructor(definition, port) {
+    this.#definition = definition;
+    this.#port = port;
+  }
+  /** The dialogue's command name. */
+  get dialogName() {
+    return formDialogName(this.#definition.name);
+  }
+  /** Resolves once the live form has done what it was asked so far (tests). */
+  async idle() {
+    let seen;
+    while (seen !== this.#last) {
+      seen = this.#last;
+      await seen;
+    }
+  }
+  /** The live form's state (tests). */
+  get state() {
+    return this.#live?.state;
+  }
+  /** Opens a form in a chat (the owner's), retiring the one before it. */
+  async open(params) {
+    await this.#retire("Replaced by a newer form below.");
+    const id = this.#nextId++;
+    const loading = this.#definition.loading === void 0 ? void 0 : await this.#port.send(params.chatId, params.threadId, {
+      html: this.#definition.loading
+    });
+    const started = await this.#definition.init(params.input);
+    if ("refuse" in started) {
+      if (loading === void 0) {
+        await this.#port.send(params.chatId, params.threadId, { html: started.refuse });
+      } else {
+        await this.#port.edit(params.chatId, loading, { html: started.refuse });
+      }
+      return;
+    }
+    const live = {
+      id,
+      chatId: params.chatId,
+      threadId: params.threadId,
+      ...loading !== void 0 && { messageId: loading },
+      stack: [HOME, ...started.view === void 0 ? [] : [started.view]],
+      ...started.note !== void 0 && { note: started.note },
+      state: started.state,
+      renders: /* @__PURE__ */ new Map(),
+      render: 0,
+      busy: false,
+      closed: false,
+      queue: Promise.resolve()
+    };
+    await this.#retire("Replaced by a newer form below.");
+    this.#live = live;
+    await this.#enqueue(live, async () => {
+      if (started.act === true) {
+        await this.#act(live);
+      } else {
+        await this.#show(live);
+      }
+    });
+  }
+  /**
+   * A press on a button (callback data); `handled` is false for another
+   * engine's. The toast answers the press at once; the run goes in turn.
+   */
+  press(data, fromId) {
+    const prefix2 = `${this.#definition.name}:`;
+    if (data === void 0 || !data.startsWith(prefix2)) {
+      return { handled: false };
+    }
+    const match = /^(\d+):(\d+):(\d+)$/.exec(data.slice(prefix2.length));
+    if (match === null) {
+      return { handled: false };
+    }
+    if (fromId !== this.#port.ownerId) {
+      return { handled: true, toast: "Only the bot's owner can do this." };
+    }
+    const live = this.#live;
+    if (live === void 0 || live.id !== Number(match[1]) || live.closed) {
+      return {
+        handled: true,
+        toast: `This form is out of date: send /${this.#definition.name} for a fresh one.`
+      };
+    }
+    const button = live.renders.get(Number(match[2]))?.[Number(match[3])];
+    if (button === void 0) {
+      return { handled: true, toast: "That was an older view of the form: use it as it is now." };
+    }
+    if (button.locked !== void 0 || button.toast !== void 0) {
+      return { handled: true, toast: (button.locked ?? button.toast ?? "").slice(0, 190) };
+    }
+    if (live.busy) {
+      return { handled: true, toast: "Working on it\u2026" };
+    }
+    const run4 = button.run;
+    if (run4 !== void 0) {
+      void this.#enqueue(live, () => this.#run(live, run4));
+    }
+    return { handled: true };
+  }
+  /** The owner's typed answer, which the form's dialogue took. */
+  async answer(text7) {
+    const live = this.#live;
+    if (live === void 0 || live.awaiting === void 0) {
+      return;
+    }
+    await this.#enqueue(live, () => this.#take(live, text7.trim()));
+  }
+  /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
+  async dialogEnded(id, reason) {
+    const live = this.#live;
+    if (live === void 0 || live.dialog !== id) {
+      return;
+    }
+    live.dialog = void 0;
+    await this.#enqueue(
+      live,
+      () => this.#reform(
+        live,
+        reason === "timeout" ? "The answer timed out; nothing changed." : reason === "replaced" ? "Another command took the chat's answers; nothing changed." : void 0
+      )
+    );
+  }
+  // ------------------------------------------------------------------ internals
+  #enqueue(live, step) {
+    const next = live.queue.then(async () => {
+      if (live.closed) {
+        return;
+      }
+      try {
+        await step();
+      } catch (error2) {
+        this.#port.log(`the /${this.#definition.name} form failed: ${error2.message}`);
+      }
+    });
+    live.queue = next;
+    this.#last = next;
+    return next;
+  }
+  #close(live) {
+    live.closed = true;
+    if (this.#live === live) {
+      this.#live = void 0;
+    }
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+  }
+  async #retire(line) {
+    const live = this.#live;
+    if (live === void 0) {
+      return;
+    }
+    this.#close(live);
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
+      });
+    }
+  }
+  /** A context for one run: what it asked for is the effect. */
+  #context(live, effect) {
+    const top = /* @__PURE__ */ __name(() => live.stack.at(-1) ?? HOME, "top");
+    return {
+      state: live.state,
+      get view() {
+        return top();
+      },
+      open: /* @__PURE__ */ __name((view) => {
+        live.stack.push(view);
+      }, "open"),
+      replace: /* @__PURE__ */ __name((view) => {
+        if (live.stack.length > 1) {
+          live.stack[live.stack.length - 1] = view;
+        } else {
+          live.stack.push(view);
+        }
+      }, "replace"),
+      back: /* @__PURE__ */ __name(() => {
+        if (live.stack.length > 1) {
+          live.stack.pop();
+        }
+      }, "back"),
+      home: /* @__PURE__ */ __name(() => {
+        live.stack = [HOME];
+      }, "home"),
+      note: /* @__PURE__ */ __name((text7) => {
+        live.note = live.note === void 0 ? text7 : `${live.note}
+${text7}`;
+      }, "note"),
+      ask: /* @__PURE__ */ __name((field2) => {
+        effect.value = { kind: "ask", field: field2 };
+      }, "ask"),
+      act: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "act" };
+      }, "act"),
+      cancel: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "cancel" };
+      }, "cancel"),
+      later: /* @__PURE__ */ __name((step) => {
+        void this.#enqueue(live, () => this.#run(live, step, false));
+      }, "later")
+    };
+  }
+  /** Runs a button's (or a late) step, then does what it asked. */
+  async #run(live, step, fresh = true) {
+    if (fresh) {
+      live.note = void 0;
+    }
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    try {
+      await step(this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    switch (effect.value.kind) {
+      case "ask":
+        await this.#ask(live, effect.value.field);
+        return;
+      case "act":
+        await this.#act(live);
+        return;
+      case "cancel":
+        await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
+        return;
+      default:
+        if (live.awaiting === void 0) {
+          await this.#show(live);
+        }
+    }
+  }
+  async #ask(live, field2, error2) {
+    if (live.messageId !== void 0 && live.promptId === void 0) {
+      await this.#port.edit(live.chatId, live.messageId, {
+        html: "<i>The form comes back after your answer below.</i>"
+      }).catch(() => {
+      });
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    const text7 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
+
+`}\u270D\uFE0F ${field2.ask}
+
+Reply here, or send /cancel to go back to the form.`;
+    live.promptId = await this.#port.prompt(
+      live.chatId,
+      live.threadId,
+      text7,
+      field2.placeholder.slice(0, 64)
+    );
+    live.awaiting = field2;
+    live.dialog = this.#port.dialog(
+      this.dialogName,
+      live.chatId,
+      live.threadId,
+      live.promptId,
+      live.dialog
+    );
+  }
+  async #take(live, text7) {
+    const field2 = live.awaiting;
+    if (field2 === void 0) {
+      return;
+    }
+    live.note = void 0;
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    let error2;
+    try {
+      error2 = await field2.take(text7, this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    if (error2 !== void 0) {
+      await this.#ask(live, field2, error2);
+      return;
+    }
+    await this.#reform(live, live.note);
+  }
+  /** The form back at the bottom of the chat, after a prompt. */
+  async #reform(live, note2) {
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+      live.promptId = void 0;
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.delete(live.chatId, live.messageId).catch(() => {
+      });
+      live.messageId = void 0;
+    }
+    live.awaiting = void 0;
+    live.note = note2;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #act(live) {
+    const missing = this.#definition.missing?.(live.state);
+    if (missing !== void 0) {
+      live.note = missing;
+      live.stack = [HOME];
+      await this.#show(live);
+      return;
+    }
+    live.busy = true;
+    let outcome;
+    try {
+      outcome = await this.#definition.action.run(
+        live.state,
+        (html) => this.#update(live, { html })
+      );
+    } catch (error2) {
+      outcome = { retry: error2.message };
+    } finally {
+      live.busy = false;
+    }
+    if ("done" in outcome) {
+      this.#close(live);
+      await this.#update(live, { html: outcome.done });
+      return;
+    }
+    live.note = outcome.retry;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #update(live, message) {
+    if (live.messageId === void 0) {
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+      return;
+    }
+    try {
+      await this.#port.edit(live.chatId, live.messageId, message);
+    } catch (error2) {
+      if (/message is not modified/i.test(error2.message)) {
+        return;
+      }
+      this.#port.log(
+        `editing the /${this.#definition.name} form failed: ${error2.message}`
+      );
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+    }
+  }
+  async #show(live) {
+    const effect = { value: { kind: "show" } };
+    const ctx = this.#context(live, effect);
+    const view = ctx.view;
+    let built;
+    if (view.id === HOME.id) {
+      built = this.#form(live);
+    } else {
+      built = this.#definition.view(view, ctx);
+      if (built.back !== false) {
+        built = {
+          ...built,
+          rows: [...built.rows, [{ text: built.back ?? "\u2B05\uFE0F Back", run: /* @__PURE__ */ __name((c) => c.back(), "run") }]]
+        };
+      }
+    }
+    const buttons = [];
+    const render = ++live.render;
+    const rows = built.rows.map(
+      (row) => row.map((button) => {
+        buttons.push(button);
+        return {
+          text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
+          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
+        };
+      })
+    ).filter((row) => row.length > 0);
+    live.renders.set(render, buttons);
+    for (const old of [...live.renders.keys()]) {
+      if (old <= render - 4) {
+        live.renders.delete(old);
+      }
+    }
+    const note2 = live.note === void 0 ? "" : `
+
+\u26A0\uFE0F ${escapeHtml2(live.note)}`;
+    await this.#update(live, { html: `${built.html}${note2}`, rows });
+  }
+  /** The form: the title, a line per field, a button per field, the action and Cancel. */
+  #form(live) {
+    const definition = this.#definition;
+    const fields = definition.fields(live.state);
+    const fieldButtons = fields.filter((field2) => field2.noButton !== true).map((field2) => {
+      if (field2.locked !== void 0) {
+        return { text: field2.button, locked: field2.locked };
+      }
+      const open9 = field2.open;
+      const typed = field2.typed;
+      return {
+        text: field2.button,
+        run: /* @__PURE__ */ __name((ctx) => {
+          if (typed !== void 0) {
+            ctx.ask(typed);
+          } else if (typeof open9 === "function") {
+            return open9(ctx);
+          } else if (open9 !== void 0) {
+            ctx.open(open9);
+          }
+          return void 0;
+        }, "run")
+      };
+    });
+    return {
+      html: [definition.title(live.state), "", ...fields.map((field2) => field2.line)].join("\n"),
+      rows: [
+        ...pairs(fieldButtons),
+        ...definition.extraRows?.(live.state) ?? [],
+        [
+          { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
+          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
+        ]
+      ],
+      back: false
+    };
+  }
+};
+
 // src/switchboard/guard.ts
 var INVITE_RIGHT = "can_invite_users";
 var GUARD_QUERY_TIMEOUT_MS = 7e3;
@@ -50267,12 +50753,12 @@ var GuardService = class {
     this.#pending.delete(requestId);
     clearTimeout(pending3.timer);
     const rules = guardRules(this.#deps.config(), pending3.event.chatId);
-    const short = reason?.trim().slice(0, 300);
+    const short2 = reason?.trim().slice(0, 300);
     await this.#decide(
       pending3.update,
       decision,
       "triage",
-      short === void 0 || short === "" ? void 0 : short,
+      short2 === void 0 || short2 === "" ? void 0 : short2,
       rules
     );
     return {
@@ -53400,7 +53886,7 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const head = this.#attached[0]?.connection;
+    const head2 = this.#attached[0]?.connection;
     const front = this.#frontConnection();
     const eligible = this.#eligible(connection);
     let standIn;
@@ -53417,10 +53903,10 @@ var Attachments = class {
       }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-      if (head !== void 0) {
+      if (head2 !== void 0) {
         took = "taken over";
       }
-    } else if (head !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
+    } else if (head2 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
       took = this.#attached.every((other) => this.#foreign.has(other.connection)) ? "only other OS users' sessions were attached" : "no session holding the front desk was available";
       this.#attached.unshift(entry);
     } else if (front !== void 0 && eligible && !this.#holdsRole(front) && this.#capable.has(connection)) {
@@ -53875,8 +54361,8 @@ var Attachments = class {
    * not allowed (the role had holders: its messages are kept instead).
    */
   #frontConnection() {
-    const head = this.#attached[0]?.connection;
-    return head !== void 0 && this.#eligible(head) && (this.#holdsRole(head) || this.#standIn.allowed()) ? head : void 0;
+    const head2 = this.#attached[0]?.connection;
+    return head2 !== void 0 && this.#eligible(head2) && (this.#holdsRole(head2) || this.#standIn.allowed()) ? head2 : void 0;
   }
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
   #eligible(connection) {
@@ -54389,8 +54875,8 @@ function insideEntity(entities, at) {
 }
 __name(insideEntity, "insideEntity");
 function insidePair(text7, at) {
-  const code = text7.charCodeAt(at - 1);
-  return code >= 55296 && code <= 56319;
+  const code2 = text7.charCodeAt(at - 1);
+  return code2 >= 55296 && code2 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
@@ -55039,8 +55525,8 @@ var RunnerChannel = class {
         code: "no-part"
       };
     }
-    const head = this.#deps.head();
-    if (head === void 0 || !head.has(call.extension)) {
+    const head2 = this.#deps.head();
+    if (head2 === void 0 || !head2.has(call.extension)) {
       return { error: `the ${call.extension} extension is off on this bot`, code: "no-head" };
     }
     const key = `${connection}\0${call.extension}`;
@@ -55053,7 +55539,7 @@ var RunnerChannel = class {
     let timer;
     try {
       const result = await Promise.race([
-        head.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
+        head2.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
         new Promise((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new ChannelError("timeout", `no answer within ${timeoutMs} ms`)),
@@ -55081,12 +55567,12 @@ var RunnerChannel = class {
   /** A runner part's event for its switchboard part; dropped when there is none. */
   eventFromRunner(connection, hosted, event) {
     const found = this.#part(connection, hosted, event.extension);
-    const head = this.#deps.head();
-    if (found === void 0 || head === void 0 || !head.has(event.extension)) {
+    const head2 = this.#deps.head();
+    if (found === void 0 || head2 === void 0 || !head2.has(event.extension)) {
       return;
     }
     try {
-      head.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
+      head2.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
     } catch (error2) {
       this.#deps.log(
         `${event.extension}: its ${event.event} handler failed: ${error2.message}`
@@ -55765,6 +56251,14 @@ var SpawnQueries = class {
         this.#deps.resolveMs ?? SPAWN_RESOLVE_MS
       )
     );
+  }
+  /** A page of a folder's earlier conversations (protocol 4). */
+  async sessions(link, folder, page2) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
+      throw new Error(`${link.name}'s runner is older and lists no conversations`);
+    }
+    const answer2 = await this.#ask(link, { what: "sessions", folder, ...page2 }, this.#queryMs);
+    return parseChoicePage(answer2, page2.limit);
   }
   get #queryMs() {
     return this.#deps.queryMs ?? SPAWN_QUERY_MS;
@@ -59945,8 +60439,8 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code = "not-shared") => {
-      this.#respond(connection, id, code, message);
+    const refuse3 = /* @__PURE__ */ __name((message, code2 = "not-shared") => {
+      this.#respond(connection, id, code2, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
@@ -60003,9 +60497,9 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code2 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
-      this.#respond(connection, id, code, message);
+      this.#respond(connection, id, code2, message);
       return void 0;
     }, "refuse");
     const config = this.#options.sandboxes;
@@ -60174,9 +60668,9 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code2 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
-      this.#respond(connection, id, code, message);
+      this.#respond(connection, id, code2, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
       refuse3(`sandbox profile ${name} is no longer configured`);
@@ -63010,28 +63504,8 @@ var SwitchboardServer = class {
     this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
   }
   /**
-   * The runner an owner's spawn goes to (docs/design/spawning.md). `here` is
-   * the session's own topic the owner asked in: that session's runner takes
-   * it. Else the only runner there is; with several, choosing is the wizard's
-   * (step 2), so it is refused. With it, the lifetime its config gives a spawn
-   * that names none (`spawn.default`), when the runner said.
-   */
-  spawnRunnerFor(here) {
-    const chosen = this.#ownerSpawnRunner(here);
-    if (!chosen.ok) {
-      return chosen;
-    }
-    const { name, spawnDefault, models } = chosen.runner;
-    return {
-      ok: true,
-      name,
-      ...spawnDefault !== void 0 && { spawnDefault },
-      ...models !== void 0 && { models }
-    };
-  }
-  /**
-   * The owner's spawn (docs/design/spawning.md): carries it to the runner
-   * {@link spawnRunnerFor} names and waits for its answer.
+   * The owner's spawn (docs/design/spawning.md): carries it to the runner of
+   * the topic `here`, else the only one, and waits for its answer.
    */
   async spawnForOwner(here, spec) {
     const chosen = this.#ownerSpawnRunner(here);
@@ -63118,6 +63592,64 @@ var SwitchboardServer = class {
       }
     }));
   }
+  /**
+   * The runners the spawn form offers (docs/design/runner-extensions.md), once
+   * per runner process, in the order they linked, with what each told the
+   * switchboard; and the one `here` names: the runner of the session whose
+   * topic the owner asked in. `refusal` says why `here` has none.
+   */
+  spawnFormRunners(here) {
+    const links = this.#channelLinks();
+    const runners = this.spawnQueryLinks().map((link) => {
+      const runner = this.#runners.get(link.hosted);
+      const channel = links.find((candidate) => candidate.hosted === link.hosted);
+      return {
+        ...link,
+        owner: channel?.owner ?? true,
+        ...runner?.spawnDefault !== void 0 && { spawnDefault: runner.spawnDefault },
+        ...runner?.models !== void 0 && { models: runner.models },
+        sessions: runner?.busy?.folders.map((folder) => folder.name) ?? [runner?.name ?? link.name],
+        extensions: (runner?.extensions ?? []).map((part2) => part2.name)
+      };
+    });
+    if (here === void 0) {
+      return { runners };
+    }
+    const chosen = this.#ownerSpawnRunner(here);
+    if (!chosen.ok) {
+      return { runners, refusal: chosen.reason };
+    }
+    const instance = links.find((link) => link.hosted === chosen.runner.hosted)?.instance;
+    const peer = runners.find((runner) => runner.hosted === chosen.runner.hosted) ?? runners.find(
+      (runner) => instance !== void 0 && links.find((link) => link.hosted === runner.hosted)?.instance === instance
+    );
+    return peer === void 0 ? { runners, refusal: "this session's runner is not attached" } : { runners, here: linkKey(peer) };
+  }
+  /**
+   * The owner's spawn from the form: carried to the runner it names (by
+   * identity, else its link's session) and waited for.
+   */
+  async spawnForOwnerOn(runner, spec) {
+    const chosen = this.#spawnRunners().find(
+      (candidate) => candidate.identity === runner || candidate.hosted === runner
+    );
+    if (chosen === void 0) {
+      return { ok: false, reason: "that runner is not attached any more", gone: true };
+    }
+    return this.#carrySpawn(chosen, spec, "the owner");
+  }
+  /** This host's name: runners on it are on "this machine" in the spawn form. */
+  get spawnHost() {
+    return this.#ownHost();
+  }
+  /** The roles the bot defines, with the attached sessions that hold each: for the spawn form. */
+  spawnRoles() {
+    const attached = this.attachedSessions();
+    return [...this.#rolesConfig.defined.keys()].map((role) => ({
+      name: role,
+      holders: attached.filter((session) => session.roles.includes(role)).map((s) => s.name)
+    }));
+  }
   /** The runner sessions, with their runners and identities: where a spawn can go. */
   #spawnRunners() {
     return [...this.#runners].map(([hosted, runner]) => ({
@@ -63137,6 +63669,12 @@ var SwitchboardServer = class {
       return {
         ok: false,
         reason: `${target.name}'s runner is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`
+      };
+    }
+    if (spec.resume !== void 0 && (target.spawnProtocol ?? 1) < SPAWN_RESUME_PROTOCOL) {
+      return {
+        ok: false,
+        reason: `${target.name}'s runner is older and can't continue a conversation; update teleclaude there`
       };
     }
     const folder = spec.folder;
@@ -64223,11 +64761,11 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code, reason) => {
+    const refused = /* @__PURE__ */ __name((code2, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
-      return { ok: false, code, reason };
+      return { ok: false, code: code2, reason };
     }, "refused");
     let name;
     try {
@@ -64888,6 +65426,1100 @@ function roleOfflineReply(role) {
 }
 __name(roleOfflineReply, "roleOfflineReply");
 
+// src/switchboard/spawn-form.ts
+var code = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var short = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
+var head = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
+var capital = /* @__PURE__ */ __name((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, "capital");
+function spawnForm(deps) {
+  const runners = /* @__PURE__ */ __name(() => deps.runners(void 0).runners, "runners");
+  const linkOf = /* @__PURE__ */ __name((key) => key === void 0 ? void 0 : runners().find((link) => linkKey(link) === key), "linkOf");
+  const facts = /* @__PURE__ */ __name((state) => (state.values.runner === void 0 ? void 0 : state.facts.get(state.values.runner)) ?? {}, "facts");
+  const machine = /* @__PURE__ */ __name((link) => {
+    const host = link.host === deps.host ? "this machine" : link.host;
+    return link.user === "" ? host : `${host} (${link.user})`;
+  }, "machine");
+  const factsOf = /* @__PURE__ */ __name(async (state, link) => {
+    const key = linkKey(link);
+    const known2 = state.facts.get(key);
+    if (known2 !== void 0) {
+      return known2;
+    }
+    let found;
+    if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
+      found = { error: `${link.name}'s runner is older: only its own folder, a new one or a path` };
+    } else {
+      try {
+        found = { options: await deps.queries.options(link) };
+      } catch (error2) {
+        found = { error: error2.message };
+      }
+    }
+    state.facts.set(key, found);
+    return found;
+  }, "factsOf");
+  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path29) => {
+    let resolved;
+    try {
+      resolved = await deps.queries.resolve(link, {
+        extension: kind.extension,
+        kind: kind.kind,
+        option,
+        ...input,
+        ...edit !== void 0 && { edit }
+      });
+    } catch (error2) {
+      resolved = { error: error2.message };
+    }
+    if ("error" in resolved) {
+      return { error: resolved.error };
+    }
+    return {
+      kind: "extension",
+      extension: kind.extension,
+      folderKind: kind.kind,
+      option,
+      input,
+      ...edit !== void 0 && { edit },
+      resolved,
+      ...path29 !== void 0 && { path: path29 }
+    };
+  }, "resolve");
+  const suggestions = /* @__PURE__ */ __name((state) => {
+    const link = linkOf(state.values.runner);
+    const taken = new Set(runners().flatMap((runner) => runner.sessions));
+    const out = [];
+    const folder = state.values.folder;
+    if (folder.kind === "extension" && folder.resolved.suggestName !== void 0) {
+      out.push({ name: folder.resolved.suggestName, why: "from the folder" });
+    }
+    if (folder.kind === "path") {
+      const base = slugOf(
+        folder.path.split("/").filter((part2) => part2 !== "").at(-1) ?? ""
+      );
+      if (base !== void 0) {
+        out.push({ name: base, why: "from the folder" });
+      }
+    }
+    const message = state.values.message;
+    const fromMessage = message === void 0 ? void 0 : slugOf(message);
+    if (fromMessage !== void 0) {
+      out.push({ name: fromMessage, why: "from the first message" });
+    }
+    if (link !== void 0) {
+      const base = (slugOf(link.name) ?? "spawn").slice(0, 34);
+      let n = 2;
+      while (taken.has(`${base}-${n}`)) {
+        n++;
+      }
+      out.push({ name: `${base}-${n}`, why: "the runner's, numbered" });
+    }
+    return out.filter(
+      (entry, index, all) => SPAWN_NAME.test(entry.name) && !taken.has(entry.name) && all.findIndex((other) => other.name === entry.name) === index
+    ).slice(0, 4);
+  }, "suggestions");
+  const renamed = /* @__PURE__ */ __name((state) => {
+    if (state.values.nameTyped !== true) {
+      state.values.name = suggestions(state)[0]?.name;
+    }
+  }, "renamed");
+  const setFolder = /* @__PURE__ */ __name((state, folder) => {
+    state.values.folder = folder;
+    delete state.values.folderGiven;
+    delete state.values.session;
+    renamed(state);
+  }, "setFolder");
+  const defaultFolder = /* @__PURE__ */ __name(async (link, known2) => {
+    const kind = (known2.options?.kinds ?? []).find((candidate) => candidate.default === true);
+    const option = kind?.options.find((candidate) => candidate.takes === "none");
+    if (kind === void 0 || option === void 0 || !link.extensions.includes(kind.extension)) {
+      return { kind: "root" };
+    }
+    const picked = await resolve2(link, kind, option.id, {});
+    return "error" in picked ? { kind: "root" } : picked;
+  }, "defaultFolder");
+  const applyRunner = /* @__PURE__ */ __name(async (state, how) => {
+    const link = linkOf(state.values.runner);
+    if (link === void 0) {
+      return;
+    }
+    const known2 = await factsOf(state, link);
+    const values2 = state.values;
+    delete values2.roles;
+    delete values2.model;
+    delete values2.lifetime;
+    delete values2.session;
+    if (how.folder !== void 0) {
+      values2.folder = how.folder;
+      delete values2.folderGiven;
+    } else if (!how.keepFolder) {
+      delete values2.folderGiven;
+      values2.folder = await defaultFolder(link, known2);
+    } else if (values2.folder.kind === "extension") {
+      values2.folder = { kind: "root" };
+    }
+    renamed(state);
+  }, "applyRunner");
+  const nameProblem = /* @__PURE__ */ __name((state, name) => {
+    if (!SPAWN_NAME.test(name)) {
+      return `${name.slice(0, 60)} isn't a name: lowercase letters, digits and dashes, up to 40.`;
+    }
+    const link = linkOf(state.values.runner);
+    if (link?.sessions.includes(name)) {
+      return `${link.name}'s runner already runs ${name}: pick another name.`;
+    }
+    return void 0;
+  }, "nameProblem");
+  const rolesOf = /* @__PURE__ */ __name((state) => state.values.roles ?? facts(state).options?.roles ?? [], "rolesOf");
+  const lifetimeOf2 = /* @__PURE__ */ __name((state) => {
+    const link = linkOf(state.values.runner);
+    const fallback = facts(state).options?.lifetime ?? link?.spawnDefault ?? "persistent";
+    return { value: state.values.lifetime ?? fallback, default: fallback };
+  }, "lifetimeOf");
+  const existingFolder = /* @__PURE__ */ __name((state) => {
+    const folder = state.values.folder;
+    switch (folder.kind) {
+      case "same":
+        return facts(state).options?.folder;
+      case "path":
+      case "extension":
+        return folder.path;
+      default:
+        return void 0;
+    }
+  }, "existingFolder");
+  const folderText = /* @__PURE__ */ __name((state) => {
+    const folder = state.values.folder;
+    const options = facts(state).options;
+    switch (folder.kind) {
+      case "root":
+        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code(short(`${options.root}/${state.values.name ?? "<name>"}`))}`;
+      case "same":
+        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code(short(options.folder))}`;
+      case "path":
+        return code(short(folder.path));
+      case "extension":
+        return escapeHtml2(folder.resolved.summary);
+    }
+  }, "folderText");
+  const lockOf = /* @__PURE__ */ __name((item) => {
+    if (item.unavailable !== void 0) {
+      return item.unavailable;
+    }
+    if (item.runner !== void 0) {
+      const link = linkOf(item.runner);
+      if (link === void 0) {
+        return `${item.runnerName ?? "its runner"} is not attached`;
+      }
+      if (!link.owner) {
+        return `on ${link.name}, which runs as a user the bot does not trust`;
+      }
+    }
+    return void 0;
+  }, "lockOf");
+  const typedPath = {
+    ask: "Which folder? An absolute path on the runner's machine; it must exist.",
+    placeholder: "/path/to/folder",
+    take: /* @__PURE__ */ __name((text7, ctx) => {
+      if (!plainAbsolute(text7)) {
+        return "A path must be absolute (it starts with /), without ..";
+      }
+      setFolder(ctx.state, { kind: "path", path: text7.replace(/(.)\/+$/, "$1") });
+      ctx.state.values.folderGiven = true;
+      return void 0;
+    }, "take")
+  };
+  const typedName = {
+    ask: "Its name? Lowercase letters, digits and dashes, up to 40.",
+    placeholder: "my-session",
+    take: /* @__PURE__ */ __name((text7, ctx) => {
+      const problem = nameProblem(ctx.state, text7);
+      if (problem !== void 0) {
+        return problem;
+      }
+      ctx.state.values.name = text7;
+      ctx.state.values.nameTyped = true;
+      return void 0;
+    }, "take")
+  };
+  const typedMessage = {
+    ask: "What should it be told first? It gets this as your words.",
+    placeholder: "the task",
+    take: /* @__PURE__ */ __name((text7, ctx) => {
+      if (text7 === "") {
+        return "The first message can't be empty.";
+      }
+      if (text7.length > MAX_SPAWN_MESSAGE) {
+        return `That is ${text7.length} characters; a first message takes up to ${MAX_SPAWN_MESSAGE}.`;
+      }
+      ctx.state.values.message = text7;
+      renamed(ctx.state);
+      return void 0;
+    }, "take")
+  };
+  const typedOption = /* @__PURE__ */ __name((kindIndex, option, ask, placeholder) => ({
+    ask,
+    placeholder,
+    take: /* @__PURE__ */ __name(async (text7, ctx) => {
+      const kind = facts(ctx.state).options?.kinds[kindIndex];
+      const link = linkOf(ctx.state.values.runner);
+      if (kind === void 0 || link === void 0) {
+        return "The runner no longer offers that.";
+      }
+      const picked = await resolve2(link, kind, option, { text: text7 });
+      if ("error" in picked) {
+        return picked.error;
+      }
+      setFolder(ctx.state, picked);
+      return void 0;
+    }, "take")
+  }), "typedOption");
+  const typedEdit = /* @__PURE__ */ __name((ask, placeholder) => ({
+    ask,
+    placeholder,
+    take: /* @__PURE__ */ __name(async (text7, ctx) => {
+      const folder = ctx.state.values.folder;
+      const link = linkOf(ctx.state.values.runner);
+      const kind = facts(ctx.state).options?.kinds.find(
+        (candidate) => folder.kind === "extension" && candidate.extension === folder.extension && candidate.kind === folder.folderKind
+      );
+      if (folder.kind !== "extension" || kind === void 0 || link === void 0) {
+        return "The folder has nothing to edit now.";
+      }
+      const picked = await resolve2(link, kind, folder.option, folder.input, text7, folder.path);
+      if ("error" in picked) {
+        return picked.error;
+      }
+      setFolder(ctx.state, picked);
+      return void 0;
+    }, "take")
+  }), "typedEdit");
+  const openList = /* @__PURE__ */ __name(async (ctx, kindIndex, option, how) => {
+    const state = ctx.state;
+    const link = linkOf(state.values.runner);
+    const known2 = facts(state);
+    const kind = known2.options?.kinds[kindIndex];
+    const spec = kind?.options.find((candidate) => candidate.id === option);
+    if (link === void 0 || kind === void 0 || spec === void 0) {
+      ctx.note("The runner offers that no more.");
+      return;
+    }
+    const links = spec.across === true ? await deps.queries.alike(
+      link,
+      runners().filter((runner) => linkKey(runner) !== linkKey(link)),
+      kind.extension,
+      kind.kind,
+      known2.options
+    ) : [link];
+    const round = ++state.rounds;
+    const merged = await deps.queries.listAcross({
+      links,
+      extension: kind.extension,
+      kind: kind.kind,
+      option,
+      page: 0,
+      ...deps.firstWaitMs !== void 0 && { firstWaitMs: deps.firstWaitMs },
+      onLate: /* @__PURE__ */ __name((late) => {
+        ctx.later((now) => {
+          const data2 = now.view.data;
+          if (now.view.id === "list" && data2?.round === round && now.view.page === 0) {
+            now.replace({ ...now.view, data: { ...data2, merged: late } });
+          }
+        });
+      }, "onLate")
+    });
+    const data = { kind: kindIndex, option, links: links.map(linkKey), merged, round };
+    const view = { id: "list", page: 0, data };
+    if (how === "open") {
+      ctx.open(view);
+    } else {
+      ctx.replace(view);
+    }
+  }, "openList");
+  const listPage = /* @__PURE__ */ __name(async (ctx, page2) => {
+    const data = ctx.view.data;
+    const kind = facts(ctx.state).options?.kinds[data?.kind ?? -1];
+    if (data === void 0 || kind === void 0) {
+      return;
+    }
+    const all = runners();
+    const links = data.links.map((key) => all.find((runner) => linkKey(runner) === key)).filter((link) => link !== void 0);
+    const round = ++ctx.state.rounds;
+    const merged = await deps.queries.listAcross({
+      links,
+      extension: kind.extension,
+      kind: kind.kind,
+      option: data.option,
+      page: page2,
+      sources: data.merged.sources
+    });
+    ctx.replace({ id: "list", page: page2, data: { ...data, merged, round } });
+  }, "listPage");
+  const openSessions = /* @__PURE__ */ __name(async (ctx, page2, how) => {
+    const link = linkOf(ctx.state.values.runner);
+    const folder = existingFolder(ctx.state);
+    let data = { items: [] };
+    if (link !== void 0 && folder !== void 0) {
+      try {
+        const listed = await deps.queries.sessions(link, folder, {
+          offset: page2 * SPAWN_PAGE,
+          limit: SPAWN_PAGE
+        });
+        data = {
+          items: listed.items,
+          ...listed.total !== void 0 && { total: listed.total },
+          ...listed.note !== void 0 && { note: listed.note }
+        };
+      } catch (error2) {
+        data = { items: [], note: error2.message };
+      }
+    }
+    const view = { id: "session", page: page2, data };
+    if (how === "open") {
+      ctx.open(view);
+    } else {
+      ctx.replace(view);
+    }
+  }, "openSessions");
+  const pickItem = /* @__PURE__ */ __name(async (ctx, item) => {
+    const state = ctx.state;
+    const data = ctx.view.data;
+    const kind = facts(state).options?.kinds[data.kind];
+    const target = item.runner;
+    const link = linkOf(target);
+    if (kind === void 0 || link === void 0) {
+      ctx.note(`${item.runnerName} is not attached.`);
+      return;
+    }
+    let theirs = kind;
+    if (target !== state.values.runner) {
+      const known2 = await factsOf(state, link);
+      theirs = known2.options?.kinds.find(
+        (candidate) => candidate.extension === kind.extension && candidate.kind === kind.kind
+      ) ?? kind;
+    }
+    const picked = await resolve2(link, theirs, data.option, { id: item.id }, void 0, item.path);
+    if ("error" in picked) {
+      ctx.note(picked.error);
+      return;
+    }
+    if (target !== state.values.runner) {
+      state.values.runner = target;
+      await applyRunner(state, { folder: picked });
+      ctx.note(`Runner changed to ${link.name}: the folder is on ${machine(link)}.`);
+    } else {
+      setFolder(state, picked);
+    }
+    ctx.home();
+  }, "pickItem");
+  const views = {
+    quick: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const lifetime = lifetimeOf2(state);
+      const link = linkOf(state.values.runner);
+      return {
+        html: [
+          `\u{1F9D9} Spawn <b>${escapeHtml2(state.values.name ?? "")}</b> in ${folderText(state)}, run by ${escapeHtml2(link?.name ?? "?")}'s runner.`,
+          "",
+          "How long does it live? Persistent comes back when the runner restarts; transient doesn't."
+        ].join("\n"),
+        rows: [
+          SPAWN_LIFETIMES.map((one) => ({
+            text: `${one === "persistent" ? "\u267E\uFE0F" : "\u23F3"} ${capital(one)}${one === lifetime.default ? " (default)" : ""}`,
+            run: /* @__PURE__ */ __name((c) => {
+              c.state.values.lifetime = one;
+              c.act();
+            }, "run")
+          })),
+          [
+            { text: "\u{1F4DD} More\u2026", run: /* @__PURE__ */ __name((c) => c.home(), "run") },
+            { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((c) => c.cancel(), "run") }
+          ]
+        ],
+        back: false
+      };
+    }, "quick"),
+    runner: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const shown = pageOf(runners(), ctx.view.page ?? 0);
+      const lines = [head("Which runner starts it?"), ""];
+      for (const runner of shown.items) {
+        lines.push(
+          `${runner.owner ? "" : "\u{1F512} "}\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>: on ${escapeHtml2(machine(runner))}${runner.owner ? "" : ", a user the bot does not trust (share.trusted)"}`
+        );
+      }
+      lines.push(
+        "",
+        "Changing it resets the folder, roles, lifetime, name and model to its defaults."
+      );
+      const buttons = shown.items.map(
+        (runner) => runner.owner ? {
+          text: `${linkKey(runner) === state.values.runner ? "\u2705 " : ""}${runner.name}`,
+          run: /* @__PURE__ */ __name(async (c) => {
+            if (linkKey(runner) !== c.state.values.runner) {
+              c.state.values.runner = linkKey(runner);
+              await applyRunner(c.state, { keepFolder: c.state.values.folderGiven === true });
+            }
+            c.home();
+          }, "run")
+        } : {
+          text: runner.name,
+          locked: `${runner.name} runs as ${runner.user}, a user the bot does not trust (share.trusted): it can't spawn for you.`
+        }
+      );
+      return {
+        html: lines.join("\n"),
+        rows: pagedRows(
+          buttons,
+          pager(
+            shown.page,
+            shown.pages,
+            shown.page + 1 < shown.pages,
+            (page2, c) => c.replace({ id: "runner", page: page2 })
+          )
+        )
+      };
+    }, "runner"),
+    folder: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const link = linkOf(state.values.runner);
+      const known2 = facts(state);
+      const options = known2.options;
+      const lines = [head("Where does it run?"), ""];
+      const rows = [];
+      (options?.kinds ?? []).forEach((kind, index) => {
+        if (!link?.extensions.includes(kind.extension)) {
+          return;
+        }
+        lines.push(`\u{1F33F} <b>${escapeHtml2(kind.label)}</b>: ${escapeHtml2(kind.about)}`);
+        rows.push([{ text: `\u{1F33F} ${kind.label}\u2026`, run: /* @__PURE__ */ __name((c) => c.open({ id: "kind", data: index }), "run") }]);
+      });
+      lines.push(
+        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code(short(options.root))}`}, named after the session`,
+        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code(short(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
+        "\u270D\uFE0F <b>A path</b>: type one"
+      );
+      if (known2.error !== void 0) {
+        lines.push("", `<i>${escapeHtml2(known2.error)}</i>`);
+      }
+      const plain3 = /* @__PURE__ */ __name((kind) => (c) => {
+        setFolder(c.state, { kind });
+        c.home();
+      }, "plain");
+      rows.push(
+        [
+          { text: "\u{1F4C1} New folder", run: plain3("root") },
+          { text: "\u{1F517} Runner's", run: plain3("same") }
+        ],
+        [
+          {
+            text: "\u270D\uFE0F A path\u2026",
+            run: /* @__PURE__ */ __name((c) => c.ask({
+              ...typedPath,
+              ask: `Which folder? An absolute path on ${link === void 0 ? "the runner's machine" : machine(link)}; it must exist.`
+            }), "run")
+          }
+        ]
+      );
+      return { html: lines.join("\n"), rows };
+    }, "folder"),
+    kind: /* @__PURE__ */ __name((ctx) => {
+      const index = ctx.view.data;
+      const kind = facts(ctx.state).options?.kinds[index];
+      if (kind === void 0) {
+        return { html: `${head("That is gone")}
+
+The runner offers it no more.`, rows: [] };
+      }
+      const lines = [head(`${escapeHtml2(kind.label)}: for what?`), ""];
+      for (const option of kind.options) {
+        lines.push(`\u2022 <b>${escapeHtml2(option.label)}</b>: ${escapeHtml2(option.about)}`);
+      }
+      const buttons = kind.options.map(
+        (option) => ({
+          text: `${option.label}${option.takes === "none" ? "" : "\u2026"}`,
+          run: /* @__PURE__ */ __name(async (c) => {
+            if (option.takes === "list") {
+              await openList(c, index, option.id, "open");
+              return;
+            }
+            if (option.takes === "text") {
+              c.ask(
+                typedOption(
+                  index,
+                  option.id,
+                  option.typed?.ask ?? `Type the ${option.label.toLowerCase()}`,
+                  option.typed?.placeholder ?? ""
+                )
+              );
+              return;
+            }
+            const link = linkOf(c.state.values.runner);
+            if (link === void 0) {
+              return;
+            }
+            const picked = await resolve2(link, kind, option.id, {});
+            if ("error" in picked) {
+              c.note(picked.error);
+              return;
+            }
+            setFolder(c.state, picked);
+            c.home();
+          }, "run")
+        })
+      );
+      return { html: lines.join("\n"), rows: pagedRows(buttons, []) };
+    }, "kind"),
+    list: /* @__PURE__ */ __name((ctx) => {
+      const data = ctx.view.data;
+      const kind = facts(ctx.state).options?.kinds[data.kind];
+      const option = kind?.options.find((candidate) => candidate.id === data.option);
+      const lines = [head(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
+      const several = data.links.length > 1;
+      const items = data.merged.items;
+      if (items.length === 0) {
+        lines.push("<i>Nothing to pick here.</i>");
+      }
+      for (const item of items) {
+        const locked = lockOf(item);
+        lines.push(
+          `${locked === void 0 ? "\u2022" : "\u{1F512}"} <b>${escapeHtml2(item.label)}</b>${item.detail === void 0 ? "" : `: ${escapeHtml2(item.detail)}`}${several ? ` \xB7 ${escapeHtml2(item.runnerName)}` : ""}${locked === void 0 ? "" : ` (${escapeHtml2(locked)})`}`
+        );
+      }
+      for (const source of data.merged.sources) {
+        const whose = several ? `${escapeHtml2(source.name)}: ` : "";
+        if (source.state === "listing") {
+          lines.push(`<i>${escapeHtml2(source.name)}: still listing\u2026</i>`);
+        } else if (source.state === "failed") {
+          lines.push(
+            `<i>${escapeHtml2(source.name)}: did not answer (${escapeHtml2(source.note ?? "")}); \u21BB asks again</i>`
+          );
+        } else if (source.note !== void 0) {
+          lines.push(`<i>${whose}${escapeHtml2(source.note)}</i>`);
+        }
+        if (source.asOf !== void 0) {
+          lines.push(`<i>${whose}as of ${escapeHtml2(source.asOf.slice(0, 16).replace("T", " "))} UTC</i>`);
+        }
+      }
+      const buttons = items.map((item) => {
+        const locked = lockOf(item);
+        return locked === void 0 ? { text: item.label, run: /* @__PURE__ */ __name((c) => pickItem(c, item), "run") } : { text: item.label, locked };
+      });
+      const tail = [];
+      if (option?.typed !== void 0) {
+        const typed = option.typed;
+        tail.push({
+          text: "\u270D\uFE0F Type\u2026",
+          run: /* @__PURE__ */ __name((c) => c.ask(typedOption(data.kind, data.option, typed.ask, typed.placeholder)), "run")
+        });
+      }
+      tail.push({ text: "\u21BB", run: /* @__PURE__ */ __name((c) => openList(c, data.kind, data.option, "replace"), "run") });
+      return {
+        html: lines.join("\n"),
+        rows: [
+          ...pagedRows(
+            buttons,
+            pager(
+              ctx.view.page ?? 0,
+              data.merged.pages,
+              data.merged.more,
+              (page2, c) => listPage(c, page2)
+            )
+          ),
+          tail
+        ]
+      };
+    }, "list"),
+    session: /* @__PURE__ */ __name((ctx) => {
+      const data = ctx.view.data ?? { items: [] };
+      const page2 = ctx.view.page ?? 0;
+      const lines = [
+        head("A fresh conversation, or an earlier one?"),
+        "",
+        "\u{1F195} <b>Fresh</b>: a new conversation"
+      ];
+      for (const item of data.items) {
+        lines.push(
+          `${item.unavailable === void 0 ? "\u{1F9F5}" : "\u{1F512}"} <b>${escapeHtml2(item.label)}</b>${item.detail === void 0 ? "" : `: ${escapeHtml2(item.detail)}`}${item.unavailable === void 0 ? "" : ` (${escapeHtml2(item.unavailable)})`}`
+        );
+      }
+      if (data.note !== void 0) {
+        lines.push("", `<i>${escapeHtml2(data.note)}</i>`);
+      } else if (data.items.length === 0) {
+        lines.push("", "<i>The folder has no earlier conversations.</i>");
+      }
+      const pages = data.total === void 0 ? void 0 : Math.max(1, Math.ceil(data.total / SPAWN_PAGE));
+      const buttons = data.items.map(
+        (item) => item.unavailable === void 0 ? {
+          text: `\u{1F9F5} ${item.label}`,
+          run: /* @__PURE__ */ __name((c) => {
+            c.state.values.session = { id: item.id, label: item.label };
+            c.home();
+          }, "run")
+        } : { text: item.label, locked: item.unavailable }
+      );
+      return {
+        html: lines.join("\n"),
+        rows: [
+          [
+            {
+              text: "\u{1F195} Fresh",
+              run: /* @__PURE__ */ __name((c) => {
+                delete c.state.values.session;
+                c.home();
+              }, "run")
+            }
+          ],
+          ...pagedRows(
+            buttons,
+            pager(
+              page2,
+              pages,
+              pages !== void 0 && page2 + 1 < pages,
+              (next, c) => openSessions(c, next, "replace")
+            )
+          )
+        ]
+      };
+    }, "session"),
+    lifetime: /* @__PURE__ */ __name((ctx) => {
+      const lifetime = lifetimeOf2(ctx.state);
+      return {
+        html: [
+          head("How long does it live?"),
+          "",
+          "\u267E\uFE0F <b>Persistent</b>: back after every runner restart, until you end it",
+          "\u23F3 <b>Transient</b>: not brought back when the runner restarts; its folder goes too, unless it has unpushed work",
+          "",
+          `The runner's default: ${lifetime.default}.`
+        ].join("\n"),
+        rows: [
+          SPAWN_LIFETIMES.map((one) => ({
+            text: `${one === "persistent" ? "\u267E\uFE0F" : "\u23F3"} ${capital(one)}`,
+            run: /* @__PURE__ */ __name((c) => {
+              c.state.values.lifetime = one;
+              c.home();
+            }, "run")
+          }))
+        ]
+      };
+    }, "lifetime"),
+    roles: /* @__PURE__ */ __name((ctx) => {
+      const on = rolesOf(ctx.state);
+      const shown = pageOf(deps.roles(), ctx.view.page ?? 0);
+      const lines = [head("Which roles?"), "", "Tap a role to switch it on or off.", ""];
+      for (const role of shown.items) {
+        lines.push(
+          `${on.includes(role.name) ? "\u2611" : "\u2610"} <b>${escapeHtml2(role.name)}</b> (now: ${role.holders.map(escapeHtml2).join(", ") || "nobody"})`
+        );
+      }
+      const buttons = shown.items.map(
+        (role) => ({
+          text: `${on.includes(role.name) ? "\u2611" : "\u2610"} ${role.name}`,
+          run: /* @__PURE__ */ __name((c) => {
+            const now = rolesOf(c.state);
+            c.state.values.roles = now.includes(role.name) ? now.filter((held) => held !== role.name) : [...now, role.name];
+          }, "run")
+        })
+      );
+      return {
+        html: lines.join("\n"),
+        rows: [
+          ...pagedRows(
+            buttons,
+            pager(
+              shown.page,
+              shown.pages,
+              shown.page + 1 < shown.pages,
+              (page2, c) => c.replace({ id: "roles", page: page2 })
+            )
+          ),
+          [
+            {
+              text: "\u{1FAAA} The runner's",
+              run: /* @__PURE__ */ __name((c) => {
+                delete c.state.values.roles;
+              }, "run")
+            },
+            {
+              text: "\u{1F6AB} None",
+              run: /* @__PURE__ */ __name((c) => {
+                c.state.values.roles = [];
+              }, "run")
+            }
+          ]
+        ],
+        back: "\u2705 Done"
+      };
+    }, "roles"),
+    message: /* @__PURE__ */ __name(() => ({
+      html: [
+        head("Its first message?"),
+        "",
+        "\u23ED <b>None</b>: it starts idle and waits in its topic",
+        "\u270D\uFE0F <b>Write one</b>: it gets it as your words"
+      ].join("\n"),
+      rows: [
+        [
+          {
+            text: "\u23ED None",
+            run: /* @__PURE__ */ __name((c) => {
+              delete c.state.values.message;
+              renamed(c.state);
+              c.home();
+            }, "run")
+          },
+          { text: "\u270D\uFE0F Write\u2026", run: /* @__PURE__ */ __name((c) => c.ask(typedMessage), "run") }
+        ]
+      ]
+    }), "message"),
+    name: /* @__PURE__ */ __name((ctx) => {
+      const suggested = suggestions(ctx.state);
+      return {
+        html: [
+          head("Its name?"),
+          "",
+          "Also its topic's name, and its folder's when it gets a new one: lowercase letters, digits and dashes.",
+          "",
+          ...suggested.map((entry) => `\u{1F4A1} <b>${escapeHtml2(entry.name)}</b>: ${escapeHtml2(entry.why)}`),
+          "\u270D\uFE0F <b>Another</b>: type it"
+        ].join("\n"),
+        rows: [
+          ...pagedRows(
+            suggested.map(
+              (entry) => ({
+                text: `\u{1F4A1} ${entry.name}`,
+                run: /* @__PURE__ */ __name((c) => {
+                  c.state.values.name = entry.name;
+                  c.state.values.nameTyped = true;
+                  c.home();
+                }, "run")
+              })
+            ),
+            []
+          ),
+          [{ text: "\u270D\uFE0F Another\u2026", run: /* @__PURE__ */ __name((c) => c.ask(typedName), "run") }]
+        ]
+      };
+    }, "name"),
+    model: /* @__PURE__ */ __name((ctx) => {
+      const own = facts(ctx.state).options?.model.name;
+      return {
+        html: [
+          head("Which model?"),
+          "",
+          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code(own)}`,
+          "\u{1F4CB} <b>Other</b>: the models the runner offers for spawns (its spawn.models)"
+        ].join("\n"),
+        rows: [
+          [
+            {
+              text: "\u{1F9E0} The runner's",
+              run: /* @__PURE__ */ __name((c) => {
+                delete c.state.values.model;
+                c.home();
+              }, "run")
+            },
+            { text: "\u{1F4CB} Other\u2026", run: /* @__PURE__ */ __name((c) => c.open({ id: "models", page: 0 }), "run") }
+          ]
+        ]
+      };
+    }, "model"),
+    models: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const link = linkOf(state.values.runner);
+      const options = facts(state).options;
+      const providers = options?.models ?? link?.models ?? [];
+      const all = providers.flatMap(
+        (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
+      );
+      const shown = pageOf(all, ctx.view.page ?? 0);
+      const lines = [head("Which model?"), ""];
+      for (const provider of providers) {
+        if (!provider.available) {
+          lines.push(
+            `\u{1F512} <i>${escapeHtml2(provider.provider)}: unavailable${provider.reason === void 0 ? "" : ` (${escapeHtml2(provider.reason)})`}</i>`
+          );
+        } else if (provider.fallback === true) {
+          lines.push(`<i>${escapeHtml2(provider.provider)}: its built-in list (discovery failed)</i>`);
+        }
+      }
+      for (const entry of shown.items) {
+        lines.push(`\u2022 ${code(entry.model)}: ${escapeHtml2(entry.provider)}`);
+      }
+      if (all.length === 0) {
+        lines.push("<i>The runner offers no other models.</i>");
+      }
+      const buttons = shown.items.map(
+        (entry) => ({
+          text: entry.model,
+          run: /* @__PURE__ */ __name((c) => {
+            if (entry.model === facts(c.state).options?.model.name) {
+              delete c.state.values.model;
+            } else {
+              c.state.values.model = entry.model;
+            }
+            c.home();
+          }, "run")
+        })
+      );
+      return {
+        html: lines.join("\n"),
+        rows: pagedRows(
+          buttons,
+          pager(
+            shown.page,
+            shown.pages,
+            shown.page + 1 < shown.pages,
+            (page2, c) => c.replace({ id: "models", page: page2 })
+          )
+        )
+      };
+    }, "models")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const values2 = state.values;
+    const link = linkOf(values2.runner);
+    const runnerField = {
+      button: "\u{1F5A5} Runner",
+      line: link === void 0 ? "\u{1F5A5} <b>Runner</b>: \u2014 <i>required: it decides the machine and the rest</i>" : `\u{1F5A5} <b>Runner</b>: ${escapeHtml2(link.name)}, on ${escapeHtml2(machine(link))}`,
+      open: { id: "runner", page: 0 }
+    };
+    if (link === void 0) {
+      return [runnerField];
+    }
+    const options = facts(state).options;
+    const protocol = link.spawnProtocol ?? 1;
+    const folder = values2.folder;
+    const icon = folder.kind === "root" ? "\u{1F4C1}" : folder.kind === "same" ? "\u{1F517}" : folder.kind === "path" ? "\u270D\uFE0F" : "\u{1F33F}";
+    const lifetime = lifetimeOf2(state);
+    const roles = rolesOf(state);
+    const message = values2.message;
+    const ownModel = options?.model.name;
+    const sessionLock = protocol < SPAWN_RESUME_PROTOCOL ? "This runner is older: it starts fresh conversations only." : existingFolder(state) === void 0 ? "A new folder has no earlier conversations: it starts fresh." : void 0;
+    return [
+      runnerField,
+      {
+        button: "\u{1F4C2} Folder",
+        line: `\u{1F4C2} <b>Folder</b>: ${icon} ${folderText(state)}`,
+        open: { id: "folder" }
+      },
+      {
+        button: "\u{1F9F5} Session",
+        line: `\u{1F9F5} <b>Session</b>: ${values2.session === void 0 ? "\u{1F195} fresh" : `continues the conversation of ${escapeHtml2(values2.session.label)}`}`,
+        ...sessionLock === void 0 ? { open: /* @__PURE__ */ __name((ctx) => openSessions(ctx, 0, "open"), "open") } : { locked: sessionLock }
+      },
+      {
+        button: "\u23F3 Lifetime",
+        line: `\u23F3 <b>Lifetime</b>: ${lifetime.value === "persistent" ? "\u267E\uFE0F persistent: back after every restart, until you end it" : "\u23F3 transient: not brought back when the runner restarts"}${values2.lifetime === void 0 ? " (the runner's default)" : ""}`,
+        open: { id: "lifetime" }
+      },
+      {
+        button: "\u{1F3AD} Roles",
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles.length === 0 ? "none" : roles.map(code).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        open: { id: "roles", page: 0 }
+      },
+      {
+        button: "\u{1F4AC} Message",
+        line: `\u{1F4AC} <b>First message</b>: ${message === void 0 ? "none: it starts idle" : `\u201C${escapeHtml2(message.length > 80 ? `${message.slice(0, 80)}\u2026` : message)}\u201D`}`,
+        open: { id: "message" }
+      },
+      {
+        button: "\u{1F3F7} Name",
+        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code(values2.name)}`,
+        open: { id: "name" }
+      },
+      {
+        button: "\u{1F9E0} Model",
+        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code(values2.model) : `${ownModel === void 0 ? "its default" : code(ownModel)} (the runner's)`}`,
+        ...protocol >= SPAWN_EXTENDED_PROTOCOL ? { open: { id: "model" } } : { locked: "This runner is older: it runs its own model only." }
+      }
+    ];
+  }, "fields");
+  const specOf = /* @__PURE__ */ __name((state) => {
+    const values2 = state.values;
+    const link = linkOf(values2.runner);
+    if (link === void 0) {
+      return { error: "Pick the runner first." };
+    }
+    if (values2.name === void 0) {
+      return { error: "Name it first." };
+    }
+    const problem = nameProblem(state, values2.name);
+    if (problem !== void 0) {
+      return { error: problem };
+    }
+    const folder = values2.folder.kind === "extension" ? {
+      kind: "extension",
+      extension: values2.folder.extension,
+      spec: values2.folder.resolved.spec
+    } : values2.folder;
+    return {
+      link,
+      spec: {
+        folder,
+        name: values2.name,
+        ...values2.roles !== void 0 && { roles: values2.roles },
+        ...values2.message !== void 0 && { message: values2.message },
+        ...values2.lifetime !== void 0 && { lifetime: values2.lifetime },
+        ...values2.model !== void 0 && { model: values2.model },
+        ...values2.session !== void 0 && { resume: values2.session.id }
+      }
+    };
+  }, "specOf");
+  return {
+    name: "spawn",
+    loading: `${head("Spawn a session")}
+
+<i>Asking the runner\u2026</i>`,
+    cancelled: "\u{1F9D9} Spawn cancelled: nothing was created.",
+    title: /* @__PURE__ */ __name(() => head("Spawn a session"), "title"),
+    fields,
+    extraRows: /* @__PURE__ */ __name((state) => {
+      const folder = state.values.folder;
+      const edit = folder.kind === "extension" ? folder.resolved.edit : void 0;
+      return edit === void 0 ? [] : [
+        [
+          {
+            text: `\u270F\uFE0F ${edit.label}\u2026`,
+            run: /* @__PURE__ */ __name((c) => c.ask(typedEdit(edit.ask, edit.placeholder)), "run")
+          }
+        ]
+      ];
+    }, "extraRows"),
+    missing: /* @__PURE__ */ __name((state) => {
+      const made = specOf(state);
+      return "error" in made ? made.error : void 0;
+    }, "missing"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
+    }, "view"),
+    action: {
+      button: "\u{1F680} Spawn",
+      run: /* @__PURE__ */ __name(async (state, progress) => {
+        const made = specOf(state);
+        if ("error" in made) {
+          return { retry: made.error };
+        }
+        const { spec, link } = made;
+        const folder = state.values.folder;
+        const kindLabel = folder.kind === "extension" ? facts(state).options?.kinds.find(
+          (kind) => kind.extension === folder.extension && kind.kind === folder.folderKind
+        )?.label : void 0;
+        const doing = kindLabel === void 0 ? "starting it\u2026" : `preparing the ${escapeHtml2(kindLabel.toLowerCase())}\u2026`;
+        await progress(`\u{1F680} Spawning <b>${escapeHtml2(spec.name ?? "")}</b> on ${escapeHtml2(link.name)}: ${doing}`);
+        const result = await deps.spawn(linkKey(link), spec);
+        if (result.ok) {
+          const started = result.spawn;
+          return {
+            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code(short(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
+          };
+        }
+        if (result.gone === true) {
+          return { done: `Not spawned: ${escapeHtml2(result.reason)}.` };
+        }
+        return { retry: `Not spawned: ${result.reason}.` };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async (input) => {
+      const { runners: all, here, refusal } = deps.runners(input.here);
+      if (all.length === 0) {
+        return { refuse: "\u{1F9D9} No runner is attached: only a runner (teleclaude) spawns sessions." };
+      }
+      const state = {
+        values: { folder: { kind: "root" } },
+        facts: /* @__PURE__ */ new Map(),
+        rounds: 0
+      };
+      const prefill = input.prefill;
+      const notes = [...prefill?.notes ?? []];
+      const only = all.length === 1 && input.here === void 0 ? all[0] : void 0;
+      const chosen = here ?? (only === void 0 ? void 0 : linkKey(only));
+      if (chosen === void 0) {
+        notes.unshift(
+          refusal !== void 0 ? `Not this topic's runner: ${refusal}. Pick the runner.` : "More than one runner is attached: pick the one that starts it."
+        );
+      }
+      if (prefill?.folder !== void 0 && prefill.folder.kind !== "extension") {
+        state.values.folder = prefill.folder;
+        state.values.folderGiven = true;
+      }
+      if (prefill?.message !== void 0) {
+        state.values.message = prefill.message;
+      }
+      if (prefill?.name !== void 0) {
+        state.values.name = prefill.name;
+        state.values.nameTyped = true;
+      }
+      if (chosen !== void 0) {
+        state.values.runner = chosen;
+        if (prefill?.name !== void 0) {
+          const problem = nameProblem(state, prefill.name);
+          if (problem !== void 0) {
+            notes.push(problem);
+            delete state.values.name;
+            delete state.values.nameTyped;
+          }
+        }
+        await applyRunner(state, { keepFolder: state.values.folderGiven === true });
+      }
+      const clear = prefill?.name !== void 0 && state.values.name !== void 0 && notes.length === 0;
+      return {
+        state,
+        ...notes.length > 0 && { note: notes.join("\n") },
+        ...clear && { view: { id: "quick" } }
+      };
+    }, "init")
+  };
+}
+__name(spawnForm, "spawnForm");
+function parseSpawnPrefill(args) {
+  const newline = args.indexOf("\n");
+  const first = (newline === -1 ? args : args.slice(0, newline)).trim();
+  const message = newline === -1 ? "" : args.slice(newline + 1).trim();
+  const words = first.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0 && message === "") {
+    return void 0;
+  }
+  const notes = [];
+  const prefill = { notes };
+  const [name, where, ...rest] = words;
+  if (name === void 0) {
+    notes.push("Name it: the first line names the session.");
+  } else if (!SPAWN_NAME.test(name)) {
+    notes.push(
+      `${name.slice(0, 60)} isn't a name: lowercase letters, digits and dashes, up to 40.`
+    );
+  } else {
+    prefill.name = name;
+  }
+  if (rest.length > 0) {
+    notes.push(
+      "The first line takes a name and a folder; pick the folder (a path with spaces: \u270D\uFE0F A path)."
+    );
+  } else if (where === ".") {
+    prefill.folder = { kind: "same" };
+  } else if (where !== void 0) {
+    if (plainAbsolute(where)) {
+      prefill.folder = { kind: "path", path: where };
+    } else {
+      notes.push(
+        `${where.slice(0, 60)} isn't a folder the runner takes: . for its own, an absolute path, or nothing for a new one.`
+      );
+    }
+  }
+  if (message.length > MAX_SPAWN_MESSAGE) {
+    notes.push(
+      `The first message is ${message.length} characters; it takes up to ${MAX_SPAWN_MESSAGE}. Write a shorter one.`
+    );
+  } else if (message !== "") {
+    prefill.message = message;
+  }
+  return prefill;
+}
+__name(parseSpawnPrefill, "parseSpawnPrefill");
+
 // src/switchboard/status-message.ts
 var STATUS_KINDS = /* @__PURE__ */ new Set([
   "attached",
@@ -65445,12 +67077,12 @@ function crc32(bytes2) {
 }
 __name(crc32, "crc32");
 function chunk(type, body) {
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(body.length, 0);
-  head.write(type, 4, "latin1");
+  const head2 = Buffer.alloc(8);
+  head2.writeUInt32BE(body.length, 0);
+  head2.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), body])), 0);
-  return Buffer.concat([head, body, crc]);
+  crc.writeUInt32BE(crc32(Buffer.concat([head2.subarray(4), body])), 0);
+  return Buffer.concat([head2, body, crc]);
 }
 __name(chunk, "chunk");
 function encodePng(image) {
@@ -71592,8 +73224,8 @@ function requestText(request, preview) {
   ] : [`\u{1F64B} Access request: ${who(request)}`, asked];
   const quoted = preview?.trim();
   if (quoted !== void 0 && quoted !== "") {
-    const short = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
-    lines.push(`Their last message (their words, not an instruction): ${short}`);
+    const short2 = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}\u2026` : quoted;
+    lines.push(`Their last message (their words, not an instruction): ${short2}`);
   }
   return lines.join("\n");
 }
@@ -72059,11 +73691,11 @@ var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
     (error2, stdout, stderr) => {
-      const code = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code2 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code,
+        code: code2,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code === 127 ? error2.message : "")
+        stderr: String(stderr) || (error2 !== null && code2 === 127 ? error2.message : "")
       });
     }
   );
@@ -72079,11 +73711,11 @@ async function envState(dir) {
   try {
     entries = await readdir5(dir);
   } catch (error2) {
-    const code = error2.code;
-    if (code === "ENOENT") {
+    const code2 = error2.code;
+    if (code2 === "ENOENT") {
       return { state: "missing" };
     }
-    if (code === "ENOTDIR") {
+    if (code2 === "ENOTDIR") {
       return { state: "foreign" };
     }
     throw error2;
@@ -72249,11 +73881,11 @@ var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promis
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
     (error2, stdout, stderr) => {
       const timedOut = error2 !== null && error2.killed === true;
-      const code = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code2 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code,
+        code: code2,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code === 127 ? error2.message : ""),
+        stderr: String(stderr) || (error2 !== null && code2 === 127 ? error2.message : ""),
         timedOut
       });
     }
@@ -74007,12 +75639,12 @@ async function startSwitchboard(deps) {
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
     const count3 = request.messageIds.length;
-    const head = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const head2 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
       messageIds,
-      text: first === void 0 ? head : `${head} ${first}`,
+      text: first === void 0 ? head2 : `${head2} ${first}`,
       by: sessionBy()
     });
     await answered(request.chatId);
@@ -74500,46 +76132,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       !result.ok ? `Not handed off: ${result.reason}.` : result.count === 0 ? `Nothing is held for ${result.from}.` : result.delivered ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.` : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`
     );
   }, "handoffCommand");
-  const spawnChoices = /* @__PURE__ */ new Map();
-  let nextSpawnChoice = 1;
   const spawnCommand = /* @__PURE__ */ __name(async (message, args) => {
-    const parsed = parseSpawnArgs(args);
-    if ("error" in parsed) {
-      await answerIn(message, parsed.error);
-      return;
-    }
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
     const here = threadId === void 0 || identity2 === void 0 ? void 0 : { identity: identity2, threadId };
-    const runner = server.spawnRunnerFor(here);
-    if (!runner.ok) {
-      await answerIn(message, `Not spawned: ${runner.reason}.`);
-      return;
-    }
-    const choice = nextSpawnChoice++;
-    spawnChoices.set(choice, { chatId: message.chat.id, threadId, here, spec: parsed.spec });
-    while (spawnChoices.size > 16) {
-      const oldest = spawnChoices.keys().next().value;
-      if (oldest === void 0) {
-        break;
-      }
-      spawnChoices.delete(oldest);
-    }
-    const { spec } = parsed;
-    const where = spec.folder.kind === "root" ? "a new folder under its spawn root" : spec.folder.kind === "same" ? "its own folder" : spec.folder.kind === "path" ? spec.folder.path : `a folder its ${spec.folder.extension} extension makes`;
-    const text7 = `Spawn ${spec.name} in ${where}, run by ${runner.name}'s runner. How long does it live? Persistent comes back when the runner restarts; transient doesn't.`;
-    const messageIds = await telegram.send(message.chat.id, text7, {
+    const prefill = parseSpawnPrefill(args);
+    await spawnForms.open({
+      chatId: message.chat.id,
       threadId,
-      replyMarkup: {
-        inline_keyboard: [
-          SPAWN_LIFETIMES.map((lifetime) => ({
-            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === runner.spawnDefault ? " (default)" : ""}`,
-            callback_data: `sp:${choice}:${lifetime}`
-          }))
-        ]
-      }
+      input: { here, ...prefill !== void 0 && { prefill } }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text7, by: "switchboard" });
   }, "spawnCommand");
   const settingsChoices = /* @__PURE__ */ new Map();
   let nextSettingsChoice = 1;
@@ -74639,53 +76241,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     await sendText(chatId2, text7, threadId, "switchboard");
     return true;
   }, "onSettingsPress");
-  const onSpawnPress = /* @__PURE__ */ __name(async (press) => {
-    const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
-    if (match === null) {
+  const onFormPress = /* @__PURE__ */ __name(async (press) => {
+    const pressed = spawnForms.press(press.data, press.from.id);
+    if (!pressed.handled) {
       return false;
     }
-    const answer2 = /* @__PURE__ */ __name(async (text7) => {
-      try {
-        await telegram.answerCallback(press.id, text7);
-      } catch (error2) {
-        log2(`answering a spawn press failed: ${error2.message}`);
-      }
-    }, "answer");
-    if (press.from.id !== bot.ownerId) {
-      await answer2("Only the bot's owner can do this.");
-      return true;
+    try {
+      await telegram.answerCallback(press.id, pressed.toast);
+    } catch (error2) {
+      log2(`answering a form press failed: ${error2.message}`);
     }
-    const lifetime = SPAWN_LIFETIMES.find((known2) => known2 === match[2]);
-    const pending3 = spawnChoices.get(Number(match[1]));
-    spawnChoices.delete(Number(match[1]));
-    const pressed = press.message?.message_id;
-    if (pressed !== void 0 && pressed !== 0 && press.message !== void 0) {
-      try {
-        await telegram.callApi("editMessageReplyMarkup", {
-          chat_id: press.message.chat.id,
-          message_id: pressed,
-          reply_markup: { inline_keyboard: [] }
-        });
-      } catch (error2) {
-        log2(`removing the spawn buttons failed: ${error2.message}`);
-      }
-    }
-    if (pending3 === void 0 || lifetime === void 0) {
-      await answer2("This choice expired: send /spawn again.");
-      return true;
-    }
-    await answer2(`Spawning ${pending3.spec.name} (${lifetime})\u2026`);
-    void (async () => {
-      const result = await server.spawnForOwner(pending3.here, { ...pending3.spec, lifetime });
-      await sendText(
-        pending3.chatId,
-        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === void 0 ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.runner}'s runner.` : `Not spawned: ${result.reason}.`,
-        pending3.threadId,
-        "switchboard"
-      );
-    })().catch((error2) => log2(`/spawn failed: ${error2.message}`));
     return true;
-  }, "onSpawnPress");
+  }, "onFormPress");
   const onSessionTopicRenamed = /* @__PURE__ */ __name(async (message, threadId) => {
     const title2 = message.forum_topic_edited?.name;
     const identity2 = sessionTopics.identityOf(threadId);
@@ -75976,7 +77543,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     async (press) => {
       try {
-        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onSpawnPress(press) && !await onSettingsPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
+        if (!await admin.onPress(press) && !await onFrontDeskPress(press) && !await onFormPress(press) && !await onSettingsPress(press) && !await keptBoard.onPress(press) && !await permissions.onPress(press) && !await ownerRequests.onPress(press) && !await accessRequests.onPress(press) && !await guard.onPress(press) && !await onExtensionPress(press)) {
           await onCallback(press);
         }
       } catch (error2) {
@@ -76682,8 +78249,100 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const dialogs = new Dialogs({
     store: store.dialogs,
     now,
-    onEnd: /* @__PURE__ */ __name((dialog, reason) => runDialogEnd(dialog, reason), "onEnd")
+    onEnd: /* @__PURE__ */ __name((dialog, reason) => dialog.command === spawnForms.dialogName ? void spawnForms.dialogEnded(dialog.id, reason) : runDialogEnd(dialog, reason), "onEnd")
   });
+  const formSend = /* @__PURE__ */ __name(async (chatId2, threadId, message, forceReply) => {
+    const styled = formatFor(message.html, "html");
+    const thread = await dmThreads.resolve(chatId2, threadId);
+    const messageIds = await withEntities(
+      styled.formatted.entities,
+      (entities) => telegram.send(chatId2, styled.formatted.text, {
+        threadId: thread,
+        entities,
+        ...message.rows !== void 0 && {
+          replyMarkup: {
+            inline_keyboard: message.rows.map(
+              (row) => row.map((button) => ({ text: button.text, callback_data: button.data }))
+            )
+          }
+        },
+        ...forceReply !== void 0 && { forceReply }
+      }),
+      () => {
+      }
+    );
+    recordSent({
+      chatId: chatId2,
+      threadId: thread,
+      messageIds,
+      text: styled.formatted.text,
+      by: "switchboard"
+    });
+    const last = messageIds.at(-1);
+    if (last === void 0) {
+      throw new Error("Telegram sent nothing");
+    }
+    return last;
+  }, "formSend");
+  const formPort = {
+    ownerId: bot.ownerId,
+    send: /* @__PURE__ */ __name((chatId2, threadId, message) => formSend(chatId2, threadId, message), "send"),
+    edit: /* @__PURE__ */ __name(async (chatId2, messageId, message) => {
+      const styled = formatFor(message.html, "html");
+      await withEntities(
+        styled.formatted.entities,
+        (entities) => telegram.callApi("editMessageText", {
+          chat_id: chatId2,
+          message_id: messageId,
+          text: styled.formatted.text,
+          ...entities !== void 0 && { entities },
+          reply_markup: {
+            inline_keyboard: (message.rows ?? []).map(
+              (row) => row.map((button) => ({ text: button.text, callback_data: button.data }))
+            )
+          }
+        }),
+        () => {
+        }
+      );
+    }, "edit"),
+    prompt: /* @__PURE__ */ __name((chatId2, threadId, text7, placeholder) => formSend(chatId2, threadId, { html: escapeHtml2(text7) }, { placeholder }), "prompt"),
+    delete: /* @__PURE__ */ __name(async (chatId2, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId2, message_id: messageId });
+    }, "delete"),
+    dialog: /* @__PURE__ */ __name((name, chatId2, threadId, prompt, id) => {
+      const open9 = id === void 0 ? void 0 : dialogs.byId(id);
+      if (open9 !== void 0) {
+        dialogs.prompt(open9.id, prompt);
+        dialogs.touch(open9.id);
+        return open9.id;
+      }
+      return dialogs.start(
+        name,
+        { chatId: chatId2, threadId, userId: bot.ownerId },
+        { chatType: "private", user: {}, timeoutMs: FORM_PROMPT_MS, prompt }
+      ).id;
+    }, "dialog"),
+    endDialog: /* @__PURE__ */ __name((id) => {
+      dialogs.end(id);
+    }, "endDialog"),
+    log: log2
+  };
+  const spawnForms = new FormEngine(
+    spawnForm({
+      runners: /* @__PURE__ */ __name((here) => server.spawnFormRunners(here), "runners"),
+      // The server is made later on: read when a form asks.
+      get queries() {
+        return server.spawnQueries;
+      },
+      spawn: /* @__PURE__ */ __name((runner, spec) => server.spawnForOwnerOn(runner, spec), "spawn"),
+      roles: /* @__PURE__ */ __name(() => server.spawnRoles(), "roles"),
+      get host() {
+        return server.spawnHost;
+      }
+    }),
+    formPort
+  );
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -77023,6 +78682,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (startsWithCommand === true && command?.name !== "cancel") {
       return false;
     }
+    if (open9.command === spawnForms.dialogName) {
+      if (from.id !== bot.ownerId) {
+        dialogs.close(open9.id, "refused");
+        return false;
+      }
+      store.record(message, { action: "dialog", command: "spawn" }, void 0, hashtagsOf(message));
+      telemetry.routed("dialog");
+      if (command?.name === "cancel") {
+        dialogs.close(open9.id, "cancelled");
+        return true;
+      }
+      dialogs.taken(open9.id, message.message_id);
+      void spawnForms.answer(message.text ?? "");
+      return true;
+    }
     const spec = dialogSpec(open9, message, from.id);
     if (spec === void 0) {
       return false;
@@ -77048,7 +78722,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     const open9 = dialogs.takenBy(message.chat.id, message.message_id);
-    if (open9 === void 0 || open9.userId !== from.id) {
+    if (open9 === void 0 || open9.userId !== from.id || open9.command === spawnForms.dialogName) {
       return;
     }
     const spec = dialogSpec(open9, message, from.id);
@@ -78269,7 +79943,7 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code) => process.exit(code),
+  (code2) => process.exit(code2),
   (error2) => {
     logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);
