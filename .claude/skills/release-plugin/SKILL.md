@@ -23,8 +23,9 @@ this exact relative path (the pre-approval matches it).
    migrate changed a bot's settings file kept in git, commit that change there.
 5. **After the restart:** check `status` of every bot the session uses. A switchboard still on an
    older build (no session was attached at the restart) gets restarted with the `restart` tool.
-   Then run `teleclaude migrate` once more: it stops a sidecar or `teleclaude-sidecar-*.scope`
-   still left from before the rename (nothing to do on later releases).
+   Don't run `teleclaude migrate` without `--no-stop` here: it would stop questodo's sidecar,
+   which runs an older build on purpose. Old sidecars of the other bots are stopped by their new
+   switchboards at start (the handover).
 6. **Release note:** in the maintainer's Releases topic (the chat and topic are in local memory),
    starting `#release teleclaude <version>`: one bullet per merged PR with its number, then the PR
    links, with link previews off, sent silently (no notification sound).
