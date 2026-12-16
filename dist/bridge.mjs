@@ -14115,6 +14115,9 @@ function budgetSourceOf(env) {
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
     return void 0;
   }
+  if ((env.TELECLAUDE_PLAN ?? "") !== "" || (env.CLAUDE_CODE_OAUTH_TOKEN ?? "") !== "") {
+    return void 0;
+  }
   return "claude";
 }
 __name(budgetSourceOf, "budgetSourceOf");

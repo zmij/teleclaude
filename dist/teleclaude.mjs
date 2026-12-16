@@ -8178,6 +8178,9 @@ function budgetSourceOf(env) {
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
     return void 0;
   }
+  if ((env.TELECLAUDE_PLAN ?? "") !== "" || (env.CLAUDE_CODE_OAUTH_TOKEN ?? "") !== "") {
+    return void 0;
+  }
   return "claude";
 }
 __name(budgetSourceOf, "budgetSourceOf");
@@ -14369,7 +14372,7 @@ async function connectOrStart(options) {
     current = await start(options.command);
   }, "fallBack");
   const deadline = Date.now() + (options.timeoutMs ?? 1e4);
-  let wait = 25;
+  let wait2 = 25;
   let existing = false;
   for (; ; ) {
     try {
@@ -14402,8 +14405,8 @@ async function connectOrStart(options) {
         existing ? `${what} in ${options.scopeUnit} did not answer in time; see ${options.logPath}` : `${what} did not start in time; see ${options.logPath}`
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    wait = Math.min(wait * 2, 250);
+    await new Promise((resolve) => setTimeout(resolve, wait2));
+    wait2 = Math.min(wait2 * 2, 250);
   }
 }
 __name(connectOrStart, "connectOrStart");
@@ -14656,10 +14659,52 @@ function plansFor(choice, name, inherited) {
   return [...choice.sessions.get(name) ?? inherited ?? choice.plans];
 }
 __name(plansFor, "plansFor");
-function currentPlan(plans) {
+function currentPlan(plans, chosen) {
+  if (typeof chosen === "string" && plans?.includes(chosen) === true) {
+    return chosen;
+  }
   return plans?.[0];
 }
 __name(currentPlan, "currentPlan");
+function nextPlan(plans, current) {
+  const at = plans.indexOf(current);
+  for (let step2 = 1; step2 < plans.length; step2++) {
+    const plan = plans[(at + step2) % plans.length];
+    if (plan !== void 0 && plan !== current) {
+      return plan;
+    }
+  }
+  return void 0;
+}
+__name(nextPlan, "nextPlan");
+function planText(plans, current, switching) {
+  const head = switching === void 0 || switching === current ? `Plan: ${current}.` : `Plan: ${current}, switching to ${switching} at the end of the turn.`;
+  const others = plans.filter((plan) => plan !== current);
+  return others.length === 0 ? `${head} This session has no other plan.` : `${head} This session's plans: ${plans.join(", ")}.`;
+}
+__name(planText, "planText");
+function planButtons(plans, current) {
+  return plans.filter((plan) => plan !== current).map((plan) => [{ text: `\u{1F500} ${plan}`, label: `plan:${plan}` }]);
+}
+__name(planButtons, "planButtons");
+async function planProblem(plan, ask) {
+  const reply = await ask({ id: nextId++, type: "plans" });
+  if (!reply.ok) {
+    return reply.error;
+  }
+  if (reply.type !== "plans") {
+    return "the custodian answered with something else";
+  }
+  const info = reply.plans.find((entry) => entry.name === plan);
+  if (info === void 0) {
+    return "custody.yaml has no such plan";
+  }
+  if (info.provider !== "claude") {
+    return `it is a ${info.provider} plan`;
+  }
+  return info.problem;
+}
+__name(planProblem, "planProblem");
 var OVERRIDING_KEYS = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
 function keyWarning(plan, env, warned) {
   const keys = plan === void 0 ? [] : OVERRIDING_KEYS.filter((name) => (env[name] ?? "") !== "");
@@ -18948,20 +18993,20 @@ var MAX_BACKGROUND = 10;
 var CONTINUE_PROMPT = "Your previous response was cut off by an API error (the connection to the API failed). Continue where you left off; don't repeat what is already done.";
 var STALL_CONTINUE_PROMPT = "Your previous response stalled (no output from the API for a while) and was stopped. Continue where you left off; don't repeat what is already done.";
 function stallButtons(n, stall) {
-  const wait = { text: "\u23F3 Keep waiting", label: `stall:${n}:wait` };
+  const wait2 = { text: "\u23F3 Keep waiting", label: `stall:${n}:wait` };
   switch (stall.kind) {
     case "model":
-      return [[{ text: "\u23F9 Stop and continue", label: `stall:${n}:cont` }, wait]];
+      return [[{ text: "\u23F9 Stop and continue", label: `stall:${n}:cont` }, wait2]];
     case "agent":
-      return [[{ text: "\u23F9 Stop turn", label: `stall:${n}:stop` }, wait]];
+      return [[{ text: "\u23F9 Stop turn", label: `stall:${n}:stop` }, wait2]];
     case "background":
-      return [[{ text: "\u{1F52A} Kill", label: `stall:${n}:kill` }, wait]];
+      return [[{ text: "\u{1F52A} Kill", label: `stall:${n}:kill` }, wait2]];
     case "tool":
       return [
         [
           ...stall.command !== void 0 ? [{ text: "\u{1F52A} Kill", label: `stall:${n}:kill` }] : [],
           { text: "\u23F9 Stop turn", label: `stall:${n}:stop` },
-          wait
+          wait2
         ]
       ];
   }
@@ -19075,8 +19120,9 @@ function usageAvailable(fact) {
   return !fact.limited && fact.windows.length > 0;
 }
 __name(usageAvailable, "usageAvailable");
-function pauseButtons(pause) {
+function pauseButtons(pause, next) {
   return [
+    ...next === void 0 ? [] : [[{ text: `\u{1F500} Switch to ${next}`, label: `limit:${pause}:plan:${next}` }]],
     [
       { text: "\u25B6\uFE0F Resume now", label: `limit:${pause}:resume` },
       { text: "\u2716 Cancel", label: `limit:${pause}:cancel` }
@@ -19085,6 +19131,7 @@ function pauseButtons(pause) {
 }
 __name(pauseButtons, "pauseButtons");
 var LIMIT_CONTINUE_PROMPT = "The usage limit that stopped your last turn has lifted. Continue where you left off.";
+var PLAN_CONTINUE_PROMPT = "A usage limit stopped your last turn; the session has moved to another plan since. Continue where you left off.";
 var API_ERROR_HINTS = {
   authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
   oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
@@ -19378,6 +19425,12 @@ var Conversation = class {
    */
   #liftedEarly = false;
   #onLimits;
+  /** The custody plan the running claude was started on. */
+  #onPlan;
+  /** A switch to another plan the owner asked for: claude starts again on it between turns. */
+  #switching;
+  /** claude was asked to start again for the switch; nothing goes in meanwhile. */
+  #relaunching = false;
   constructor(deps, options) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
@@ -19469,6 +19522,17 @@ var Conversation = class {
   attach(write, options) {
     this.#write = write;
     this.#pid = options.pid;
+    this.#relaunching = false;
+    this.#onPlan = options.plan;
+    if (this.#switching !== void 0 && this.#switching === options.plan) {
+      const plan = this.#switching;
+      this.#switching = void 0;
+      this.#usageLimit = void 0;
+      this.#deps.log(`on custody plan ${plan} now`);
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`\u{1F500} On plan ${plan} now.`, { silent: true });
+      });
+    }
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
@@ -19499,6 +19563,8 @@ var Conversation = class {
     this.#submitted = false;
     this.#muteNext = false;
     this.#pid = void 0;
+    this.#onPlan = void 0;
+    this.#relaunching = false;
     this.#continueAfterStop = false;
     this.#stall?.reset();
     this.#stallTimer?.cancel();
@@ -19614,6 +19680,21 @@ var Conversation = class {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
+    const plan = /^(?:limit:(\d+):)?plan:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(event.label);
+    if (plan !== null) {
+      const name = plan[2] ?? "";
+      if (plan[1] === void 0) {
+        void this.#requestSwitch(name);
+        return;
+      }
+      const pause = this.#pause;
+      if (pause === void 0 || pause.n !== Number(plan[1])) {
+        this.#deps.debug("a press under an earlier pause; ignored");
+        return;
+      }
+      void this.#requestSwitch(name, pause.plan);
+      return;
+    }
     const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
     if (limit !== null) {
       const pause = this.#pause;
@@ -19666,6 +19747,17 @@ var Conversation = class {
   async onOwnerMessage(message) {
     if (message.command?.name === "stop") {
       this.#stop();
+      return;
+    }
+    if (message.command?.name === "plans" && this.#deps.plans !== void 0) {
+      const args = message.command.args.trim().split(/\s+/).filter(Boolean);
+      if (args.length === 0) {
+        this.#showPlans();
+      } else if (args.length === 1 && args[0] !== void 0) {
+        void this.#requestSwitch(args[0]);
+      } else {
+        this.#notify("/plans shows the session's plans; /plans <name> switches to one of them.");
+      }
       return;
     }
     if (message.command === void 0 && message.media === void 0 && this.#pluginMenu?.asking === true) {
@@ -19843,7 +19935,8 @@ The session sees the change once its plugins are reloaded.` : text3,
   #pluginMenu;
   /** Writes the next queued message when claude is free. */
   #pump() {
-    if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0) {
+    if (this.busy || this.#write === void 0 || this.#holding || this.#cut !== void 0 || // Waiting to start again on another plan: the next turn runs there.
+    this.#switching !== void 0) {
       return;
     }
     const next = this.#queue.shift();
@@ -19902,7 +19995,8 @@ The session sees the change once its plugins are reloaded.` : text3,
    */
   #offerRecovery() {
     const cut = this.#cut;
-    if (cut === void 0 || this.#offer !== void 0 || this.#write === void 0 || this.busy) {
+    if (cut === void 0 || this.#offer !== void 0 || this.#write === void 0 || this.busy || // Asked once claude is up on the plan switched to.
+    this.#switching !== void 0) {
       return;
     }
     const offer = this.#nextOffer++;
@@ -20101,6 +20195,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     if (turn !== void 0 && turn.apiError === void 0 && !turn.interrupted) {
       this.#liftedEarly = false;
     }
+    this.#relaunchForSwitch();
     this.#offerRecovery();
     this.#pump();
   }
@@ -20112,6 +20207,12 @@ The session sees the change once its plugins are reloaded.` : text3,
    * retrying wouldn't help.
    */
   #onApiError(kind) {
+    if (kind === "rate_limit" && this.#usageLimit !== void 0 && this.#switching !== void 0) {
+      this.#usageLimit = void 0;
+      this.#queue.unshift(PLAN_CONTINUE_PROMPT);
+      this.#save();
+      return;
+    }
     if (kind === "rate_limit" && this.#usageLimit !== void 0) {
       this.#startPause(this.#usageLimit.resetsAt);
       return;
@@ -20143,10 +20244,10 @@ The session sees the change once its plugins are reloaded.` : text3,
       return;
     }
     this.#retries += 1;
-    const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
+    const wait2 = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
     const what = kind === "rate_limit" ? "Claude's API is rate limiting (a short limit, not the usage limit)" : "The connection to Claude's API failed";
-    const text3 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
-    this.#deps.log(`going on after the API error in ${Math.round(wait / 1e3)} s`);
+    const text3 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait2)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    this.#deps.log(`going on after the API error in ${Math.round(wait2 / 1e3)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== void 0) {
         await this.#deps.out.edit(this.#retryStatusId, text3);
@@ -20155,7 +20256,7 @@ The session sees the change once its plugins are reloaded.` : text3,
         this.#retryStatusId = ids?.[ids.length - 1];
       }
     });
-    this.#retryTimer = this.#deps.setTimer(wait, () => {
+    this.#retryTimer = this.#deps.setTimer(wait2, () => {
       this.#retryTimer = void 0;
       if (this.#write === void 0 || this.busy) {
         return;
@@ -20179,24 +20280,33 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#pause?.check?.cancel();
     const early = !this.#liftedEarly;
     this.#liftedEarly = false;
-    const pause = { n: this.#nextPause++, until, startedAt: this.#deps.now(), early };
+    const plans = this.#deps.plans;
+    const ranOut = plans === void 0 ? void 0 : this.#onPlan ?? plans.chosen();
+    const next = plans === void 0 || ranOut === void 0 ? void 0 : nextPlan(plans.list(), ranOut);
+    const pause = {
+      n: this.#nextPause++,
+      until,
+      startedAt: this.#deps.now(),
+      early,
+      ...ranOut !== void 0 && { plan: ranOut }
+    };
     this.#pause = pause;
     const when = this.#untilText(until);
-    const watched = early && this.#deps.readBudget !== void 0;
+    const watched = early && this.#deps.readBudget !== void 0 && plans === void 0;
     const by = until === void 0 ? watched ? " once usage is available again, or when you resume" : " when you resume" : watched ? " at the reset, or sooner once usage is available again" : " at the reset";
     this.#deps.log(
       `paused by a usage limit${until === void 0 ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`
     );
     this.#enqueue(async () => {
       const ids = await this.#deps.out.send(
-        `\u23F8 Paused${when} (usage limit). Your messages wait; Claude goes on by itself${by}.`,
-        { silent: true, buttons: pauseButtons(pause.n) }
+        `\u23F8 Paused${when} (usage limit${ranOut === void 0 ? "" : ` on plan ${ranOut}`}). Your messages wait; Claude goes on by itself${by}.`,
+        { silent: true, buttons: pauseButtons(pause.n, next) }
       );
       pause.statusId = ids?.[ids.length - 1];
     });
     if (until !== void 0) {
-      const wait = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
-      pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
+      const wait2 = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
+      pause.timer = this.#deps.setTimer(wait2, () => this.#endPause(pause, "reset"));
     }
     if (watched) {
       this.#armBudgetCheck(pause);
@@ -20246,12 +20356,12 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = void 0;
-      this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
+      this.#queue.unshift(how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT);
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
     const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
-    const text3 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    const text3 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : how === "switch" ? `\u{1F500} Going on on plan ${this.#switching ?? "another plan"}.` : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       const statusId = pause.statusId;
       if (statusId !== void 0) {
@@ -20261,6 +20371,129 @@ The session sees the change once its plugins are reloaded.` : text3,
       }
     });
     this.#pump();
+  }
+  /**
+   * Another session of the wrapper switched off plan `from`, which ran out, to `to` (the owner's
+   * press there): this one follows when it is on `from` and has `to` in its list. Whether it does.
+   */
+  followSwitch(from, to) {
+    const plans = this.#deps.plans;
+    if (plans === void 0 || !plans.list().includes(to)) {
+      return false;
+    }
+    const on = this.#switching ?? this.#onPlan ?? plans.chosen();
+    if (on !== from) {
+      return false;
+    }
+    void this.#requestSwitch(to, from, true);
+    return true;
+  }
+  /** `/plans`: the plan the session is on, and a button per other plan of its list. */
+  #showPlans() {
+    const plans = this.#deps.plans;
+    if (plans === void 0) {
+      return;
+    }
+    const on = this.#onPlan ?? plans.chosen();
+    const list3 = plans.list();
+    const buttons = planButtons(list3, on);
+    const text3 = planText(list3, on, this.#switching);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text3, {
+        silent: true,
+        ...buttons.length > 0 && { buttons }
+      });
+    });
+  }
+  /**
+   * The owner picked `plan` for the session (`/plans`, a button; `ranOut`: the plan a usage
+   * limit stopped, from the pause's button): claude starts again on it at the next turn
+   * boundary, at once when none runs. A pause ends, going on there. Only the session's own
+   * plans, and only one the custodian can serve now. `follow`: the switch another session's
+   * press made.
+   */
+  async #requestSwitch(plan, ranOut, follow = false) {
+    const plans = this.#deps.plans;
+    if (plans === void 0) {
+      return;
+    }
+    const list3 = plans.list();
+    if (!list3.includes(plan)) {
+      this.#notify(`${plan} isn't one of this session's plans (${list3.join(", ")}).`);
+      return;
+    }
+    const on = this.#onPlan ?? plans.chosen();
+    if (plan === on) {
+      plans.choose(plan);
+      if (this.#switching !== void 0) {
+        this.#switching = void 0;
+        this.#deps.log(`staying on custody plan ${plan}`);
+        this.#notify(`Staying on plan ${plan}.`);
+        this.#pump();
+      } else if (!follow) {
+        this.#notify(`Already on plan ${plan}.`);
+      }
+      return;
+    }
+    let problem;
+    try {
+      problem = await plans.problem(plan);
+    } catch (error) {
+      problem = `the custodian can't be asked (${error.message})`;
+    }
+    if (problem !== void 0) {
+      this.#deps.log(`not switching to custody plan ${plan}: ${problem}`);
+      this.#notify(`\u26A0\uFE0F Can't switch to plan ${plan}: ${problem}. Still on ${on}.`);
+      return;
+    }
+    plans.choose(plan);
+    this.#switching = plan;
+    this.#deps.log(
+      `switching to custody plan ${plan}${ranOut === void 0 ? "" : ` (${ranOut} ran out)`}`
+    );
+    const pause = this.#pause;
+    const others = ranOut !== void 0 && !follow ? plans.ranOut?.(ranOut, plan) ?? [] : [];
+    const also = others.length === 0 ? "" : ` (also: ${others.join(", ")})`;
+    if (pause !== void 0) {
+      this.#endPause(pause, "switch");
+      if (follow || others.length > 0) {
+        this.#notify(
+          follow ? `\u{1F500} Plan ${ranOut} ran out: switching to ${plan}.` : `\u{1F500} Switching to ${plan}${also}.`
+        );
+      }
+    } else {
+      const when = this.busy || this.#asks.waiting ? " at the end of the turn" : "";
+      this.#notify(
+        follow ? `\u{1F500} Plan ${ranOut} ran out: switching to ${plan}${when}.` : `\u{1F500} Switching to plan ${plan}${when}${also}.`
+      );
+    }
+    this.#relaunchForSwitch();
+  }
+  /**
+   * Starts claude again for a switch of plans, at a turn boundary: nothing runs or waits for
+   * the owner. With no claude running, a back-off before its next start is cut short.
+   */
+  #relaunchForSwitch() {
+    const plans = this.#deps.plans;
+    if (plans === void 0 || this.#switching === void 0 || this.#relaunching) {
+      return;
+    }
+    if (this.#write === void 0) {
+      plans.relaunch();
+      return;
+    }
+    if (this.busy || this.#asks.waiting || this.#holding) {
+      return;
+    }
+    this.#relaunching = true;
+    this.#deps.log(`starting claude again on custody plan ${this.#switching}`);
+    plans.relaunch();
+  }
+  /** A short silent note for the owner. */
+  #notify(text3) {
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text3, { silent: true });
+    });
   }
   /** " until 14:05", or nothing when the time is unknown. */
   #untilText(until) {
@@ -20338,12 +20571,12 @@ The session sees the change once its plugins are reloaded.` : text3,
     if (turn.draftQueued || turn.draftTimer !== void 0) {
       return;
     }
-    const wait = Math.max(0, turn.draftAt + DRAFT_INTERVAL_MS - this.#deps.now());
-    if (wait === 0) {
+    const wait2 = Math.max(0, turn.draftAt + DRAFT_INTERVAL_MS - this.#deps.now());
+    if (wait2 === 0) {
       this.#queueDraft(turn);
       return;
     }
-    turn.draftTimer = this.#deps.setTimer(wait, () => {
+    turn.draftTimer = this.#deps.setTimer(wait2, () => {
       turn.draftTimer = void 0;
       this.#queueDraft(turn);
     });
@@ -21163,8 +21396,8 @@ var SidecarLink = class {
       if (this.#sessionId !== sessionId) {
         continue;
       }
-      const wait = RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)] ?? 1e3;
-      await this.#deps.sleep(wait, signal);
+      const wait2 = RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)] ?? 1e3;
+      await this.#deps.sleep(wait2, signal);
     }
   }
   async send(text3, options) {
@@ -21193,11 +21426,11 @@ var SidecarLink = class {
         });
         return reply.sent?.messageIds;
       } catch (error) {
-        const wait = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1e3;
-        if (error instanceof SidecarError && error.code === "not-attached" && waited + wait <= READY_WAIT_MS) {
-          waited += wait;
+        const wait2 = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1e3;
+        if (error instanceof SidecarError && error.code === "not-attached" && waited + wait2 <= READY_WAIT_MS) {
+          waited += wait2;
           const controller = new AbortController();
-          await this.#deps.sleep(wait, controller.signal);
+          await this.#deps.sleep(wait2, controller.signal);
           continue;
         }
         this.#deps.log(`sending to the owner failed: ${error.message}`);
@@ -22167,6 +22400,26 @@ async function revival(record, files) {
 __name(revival, "revival");
 
 // src/wrapper/supervisor.ts
+var PLAN_ENV = "TELECLAUDE_PLAN";
+var Relaunch = class {
+  static {
+    __name(this, "Relaunch");
+  }
+  #listener;
+  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
+  request() {
+    this.#listener?.();
+  }
+  /** The supervisor's side: `run` is called on a request, until the returned function. */
+  listen(run3) {
+    this.#listener = run3;
+    return () => {
+      if (this.#listener === run3) {
+        this.#listener = void 0;
+      }
+    };
+  }
+};
 var FIRST_BACKOFF_MS = 5e3;
 var MAX_BACKOFF_MS = 5 * 6e4;
 var HEALTHY_RUN_MS = 6e4;
@@ -22243,24 +22496,28 @@ async function supervise(options, deps) {
   let backoff;
   let failedResumes = 0;
   while (!options.signal.aborted) {
-    let secretEnv;
+    let launch;
     if (options.credentials !== void 0) {
       try {
-        secretEnv = await options.credentials();
+        launch = await options.credentials();
       } catch (error) {
         backoff = nextBackoff(backoff, 0);
         deps.log(
           `claude can't start: no credentials: ${error.message}; trying again in ${Math.round(backoff / 1e3)} s`
         );
-        await deps.sleep(backoff, options.signal);
+        await wait(backoff, options, deps);
         continue;
       }
     }
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run3 = await runOnce(options, deps, resume, secretEnv);
+    const run3 = await runOnce(options, deps, resume, launch);
     if (options.signal.aborted) {
       return;
+    }
+    if (run3.relaunched) {
+      deps.log("claude stopped to start again (a switch of plans); starting it now");
+      continue;
     }
     if (resume !== void 0 && run3.sessionId === void 0) {
       failedResumes += 1;
@@ -22278,11 +22535,21 @@ async function supervise(options, deps) {
     deps.log(
       `claude exited (${run3.code === null ? "by a signal" : `code ${run3.code}`}) after ${Math.round(run3.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
     );
-    await deps.sleep(backoff, options.signal);
+    await wait(backoff, options, deps);
   }
 }
 __name(supervise, "supervise");
-async function runOnce(options, deps, resume, secretEnv) {
+async function wait(ms, options, deps) {
+  const cut = new AbortController();
+  const unlisten = options.relaunch?.listen(() => cut.abort());
+  try {
+    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
+  } finally {
+    unlisten?.();
+  }
+}
+__name(wait, "wait");
+async function runOnce(options, deps, resume, launch) {
   const startedAt = deps.now();
   const env = { ...options.env };
   if (options.bot !== void 0) {
@@ -22299,11 +22566,14 @@ async function runOnce(options, deps, resume, secretEnv) {
     env.SHELL = options.shell;
   }
   env.TELECLAUDE_WRAPPED = "1";
+  if (launch !== void 0) {
+    env[PLAN_ENV] = launch.plan;
+  }
   const child = deps.spawn({
     argv: claudeArgs(options, resume),
     cwd: options.cwd,
     env,
-    ...secretEnv !== void 0 && { secretEnv }
+    ...launch !== void 0 && { secretEnv: launch.secretEnv }
   });
   deps.log(resume === void 0 ? "started a new claude session" : `resuming session ${resume}`);
   child.write(userMessage(connectCommand(options.bot)));
@@ -22312,7 +22582,8 @@ async function runOnce(options, deps, resume, secretEnv) {
   }
   deps.hooks?.started?.((line) => child.write(line), {
     connecting: true,
-    ...child.pid !== void 0 && { pid: child.pid }
+    ...child.pid !== void 0 && { pid: child.pid },
+    ...launch !== void 0 && { plan: launch.plan }
   });
   if (resume !== void 0) {
     deps.hooks?.session?.(resume);
@@ -22333,6 +22604,16 @@ async function runOnce(options, deps, resume, secretEnv) {
   } else {
     options.signal.addEventListener("abort", stop, { once: true });
   }
+  let relaunched = false;
+  const unlisten = options.relaunch?.listen(() => {
+    if (stopping || relaunched) {
+      return;
+    }
+    relaunched = true;
+    deps.log("ending claude's input to start it again");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  });
   let sessionId;
   const reading = (async () => {
     for await (const line of child.lines) {
@@ -22365,11 +22646,14 @@ async function runOnce(options, deps, resume, secretEnv) {
     deps.log(`reading claude's output failed: ${error.message}`);
   });
   options.signal.removeEventListener("abort", stop);
+  unlisten?.();
   deps.hooks?.exited?.();
   return {
     code,
     ranMs: deps.now() - startedAt,
-    ...sessionId !== void 0 && { sessionId }
+    ...sessionId !== void 0 && { sessionId },
+    // Stopped by the wrapper as a whole meanwhile: a stop, not a relaunch.
+    ...relaunched && !options.signal.aborted && { relaunched }
   };
 }
 __name(runOnce, "runOnce");
@@ -23193,8 +23477,13 @@ async function runWrapper(run3) {
     signal: controller.signal,
     onSpawn: takeSpawn,
     ...custodian2 !== void 0 && {
-      credentials: /* @__PURE__ */ __name((plan) => claudeCredentials(plan, (request) => custodian2.ask(request)), "credentials")
+      credentials: /* @__PURE__ */ __name((plan) => claudeCredentials(plan, (request) => custodian2.ask(request)), "credentials"),
+      planProblem: /* @__PURE__ */ __name((plan) => planProblem(plan, (request) => custodian2.ask(request)), "planProblem")
     },
+    // A plan ran out and the owner switched one session off it: the others on it follow.
+    ranOut: /* @__PURE__ */ __name((origin, from, to) => [...sessions].filter(
+      ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true
+    ).map(([session]) => session), "ranOut"),
     spawnDefault: effective.spawn.lifetime,
     ...(codexEnvironment !== void 0 || effective.capabilities !== void 0) && {
       env: {
@@ -23351,8 +23640,12 @@ function startSession(common, spec) {
       harness: true
     }
   );
+  const credentials = common.credentials;
+  const onPlans = spec.plans !== void 0 && spec.plans.length > 0 && credentials !== void 0;
+  let plan = currentPlan(spec.plans, spec.saved.plan);
+  const relaunch = new Relaunch();
   const readBudget = budgetReader(
-    { ...process.env, ...common.env },
+    { ...process.env, ...common.env, ...onPlans && plan !== void 0 && { [PLAN_ENV]: plan } },
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log2
   );
@@ -23369,7 +23662,22 @@ function startSession(common, spec) {
       persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist"),
       processes: claudeProcesses(),
       plugins: pluginCli(common.claude, spec.cwd, common.env),
-      ...readBudget !== void 0 && { readBudget }
+      ...readBudget !== void 0 && { readBudget },
+      ...onPlans && spec.plans !== void 0 && plan !== void 0 && {
+        plans: {
+          list: /* @__PURE__ */ __name(() => spec.plans ?? [], "list"),
+          chosen: /* @__PURE__ */ __name(() => plan ?? "", "chosen"),
+          choose: /* @__PURE__ */ __name((next) => {
+            if (next !== plan) {
+              plan = next;
+              void state.update({ plan: next });
+            }
+          }, "choose"),
+          problem: /* @__PURE__ */ __name((next) => common.planProblem?.(next) ?? Promise.resolve("the custodian isn't in use"), "problem"),
+          relaunch: /* @__PURE__ */ __name(() => relaunch.request(), "relaunch"),
+          ranOut: /* @__PURE__ */ __name((from, to) => common.ranOut(spec.name, from, to), "ranOut")
+        }
+      }
     },
     {
       progress: common.progress,
@@ -23410,11 +23718,10 @@ function startSession(common, spec) {
     link,
     conversation: talk,
     done: Promise.resolve(),
-    ...spec.plans !== void 0 && { plans: spec.plans }
+    ...spec.plans !== void 0 && { plans: spec.plans },
+    ...onPlans && { followSwitch: /* @__PURE__ */ __name((from, to) => talk.followSwitch(from, to), "followSwitch") }
   };
-  const plan = currentPlan(spec.plans);
-  const credentials = common.credentials;
-  if (plan !== void 0 && credentials !== void 0) {
+  if (onPlans) {
     log2(`on custody plan ${plan}`);
   }
   const warning = keyWarning(
@@ -23448,7 +23755,14 @@ function startSession(common, spec) {
           ]),
           ...common.shell !== void 0 && { shell: common.shell },
           ...common.env !== void 0 && { env: common.env },
-          ...plan !== void 0 && credentials !== void 0 && { credentials: /* @__PURE__ */ __name(() => credentials(plan), "credentials") },
+          ...onPlans && {
+            // Asked at each launch: the plan chosen by then, its token as it is now.
+            credentials: /* @__PURE__ */ __name(async () => {
+              const launchPlan = plan ?? "";
+              return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+            }, "credentials"),
+            relaunch
+          },
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
