@@ -22,16 +22,22 @@ Worktrees need Git and GitHub, and the wrapper's core must not know either:
 So the wrapper gets a small extension SDK of its own, and the GitHub extension supplies a
 wrapper-side part through it (the owner's decision).
 
+**Terms.** An extension's sidecar-side part, the module a bot's sidecar loads
+([Extensions](extensions.md)), is the extension's **head**. The modules that wrappers load for the
+same extension are its **wrapper parts**: one in each wrapper that turns it on. An extension has
+one head per bot and any number of wrapper parts, and they talk over the wrappers' links
+([The head and its wrapper parts](#the-head-and-its-wrapper-parts)).
+
 ## What a wrapper extension is
 
-- **The wrapper-side part of an extension.** An extension that has something to do on the
-  wrapper's host ships a second module beside its sidecar one: `extensions/<name>/wrapper.ts` next
-  to `extensions/<name>/index.ts`. The GitHub extension's is `extensions/github/wrapper.ts`. There
+- **A wrapper part of an extension.** An extension that has something to do on the wrapper's host
+  ships a second module beside its head: `extensions/<name>/wrapper.ts` next to
+  `extensions/<name>/index.ts`. The GitHub extension's is `extensions/github/wrapper.ts`. There
   is no wrapper-only extension: the name is the extension's, one name on both sides.
 - **Bundled into the wrapper.** The build bundles every `extensions/*/wrapper.ts` into
   `dist/teleclaude.mjs`, the wrapper's bundle. A wrapper part imports only the wrapper SDK and pure
-  shared helpers, never the sidecar part's modules, so the wrapper stays small and the two sides
-  meet only over the link. Loading from other paths comes later, as for the sidecar side.
+  shared helpers, never its head's modules, so the wrapper stays small and the two sides meet only
+  over the link. Loading from other paths comes later, as for heads.
 - **Turned on per wrapper.** A wrapper activates a part only when its wrapper config has the
   extension's section, under `extensions:` as in the bot config:
 
@@ -42,12 +48,12 @@ wrapper-side part through it (the owner's decision).
       repo: zmij/teleclaude # else from the origin remote
       checkout: ~/gitrepo/teleclaude # the repository worktrees come from; else the wrapper's folder
       branch: "{type}/{number}-{slug}" # a new branch for an issue
-      bot: tcldbot # whose sidecar part it asks; else the wrapper's own bot
+      bot: tcldbot # whose head it talks to; else the wrapper's own bot
   ```
 
   Without the section the code is in the bundle but never runs. A mistake in the section turns only
   that extension off, logged at start and shown in the owner's `/spawns`, the way a bad section
-  turns a sidecar extension off.
+  turns a head off.
 - **Runs as the wrapper.** In the wrapper's process, as the wrapper's OS user, on the wrapper's
   host: a wrapper on the Mac makes its worktrees on the Mac, as the Mac's user. It has the rights
   the wrapper has, no more. The sidecar never runs it and never touches the folders it makes.
@@ -60,7 +66,8 @@ Kept minimal: what the folder step needs, and nothing for later.
 
 ```ts
 interface WrapperExtensionDefinition<C = unknown> {
-  name: string; // the extension's, as on the sidecar side
+  name: string; // the extension's, as its head names it
+  version: number; // its wrapper protocol, for the head (below)
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
   activate: (sdk: WrapperExtensionSdk<C>) => void | Promise<void>;
   deactivate?: () => void | Promise<void>;
@@ -73,14 +80,22 @@ interface WrapperExtensionSdk<C> {
   readonly wrapper: { name: string; folder: string; root: string; host: string; user: string };
   /** The folders this wrapper's sessions run in now: its own and its spawns'. */
   busy: () => { name: string; folder: string }[];
-  /** Calls a method of the extension's sidecar part on its bot (below). */
-  sidecar: (method: string, input: unknown) => Promise<unknown>;
+  /** The extension's head on its bot (below). */
+  head: {
+    call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
+    emit: (event: string, data: unknown) => void;
+  };
+  /** What the head may call, and the events it may send. */
+  methods: {
+    register: (name: string, handler: (input: unknown, from: HeadPeer) => Promise<unknown>) => void;
+  };
+  on: (event: string, handler: (data: unknown, from: HeadPeer) => void) => void;
   folders: { provide: (provider: FolderProvider) => void };
 }
 ```
 
-`ConfigPlace` and `ExtensionLog` are the sidecar SDK's, reused. There is no storage: the GitHub
-part needs none, since its caches live on the sidecar side ([below](#where-issue-and-pr-lists-come-from)),
+`ConfigPlace` and `ExtensionLog` are the head SDK's, reused. There is no storage: the GitHub
+part needs none, since its caches live in its head ([below](#where-issue-and-pr-lists-come-from)),
 and the spawn records keep what cleanup needs. Storage is added when a part needs it.
 
 ### Folder providers
@@ -173,32 +188,118 @@ unpushed or stashed on its branch is `clean`. `remove` runs `git worktree remove
 The part offers the same check for root folders: a provider may also claim a root folder the
 wrapper made (`claims(folder)`: a Git work tree of its own), and then cleanup asks its `state`.
 
-### The sidecar side: methods
+## The head and its wrapper parts
 
-The wrapper part reaches its sidecar part through **methods**: the extension SDK gains
-`methods.register(name, handler)`, the item that [Extensions](extensions.md#mini-apps-using-extensions)
-plans for Mini Apps ("calling an extension's methods"), brought forward with wrapper parts as its
-first callers. A method is not a session tool: the model never sees it.
+An extension's head and its wrapper parts talk over a two-way channel on the wrappers' links. The
+core carries it without reading it: it knows the extension's name, a method or event name, and
+an opaque JSON payload.
 
-On the wire it is one request on the wrapper's link, `extension-call` (`extension`, `method`,
-`input`), answered with `result` or `error`. Only a wrapped link (one that sent `wrap`) may send it,
-and the handler gets the usual `Caller`, so the GitHub part applies its rules as for `github_token`
-(only configured `repos`). The input and the result are capped at 64 KB. A wrapper on another host
-sends it through `teleclaude relay` like every other request.
+### Wrapper part to head
 
-The GitHub part's methods: `open-items` (the issue and PR lists,
-[below](#where-issue-and-pr-lists-come-from)), `issue-branch` (the type and slug for an issue,
-[below](#the-branchs-slug)) and `seen-worktrees` (folders of attached sessions working on a
-repository, [below](#worktrees-across-wrappers)).
+- **`head.call(method, input)`**: a call with a result, answered by a method the head registered.
+- **`head.emit(event, data)`**: a one-way event to the head, handled by its `on(event)`.
 
-Two more calls come to the sidecar SDK for them, both generic:
+### Head to wrapper parts
 
-- `sessions.list()`: the attached sessions with their host, user and reported `folder`, a new
-  [session fact](session-metadata.md#facts-reported-on-attach) (`CLAUDE_PROJECT_DIR`, a label like
-  the others; the core does not read it).
-- `helpers.ask({task, data, model?, timeoutMs})`: a task for the `triage` helper, as a code
-  command's `push(..., "triage", {wait: true})` ([commands](../commands.md#handing-tasks-to-a-model)),
-  with `data` passed as data, never instructions. It fails at once when no session is attached.
+The head SDK gains `wrappers`, and the same two registrations:
+
+```ts
+interface ExtensionSdk {
+  // ... as today
+  methods: {
+    register: (
+      name: string,
+      handler: (input: unknown, from: WrapperPeer) => Promise<unknown>,
+    ) => void;
+  };
+  on: (event: string, handler: (data: unknown, from: WrapperPeer) => void) => void;
+  wrappers: {
+    /** The attached wrappers that run this extension's part. */
+    list: () => WrapperPeer[];
+    /** A call to one wrapper part, with its result. */
+    call: (
+      wrapper: string,
+      method: string,
+      input: unknown,
+      options?: { timeoutMs?: number },
+    ) => Promise<unknown>;
+    /** An event to all of its wrapper parts, or to one. */
+    emit: (event: string, data: unknown, to?: string) => void;
+  };
+}
+
+interface WrapperPeer {
+  wrapper: string; // the wrapper's identity
+  name: string; // its session's name
+  host: string;
+  user: string; // the proven OS user
+  owner: boolean; // the owner's account, or a trusted user's (`share.trusted`)
+  version: number; // its part's `version`
+  teleclaude: string; // the wrapper's teleclaude version
+}
+
+interface HeadPeer {
+  bot: string; // the head is the bot's: one per bot
+}
+```
+
+**Peers.** Each side sees who the other is: a head's handlers get the wrapper (identity, name,
+host, proven user, owner or not, versions), a wrapper part's handlers get the bot. An extension
+talks only to its own parts: the SDK fills in the extension's name, and the core routes by it,
+never to another extension's head or parts. A wrapper reports the parts it runs, with their
+versions, in `wrap` (`extensions: [{name, version}]`); the core refuses traffic for an extension
+the wrapper did not report, or that is off on the bot.
+
+**On the link** it is three messages, opaque to the core:
+
+```
+wrapper → sidecar  {type: "extension-call", id, sessionId, extension, method, input, timeoutMs?}
+                   → reply {extensionCall: {result} | {error}}
+sidecar → wrapper  event {type: "extension-call", call, extension, method, input, deadline}
+wrapper → sidecar  {type: "extension-call-answer", id, sessionId, call, result? | error?}
+both ways          {type: "extension-event", extension, event, data}  (a request one way, an event the other)
+```
+
+- **Bounds:** method and event names `^[a-z][a-z0-9-]{0,39}$`; a payload (input, result, event
+  data) up to 64 KB of JSON; at most 16 calls in flight per extension and link, each way. Past
+  them the call is refused at once.
+- **Timeouts:** 10 s by default, up to 60 s on request; a call past its deadline rejects with
+  `timeout`, and a late answer is dropped. Events are best effort: in order per link, never queued
+  for a wrapper that is away, never answered.
+- **Missing or old peers:** a call rejects with a reason the caller can act on: `no-head` (the
+  extension is off on the bot, or the sidecar is older and refuses the request type), `no-part`
+  (that wrapper does not run the part, or has gone), `unknown-method`. A head that needs a newer
+  part checks `version` in `wrappers.list()` and skips or adapts to older ones; a wrapper part
+  does the same with what its head answers. An event to a missing peer is dropped.
+- **Relays and other users.** The channel is link traffic, so a wrapper on another host uses it
+  through `teleclaude relay`, and another OS user's wrapper through the shared socket, with the
+  gates they already pass (`share.users`, `share.trusted`). The head sees the peer's proven user
+  and host, and `owner` is false for a user who is not trusted.
+- **Security:** the head runs with the sidecar's rights, a wrapper part with its wrapper user's.
+  Each side treats what the other sends as untrusted input and validates it, as a tool validates
+  its input: the head applies its own rules to every call (the GitHub head: only configured
+  `repos`), and a wrapper part checks what the head sends before acting on it (a branch name from
+  a pull request is a branch name typed by someone outside). No token goes over the channel; a
+  session still gets one only through `github_token`. A method is not a session tool: no model
+  sees it.
+
+This is the "calling an extension's methods" item that [Extensions](extensions.md#mini-apps-using-extensions)
+plans for Mini Apps, brought forward with wrapper parts as its first callers, and two-way.
+
+### How the GitHub extension uses it
+
+- **Wrapper part to head:** `open-items` (the issue and PR lists,
+  [below](#where-issue-and-pr-lists-come-from)) and `issue-branch` (the type and slug for an
+  issue, [below](#the-branchs-slug)).
+- **Head to wrapper parts, a possible use** (not in the [steps](#steps)): the head sees a pull
+  request merged (its webhook or its poll) and emits `pr-merged` (`repo`, `number`, `branch`) to
+  its wrapper parts. A part with a worktree on that branch that is clean and not busy offers it for
+  cleanup, in its session's topic, with buttons.
+
+One more call comes to the head SDK, generic: `helpers.ask({task, data, model?, timeoutMs})`, a
+task for the `triage` helper, as a code command's `push(..., "triage", {wait: true})`
+([commands](../commands.md#handing-tasks-to-a-model)), with `data` passed as data, never
+instructions. It fails at once when no session is attached.
 
 ## The choices exchange
 
@@ -225,11 +326,10 @@ Three queries:
   ```
 
   Asked once when the form opens or its wrapper changes, and kept with the form.
-- **`{what: "list", extension, kind, option, offset, limit, seen?}`**: one page.
+- **`{what: "list", extension, kind, option, offset, limit}`**: one page.
 
   ```
-  { items: [{id, label, detail?, unavailable?,    // unavailable: why it can't be picked ("in use by tcld-dev-mac")
-             host?, user?, path?, seen?}],         // where it is; seen: known from a session, not listed by a wrapper
+  { items: [{id, label, detail?, unavailable?}],  // unavailable: why it can't be picked ("in use by tcld-dev-mac")
     more: boolean, total?: number,
     asOf?: ISO time,                               // when the data is a cache, and how old
     note?: string }                                // "GitHub is not answering: type the number"
@@ -266,25 +366,23 @@ wrapper makes them, as its own user.
 The "existing worktree" list spans the owner's wrappers (the owner's decision), not only the one
 the form targets.
 
+- **Only wrappers report worktrees.** Sessions are spawned only by wrappers, so a host or user
+  where no wrapper runs has nothing to offer and reports nothing (the owner's decision). The merged
+  list is the wrappers' own lists, nothing else.
 - **Who is asked.** Every attached wrapper whose `options` offer the same `extension`, `kind` and
-  `scope` (for GitHub, the same repository). Each lists its own host's and user's worktrees, with
-  its own busy ones locked. The core compares `scope` as an opaque string; it does not know it is
-  a repository.
+  `scope` (for GitHub, the same repository). Each lists its own host's and user's worktrees. The
+  core compares `scope` as an opaque string; it does not know it is a repository.
+- **Locked** means one of two things, said in the item's `unavailable`: a running session of that
+  wrapper is in it ("in use by tcld-dev-mac"), or that wrapper can't take a spawn there now (it is
+  stopping, or the worktree is broken: its folder is gone, or Git marks it prunable). Locked items
+  show, and can't be picked.
 - **Picking another wrapper's worktree changes the target.** The spawn goes to the wrapper that
   listed it, on its host and as its user. The form says so ("Wrapper changed to 🍎 tcld-dev-mac:
   the worktree is on the Mac"), and the wrapper's defaults follow, as when the wrapper is changed
   by hand: roles, model, lifetime and the suggested name. The folder stays the pick, and its
   `resolve` goes to that wrapper.
-- **Seen worktrees.** Sessions work in worktrees no wrapper lists: an interactive session on a
-  host or user where no wrapper can spawn. The GitHub sidecar part knows them: a session that asks
-  `github_token` for a repository is working on it, in its reported `folder`. The targeted wrapper
-  asks for them (`seen: true` in its query, so they come once), and its part adds them from
-  `seen-worktrees` with `host`, `user`, `path` and `seen`. The core drops a seen item when a
-  wrapper of that host and user is in the merge (that wrapper's own list is the truth), collapses
-  items with the same host, user and path, and shows the rest **locked**: "no wrapper there", or
-  "in use by <session>".
 - **Paging: per-wrapper offsets.** The merged list is the wrappers' lists one after another: the
-  targeted wrapper first, then the others in the order they linked, then the seen ones. The first
+  targeted wrapper first, then the others in the order they linked. The first
   round asks each wrapper for page one in parallel and keeps each one's `total`; from then on the
   form's state holds the page number and those totals, and a page is the slices of one or two
   wrappers it covers, each asked by its own offset. This is simpler than a merged cursor: there is
@@ -302,7 +400,7 @@ the form targets.
 
 Three places could answer "the open issues of zmij/teleclaude":
 
-1. **The sidecar part, asked by the sidecar's core directly.** It holds the Apps and mints tokens,
+1. **The head, asked by the sidecar's core directly.** It holds the Apps and mints tokens,
    and its watches already poll the same repositories. But the core would have to send one list
    query to the wrapper and another to an extension, by kind: the core starts to know which
    options are GitHub's. And only the wrapper knows which repository its folder is.
@@ -310,16 +408,16 @@ Three places could answer "the open issues of zmij/teleclaude":
    git-credential` does. It works, but each wrapper caches and spends rate on its own, the token
    sits on the wrapper's host for listing, and the bot's watches and the wrappers don't share what
    they know.
-3. **The wrapper part, asking its sidecar part** (a method, `open-items`). The wrapper stays the
+3. **The wrapper part, asking its head** (a call, `open-items`). The wrapper stays the
    single provider of the form's options and adds what only it knows (which issue already has a
-   worktree here, which worktree is busy); the sidecar part does the GitHub calls with tokens that
+   worktree here, which worktree is busy); the head does the GitHub calls with tokens that
    never leave it.
 
 **Recommended: 3.** The core sees one provider per wrapper, tokens stay in `Secret` in the sidecar,
 one cache serves every wrapper of the bot, and the requests count against the budget the
 extension already keeps for its watches. The extra hop is local, or the ssh channel already open.
 
-**The cache** (in the sidecar part): per repository, the open issues and the open pull requests,
+**The cache** (in the head): per repository, the open issues and the open pull requests,
 the 300 most recently updated of each (three REST pages of 100; issues without the PRs the issues
 endpoint mixes in). Kept for 60 s; refreshed with `If-None-Match`, so an unchanged list costs a
 `304`, which GitHub does not count against the rate limit. A refresh that fails keeps serving the
@@ -334,7 +432,7 @@ A good slug is short and says what the issue is about; titles can be long, non-E
 ("feat(wrapper): ..."). So the slug is a model's suggestion (the owner's decision), cheap and
 optional:
 
-- **Who:** the GitHub sidecar part's `issue-branch` method, called once by the wrapper part's
+- **Who:** the GitHub head's `issue-branch` method, called once by the wrapper part's
   `resolve` when the owner picks an issue. It asks the `triage` helper (`helpers.ask`): the bot's
   small model, or `extensions.github.slug.model` in the bot config; `slug: false` turns it off.
 - **What it asks:** "a kebab-case slug of at most five words for this issue title", with the title
@@ -343,7 +441,7 @@ optional:
   error, no attached session, or no answer in 8 s, and the slug is the deterministic one (the
   title without its prefix, ASCII-folded, its first words: the core's `slugOf`); a title that
   leaves nothing gets none (`feat/292`).
-- **Cached** in the part's storage per repository and issue, with the title it was made from, so
+- **Cached** in the head's storage per repository and issue, with the title it was made from, so
   a second pick costs nothing and a renamed issue gets a new one.
 - **Editable:** the form shows the branch it makes, and the owner can type another before
   spawning (`Resolved.edit`).
@@ -422,16 +520,19 @@ Git:
   and `/spawns` says why.
 - **An old wrapper** (no `spawnProtocol: 2`): the form offers same, root and path, no model field, and
   spawns as step 1 does.
-- **The extension is on the wrapper, off on the bot** (no `open-items` method): the issue and PR
+- **The extension is on the wrapper, off on the bot** (calls to the head fail with `no-head`; so
+  they do with an older sidecar): the issue and PR
   pickers offer only typing a number. Ongoing work, a new branch and existing worktrees need no
   GitHub API and work.
 - **GitHub outage or rate limit:** the stale cache with its age, else no list and a `note`. A typed
   PR number still works (`git fetch origin pull/<n>/head` needs no API); a typed issue number gets
   a branch without the slug (`feat/292`).
 - **A worktree in use:** shown locked in the list; picking it, or a spec naming it, is refused
-  with the session's name. "In use" is what each wrapper's `busy()` sees, plus the seen worktrees
-  of attached sessions ([Worktrees across wrappers](#worktrees-across-wrappers)). A spawn into a
+  with the session's name. "In use" is what the listing wrapper's `busy()` sees: only wrappers
+  report worktrees ([Worktrees across wrappers](#worktrees-across-wrappers)). A spawn into a
   folder whose session already runs is refused, as today.
+- **A wrapper part missing or old:** the head's calls to it fail with `no-part`, and its events
+  are dropped; the head reads each part's `version` and leaves out what an older part can't do.
 - **A wrapper slow or gone while listing:** its worktrees are left out, said so, until ↻; a pick
   from a wrapper that has gone since is refused by the form ("tcld-dev-mac is not attached").
 - **The slug model fails:** the deterministic slug, silently; the branch stays editable.
@@ -454,6 +555,9 @@ Git:
 
   Git runs through `execFile` with an argument list, values after `--`, `GIT_TERMINAL_PROMPT=0`,
   and a timeout; never a shell, never a string built from input.
+- **The head and its wrapper parts don't trust each other's input.** The head has the sidecar's
+  rights, a wrapper part its wrapper user's; each validates what the other sends, and an extension
+  reaches only its own parts ([The head and its wrapper parts](#the-head-and-its-wrapper-parts)).
 - **Tokens stay in the sidecar,** in `Secret`, for the lists. A worktree's fetch and push use the
   credential helper the checkout already has (`teleclaude git-credential`), as sessions do today.
   No token is put in a spec, a record, a log line, an answer or a session's input; git's error
@@ -471,9 +575,10 @@ Git:
    spec and `model` in `SpawnSpec`, `spawnProtocol: 2` in `wrap`; the core's `git status` moved
    into the part (`claims`, `state`). Usable at once through the `spawn` tool ("a session for
    issue 292").
-2. **The choices exchange and the form.** `spawn-query` on the link; `methods` and `extension-call`
-   in the extension SDK, with the GitHub part's `open-items` and its cache; `sessions.list`, the
-   `folder` fact and `seen-worktrees`; `helpers.ask` and `issue-branch`; the form in the sidecar,
+2. **The channel, the choices exchange and the form.** The channel between a head and its wrapper
+   parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `wrappers`,
+   `methods`, `on` in the two SDKs); the GitHub head's `open-items` with its cache, `helpers.ask`
+   and `issue-branch`; `spawn-query` on the link; the form in the sidecar,
    with the prototype's UX, paged lists merged across wrappers and dialogues for typed values,
    behind a name of its own while it settles.
 3. **`/spawn` is the form.** The bot's built-in `/spawn` (owner only) opens it, replacing the
