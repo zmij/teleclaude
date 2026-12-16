@@ -82,6 +82,7 @@ import { RunnerExtensions } from "./extensions.js";
 import { githubApp } from "./github-app.js";
 import { withoutFlags } from "./harness-args.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
+import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
 import { RUNNER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
@@ -1287,6 +1288,8 @@ async function main(): Promise<number> {
         out: (line) => process.stdout.write(`${line}\n`),
         err: (line) => process.stderr.write(`${line}\n`),
       });
+    case "migrate":
+      return migrate(parsed.migrate, migrateDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {

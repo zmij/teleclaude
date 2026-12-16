@@ -167,6 +167,36 @@ What a restart keeps and what it loses:
   permission prompt (the prompt stays in the app; answer it there), the "typing…" indicator, and
   the metrics, which start from zero.
 
+## After the rename to switchboard and runner
+
+Earlier releases called the switchboard the **sidecar** and the runner the **wrapper**, in the
+code, the config keys, the logs and the systemd scopes. This release uses the new names
+everywhere and accepts no old ones: a config with `sidecar:` or a bot's `wrapper:` is refused
+with an error that names `teleclaude migrate`. Run it once after updating:
+
+```sh
+teleclaude migrate --dry-run   # what it would change
+teleclaude migrate             # change it
+```
+
+It renames the old keys (`sidecar:` to `switchboard:`, at the top and in a bot's section; a bot's
+`wrapper:` to `runner:`) in the central config, `managed-bots.yaml` and every bot's settings file,
+changing only the keys, so comments and layout stay, and writes a backup of each file it changes
+(`<file>.bak-<time>`). It checks the runner configs you name (`teleclaude migrate
+path/to/.teleclaude.yaml`, or a project folder) and those of the central config's `projects`, renames
+the runner's state files (`~/.local/state/teleclaude/wrapper-*.json` to `runner-*.json`), stops a
+sidecar still running for one of your bots and any `teleclaude-sidecar-*.scope` left, and removes a
+stale lock or socket. It prints each change; `--no-stop` leaves running processes alone. Running it
+again changes nothing.
+
+You don't have to stop anything by hand: a session that starts the switchboard, and the
+switchboard itself, stop an old sidecar of the same bot first (it would otherwise keep the bot and
+speak the old protocol), and the bot's log says so ("stopped the old sidecar of …"). A runner takes
+over its state file under the old name by itself. What changes outside teleclaude: the systemd
+scope is `teleclaude-switchboard-<bot>.scope`, the bundle `dist/switchboard.mjs`, the
+OpenTelemetry service `teleclaude-switchboard`, and a runner session's variable `TELECLAUDE_RUNNER`;
+update scripts and dashboards that name the old ones.
+
 ## `/teleclaude` is missing, or says teleclaude could not start
 
 The plugin records every session start as one JSON line in

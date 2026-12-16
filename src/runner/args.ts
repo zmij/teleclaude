@@ -5,6 +5,7 @@ import type { CredentialArgs } from "./credential.js";
 import { CUSTODIAN_ACTIONS, type CustodianAction } from "./custody.js";
 import type { GithubAppArgs } from "./github-app.js";
 import { ownedFlag } from "./harness-args.js";
+import { type MigrateArgs, parseMigrateArgs } from "./migrate.js";
 import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
 import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
 import type { SettingsArgs } from "./settings.js";
@@ -56,6 +57,9 @@ export const USAGE = `Usage:
   teleclaude custodian status|stop|run
       The custodian that holds this OS user's plans (credential custody, opt-in);
       teleclaude custodian --help tells more.
+  teleclaude migrate [--dry-run] [--no-stop] [<runner config>]...
+      Rewrite configs from before the sidecar became the switchboard and the wrapper
+      the runner, and stop an old sidecar still running; teleclaude migrate --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -155,7 +159,8 @@ export type Parsed =
   | { kind: "settings"; settings: SettingsArgs }
   | { kind: "service"; service: ServiceArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
-  | { kind: "custodian"; action: CustodianAction };
+  | { kind: "custodian"; action: CustodianAction }
+  | { kind: "migrate"; migrate: MigrateArgs };
 
 export interface RunArgs {
   /** --config: the runner config's path, as given. */
@@ -530,6 +535,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "custodian") {
     return parseCustodianArgs(rest);
+  }
+  if (command === "migrate") {
+    return parseMigrateArgs(rest);
   }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);

@@ -56,6 +56,7 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                  |
 | `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                   |
 | `teleclaude settings [save] --bot=<bot> [--yes]`             | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))   |
+| `teleclaude migrate [--dry-run] [--no-stop] [<runner config>]` | Rewrite configs from before the switchboard and runner names, stop an old sidecar ([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)) |
 
 ## In Telegram: the bot's own commands
 
