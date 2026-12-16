@@ -6,8 +6,8 @@ import {
 } from "./admin.js";
 import {
   type AppRequestEvent,
-  type AppsAction,
   type AppsOutcome,
+  type AppsRequestAction,
   parseAppsAction,
 } from "./apps.js";
 import {
@@ -1348,7 +1348,7 @@ type RequestKind =
    * Mini Apps (`apps:`): publish, link, discard, list or reload; the attached
    * session only. An entry link is sent by the switchboard and never returned.
    */
-  | { id: number; type: "apps"; sessionId: string; action: AppsAction }
+  | { id: number; type: "apps"; sessionId: string; action: AppsRequestAction }
   /** Stickers (#163): make a sticker file, or manage the bot's sticker sets. */
   | { id: number; type: "stickers"; sessionId: string; action: StickersAction }
   /** An answer to a code command's push (#165), from the session or one of its helpers. */
@@ -2383,6 +2383,36 @@ export interface CommandClash {
   shadowed: { sessionId: string; name: string }[];
 }
 
+/**
+ * A sandbox session the config expects, and how it is (docs/design/sandboxes.md,
+ * "Health"), for the owner's sessions: one per creator of a `per: creator`
+ * profile, one for a `per: profile` one.
+ */
+export interface SandboxHealth {
+  profile: string;
+  /** Its creator, in a `per: creator` profile. */
+  creator?: { id: number; name: string };
+  /** The creator opened their private chat with the bot (else the owner's DM is its terminal). */
+  connected?: boolean;
+  /** Its name: its identity's when attached, else the one its runner gives it. */
+  session: string;
+  /** A runner claimed it (the whole profile, or this creator). */
+  runner: boolean;
+  attached: boolean;
+  /** The model its harness reported to its runner. */
+  model?: string;
+  /** A model its runner stopped it for. */
+  refusedModel?: string;
+  /** Its latest message in, message out and finished turn, ms since epoch. */
+  lastInAt?: number;
+  lastOutAt?: number;
+  lastTurnAt?: number;
+  /** How often its runner restarted it. */
+  restarts?: number;
+  /** Missing: no runner claimed it, or its runner has no live session for it. */
+  missing?: "runner" | "session";
+}
+
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
@@ -2401,6 +2431,8 @@ export interface StatusResult {
    * profile, and the session's creator once it attached.
    */
   sandbox?: { profile: string; creator?: { id: number; name: string } };
+  /** Every sandbox session the config expects, and how it is: for the owner's sessions. */
+  sandboxHealth?: SandboxHealth[];
   /** That user is trusted (`share.trusted`): its sessions have the owner's rights. */
   sharedTrusted?: boolean;
   /** The asking connection is a session on another host (`auth-remote`), as `sharedAs` on this host. */
@@ -2726,6 +2758,8 @@ export type Response =
       commandAnswer?: { summary: string };
       /** On an owner-request: the request the owner was asked, by id. */
       ownerRequest?: { requestId: number };
+      /** On sessions, for the owner's sessions: every sandbox session the config expects. */
+      sandboxHealth?: SandboxHealth[];
       /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
       sandboxRunner?: SandboxRunnerResult;
       runner?: RunnerResult;
@@ -4952,8 +4986,11 @@ export function parseLogsQuery(value: unknown): LogsQuery {
 /**
  * What a sandbox profile's runner asks on the profile's socket (docs/design/sandboxes.md):
  *
- * - `claim`: the connection becomes the profile's runner, while it lives (one at a time); the
- *   answer is what the profile serves ({@link SandboxRunnerProfile}).
+ * - `claim`: the connection becomes the profile's runner, while it lives; the answer is what
+ *   it serves ({@link SandboxRunnerProfile}). With `creator`, of that creator of a
+ *   `per: creator` profile alone, so each creator's sessions can run in a container of their
+ *   own. One runner at a time for each creator; a whole-profile claim and per-creator claims
+ *   exclude each other.
  * - `session`: names the creator of a harness session it runs (none in a `per: profile`
  *   profile), before the session attaches. A sandbox session attaches only once named, and
  *   only as the creator its runner named.
@@ -4961,12 +4998,18 @@ export function parseLogsQuery(value: unknown): LogsQuery {
  *   environment; never another plan.
  * - `token`: a GitHub token for one of the profile's repositories (its shared ones and the
  *   creator's), from the profile's or the creator's App, to clone and fetch it.
+ * - `report`: what the runner saw of a session it named, for the owner's health view: the
+ *   model its harness reported, a turn that ended, how often the runner restarted it.
+ * - `model-refused`: the runner stopped a session whose harness reported a model the
+ *   profile's `models` refuse; the switchboard tells the creator and the owner.
  */
 export type SandboxRunnerAction =
-  | { kind: "claim" }
+  | { kind: "claim"; creator?: number }
   | { kind: "session"; session: string; creator?: number }
   | { kind: "credentials" }
-  | { kind: "token"; repo: string; creator?: number };
+  | { kind: "token"; repo: string; creator?: number }
+  | { kind: "report"; session: string; model?: string; turn?: true; restarts?: number }
+  | { kind: "model-refused"; session: string; model: string };
 
 /** A sandbox profile as its runner needs it: nothing secret, no chats. */
 export interface SandboxRunnerProfile {
@@ -4978,8 +5021,10 @@ export interface SandboxRunnerProfile {
   container: boolean;
   /** The shared repositories (`owner/name`). */
   repos: string[];
-  /** The creators it serves, with their own repositories. */
+  /** The creators it serves, with their own repositories (the claimed one alone, with `creator`). */
   creators: { id: number; name: string; repos: string[] }[];
+  /** The runner claimed this creator's sessions alone. */
+  creator?: number;
   /** The model its sessions start on. */
   model?: string;
   /** The models its sessions may run on (globs; deny wins). */
@@ -5008,7 +5053,7 @@ function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
   }
   switch (record.kind) {
     case "claim":
-      return { kind: "claim" };
+      return { kind: "claim", ...(creator !== undefined && { creator }) };
     case "credentials":
       return { kind: "credentials" };
     case "session":
@@ -5024,8 +5069,34 @@ function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
       }
       return { kind: "token", repo, ...(creator !== undefined && { creator }) };
     }
+    case "report": {
+      const session = field(record, "session", LIMITS.sessionId);
+      const model = record.model === undefined ? undefined : parseModelName(record.model);
+      if (record.turn !== undefined && record.turn !== true) {
+        throw new ProtocolError("turn must be true when given");
+      }
+      const restarts = optionalInteger(record, "restarts");
+      if (restarts !== undefined && restarts < 0) {
+        throw new ProtocolError("restarts must be a count");
+      }
+      return {
+        kind: "report",
+        session,
+        ...(model !== undefined && { model }),
+        ...(record.turn === true && { turn: true as const }),
+        ...(restarts !== undefined && { restarts }),
+      };
+    }
+    case "model-refused":
+      return {
+        kind: "model-refused",
+        session: field(record, "session", LIMITS.sessionId),
+        model: parseModelName(record.model),
+      };
     default:
-      throw new ProtocolError("action.kind must be claim, session, credentials or token");
+      throw new ProtocolError(
+        "action.kind must be claim, session, credentials, token, report or model-refused",
+      );
   }
 }
 

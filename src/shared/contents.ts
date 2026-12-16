@@ -1,5 +1,6 @@
-import { mkdir, open, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { type AppContents, MAX_CONTENTS_FILES } from "./apps.js";
 import type { Reply } from "./client.js";
 import {
   type HandOffFile,
@@ -246,4 +247,82 @@ export async function checkDownloadDir(dir: string): Promise<void> {
   if (info === undefined || !info.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
+}
+
+/** The most an app's folder sent as contents may hold, all files together. */
+export const MAX_APP_CONTENTS_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The files of an app's folder to send as contents: regular files by their path in it,
+ * dot files and dot folders left out (an app never includes them), symbolic links too.
+ */
+export async function appFolderFiles(
+  dir: string,
+): Promise<{ path: string; file: string; size: number }[]> {
+  if (!path.isAbsolute(dir)) {
+    throw new Error(`${dir}: the app's folder must be an absolute path`);
+  }
+  const info = await lstat(dir).catch(() => undefined);
+  if (info === undefined || !info.isDirectory()) {
+    throw new Error(`${dir} is not a folder`);
+  }
+  const files: { path: string; file: string; size: number }[] = [];
+  let total = 0;
+  const visit = async (rel: string): Promise<void> => {
+    const entries = await readdir(path.join(dir, rel), { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) {
+        continue;
+      }
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(childRel);
+      } else if (entry.isFile()) {
+        const file = path.join(dir, childRel);
+        const { size } = await stat(file);
+        total += size;
+        if (files.length >= MAX_CONTENTS_FILES) {
+          throw new Error(`${dir} has more than ${MAX_CONTENTS_FILES} files to publish`);
+        }
+        if (total > MAX_APP_CONTENTS_BYTES) {
+          throw new Error(`${dir} holds more than 100 MB to publish`);
+        }
+        files.push({ path: childRel, file, size });
+      }
+    }
+  };
+  await visit("");
+  if (files.length === 0) {
+    throw new Error(`${dir} has no files to publish`);
+  }
+  return files;
+}
+
+/**
+ * An app's folder as contents: each file uploaded on the connection (an empty one goes
+ * without an upload), for a publish from a session that names no files on the
+ * switchboard's host.
+ */
+export async function uploadAppFolder(
+  connection: RequestSender,
+  sessionId: string,
+  dir: string,
+): Promise<AppContents> {
+  // The folder's name, as the switchboard takes one (it guesses the app's id from it).
+  const name =
+    path
+      .basename(path.resolve(dir))
+      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/^[^A-Za-z0-9]+/, "")
+      .slice(0, 64) || "app";
+  const files: AppContents["files"] = [];
+  for (const file of await appFolderFiles(dir)) {
+    files.push(
+      file.size === 0
+        ? { path: file.path }
+        : { path: file.path, upload: await uploadFile(connection, sessionId, file.file) },
+    );
+  }
+  return { name, files };
 }

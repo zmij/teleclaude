@@ -513,11 +513,25 @@ describe("a sandbox runner's config", () => {
     });
   });
 
+  it("takes one creator, and a shared contents checkout with its worktrees", () => {
+    expect(
+      parse("sandbox: playground\ncreator: 2001\ncontents: ./contents\nworktrees: /trees\n")
+        .sandbox,
+    ).toEqual({
+      profile: "playground",
+      creator: 2001,
+      contents: "/etc/wrap/contents",
+      worktrees: "/trees",
+    });
+  });
+
   it.each([
     ["a socket without a profile", "socket: /run/p.sock\n", /name its profile/],
     ["socket and ssh", "sandbox: p\nsocket: /x.sock\nssh: me@host\n", /not both/],
     ["ssh-command alone", "sandbox: p\nssh-command: x\n", /goes with ssh/],
     ["a bad profile name", "sandbox: P Q\n", /not a sandbox profile's name/],
+    ["a creator that is no user id", "sandbox: p\ncreator: alice\n", /Telegram user id/],
+    ["worktrees without contents", "sandbox: p\nworktrees: /w\n", /goes with contents/],
   ])("refuses %s", (_what, text, error) => {
     expect(() => parse(text)).toThrow(error);
   });

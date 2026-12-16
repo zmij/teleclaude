@@ -35,6 +35,7 @@ import {
   type RequestBody,
   type RolesResult,
   type RunnerResult,
+  type SandboxHealth,
   type SandboxRunnerResult,
   type SendOutcome,
   type SessionEvent,
@@ -128,6 +129,7 @@ export interface Reply {
   commandAnswer?: { summary: string };
   ownerRequest?: { requestId: number };
   sandboxRunner?: SandboxRunnerResult;
+  sandboxHealth?: SandboxHealth[];
   runner?: RunnerResult;
   attached?: boolean;
   challenge?: { nonce: string };
@@ -303,6 +305,7 @@ export class SwitchboardConnection {
         ...(message.commandAnswer !== undefined && { commandAnswer: message.commandAnswer }),
         ...(message.ownerRequest !== undefined && { ownerRequest: message.ownerRequest }),
         ...(message.sandboxRunner !== undefined && { sandboxRunner: message.sandboxRunner }),
+        ...(message.sandboxHealth !== undefined && { sandboxHealth: message.sandboxHealth }),
         ...(message.runner !== undefined && { runner: message.runner }),
         ...(message.attached !== undefined && { attached: message.attached }),
         ...(message.challenge !== undefined && { challenge: message.challenge }),

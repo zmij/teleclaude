@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,9 @@ import {
   type IncomingMessage,
   type Messenger,
   SANDBOX_OFFLINE_REPLY,
+  type SessionTopics,
   SwitchboardServer,
+  type SwitchboardServerOptions,
 } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
 
@@ -32,10 +34,10 @@ const GROUP = -100500;
 const OTHER_GROUP = -100900;
 
 class Recorder implements Messenger {
-  readonly sent: { chatId: number; text: string }[] = [];
+  readonly sent: { chatId: number; text: string; threadId?: number }[] = [];
   #next = 100;
-  async send(chatId: number, text: string): Promise<number[]> {
-    this.sent.push({ chatId, text });
+  async send(chatId: number, text: string, threadId?: number): Promise<number[]> {
+    this.sent.push({ chatId, text, ...(threadId !== undefined && { threadId }) });
     return [this.#next++];
   }
 }
@@ -99,7 +101,10 @@ describe("sandbox links", () => {
   let plansAsked: string[];
   let tokenCalls: { tool: string; input: unknown; identity: string; owner?: boolean }[];
 
-  async function start(config: SandboxesConfig = sandboxes()): Promise<void> {
+  async function start(
+    config: SandboxesConfig = sandboxes(),
+    extra: Partial<SwitchboardServerOptions> = {},
+  ): Promise<void> {
     messenger = new Recorder();
     asked = [];
     plansAsked = [];
@@ -137,6 +142,7 @@ describe("sandbox links", () => {
         return asked.length;
       },
       guidanceCheckMs: 0,
+      ...extra,
     });
     await server.listen(ownerSocket);
     await server.listenSandbox("playground", sandboxSocket);
@@ -683,6 +689,434 @@ describe("sandbox links", () => {
           owner.connection.request({ type: "owner-request", sessionId: "front", text: "x" }),
         ),
       ).toBe("bad-request");
+    });
+  });
+  describe("runners per creator", () => {
+    async function claim(socket: string, creator?: number): Promise<Reply> {
+      const link = await connect(socket);
+      return link.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim", ...(creator !== undefined && { creator }) },
+      });
+    }
+
+    it("claims one creator, told of that creator alone; each creator has a runner of their own", async () => {
+      const alice = await claim(sandboxSocket, ALICE);
+      expect(alice.sandboxRunner?.profile).toMatchObject({
+        creator: ALICE,
+        creators: [{ id: ALICE, name: "Alice", repos: [] }],
+      });
+      // Bob's runner is another; a second one for Alice is refused.
+      expect((await claim(sandboxSocket, BOB)).sandboxRunner?.profile?.creator).toBe(BOB);
+      expect(await refusal(claim(sandboxSocket, ALICE))).toBe("sandbox-refused");
+    });
+
+    it("keeps whole-profile and per-creator claims apart", async () => {
+      await claim(sandboxSocket, ALICE);
+      expect(await refusal(claim(sandboxSocket))).toBe("sandbox-refused");
+      await server.close();
+      await start();
+      await claim(sandboxSocket);
+      expect(await refusal(claim(sandboxSocket, BOB))).toBe("sandbox-refused");
+    });
+
+    it("refuses a creator of another profile, and a per-profile profile's creators", async () => {
+      expect(await refusal(claim(sandboxSocket, CAROL))).toBe("sandbox-refused");
+      expect(await refusal(claim(soloSocket, CAROL))).toBe("sandbox-refused");
+    });
+
+    it("names and gets tokens for its own creator only", async () => {
+      const link = await connect(sandboxSocket);
+      await link.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim", creator: ALICE },
+      });
+      const ask = (action: Record<string, unknown>) =>
+        link.request({ type: "sandbox-runner", sessionId: "runner", action: action as never });
+      await ask({ kind: "session", session: "a1", creator: ALICE });
+      expect(await refusal(ask({ kind: "session", session: "b1", creator: BOB }))).toBe(
+        "sandbox-refused",
+      );
+      expect(await refusal(ask({ kind: "token", repo: "me/shared", creator: BOB }))).toBe(
+        "sandbox-refused",
+      );
+      expect(
+        (await ask({ kind: "token", repo: "me/shared", creator: ALICE })).sandboxRunner?.token,
+      ).toBeDefined();
+    });
+
+    it("frees the creator when its runner goes", async () => {
+      const link = await connect(sandboxSocket);
+      await link.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim", creator: ALICE },
+      });
+      link.close();
+      await vi.waitFor(async () =>
+        expect((await claim(sandboxSocket, ALICE)).sandboxRunner?.profile?.creator).toBe(ALICE),
+      );
+    });
+  });
+
+  describe("apps from contents", () => {
+    let published: { action: Record<string, unknown>; files: Record<string, string> }[];
+    let unpackedIn: string | undefined;
+
+    async function readTree(root: string, rel = ""): Promise<Record<string, string>> {
+      const out: Record<string, string> = {};
+      for (const entry of await readdir(path.join(root, rel), { withFileTypes: true })) {
+        const child = rel === "" ? entry.name : `${rel}/${entry.name}`;
+        if (entry.isDirectory()) {
+          Object.assign(out, await readTree(root, child));
+        } else {
+          out[child] = await readFile(path.join(root, child), "utf8");
+        }
+      }
+      return out;
+    }
+
+    beforeEach(async () => {
+      published = [];
+      unpackedIn = undefined;
+      await server.close();
+      await start(sandboxes(), {
+        apps: async (action) => {
+          if (action.kind === "publish") {
+            unpackedIn = action.dir;
+            published.push({
+              action: action as unknown as Record<string, unknown>,
+              files: await readTree(action.dir),
+            });
+          }
+          return { summary: "published" };
+        },
+      });
+    });
+
+    async function upload(connection: SwitchboardConnection, name: string, text: string) {
+      const reply = await connection.request({
+        type: "upload",
+        sessionId: "a1",
+        name,
+        data: Buffer.from(text).toString("base64"),
+      });
+      return reply.transfer?.id as string;
+    }
+
+    it("unpacks the uploads into a private folder, publishes with sandbox isolation, then removes it", async () => {
+      const { connection } = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const index = await upload(connection, "index.html", "<h1>game</h1>");
+      const script = await upload(connection, "game.js", "play()");
+      await connection.request({
+        type: "apps",
+        sessionId: "a1",
+        action: {
+          kind: "publish",
+          contents: {
+            name: "game",
+            files: [
+              { path: "index.html", upload: index },
+              { path: "js/game.js", upload: script },
+              { path: "empty.txt" },
+            ],
+          },
+        },
+      });
+      expect(published).toHaveLength(1);
+      expect(published[0]?.files).toEqual({
+        "index.html": "<h1>game</h1>",
+        "js/game.js": "play()",
+        "empty.txt": "",
+      });
+      expect(path.basename(unpackedIn as string)).toBe("game");
+      expect(published[0]?.action).toMatchObject({
+        isolation: "sandbox",
+        access: { users: [ALICE], dm: false, group: false, chats: [GROUP] },
+      });
+      expect(published[0]?.action.contents).toBeUndefined();
+      // Gone once published: the apps keep their own copy.
+      await expect(stat(unpackedIn as string)).rejects.toThrow();
+    });
+
+    it("keeps access within the profile, and takes no folder", async () => {
+      const { connection } = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const index = await upload(connection, "index.html", "x");
+      const publish = (extra: Record<string, unknown>) =>
+        connection.request({
+          type: "apps",
+          sessionId: "a1",
+          action: {
+            kind: "publish",
+            contents: { name: "game", files: [{ path: "index.html", upload: index }] },
+            ...extra,
+          } as never,
+        });
+      expect(await refusal(publish({ access: { dm: true } }))).toBe("sandbox-refused");
+      expect(await refusal(publish({ access: { chats: [OTHER_GROUP] } }))).toBe("sandbox-refused");
+      expect(await refusal(publish({ isolation: "path" }))).toBe("sandbox-refused");
+      expect(
+        await refusal(
+          connection.request({
+            type: "apps",
+            sessionId: "a1",
+            action: { kind: "publish", dir: dir },
+          }),
+        ),
+      ).toBe("sandbox-refused");
+      // Narrower access is kept as asked.
+      await publish({ access: { users: [ALICE] } });
+      expect(published.at(-1)?.action.access).toEqual({ users: [ALICE] });
+    });
+
+    it("takes no upload of another connection", async () => {
+      const other = await attach(sandboxSocket, "b1", { creator: BOB });
+      const theirs = await other.connection.request({
+        type: "upload",
+        sessionId: "b1",
+        name: "secret.html",
+        data: Buffer.from("bob's").toString("base64"),
+      });
+      const { connection } = await attach(sandboxSocket, "a1", { creator: ALICE });
+      expect(
+        await refusal(
+          connection.request({
+            type: "apps",
+            sessionId: "a1",
+            action: {
+              kind: "publish",
+              contents: {
+                name: "game",
+                files: [{ path: "index.html", upload: theirs.transfer?.id as string }],
+              },
+            },
+          }),
+        ),
+      ).toBe("apps-failed");
+      expect(published).toHaveLength(0);
+    });
+  });
+
+  describe("a model the profile refuses", () => {
+    it("is told to the creator, in plain words, and to the owner", async () => {
+      await server.close();
+      await start(sandboxes({ model: "sonnet", models: { allow: ["claude-sonnet-*"] } }));
+      await name(sandboxSocket, "a1", ALICE);
+      const runner = await runnerOf(sandboxSocket);
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "model-refused", session: "a1", model: "claude-opus-4-1" },
+      });
+      await vi.waitFor(() => expect(messenger.sent.length).toBeGreaterThanOrEqual(2));
+      const toAlice = messenger.sent.find((sent) => sent.chatId === ALICE);
+      expect(toAlice?.text).toContain("claude-opus-4-1");
+      expect(toAlice?.text).toContain("owner sets which models");
+      const toOwner = messenger.sent.find((sent) => sent.chatId === OWNER);
+      expect(toOwner?.text).toContain("Alice's session");
+      expect(toOwner?.text).toContain("allow claude-sonnet-*");
+      // Only for a session this runner named.
+      expect(
+        await refusal(
+          runner.request({
+            type: "sandbox-runner",
+            sessionId: "runner",
+            action: { kind: "model-refused", session: "unknown", model: "x" },
+          }),
+        ),
+      ).toBe("sandbox-refused");
+    });
+  });
+
+  describe("before a creator has connected", () => {
+    let opened: Set<number>;
+    let topics: Map<string, number>;
+    let renamed: { threadId: number; name: string }[];
+
+    beforeEach(async () => {
+      opened = new Set([BOB]);
+      topics = new Map();
+      renamed = [];
+      let nextThread = 500;
+      const sessionTopics: SessionTopics = {
+        enable: async () => true,
+        ensure: async (identity) => {
+          if (!topics.has(identity)) {
+            topics.set(identity, nextThread++);
+          }
+          return topics.get(identity);
+        },
+        known: (identity) => topics.get(identity),
+        identityOf: (threadId) => [...topics].find(([, thread]) => thread === threadId)?.[0],
+        status: async () => undefined,
+        adopt: (identity, threadId) => {
+          topics.set(identity, threadId);
+        },
+      };
+      await server.close();
+      await start(sandboxes(), {
+        privateChatOpened: (userId) => opened.has(userId),
+        sessionTopics,
+        renameRunnerTopic: async (threadId, name) => {
+          renamed.push({ threadId, name });
+        },
+        topicStatusDelayMs: 1,
+      });
+    });
+
+    function inTopic(threadId: number, text: string): IncomingMessage {
+      return {
+        text,
+        chat: { id: OWNER, type: "private", threadId },
+        from: { id: OWNER, access: "owner" },
+      };
+    }
+
+    it("has the owner's DM for its terminal, in a topic marked not connected yet", async () => {
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const identity = alice.reply.identity?.id as string;
+      await vi.waitFor(() => expect(topics.get(identity)).toBeDefined());
+      const threadId = topics.get(identity) as number;
+      await vi.waitFor(() =>
+        expect(renamed.some((r) => r.name.includes("Alice not connected yet"))).toBe(true),
+      );
+      // The owner's messages there are the owner's, to the session.
+      await server.deliverMessage(inTopic(threadId, "are you alive?"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+      expect(messages(alice.events)[0]?.from.access).toBe("owner");
+      // Its answers go there by default; not to Alice, whom the bot can't message yet.
+      await alice.connection.request({ type: "send", sessionId: "a1", text: "alive" });
+      expect(messenger.sent.at(-1)).toMatchObject({ chatId: OWNER, text: "alive" });
+      expect(server.sandboxTerminal("a1")).toBeUndefined();
+      // Bob, connected, has no topic of the owner's.
+      const bob = await attach(sandboxSocket, "b1", { creator: BOB });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(topics.get(bob.reply.identity?.id as string)).toBeUndefined();
+      expect(
+        await refusal(
+          bob.connection.request({ type: "send", sessionId: "b1", chatId: OWNER, text: "x" }),
+        ),
+      ).toBe("sandbox-refused");
+    });
+
+    it("moves to the creator when they open their chat; the owner is told once, the topic closed", async () => {
+      const front = await attach(ownerSocket, "front");
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const identity = alice.reply.identity?.id as string;
+      await vi.waitFor(() => expect(topics.get(identity)).toBeDefined());
+      const threadId = topics.get(identity) as number;
+      opened.add(ALICE);
+      await server.privateChatOpened(ALICE);
+      const told = messenger.sent.filter(
+        (sent) => sent.chatId === OWNER && sent.text.includes("opened their private chat"),
+      );
+      expect(told).toHaveLength(1);
+      expect(told[0]?.text).toContain("Its topic here is closed");
+      await vi.waitFor(() =>
+        expect(
+          renamed.some((r) => r.threadId === threadId && r.name.includes("moved to Alice")),
+        ).toBe(true),
+      );
+      expect(server.sandboxTerminal("a1")).toBe(ALICE);
+      // The owner's messages in the old topic no longer reach the sandbox.
+      await server.deliverMessage(inTopic(threadId, "still there?"));
+      await vi.waitFor(() => expect(messages(front.events)).toHaveLength(1));
+      expect(messages(alice.events)).toHaveLength(0);
+      // Alice's DM is its terminal now; the owner's chat is closed to it.
+      await server.deliverMessage(dm(ALICE, "hi"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+      expect(
+        await refusal(
+          alice.connection.request({ type: "send", sessionId: "a1", chatId: OWNER, text: "x" }),
+        ),
+      ).toBe("sandbox-refused");
+    });
+
+    it("keeps the topic with owner-terminal", async () => {
+      await server.close();
+      await start(sandboxes({ ownerTerminal: true }), {
+        privateChatOpened: (userId) => opened.has(userId),
+        sessionTopics: {
+          enable: async () => true,
+          ensure: async (identity) => {
+            topics.set(identity, topics.get(identity) ?? 700);
+            return topics.get(identity);
+          },
+          known: (identity) => topics.get(identity),
+          identityOf: (threadId) => [...topics].find(([, thread]) => thread === threadId)?.[0],
+          status: async () => undefined,
+          adopt: () => {},
+        },
+      });
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      await vi.waitFor(() => expect(topics.size).toBe(1));
+      opened.add(ALICE);
+      await server.privateChatOpened(ALICE);
+      expect(messenger.sent.at(-1)?.text).toContain("stays yours");
+      await server.deliverMessage(inTopic(700, "still there?"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+    });
+  });
+
+  describe("health", () => {
+    it("shows every sandbox session the config expects, the missing ones marked", async () => {
+      const owner = await attach(ownerSocket, "front");
+      const health = async () =>
+        (await owner.connection.request({ type: "sessions", sessionId: "front" })).sandboxHealth;
+      // No runner yet: everything is missing.
+      expect(await health()).toEqual([
+        expect.objectContaining({
+          profile: "playground",
+          creator: { id: ALICE, name: "Alice" },
+          runner: false,
+          attached: false,
+          missing: "runner",
+        }),
+        expect.objectContaining({
+          profile: "playground",
+          creator: { id: BOB, name: "Bob" },
+          missing: "runner",
+        }),
+        expect.objectContaining({ profile: "solo", session: "solo", missing: "runner" }),
+      ]);
+      // Alice's session is live; Bob's runner has none for him.
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const runner = await runnerOf(sandboxSocket);
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "report", session: "a1", model: "claude-sonnet-4-5", restarts: 2 },
+      });
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "report", session: "a1", turn: true },
+      });
+      await server.deliverMessage(dm(ALICE, "hi"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+      await alice.connection.request({ type: "send", sessionId: "a1", text: "hello" });
+      const [aliceHealth, bobHealth] = (await health()) ?? [];
+      expect(aliceHealth).toMatchObject({
+        session: "a1",
+        runner: true,
+        attached: true,
+        connected: true,
+        model: "claude-sonnet-4-5",
+        restarts: 2,
+      });
+      expect(aliceHealth?.missing).toBeUndefined();
+      for (const at of [aliceHealth?.lastInAt, aliceHealth?.lastOutAt, aliceHealth?.lastTurnAt]) {
+        expect(at).toBeGreaterThan(0);
+      }
+      expect(bobHealth).toMatchObject({ runner: true, attached: false, missing: "session" });
+      // The owner's status says the same; a sandbox is told nothing of it.
+      const { status } = await owner.connection.request({ type: "status", sessionId: "front" });
+      expect(status?.sandboxHealth).toHaveLength(3);
+      expect(
+        (await alice.connection.request({ type: "sessions", sessionId: "a1" })).sandboxHealth,
+      ).toBeUndefined();
     });
   });
 });

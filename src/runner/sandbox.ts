@@ -19,6 +19,7 @@ import path from "node:path";
 import { type Reply, SwitchboardError } from "../shared/client.js";
 import { Secret } from "../shared/config.js";
 import type { RequestBody, SandboxRunnerAction, SandboxRunnerProfile } from "../shared/protocol.js";
+import { sandboxSessionName } from "../shared/sandboxes.js";
 import { OAUTH_TOKEN_ENV } from "./custody.js";
 import { allowed } from "./models.js";
 import {
@@ -70,10 +71,21 @@ export interface SandboxDeps {
 export interface SandboxOptions {
   /** The profile it runs. */
   profile: string;
+  /**
+   * The one creator of a `per: creator` profile whose sessions it runs (`--creator`,
+   * `creator:`), so each creator can have a container of their own; all of them without.
+   */
+  creator?: number;
   /** The bot it expects the profile to be of, when the config names one. */
   bot?: string;
   /** Where each creator's folder goes. */
   workspace: string;
+  /**
+   * A shared contents checkout (`contents:`): each session's working folder is a git
+   * worktree of it, on a branch of its own ({@link worktreeLayout}), instead of a folder
+   * of its own; `worktrees` is where they go.
+   */
+  contents?: { checkout: string; worktrees?: string };
   /** The claude executable. */
   claude: string;
   /** The plugin's folder, loaded with --plugin-dir (the sessions' config folders have none). */
@@ -90,6 +102,8 @@ export interface SandboxOptions {
   stopTimeoutMs?: number;
   signal: AbortSignal;
 }
+
+export { sandboxSessionName };
 
 /** The session id the runner's own requests carry: it runs sessions, and is none. */
 export const RUNNER_SESSION = "sandbox-runner";
@@ -125,23 +139,50 @@ export function slotFolder(workspace: string, creator: number | undefined): stri
 }
 
 /**
- * A sandbox session's name with the bot: the profile's, and the creator's in a lower-case
- * slug (their id when the name gives none).
+ * Where a session's worktree of the shared contents checkout goes, and its branch: under
+ * `worktrees`, by default `<contents>/../<name>.wt`, a folder per creator (their id, or
+ * `profile`), on the branch `<id>/main`.
  */
-export function sandboxSessionName(
-  profile: string,
-  creator: { id: number; name: string } | undefined,
-): string {
-  if (creator === undefined) {
-    return profile;
-  }
-  const slug = creator.name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+export function worktreeLayout(
+  contents: string,
+  worktrees: string | undefined,
+  creator: number | undefined,
+): { dir: string; branch: string } {
+  const key = creator === undefined ? "profile" : String(creator);
+  const parent = worktrees ?? path.join(path.dirname(contents), `${path.basename(contents)}.wt`);
+  return { dir: path.join(parent, key), branch: `${key}/main` };
+}
+
+/**
+ * git's configuration for a session's own git through its environment
+ * (`GIT_CONFIG_COUNT`): its credential helper (only it), and its creator's name on
+ * commits. A worktree shares its configuration file with the contents checkout and
+ * every other creator's worktree, so nothing is written there.
+ */
+export function gitSessionEnv(helper: string, name: string, email: string): Record<string, string> {
+  const entries: [string, string][] = [
+    ["credential.helper", ""],
+    ["credential.helper", helper],
+    ["credential.useHttpPath", "true"],
+  ];
+  return {
+    GIT_CONFIG_COUNT: String(entries.length),
+    ...Object.fromEntries(
+      entries.flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${index}`, key],
+        [`GIT_CONFIG_VALUE_${index}`, value],
+      ]),
+    ),
+    GIT_AUTHOR_NAME: name,
+    GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: name,
+    GIT_COMMITTER_EMAIL: email,
+  };
+}
+
+/** The address a session's commits carry: the profile's, and the creator's id. */
+export function sandboxEmail(profile: string, creator: number | undefined): string {
+  return `${profile}${creator === undefined ? "" : `-${creator}`}@sandbox.invalid`;
 }
 
 /**
@@ -167,10 +208,15 @@ export function repoFolders(repos: readonly string[]): Map<string, string> {
  * in a container (`container: true`), no prompts; otherwise the harness's own sandbox on,
  * commands kept in it, and prompts on (the plugin relays them to the owner).
  */
-export function sandboxClaudeArgs(profile: SandboxRunnerProfile, pluginDir: string): string[] {
+export function sandboxClaudeArgs(
+  profile: SandboxRunnerProfile,
+  pluginDir: string,
+  addDirs: readonly string[] = [],
+): string[] {
   return [
     "--plugin-dir",
     pluginDir,
+    ...addDirs.flatMap((dir) => ["--add-dir", dir]),
     ...(profile.model !== undefined ? ["--model", profile.model] : []),
     ...(profile.container
       ? ["--permission-mode", "bypassPermissions"]
@@ -219,6 +265,7 @@ const TOKEN_HELPER = [
 export class SandboxLink {
   readonly #deps: Pick<SandboxDeps, "connect" | "sleep" | "log" | "debug">;
   readonly #profile: string;
+  readonly #creator: number | undefined;
   readonly #onProfile: (profile: SandboxRunnerProfile) => void;
   #connection: SandboxConnection | undefined;
   #waiters: (() => void)[] = [];
@@ -229,9 +276,11 @@ export class SandboxLink {
     deps: Pick<SandboxDeps, "connect" | "sleep" | "log" | "debug">,
     profile: string,
     onProfile: (profile: SandboxRunnerProfile) => void,
+    creator?: number,
   ) {
     this.#deps = deps;
     this.#profile = profile;
+    this.#creator = creator;
     this.#onProfile = onProfile;
   }
 
@@ -246,13 +295,19 @@ export class SandboxLink {
         const reply = await connection.request({
           type: "sandbox-runner",
           sessionId: RUNNER_SESSION,
-          action: { kind: "claim" },
+          action: {
+            kind: "claim",
+            ...(this.#creator !== undefined && { creator: this.#creator }),
+          },
         });
         const profile = reply.sandboxRunner?.profile;
         if (profile === undefined || profile.profile !== this.#profile) {
           throw new Error(
             `the socket is not sandbox ${this.#profile}'s${profile === undefined ? "" : ` (it is ${profile.profile}'s)`}`,
           );
+        }
+        if (this.#creator !== undefined && profile.creator !== this.#creator) {
+          throw new Error(`the switchboard did not give creator ${this.#creator}'s sessions alone`);
         }
         // After a reconnect (the switchboard restarted, say), the sessions are named again.
         for (const [session, creator] of this.#named) {
@@ -380,7 +435,12 @@ export class SandboxRunner {
     this.#deps = deps;
     this.#options = options;
     this.#signal = AbortSignal.any([options.signal, this.#stop.signal]);
-    this.#link = new SandboxLink(deps, options.profile, (profile) => this.#onProfile(profile));
+    this.#link = new SandboxLink(
+      deps,
+      options.profile,
+      (profile) => this.#onProfile(profile),
+      options.creator,
+    );
   }
 
   /** The sessions it runs now, by key (a creator's id, or `profile`). */
@@ -474,7 +534,15 @@ export class SandboxRunner {
     const controller = new AbortController();
     const signal = AbortSignal.any([this.#signal, controller.signal]);
     const folder = slotFolder(options.workspace, creator?.id);
-    const work = path.join(folder, "work");
+    const contents = options.contents;
+    const tree =
+      contents === undefined
+        ? undefined
+        : worktreeLayout(contents.checkout, contents.worktrees, creator?.id);
+    // Its working folder: a worktree of the contents checkout, else a folder of its own.
+    const work = tree?.dir ?? path.join(folder, "work");
+    // Its repositories: in its working folder, or beside the worktree (added with --add-dir).
+    const reposDir = tree === undefined ? work : path.join(folder, "repos");
     const configDir = path.join(folder, "claude");
     const stateFile = path.join(folder, "runner.json");
     const slot: Slot = {
@@ -486,10 +554,26 @@ export class SandboxRunner {
     this.#slots.set(key, slot);
     slot.done = (async () => {
       try {
-        await deps.files.mkdir(work);
         await deps.files.mkdir(configDir);
-        await this.#repositories(profile, creator, work, signal, log);
-        await this.#supervise(profile, creator, slot, { work, configDir, stateFile, signal, log });
+        if (contents !== undefined && tree !== undefined) {
+          await this.#worktree(contents.checkout, tree, log);
+        } else {
+          await deps.files.mkdir(work);
+        }
+        const repos = [...new Set([...profile.repos, ...(creator?.repos ?? [])])];
+        if (repos.length > 0) {
+          await deps.files.mkdir(reposDir);
+        }
+        await this.#repositories(profile, creator, reposDir, signal, log);
+        await this.#supervise(profile, creator, slot, {
+          work,
+          configDir,
+          stateFile,
+          signal,
+          log,
+          addDirs: tree !== undefined && repos.length > 0 ? [reposDir] : [],
+          ...(tree !== undefined && { worktree: true }),
+        });
       } catch (error) {
         log(`${who} stopped on an error: ${(error as Error).message}`);
       } finally {
@@ -510,6 +594,10 @@ export class SandboxRunner {
       stateFile: string;
       signal: AbortSignal;
       log: (line: string) => void;
+      /** Folders beside the working folder the session may use (its repositories). */
+      addDirs: string[];
+      /** Its working folder is a worktree of the contents checkout. */
+      worktree?: boolean;
     },
   ): Promise<void> {
     const deps = this.#deps;
@@ -517,6 +605,14 @@ export class SandboxRunner {
     const { signal, log } = at;
     let write: ((line: string) => void) | undefined;
     let expected: string | undefined;
+    /** How many times claude started for this slot in this run: restarts are the rest. */
+    let launches = 0;
+    const report = (action: SandboxRunnerAction): void => {
+      // On the runner's signal, not the session's: a report on a session it stops still goes.
+      this.#link.ask(action, this.#signal).catch((error: unknown) => {
+        deps.debug(`reporting ${action.kind} failed: ${(error as Error).message}`);
+      });
+    };
     const name = async (session: string): Promise<void> => {
       await this.#link.name(session, creator?.id, signal);
       slot.session = session;
@@ -533,6 +629,13 @@ export class SandboxRunner {
         ...options.clientEnv,
         // Its harness state and transcripts are its own, in its folder.
         CLAUDE_CONFIG_DIR: at.configDir,
+        // A worktree's configuration is the contents checkout's: its git is set up here.
+        ...(at.worktree === true &&
+          gitSessionEnv(
+            options.credentialHelper(profile.bot),
+            creator?.name ?? `sandbox ${profile.profile}`,
+            sandboxEmail(profile.profile, creator?.id),
+          )),
       },
       ...(plan !== undefined && {
         credentials: async (): Promise<LaunchCredentials> => {
@@ -548,7 +651,7 @@ export class SandboxRunner {
         },
       }),
       appendSystemPrompt: SANDBOX_PROMPT,
-      configArgs: sandboxClaudeArgs(profile, options.pluginDir),
+      configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
       ...(options.stopTimeoutMs !== undefined && { stopTimeoutMs: options.stopTimeoutMs }),
       signal,
       newSessionId: () => deps.newId(),
@@ -576,6 +679,7 @@ export class SandboxRunner {
       hooks: {
         started: (writer) => {
           write = writer;
+          launches += 1;
         },
         session: (session) => {
           if (session === expected) {
@@ -591,6 +695,11 @@ export class SandboxRunner {
           );
         },
         output: (record) => {
+          const session = slot.session;
+          if (record.type === "result" && session !== undefined) {
+            report({ kind: "report", session, turn: true });
+            return;
+          }
           if (
             record.type !== "system" ||
             record.subtype !== "init" ||
@@ -601,11 +710,58 @@ export class SandboxRunner {
           const problem = modelProblem(profile, record.model);
           if (problem !== undefined) {
             log(`${problem}: stopping the session (fix the profile's model)`);
+            if (session !== undefined) {
+              // The creator and the owner are told, in words, by the switchboard.
+              report({ kind: "model-refused", session, model: record.model });
+            }
             slot.controller.abort();
+            return;
+          }
+          if (session !== undefined) {
+            report({
+              kind: "report",
+              session,
+              model: record.model,
+              restarts: Math.max(0, launches - 1),
+            });
           }
         },
       },
     });
+  }
+
+  /**
+   * The session's worktree of the contents checkout: kept when it is there (made by the
+   * owner on the host, say, before it was mounted), else added on its branch, which is
+   * made from the checkout's HEAD the first time. A failure stops the session from
+   * starting: it would otherwise work in a folder that isn't the contents.
+   */
+  async #worktree(
+    contents: string,
+    tree: { dir: string; branch: string },
+    log: (line: string) => void,
+  ): Promise<void> {
+    const deps = this.#deps;
+    if (await deps.files.isDirectory(tree.dir)) {
+      return;
+    }
+    await deps.files.mkdir(path.dirname(tree.dir));
+    const known = await deps.git(
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${tree.branch}`],
+      { cwd: contents },
+    );
+    const result = await deps.git(
+      known.code === 0
+        ? ["worktree", "add", tree.dir, tree.branch]
+        : ["worktree", "add", "-b", tree.branch, tree.dir],
+      { cwd: contents },
+    );
+    if (result.code !== 0) {
+      throw new Error(
+        `adding the worktree ${tree.dir} of ${contents} failed: ${lastLine(result.output)}`,
+      );
+    }
+    log(`added the worktree ${tree.dir} of ${contents}, on ${tree.branch}`);
   }
 
   /**
@@ -670,11 +826,7 @@ export class SandboxRunner {
         ["config", "--add", "credential.helper", this.#options.credentialHelper(profile.bot)],
         ["config", "credential.useHttpPath", "true"],
         ["config", "user.name", creator?.name ?? `sandbox ${profile.profile}`],
-        [
-          "config",
-          "user.email",
-          `${profile.profile}${creator === undefined ? "" : `-${creator.id}`}@sandbox.invalid`,
-        ],
+        ["config", "user.email", sandboxEmail(profile.profile, creator?.id)],
       ]) {
         const set = await this.#deps.git(args, { cwd: dir });
         if (set.code !== 0) {

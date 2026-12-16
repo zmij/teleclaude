@@ -492,8 +492,8 @@ async function runRunner(run: RunArgs): Promise<number> {
     if (run.sandbox !== undefined || config?.sandbox !== undefined) {
       return await runSandbox(run, config);
     }
-    if (run.socket !== undefined || run.workspace !== undefined) {
-      throw new RunnerConfigError("--socket and --workspace go with --sandbox");
+    if (run.socket !== undefined || run.workspace !== undefined || run.creator !== undefined) {
+      throw new RunnerConfigError("--socket, --workspace and --creator go with --sandbox");
     }
     effective = effectiveRun(run, config, process.cwd());
   } catch (error) {
@@ -1057,10 +1057,11 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
       config.menu !== undefined)
   ) {
     throw new RunnerConfigError(
-      `${config.file}: a sandbox runner's config holds sandbox, bot, socket (or ssh), workspace and claude; the profile says the rest`,
+      `${config.file}: a sandbox runner's config holds sandbox, bot, socket (or ssh), workspace, creator, contents, worktrees and claude; the profile says the rest`,
     );
   }
   const bot = run.bot ?? given?.bot;
+  const creator = run.creator ?? given?.creator;
   const script = fileURLToPath(import.meta.url);
   let socket = run.socket ?? given?.socket;
   const ssh = run.socket === undefined ? given?.ssh : undefined;
@@ -1151,8 +1152,15 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
     },
     {
       profile,
+      ...(creator !== undefined && { creator }),
       ...(bot !== undefined && { bot }),
       workspace: run.workspace ?? given?.workspace ?? path.join(process.cwd(), "workspace"),
+      ...(given?.contents !== undefined && {
+        contents: {
+          checkout: given.contents,
+          ...(given.worktrees !== undefined && { worktrees: given.worktrees }),
+        },
+      }),
       claude: resolveClaude(run.claude ?? config?.claude),
       pluginDir: path.resolve(path.dirname(script), ".."),
       credentialHelper: (name) =>
@@ -1164,7 +1172,7 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
     },
   );
   log(
-    `${readBuild().version}: running sandbox ${profile} over ${ssh === undefined ? socket : `ssh ${ssh.destination}`}`,
+    `${readBuild().version}: running sandbox ${profile}${creator === undefined ? "" : ` (creator ${creator})`} over ${ssh === undefined ? socket : `ssh ${ssh.destination}`}`,
   );
   const code = await runner.run();
   log("stopped");
