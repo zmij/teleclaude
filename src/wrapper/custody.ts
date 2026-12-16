@@ -59,9 +59,77 @@ export function plansFor(
   return [...(choice.sessions.get(name) ?? inherited ?? choice.plans)];
 }
 
-/** The plan a session runs on now: the first of its list (switching among them comes later). */
-export function currentPlan(plans: readonly string[] | undefined): string | undefined {
+/**
+ * The plan a session runs on: the one the owner chose for it (`chosen`, kept in its state), while
+ * that is still in its list; else the first of its list.
+ */
+export function currentPlan(
+  plans: readonly string[] | undefined,
+  chosen?: unknown,
+): string | undefined {
+  if (typeof chosen === "string" && plans?.includes(chosen) === true) {
+    return chosen;
+  }
   return plans?.[0];
+}
+
+/**
+ * The plan a usage-limit pause offers to switch to: the next in the session's list after the one
+ * that ran out, going round to the start; none when the list has no other.
+ */
+export function nextPlan(plans: readonly string[], current: string): string | undefined {
+  const at = plans.indexOf(current);
+  for (let step = 1; step < plans.length; step++) {
+    const plan = plans[(at + step) % plans.length];
+    if (plan !== undefined && plan !== current) {
+      return plan;
+    }
+  }
+  return undefined;
+}
+
+/** What `/plans` shows: the plan the session is on, the one it switches to, and its list. */
+export function planText(plans: readonly string[], current: string, switching?: string): string {
+  const head =
+    switching === undefined || switching === current
+      ? `Plan: ${current}.`
+      : `Plan: ${current}, switching to ${switching} at the end of the turn.`;
+  const others = plans.filter((plan) => plan !== current);
+  return others.length === 0
+    ? `${head} This session has no other plan.`
+    : `${head} This session's plans: ${plans.join(", ")}.`;
+}
+
+/** The buttons under `/plans`: one per other plan of the session's. */
+export function planButtons(
+  plans: readonly string[],
+  current: string,
+): { text: string; label: string }[][] {
+  return plans
+    .filter((plan) => plan !== current)
+    .map((plan) => [{ text: `🔀 ${plan}`, label: `plan:${plan}` }]);
+}
+
+/**
+ * Why a plan can't be switched to now, as the custodian sees it (no file, a loose mode, ...);
+ * undefined when it can. Never a secret: the `plans` answer holds none.
+ */
+export async function planProblem(plan: string, ask: CustodianAsk): Promise<string | undefined> {
+  const reply = await ask({ id: nextId++, type: "plans" });
+  if (!reply.ok) {
+    return reply.error;
+  }
+  if (reply.type !== "plans") {
+    return "the custodian answered with something else";
+  }
+  const info = reply.plans.find((entry) => entry.name === plan);
+  if (info === undefined) {
+    return "custody.yaml has no such plan";
+  }
+  if (info.provider !== "claude") {
+    return `it is a ${info.provider} plan`;
+  }
+  return info.problem;
 }
 
 /**

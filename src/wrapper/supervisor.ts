@@ -54,8 +54,14 @@ export interface SupervisorDeps {
 
 /** What the conversion layer hears from the supervisor. */
 export interface SupervisorHooks {
-  /** A claude process started: its stdin; `connecting` when the connect command went in. */
-  started?(write: (line: string) => void, info: { connecting: boolean; pid?: number }): void;
+  /**
+   * A claude process started: its stdin; `connecting` when the connect command went in; the
+   * custody plan it runs on, when it runs on one.
+   */
+  started?(
+    write: (line: string) => void,
+    info: { connecting: boolean; pid?: number; plan?: string },
+  ): void;
   /** One record of its stdout (a JSON object). */
   output?(record: Record<string, unknown>): void;
   /** The session id it reported. */
@@ -92,7 +98,12 @@ export interface SupervisorOptions {
    * it rejects, claude isn't started (never on another login): the supervisor tries again
    * after the back-off.
    */
-  credentials?: () => Promise<Readonly<Record<string, Secret>>>;
+  credentials?: () => Promise<LaunchCredentials>;
+  /**
+   * Asks for claude to start again now, `--resume`d (a switch to another plan): a running
+   * claude's input ends (the caller picks the moment: a turn boundary), a back-off is cut short.
+   */
+  relaunch?: Relaunch;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
@@ -110,6 +121,40 @@ export interface SupervisorOptions {
   stopTimeoutMs?: number;
   /** Aborting it stops the supervisor (SIGTERM, SIGINT). */
   signal: AbortSignal;
+}
+
+/** One launch's credentials (docs/design/credential-custody.md). */
+export interface LaunchCredentials {
+  /** The custody plan they are for: claude's TELECLAUDE_PLAN (a name, no secret). */
+  plan: string;
+  /** Variables whose values are secrets (the plan's token). */
+  secretEnv: Readonly<Record<string, Secret>>;
+}
+
+/** The environment variable naming the custody plan a session runs on (no secret). */
+export const PLAN_ENV = "TELECLAUDE_PLAN";
+
+/**
+ * A request to start claude again (see {@link SupervisorOptions.relaunch}): whoever holds it
+ * calls {@link request}; the supervisor listens while claude runs or it waits to start it.
+ */
+export class Relaunch {
+  #listener: (() => void) | undefined;
+
+  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
+  request(): void {
+    this.#listener?.();
+  }
+
+  /** The supervisor's side: `run` is called on a request, until the returned function. */
+  listen(run: () => void): () => void {
+    this.#listener = run;
+    return () => {
+      if (this.#listener === run) {
+        this.#listener = undefined;
+      }
+    };
+  }
 }
 
 export const FIRST_BACKOFF_MS = 5_000;
@@ -219,25 +264,30 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let backoff: number | undefined;
   let failedResumes = 0;
   while (!options.signal.aborted) {
-    let secretEnv: Readonly<Record<string, Secret>> | undefined;
+    let launch: LaunchCredentials | undefined;
     if (options.credentials !== undefined) {
       try {
-        secretEnv = await options.credentials();
+        launch = await options.credentials();
       } catch (error) {
         // Not a failed resume: the stored session stays.
         backoff = nextBackoff(backoff, 0);
         deps.log(
           `claude can't start: no credentials: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
         );
-        await deps.sleep(backoff, options.signal);
+        await wait(backoff, options, deps);
         continue;
       }
     }
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run = await runOnce(options, deps, resume, secretEnv);
+    const run = await runOnce(options, deps, resume, launch);
     if (options.signal.aborted) {
       return;
+    }
+    if (run.relaunched) {
+      // Asked for (a switch of plans): at once, and not a failure.
+      deps.log("claude stopped to start again (a switch of plans); starting it now");
+      continue;
     }
     if (resume !== undefined && run.sessionId === undefined) {
       failedResumes += 1;
@@ -255,7 +305,18 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
     deps.log(
       `claude exited (${run.code === null ? "by a signal" : `code ${run.code}`}) after ${Math.round(run.ranMs / 1000)} s; starting it again in ${Math.round(backoff / 1000)} s`,
     );
-    await deps.sleep(backoff, options.signal);
+    await wait(backoff, options, deps);
+  }
+}
+
+/** The back-off: until it is over, the supervisor stops, or a relaunch is asked for. */
+async function wait(ms: number, options: SupervisorOptions, deps: SupervisorDeps): Promise<void> {
+  const cut = new AbortController();
+  const unlisten = options.relaunch?.listen(() => cut.abort());
+  try {
+    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
+  } finally {
+    unlisten?.();
   }
 }
 
@@ -264,13 +325,15 @@ interface RunOutcome {
   ranMs: number;
   /** The session id claude reported in this run, if it got that far. */
   sessionId?: string;
+  /** It ended because a relaunch was asked for. */
+  relaunched?: boolean;
 }
 
 async function runOnce(
   options: SupervisorOptions,
   deps: SupervisorDeps,
   resume: string | undefined,
-  secretEnv: Readonly<Record<string, Secret>> | undefined,
+  launch: LaunchCredentials | undefined,
 ): Promise<RunOutcome> {
   const startedAt = deps.now();
   const env: Record<string, string | undefined> = { ...options.env };
@@ -289,11 +352,15 @@ async function runOnce(
   }
   // The plugin and the skill can tell the session runs under the wrapper.
   env.TELECLAUDE_WRAPPED = "1";
+  if (launch !== undefined) {
+    // The plan's name, never its token: the session (and its bridge) can tell it runs on one.
+    env[PLAN_ENV] = launch.plan;
+  }
   const child = deps.spawn({
     argv: claudeArgs(options, resume),
     cwd: options.cwd,
     env,
-    ...(secretEnv !== undefined && { secretEnv }),
+    ...(launch !== undefined && { secretEnv: launch.secretEnv }),
   });
   deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
   // The session attaches itself to the bot, fresh or resumed: a resumed `-p`
@@ -308,6 +375,7 @@ async function runOnce(
   deps.hooks?.started?.((line) => child.write(line), {
     connecting: true,
     ...(child.pid !== undefined && { pid: child.pid }),
+    ...(launch !== undefined && { plan: launch.plan }),
   });
   if (resume !== undefined) {
     // Link to the owner's chat at once with the stored id; an init with another
@@ -331,6 +399,17 @@ async function runOnce(
   } else {
     options.signal.addEventListener("abort", stop, { once: true });
   }
+  // A relaunch: claude's input ends (it finishes and exits), then it starts again at once.
+  let relaunched = false as boolean;
+  const unlisten = options.relaunch?.listen(() => {
+    if (stopping || relaunched) {
+      return;
+    }
+    relaunched = true;
+    deps.log("ending claude's input to start it again");
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  });
 
   let sessionId: string | undefined;
   const reading = (async () => {
@@ -366,11 +445,14 @@ async function runOnce(
     deps.log(`reading claude's output failed: ${(error as Error).message}`);
   });
   options.signal.removeEventListener("abort", stop);
+  unlisten?.();
   deps.hooks?.exited?.();
   return {
     code,
     ranMs: deps.now() - startedAt,
     ...(sessionId !== undefined && { sessionId }),
+    // Stopped by the wrapper as a whole meanwhile: a stop, not a relaunch.
+    ...(relaunched && !options.signal.aborted && { relaunched }),
   };
 }
 

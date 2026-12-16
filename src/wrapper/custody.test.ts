@@ -8,8 +8,12 @@ import {
   currentPlan,
   custodian,
   keyWarning,
+  nextPlan,
   OAUTH_TOKEN_ENV,
+  planButtons,
+  planProblem,
   plansFor,
+  planText,
 } from "./custody.js";
 
 const CHOICE: CustodyChoice = {
@@ -40,6 +44,64 @@ describe("plansFor", () => {
     expect(currentPlan(["work", "sfp"])).toBe("work");
     expect(currentPlan([])).toBeUndefined();
     expect(currentPlan(undefined)).toBeUndefined();
+  });
+
+  it("runs it on the plan the owner chose while that is in its list", () => {
+    expect(currentPlan(["work", "sfp"], "sfp")).toBe("sfp");
+    expect(currentPlan(["work", "sfp"], "gone")).toBe("work");
+    expect(currentPlan(["work", "sfp"], 3)).toBe("work");
+    expect(currentPlan(undefined, "sfp")).toBeUndefined();
+  });
+});
+
+describe("switching among a session's plans", () => {
+  it("offers the next plan of the list, going round, never the one that ran out", () => {
+    expect(nextPlan(["a", "b", "c"], "a")).toBe("b");
+    expect(nextPlan(["a", "b", "c"], "c")).toBe("a");
+    expect(nextPlan(["a"], "a")).toBeUndefined();
+    expect(nextPlan(["a", "b"], "gone")).toBe("a");
+  });
+
+  it("shows the plan, a pending switch and a button per other plan", () => {
+    expect(planText(["a", "b"], "a")).toBe("Plan: a. This session's plans: a, b.");
+    expect(planText(["a", "b"], "a", "b")).toBe(
+      "Plan: a, switching to b at the end of the turn. This session's plans: a, b.",
+    );
+    expect(planText(["a"], "a")).toBe("Plan: a. This session has no other plan.");
+    expect(planButtons(["a", "b", "c"], "b")).toEqual([
+      [{ text: "🔀 a", label: "plan:a" }],
+      [{ text: "🔀 c", label: "plan:c" }],
+    ]);
+  });
+
+  it("asks the custodian whether a plan can be used, never for its token", async () => {
+    const asked: CustodianRequest[] = [];
+    const ask = async (request: CustodianRequest): Promise<CustodianReply> => {
+      asked.push(request);
+      return {
+        id: request.id,
+        ok: true,
+        type: "plans",
+        warnings: [],
+        plans: [
+          { name: "sfp", provider: "claude", kind: "setup-token" },
+          { name: "loose", provider: "claude", kind: "setup-token", problem: "mode 644" },
+          { name: "gpt", provider: "codex", kind: "proxy" },
+        ],
+      };
+    };
+    expect(await planProblem("sfp", ask)).toBeUndefined();
+    expect(await planProblem("loose", ask)).toBe("mode 644");
+    expect(await planProblem("gpt", ask)).toBe("it is a codex plan");
+    expect(await planProblem("none", ask)).toBe("custody.yaml has no such plan");
+    expect(asked.every((request) => request.type === "plans")).toBe(true);
+    expect(
+      await planProblem("sfp", async (request) => ({
+        id: request.id,
+        ok: false,
+        error: "custody.yaml: not valid YAML",
+      })),
+    ).toBe("custody.yaml: not valid YAML");
   });
 });
 
