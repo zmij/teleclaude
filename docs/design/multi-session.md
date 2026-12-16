@@ -6,10 +6,10 @@ sessions of other OS users and on other hosts), and target sessions in place of 
 `pass_to`, `/pass`, `/bind` and dispatch (steps 7, 8, 10) are not built
 ([#225](https://github.com/zmij/teleclaude/issues/225)). What is built is described for users in
 [Routing](../routing.md); this document keeps the design and its reasons. Follows the design decisions on
-[#2](https://github.com/zmij/teleclaude/issues/2) and the [runner](headless-wrapper.md).
+[#2](https://github.com/zmij/teleclaude/issues/2) and the [runner](headless-runner.md).
 
 Before step 2 a bot had one attached session at a time, and attaching another took over. With headless
-runners ([`teleclaude run`](headless-wrapper.md)) it is easy to run several sessions, each in its
+runners ([`teleclaude run`](headless-runner.md)) it is easy to run several sessions, each in its
 own project, and they all want to talk through the same bot. Runners and the switchboard are separate
 processes, so several runners can attach to one switchboard. This document describes how a
 bot shared by N sessions decides which session gets each Telegram update, and how those sessions
@@ -182,14 +182,14 @@ attached, or another session has its own topic in the owner's chat (several were
 time), as after a switchboard restart. A restarted switchboard does not know who held the role before,
 so the plugin remembers what its session was last told (per bot) and says so when it attaches
 again (`wasFront`); once the role is settled, a session that believed it held it and does not is
-told so once (`front: false`, `reason: "the sidecar restarted"`, with who holds it now). The
+told so once (`front: false`, `reason: "the switchboard restarted"`, with who holds it now). The
 switchboard then keeps what each session believes, and a notice goes out only when it changes that:
 a front desk that reconnects to the role it held (a session restart, or the owner's `/frontdesk`
 choice waiting for it) is told nothing. The leads of other `one-active` roles go the same way: the
 plugin remembers the roles its session was last told it leads (per bot) and names them when it
 attaches again (`leads`), so a lead back to a role it led is told nothing, and one that lost a
 lead while the switchboard restarted is told so once (`role-lead`, `lead: false`,
-`reason: "the sidecar restarted"`, with who leads it now). The
+`reason: "the switchboard restarted"`, with who leads it now). The
 plugin shows a toast and hands
 it to the session as teleclaude's notice (`kind="front-desk-changed"`, `role="taken"` or
 `"given-up"`; prose with `promptFormat: prose`), so the new one takes over answering General and
@@ -246,7 +246,7 @@ next reading fills it in). Only an attached session may report.
   until its reset. A `StopFailure` with `rate_limit` while a window is full keeps the session
   limited until that reset; with no full window it is a 429, which Claude Code retries itself.
   The plugin reports to every bot the session is attached to, only when the reading changed, and
-  again when it attaches. Under the runner (`TELECLAUDE_WRAPPED`) the plugin leaves it to the
+  again when it attaches. Under the runner (`TELECLAUDE_RUNNER`) the plugin leaves it to the
   runner, which sees the stream. No `usage_report` tool was needed.
 
 **Picking.** The capable candidates go to the picker in order of preference: those with headroom
@@ -377,7 +377,7 @@ instructions, its helpers, its permissions. A project session can run with broad
 its code without a stranger reaching it privately, unless the front desk or the owner passes a
 message on, marked as data.
 
-**Groups** keep the normal order for everyone with access: topic binding, reply, creator, watches,
+**Groups** keep the normal order for everyone with access: topic binding, reply, origin, watches,
 dispatch, then the front desk. A group is shared and visible, its topics are bound on purpose,
 and the group allowlist already decides who may speak there. Others' votes on a session's group
 poll, or presses on its buttons there, go to that session as today, marked as data.
@@ -406,7 +406,7 @@ first rule that applies:
    welcome or guard answer) goes to that session, by name; what it names with `role:` goes to the
    role's holder as its dispatch picks ([Routing](../routing.md#roles)). Deterministic routes run
    on the switchboard and take none. See [Target sessions](#target-sessions).
-4. **Creator.** Button presses, poll votes and Mini App events go to the session that made the
+4. **Origin.** Button presses, poll votes and Mini App events go to the session that made the
    buttons, poll or app (in DMs, the owner's only). Inline queries are typed by whoever uses the
    bot inline, so they go to the front desk (or to the code command that answers them, as today).
 5. **Watch owner.** A message matched by a session's tag or topic watch goes to that session.
@@ -507,8 +507,8 @@ icon from the first emoji of its name, so a leading mark showed twice.
 
 ### Built in step 4
 
-One routing function (`src/sidecar/session-routing.ts`) applies the rules in order: the session's
-own topic, reply, creator, watch owner, front desk. In private chats only the owner reaches a
+One routing function (`src/switchboard/session-routing.ts`) applies the rules in order: the session's
+own topic, reply, origin, watch owner, front desk. In private chats only the owner reaches a
 session: anyone else's message, reply or press goes to the front desk, with a note naming the
 session it concerned (`meant_for`, the session's name in the payload as data). Per session:
 
@@ -517,14 +517,14 @@ session it concerned (`meant_for`, the session's name in the payload as data). P
   desk's); a closed topic ends the watch of each session that had it, and each is told;
 - delegation: decided in each session's plugin, so each session's helpers see what was routed to
   it;
-- widget requests go to the widget's creator while it is attached (else the front desk: they wait
+- widget requests go to the session that made the widget while it is attached (else the front desk: they wait
   only moments); app requests to the session that published the app;
 - bot commands: the menu merges every session's (the front desk's winning a name); a `/` command
   goes to the session whose topic the owner types it in, else whose message it replies to, else to
   the session or role its `session:` or `role:` names, else to the front desk.
 
 The offline rule is built: `offline: hold | front-desk` per bot, and `/teleclaude offline` per
-session (kept in its settings). Presses, votes and app events for an away creator are always held
+session (kept in its settings). Presses, votes and app events for an away origin session are always held
 (`held_messages` keeps them beside messages).
 
 ## Watches
@@ -604,14 +604,14 @@ answer for that project.
 **The session's topic while it is detached.** Telegram can't close a topic in a private chat:
 `closeForumTopic` and `reopenForumTopic` work in forum supergroups only, while private chats with
 topics allow only creating, editing and deleting topics. So the switchboard marks the topic instead.
-Its name gets a 🔴 suffix, as the [runner](headless-wrapper.md) already does, and goes
+Its name gets a 🔴 suffix, as the [runner](headless-runner.md) already does, and goes
 back to 🟢 on reattach. The first message the owner writes there while the session is detached
 gets one short reply in that topic: the session is offline, and what happens to the message (held,
 or passed to the front desk). The detach and the reattach themselves are noted in Status. A group
 forum topic bound to a detached session is closed for real when the bot may manage topics, and
 reopened on reattach; otherwise it gets the same reply.
 
-Button presses, votes and app events for an offline creator are always held. The front desk
+Button presses, votes and app events for an offline origin session are always held. The front desk
 cannot answer for state it does not own.
 
 ## Inter-session messages
@@ -663,7 +663,7 @@ a protocol for other harnesses.
   dropped). The guidance tells the sessions not to answer just to acknowledge, so two sessions
   don't keep answering each other.
 - **Files (later):** `session-send` takes `files` (1 to 10 `{path}` or `{upload}`, at most 50 MB
-  each; no folders). The switchboard copies them at once into a hand-off (`src/sidecar/hand-offs.ts`):
+  each; no folders). The switchboard copies them at once into a hand-off (`src/switchboard/hand-offs.ts`):
   a folder named by a random id, the files under safe names, and its record. The hand-off folder
   is the switchboard's private one (`hand-offs/<bot>` in its data folder) or, for a shared bot,
   `<socket name>.hand-offs` beside the shared socket, made the group's (`0750` folders, `0640`
@@ -741,7 +741,7 @@ protocol, no tunnel to keep up. A TCP listener with a shared secret stays a "lat
   speaks NDJSON over its stdin and stdout. Nothing is installed or kept running on either side;
   ssh's own config (`~/.ssh/config`: ports, jump hosts, `ControlMaster`) applies. ssh's stderr is
   kept, so a failure says what ssh or the relay said.
-- **The relay** (`teleclaude relay <bot>`, `src/wrapper/relay.ts`) runs as the account ssh logged
+- **The relay** (`teleclaude relay <bot>`, `src/runner/relay.ts`) runs as the account ssh logged
   into, with that account's config: the owner's account connects to the switchboard's private socket
   (starting the switchboard if needed), another user's to the shared socket with the file proof, as a
   local session of that user would, but proving itself as a relay (`auth-prove` with `relay`):

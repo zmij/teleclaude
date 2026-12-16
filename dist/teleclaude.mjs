@@ -49,9 +49,9 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
     function isCollection(node) {
       if (node && typeof node === "object")
@@ -75,7 +75,7 @@ var require_identity = __commonJS({
       return false;
     }
     __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar2(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -87,10 +87,10 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap2;
+    exports.isMap = isMap3;
     exports.isNode = isNode;
     exports.isPair = isPair;
-    exports.isScalar = isScalar;
+    exports.isScalar = isScalar2;
     exports.isSeq = isSeq;
   }
 });
@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path18) {
-      const ctrl = callVisitor(key, node, visitor, path18);
+    function visit_(key, node, visitor, path21) {
+      const ctrl = callVisitor(key, node, visitor, path21);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path18, ctrl);
-        return visit_(key, ctrl, visitor, path18);
+        replaceNode(key, path21, ctrl);
+        return visit_(key, ctrl, visitor, path21);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path18 = Object.freeze(path18.concat(node));
+          path21 = Object.freeze(path21.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path18);
+            const ci = visit_(i, node.items[i], visitor, path21);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path18 = Object.freeze(path18.concat(node));
-          const ck = visit_("key", node.key, visitor, path18);
+          path21 = Object.freeze(path21.concat(node));
+          const ck = visit_("key", node.key, visitor, path21);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path18);
+          const cv = visit_("value", node.value, visitor, path21);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path18) {
-      const ctrl = await callVisitor(key, node, visitor, path18);
+    async function visitAsync_(key, node, visitor, path21) {
+      const ctrl = await callVisitor(key, node, visitor, path21);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path18, ctrl);
-        return visitAsync_(key, ctrl, visitor, path18);
+        replaceNode(key, path21, ctrl);
+        return visitAsync_(key, ctrl, visitor, path21);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path18 = Object.freeze(path18.concat(node));
+          path21 = Object.freeze(path21.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path18);
+            const ci = await visitAsync_(i, node.items[i], visitor, path21);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path18 = Object.freeze(path18.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path18);
+          path21 = Object.freeze(path21.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path21);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path18);
+          const cv = await visitAsync_("value", node.value, visitor, path21);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path18) {
+    function callVisitor(key, node, visitor, path21) {
       if (typeof visitor === "function")
-        return visitor(key, node, path18);
+        return visitor(key, node, path21);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path18);
+        return visitor.Map?.(key, node, path21);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path18);
+        return visitor.Seq?.(key, node, path21);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path18);
+        return visitor.Pair?.(key, node, path21);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path18);
+        return visitor.Scalar?.(key, node, path21);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path18);
+        return visitor.Alias?.(key, node, path21);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path18, node) {
-      const parent = path18[path18.length - 1];
+    function replaceNode(key, path21, node) {
+      const parent = path21[path21.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path18, value) {
+    function collectionFromPath(schema, path21, value) {
       let v = value;
-      for (let i = path18.length - 1; i >= 0; --i) {
-        const k = path18[i];
+      for (let i = path21.length - 1; i >= 0; --i) {
+        const k = path21[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path18) => path18 == null || typeof path18 === "object" && !!path18[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path21) => path21 == null || typeof path21 === "object" && !!path21[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path18, value) {
-        if (isEmptyPath(path18))
+      addIn(path21, value) {
+        if (isEmptyPath(path21))
           this.add(value);
         else {
-          const [key, ...rest] = path18;
+          const [key, ...rest] = path21;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path18) {
-        const [key, ...rest] = path18;
+      deleteIn(path21) {
+        const [key, ...rest] = path21;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path18, keepScalar) {
-        const [key, ...rest] = path18;
+      getIn(path21, keepScalar) {
+        const [key, ...rest] = path21;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path18) {
-        const [key, ...rest] = path18;
+      hasIn(path21) {
+        const [key, ...rest] = path21;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path18, value) {
-        const [key, ...rest] = path18;
+      setIn(path21, value) {
+        const [key, ...rest] = path21;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path18, value) {
+      addIn(path21, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path18, value);
+          this.contents.addIn(path21, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path18) {
-        if (Collection.isEmptyPath(path18)) {
+      deleteIn(path21) {
+        if (Collection.isEmptyPath(path21)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path18) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path21) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path18, keepScalar) {
-        if (Collection.isEmptyPath(path18))
+      getIn(path21, keepScalar) {
+        if (Collection.isEmptyPath(path21))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path18, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path21, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path18) {
-        if (Collection.isEmptyPath(path18))
+      hasIn(path21) {
+        if (Collection.isEmptyPath(path21))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path18) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path21) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path18, value) {
-        if (Collection.isEmptyPath(path18)) {
+      setIn(path21, value) {
+        if (Collection.isEmptyPath(path21)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path18), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path21), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path18, value);
+          this.contents.setIn(path21, value);
         }
       }
       /**
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap2 = fc.start.source === "{";
-      const fcName = isMap2 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap3 = fc.start.source === "{";
+      const fcName = isMap3 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap3 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap3 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap2 && !sep && !props.found) {
+        if (!isMap3 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap2 && !props.found && ctx.options.strict) {
+            if (!isMap3 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,7 +4443,7 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap2) {
+          if (isMap3) {
             const map = coll;
             if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap2 ? "}" : "]";
+      const expectedEnd = isMap3 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path18) => {
+    visit.itemAtPath = (cst, path21) => {
       let item = cst;
-      for (const [field, index] of path18) {
+      for (const [field, index] of path21) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path18) => {
-      const parent = visit.itemAtPath(cst, path18.slice(0, -1));
-      const field = path18[path18.length - 1][0];
+    visit.parentCollection = (cst, path21) => {
+      const parent = visit.itemAtPath(cst, path21.slice(0, -1));
+      const field = path21[path21.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path18, item, visitor) {
-      let ctrl = visitor(item, path18);
+    function _visit(path21, item, visitor) {
+      let ctrl = visitor(item, path21);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path18.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path21.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path18);
+            ctrl = ctrl(item, path21);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path18) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path21) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -5782,7 +5782,7 @@ var require_cst = __commonJS({
     var FLOW_END = "";
     var SCALAR = "";
     var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isScalar2 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5868,7 +5868,7 @@ var require_cst = __commonJS({
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
     exports.isCollection = isCollection;
-    exports.isScalar = isScalar;
+    exports.isScalar = isScalar2;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument(source, options = {}) {
+    function parseDocument3(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7436,7 +7436,7 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument, "parseDocument");
+    __name(parseDocument3, "parseDocument");
     function parse5(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
@@ -7444,7 +7444,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument(src, options);
+      const doc = parseDocument3(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log2.warn(doc.options.logLevel, warning));
@@ -7482,7 +7482,7 @@ var require_public_api = __commonJS({
     __name(stringify2, "stringify");
     exports.parse = parse5;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument;
+    exports.parseDocument = parseDocument3;
     exports.stringify = stringify2;
   }
 });
@@ -7539,25 +7539,25 @@ var require_dist = __commonJS({
   }
 });
 
-// src/wrapper/main.ts
-import { execFile as execFile6, spawn as spawn3 } from "node:child_process";
-import { createHash as createHash3, randomBytes } from "node:crypto";
-import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
+// src/runner/main.ts
+import { execFile as execFile7, spawn as spawn3 } from "node:child_process";
+import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
+import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
 import {
-  chmod as chmod5,
-  lstat as lstat4,
+  chmod as chmod6,
+  lstat as lstat6,
   mkdir as mkdir5,
-  open as open6,
-  readdir as readdir3,
-  readFile as readFile7,
+  open as open7,
+  readdir as readdir4,
+  readFile as readFile11,
   realpath as realpath3,
-  rename as rename2,
-  rm as rm6,
-  stat as stat7,
+  rename as rename5,
+  rm as rm8,
+  stat as stat8,
   writeFile as writeFile3
 } from "node:fs/promises";
-import { homedir as homedir4, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path17 from "node:path";
+import { homedir as homedir5, hostname as hostname2, userInfo as userInfo2 } from "node:os";
+import path20 from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 import { setTimeout as delay3 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -7971,8 +7971,8 @@ var BudgetPoller = class {
   }
   async #poll() {
     if (this.#options.source === "claude") {
-      const run3 = this.#options.runClaude ?? runClaude;
-      const output = await run3(
+      const run4 = this.#options.runClaude ?? runClaude;
+      const output = await run4(
         [
           "-p",
           "--safe-mode",
@@ -8526,7 +8526,7 @@ function buildIn(root, manifest) {
 }
 __name(buildIn, "buildIn");
 
-// src/sidecar/lock.ts
+// src/switchboard/lock.ts
 import { open as open2, readFile as readFile2, stat as stat2, unlink as unlink2 } from "node:fs/promises";
 import { connect } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
@@ -8538,8 +8538,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path18, pid) {
-    this.#path = path18;
+  constructor(path21, pid) {
+    this.#path = path21;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -9871,17 +9871,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open7 = stack.pop();
-      if (open7 === void 0 || open7.name !== name2) {
+      const open8 = stack.pop();
+      if (open8 === void 0 || open8.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open7.type === "") {
+      if (open8.type === "") {
         continue;
       }
-      if (!(open7.name === "code" && stack.at(-1)?.name === "pre" && open7.extra.language)) {
-        out.add(open7.type, open7.start, open7.extra);
+      if (!(open8.name === "code" && stack.at(-1)?.name === "pre" && open8.extra.language)) {
+        out.add(open8.type, open8.start, open8.extra);
       } else {
-        stack.at(-1).extra.language = open7.extra.language;
+        stack.at(-1).extra.language = open8.extra.language;
       }
       continue;
     }
@@ -9904,7 +9904,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open7) => open7.type !== "");
+  const unclosed = stack.filter((open8) => open8.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -10440,7 +10440,7 @@ function proofPath(socket, nonce) {
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) {
-    throw new Error("the sidecar sent an invalid challenge");
+    throw new Error("the switchboard sent an invalid challenge");
   }
   const file = proofPath(socket, nonce);
   const handle = await open3(file, "wx", 384);
@@ -10485,7 +10485,7 @@ function shareDirProblems(facts, uid, gid, names = {}) {
   const problems = [];
   if (facts.uid !== uid) {
     problems.push(
-      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+      `belongs to another user (uid ${facts.uid}, not the switchboard's uid ${uid}; the switchboard's user must own it)`
     );
   }
   if (facts.gid !== gid) {
@@ -11157,6 +11157,7 @@ function parseConfigBody(text3, source, managed, options) {
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -11169,11 +11170,11 @@ function parseConfigBody(text3, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "switchboard"
     ],
     source
   );
-  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope = root.switchboard === void 0 ? true : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -11200,6 +11201,7 @@ function parseConfigBody(text3, source, managed, options) {
         const settings2 = withSettings(expectMap2(value, where), where, source, readSettings);
         const bot = settings2.bot;
         const baseOf = /* @__PURE__ */ __name((key) => settings2.keys.has(key) ? settings2.dir : void 0, "baseOf");
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -11207,14 +11209,16 @@ function parseConfigBody(text3, source, managed, options) {
         }
         if (bot.remote !== void 0) {
           if (bot["api-key"] !== void 0) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
@@ -11244,7 +11248,7 @@ function parseConfigBody(text3, source, managed, options) {
             "permission-relay",
             "permission-relay-timeout",
             "budget-alert",
-            "sidecar",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -11259,7 +11263,7 @@ function parseConfigBody(text3, source, managed, options) {
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
             "roles",
             "instructions",
@@ -11338,7 +11342,7 @@ function parseConfigBody(text3, source, managed, options) {
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const runner = bot.runner === void 0 || bot.runner === null ? void 0 : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -11444,14 +11448,14 @@ function parseConfigBody(text3, source, managed, options) {
           ...!dmTopics && { dmTopics: false },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
-          ...wrapper !== void 0 && { wrapper },
+          ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope: bot.switchboard === void 0 ? defaultSwitchboardScope : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -11577,7 +11581,7 @@ function parseCommandEntries(value, where, options = {}) {
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
     const map = spec === null ? {} : expectMap2(spec, at);
@@ -11652,7 +11656,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run3, at) {
+function checkHandlerFiles(dir, run4, at) {
   let info;
   try {
     info = statSync(dir);
@@ -11662,10 +11666,10 @@ function checkHandlerFiles(dir, run3, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run3 !== "string" || run3.trim() === "" || path7.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
+  if (typeof run4 !== "string" || run4.trim() === "" || path7.isAbsolute(run4) || run4.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path7.join(dir, run3.trim());
+  const file = path7.join(dir, run4.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -11675,7 +11679,7 @@ function checkHandlerFiles(dir, run3, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run3.trim();
+  return run4.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -11716,7 +11720,7 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run4 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
@@ -11753,7 +11757,7 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run: run3, args },
+    handler: { type: "code", dir, run: run4, args },
     access: access2,
     limits,
     ...dialog !== void 0 && { dialog }
@@ -11781,7 +11785,7 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path7.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run4 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
@@ -11792,7 +11796,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run: run3, args },
+    handler: { type: "code", dir: handler.dir, run: run4, args },
     access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
@@ -11976,7 +11980,7 @@ function remoteBot(environment, name, remote, extra = {}) {
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -11989,11 +11993,11 @@ function remoteBot(environment, name, remote, extra = {}) {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.runner !== void 0 && { runner: extra.runner },
     ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
@@ -12052,7 +12056,7 @@ function withRemoteFromEnv(config, env = process.env) {
   };
 }
 __name(withRemoteFromEnv, "withRemoteFromEnv");
-function parseSidecar(value, base, where) {
+function parseSwitchboard(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
@@ -12063,7 +12067,7 @@ function parseSidecar(value, base, where) {
   }
   return map.scope;
 }
-__name(parseSidecar, "parseSidecar");
+__name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function githubAccessOf(legacy, extensions, where) {
   const section = extensions?.find((entry) => entry.name === "github");
@@ -13611,8 +13615,37 @@ function resolvePath(value, where, baseDir) {
   return path7.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var WRAPPER_PROGRESS = ["none", "line", "each"];
-var DEFAULT_WRAPPER_STALL = {
+function botSettingsFile(entry, where, source) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return void 0;
+  }
+  const settings2 = entry.settings;
+  if (settings2 === void 0 || settings2 === null) {
+    return void 0;
+  }
+  return resolvePath(
+    settings2,
+    `${where}.settings`,
+    path7.isAbsolute(source) ? path7.dirname(source) : void 0
+  );
+}
+__name(botSettingsFile, "botSettingsFile");
+var RENAMED_KEYS = {
+  sidecar: "switchboard",
+  wrapper: "runner"
+};
+function refuseRenamedKeys(map, keys, where) {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
+      );
+    }
+  }
+}
+__name(refuseRenamedKeys, "refuseRenamedKeys");
+var RUNNER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
   quick: 2 * 6e4,
@@ -13811,17 +13844,17 @@ function parseRolePick(value, where, baseDir) {
   };
 }
 __name(parseRolePick, "parseRolePick");
-function parseWrapperStall(value, where) {
+function parseRunnerStall(value, where) {
   if (value === false) {
     return false;
   }
   if (value === true || value === void 0 || value === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap2(value, where);
   const keys = ["model", "tool", "quick", "background"];
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== void 0) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -13829,13 +13862,13 @@ function parseWrapperStall(value, where) {
   }
   return out;
 }
-__name(parseWrapperStall, "parseWrapperStall");
-function parseWrapper(value, where) {
+__name(parseRunnerStall, "parseRunnerStall");
+function parseRunner(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -13845,10 +13878,10 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
-__name(parseWrapper, "parseWrapper");
+__name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync2(file, "utf8");
@@ -14067,8 +14100,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path18) {
-  return path18.startsWith("/") && path18.length <= 4096 && !path18.includes("\0") && !path18.split("/").includes("..");
+function plainAbsolute(path21) {
+  return path21.startsWith("/") && path21.length <= 4096 && !path21.includes("\0") && !path21.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -14078,11 +14111,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path18 } = where;
-    if (typeof path18 !== "string" || !plainAbsolute(path18)) {
+    const { path: path21 } = where;
+    if (typeof path21 !== "string" || !plainAbsolute(path21)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path18 };
+    folder = { kind: "path", path: path21 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -14175,26 +14208,26 @@ function parseServerMessage(value) {
   if (message.type === "event" && message.event !== null && typeof message.event === "object") {
     return value;
   }
-  throw new ProtocolError("unknown message from sidecar");
+  throw new ProtocolError("unknown message from switchboard");
 }
 __name(parseServerMessage, "parseServerMessage");
 var MAX_DRAFT_ID = 2 ** 31 - 1;
 
 // src/shared/client.ts
-var SidecarError = class extends Error {
+var SwitchboardError = class extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
   code;
   static {
-    __name(this, "SidecarError");
+    __name(this, "SwitchboardError");
   }
-  name = "SidecarError";
+  name = "SwitchboardError";
 };
-var SidecarConnection = class _SidecarConnection {
+var SwitchboardConnection = class _SwitchboardConnection {
   static {
-    __name(this, "SidecarConnection");
+    __name(this, "SwitchboardConnection");
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -14222,9 +14255,9 @@ var SidecarConnection = class _SidecarConnection {
     socket.on("error", this.#onError);
     socket.on("close", this.#onSocketClose);
   }
-  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  /** A connection over a stream that already reaches a switchboard (an SSH relay's stdio). */
   static fromStream(stream) {
-    return new _SidecarConnection(stream);
+    return new _SwitchboardConnection(stream);
   }
   /**
    * Hands the underlying stream over (to relay it, #225 step 13): this
@@ -14241,21 +14274,21 @@ var SidecarConnection = class _SidecarConnection {
     this.#closed = true;
     return this.#socket;
   }
-  /** Connects to a sidecar socket; rejects if nothing is listening there. */
+  /** Connects to a switchboard socket; rejects if nothing is listening there. */
   static connect(socketPath) {
     return new Promise((resolve, reject) => {
       const socket = connect2(socketPath);
       socket.once("connect", () => {
         socket.off("error", reject);
-        resolve(new _SidecarConnection(socket));
+        resolve(new _SwitchboardConnection(socket));
       });
       socket.once("error", reject);
     });
   }
-  /** Sends a request and resolves with the sidecar's reply, or rejects with a {@link SidecarError}. */
+  /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
     if (this.#closed) {
-      return Promise.reject(new Error("connection to the sidecar is closed"));
+      return Promise.reject(new Error("connection to the switchboard is closed"));
     }
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
@@ -14263,7 +14296,7 @@ var SidecarConnection = class _SidecarConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the sidecar pushes (to a registered bridge). */
+  /** Listens for events the switchboard pushes (to a registered bridge). */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -14343,7 +14376,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
-        ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
@@ -14352,7 +14385,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.botSettings !== void 0 && { botSettings: message.botSettings }
       });
     } else {
-      pending.reject(new SidecarError(message.error, message.message));
+      pending.reject(new SwitchboardError(message.error, message.message));
     }
   }
   #onClose() {
@@ -14361,7 +14394,7 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#closed = true;
     for (const { reject } of this.#pending.values()) {
-      reject(new Error("connection to the sidecar closed"));
+      reject(new Error("connection to the switchboard closed"));
     }
     this.#pending.clear();
     for (const listener of this.#closeListeners) {
@@ -14370,18 +14403,93 @@ var SidecarConnection = class _SidecarConnection {
   }
 };
 
-// src/shared/sidecar.ts
-import { rm as rm4 } from "node:fs/promises";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+// src/shared/legacy-names.ts
+import { execFile as execFile3 } from "node:child_process";
+import { lstat as lstat4, readFile as readFile7, rename as rename2 } from "node:fs/promises";
+import path9 from "node:path";
 
-// src/shared/launcher.ts
-import { spawn as nodeSpawn } from "node:child_process";
-import { appendFile, open as open4, stat as stat4 } from "node:fs/promises";
+// src/shared/restart.ts
+import { readFile as readFile6 } from "node:fs/promises";
+var RestartError = class extends Error {
+  static {
+    __name(this, "RestartError");
+  }
+  name = "RestartError";
+};
+async function restartSwitchboard(target, deps) {
+  const timeoutMs = deps.timeoutMs ?? 1e4;
+  const connect5 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
+  const alive = deps.ownProcessAlive ?? ownProcessAlive;
+  const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const pid = await lockPid(target.lock);
+  const exited = /* @__PURE__ */ __name(async () => {
+    const holder = await lockPid(target.lock);
+    return holder === void 0 || holder !== pid || !alive(holder);
+  }, "exited");
+  const waitForExit = /* @__PURE__ */ __name(async () => {
+    for (let waited = 0; waited < timeoutMs; waited += 100) {
+      if (await exited()) {
+        return true;
+      }
+      await sleep(100);
+    }
+    return exited();
+  }, "waitForExit");
+  let reason;
+  try {
+    const connection = await connect5(target.socket);
+    try {
+      await connection.request({
+        type: "shutdown",
+        sessionId: deps.sessionId,
+        ...deps.reason !== void 0 && { reason: deps.reason }
+      });
+    } finally {
+      connection.close();
+    }
+    if (await waitForExit()) {
+      return { stopped: "requested", ...pid !== void 0 && { pid } };
+    }
+    reason = `it did not exit within ${Math.round(timeoutMs / 1e3)} s`;
+  } catch (error) {
+    reason = `it did not answer (${error.message})`;
+  }
+  if (pid === void 0 || !alive(pid)) {
+    if (pid === void 0) {
+      return { stopped: "not-running" };
+    }
+    return { stopped: "requested", pid };
+  }
+  kill(pid, "SIGTERM");
+  if (!await waitForExit()) {
+    throw new RestartError(
+      `the switchboard (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
+    );
+  }
+  return { stopped: "signalled", pid, reason };
+}
+__name(restartSwitchboard, "restartSwitchboard");
+async function lockPid(file) {
+  const text3 = await readFile6(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text3.trim(), 10);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
+}
+__name(lockPid, "lockPid");
+function ownProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+__name(ownProcessAlive, "ownProcessAlive");
 
 // src/shared/scope.ts
 import { existsSync as existsSync2 } from "node:fs";
 import path8 from "node:path";
-var SCOPE_PREFIX = "teleclaude-sidecar-";
+var SCOPE_PREFIX = "teleclaude-switchboard-";
 function escapeUnitName(text3) {
   let out = "";
   const bytes = Buffer.from(text3, "utf8");
@@ -14399,10 +14507,10 @@ function escapeUnitName(text3) {
   return out;
 }
 __name(escapeUnitName, "escapeUnitName");
-function sidecarScopeUnit(bot) {
+function switchboardScopeUnit(bot) {
   return `${SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
 }
-__name(sidecarScopeUnit, "sidecarScopeUnit");
+__name(switchboardScopeUnit, "switchboardScopeUnit");
 var realHost = /* @__PURE__ */ __name(() => ({
   platform: process.platform,
   env: process.env,
@@ -14445,17 +14553,132 @@ function classifyScopeFailure(output) {
 }
 __name(classifyScopeFailure, "classifyScopeFailure");
 
+// src/shared/legacy-names.ts
+var LEGACY_SCOPE_PREFIX = "teleclaude-sidecar-";
+var LEGACY_SCRIPT = /(^|[/\\])sidecar\.mjs$/;
+function legacyScopeUnit(bot) {
+  return `${LEGACY_SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
+}
+__name(legacyScopeUnit, "legacyScopeUnit");
+async function findLegacySidecar(lock, host) {
+  const pid = await lockPid(lock);
+  if (pid === void 0 || pid === process.pid || !host.alive(pid)) {
+    return void 0;
+  }
+  const scope2 = scopeOf(await host.cgroup(pid));
+  const args = await host.commandLine(pid);
+  const runsSidecar = args?.some((arg) => LEGACY_SCRIPT.test(arg)) === true;
+  if (!runsSidecar && scope2 === void 0) {
+    return void 0;
+  }
+  return { pid, ...scope2 !== void 0 && { scope: scope2 } };
+}
+__name(findLegacySidecar, "findLegacySidecar");
+function scopeOf(cgroup) {
+  for (const line of (cgroup ?? "").split("\n")) {
+    const unit = line.trim().split("/").pop();
+    if (unit?.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope")) {
+      return unit;
+    }
+  }
+  return void 0;
+}
+__name(scopeOf, "scopeOf");
+async function stopLegacySidecar(bot, paths, host = realLegacyHost()) {
+  const found = await findLegacySidecar(paths.lock, host);
+  if (found === void 0) {
+    return void 0;
+  }
+  const outcome = await host.stop(paths);
+  const how = outcome.stopped === "signalled" ? `with SIGTERM (${outcome.reason})` : outcome.stopped === "requested" ? "on request" : "(it had exited)";
+  const unit = found.scope ?? legacyScopeUnit(bot);
+  const scopeStopped = (await host.legacyScopes()).includes(unit) && await host.stopScope(unit) ? `; stopped ${unit}` : "";
+  return `stopped the old sidecar of ${bot} (pid ${found.pid}${found.scope === void 0 ? "" : `, ${found.scope}`}) ${how}${scopeStopped}`;
+}
+__name(stopLegacySidecar, "stopLegacySidecar");
+function run2(command, args) {
+  return new Promise((resolve) => {
+    execFile3(
+      command,
+      args,
+      { timeout: 1e4, encoding: "utf8" },
+      (error, stdout) => resolve(error === null ? stdout : void 0)
+    );
+  });
+}
+__name(run2, "run");
+function realLegacyHost() {
+  return {
+    commandLine: /* @__PURE__ */ __name(async (pid) => {
+      if (process.platform === "linux") {
+        const raw = await readFile7(`/proc/${pid}/cmdline`, "utf8").catch(() => void 0);
+        return raw?.split("\0").filter((arg) => arg !== "");
+      }
+      const out = await run2("ps", ["-o", "command=", "-p", String(pid)]);
+      return out?.trim().split(/\s+/);
+    }, "commandLine"),
+    cgroup: /* @__PURE__ */ __name((pid) => process.platform === "linux" ? readFile7(`/proc/${pid}/cgroup`, "utf8").catch(() => void 0) : Promise.resolve(void 0), "cgroup"),
+    alive: ownProcessAlive,
+    stopScope: /* @__PURE__ */ __name(async (unit) => process.platform === "linux" && await run2("systemctl", ["--user", "stop", "--", unit]) !== void 0, "stopScope"),
+    legacyScopes: /* @__PURE__ */ __name(async () => {
+      if (process.platform !== "linux") {
+        return [];
+      }
+      const out = await run2("systemctl", [
+        "--user",
+        "list-units",
+        "--type=scope",
+        "--all",
+        "--plain",
+        "--no-legend",
+        "--",
+        `${LEGACY_SCOPE_PREFIX}*`
+      ]);
+      return (out ?? "").split("\n").map((line) => line.trim().split(/\s+/)[0] ?? "").filter((unit) => unit.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope"));
+    }, "legacyScopes"),
+    stop: /* @__PURE__ */ __name((target) => restartSwitchboard(target, {
+      sessionId: "switchboard",
+      reason: "replaced by the switchboard (the sidecar's new name)"
+    }), "stop")
+  };
+}
+__name(realLegacyHost, "realLegacyHost");
+var LEGACY_UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
+function legacyStateFile(file) {
+  const base = path9.basename(file);
+  return base.startsWith("runner-") ? path9.join(path9.dirname(file), `wrapper-${base.slice(7)}`) : void 0;
+}
+__name(legacyStateFile, "legacyStateFile");
+async function adoptLegacyStateFile(file) {
+  const old = legacyStateFile(file);
+  if (old === void 0 || await lstat4(file).catch(() => void 0) !== void 0) {
+    return false;
+  }
+  if ((await lstat4(old).catch(() => void 0))?.isFile() !== true) {
+    return false;
+  }
+  await rename2(old, file);
+  return true;
+}
+__name(adoptLegacyStateFile, "adoptLegacyStateFile");
+
+// src/shared/switchboard.ts
+import { appendFile as appendFile2, rm as rm4 } from "node:fs/promises";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
 // src/shared/launcher.ts
+import { spawn as nodeSpawn } from "node:child_process";
+import { appendFile, open as open4, stat as stat4 } from "node:fs/promises";
 async function connectOrStart(options) {
   try {
     return await options.connect();
   } catch {
   }
   if (options.command[0] === void 0) {
-    throw new Error("no sidecar command given");
+    throw new Error("no switchboard command given");
   }
   const spawn4 = options.spawn ?? nodeSpawn;
-  const what = options.what ?? "the sidecar";
+  const what = options.what ?? "the switchboard";
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
@@ -14559,57 +14782,6 @@ __name(readFrom, "readFrom");
 var import_yaml3 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
-// src/shared/sidecar-env.ts
-var NAMES = /* @__PURE__ */ new Set([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "LANG",
-  "LANGUAGE",
-  "TZ",
-  "TMPDIR",
-  // systemd-run reaches the user manager through it.
-  "DBUS_SESSION_BUS_ADDRESS",
-  "OTEL_SERVICE_NAME",
-  "OTEL_RESOURCE_ATTRIBUTES",
-  // The network as the user set it up: Telegram, and pip for transcription.
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "ALL_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-  "all_proxy",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "NODE_EXTRA_CA_CERTS",
-  "REQUESTS_CA_BUNDLE",
-  // The transcriber's GPU choice.
-  "CUDA_VISIBLE_DEVICES"
-]);
-var PREFIXES = ["XDG_", "LC_", "TELECLAUDE_", "PIP_", "HF_"];
-var EXCLUDED = /* @__PURE__ */ new Set([
-  // Set by the sidecar for its own re-launch.
-  "TELECLAUDE_DETACHED",
-  // A personal access token; models are public.
-  "HF_TOKEN"
-]);
-function sidecarEnv(env = process.env) {
-  const out = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (value === void 0 || EXCLUDED.has(name)) {
-      continue;
-    }
-    if (NAMES.has(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      out[name] = value;
-    }
-  }
-  return out;
-}
-__name(sidecarEnv, "sidecarEnv");
-
 // src/shared/ssh-relay.ts
 import { spawn as spawn2 } from "node:child_process";
 import { hostname, userInfo } from "node:os";
@@ -14646,19 +14818,19 @@ async function connectOverSsh(ssh, bot, deps = {}) {
       child.kill();
     }
   });
-  const connection = SidecarConnection.fromStream(stream);
+  const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
     await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
   } catch (error) {
     connection.close();
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       throw error;
     }
     const code = await Promise.race([exited, delay2(2e3).then(() => void 0)]);
     const why = errors.trim().split("\n").filter(Boolean).slice(-3).join("; ");
     throw new Error(
-      `ssh ${ssh.destination} could not reach the sidecar${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
+      `ssh ${ssh.destination} could not reach the switchboard${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
     );
   }
   return connection;
@@ -14669,7 +14841,58 @@ function delay2(ms) {
 }
 __name(delay2, "delay");
 
-// src/shared/sidecar.ts
+// src/shared/switchboard-env.ts
+var NAMES = /* @__PURE__ */ new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "LANG",
+  "LANGUAGE",
+  "TZ",
+  "TMPDIR",
+  // systemd-run reaches the user manager through it.
+  "DBUS_SESSION_BUS_ADDRESS",
+  "OTEL_SERVICE_NAME",
+  "OTEL_RESOURCE_ATTRIBUTES",
+  // The network as the user set it up: Telegram, and pip for transcription.
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "REQUESTS_CA_BUNDLE",
+  // The transcriber's GPU choice.
+  "CUDA_VISIBLE_DEVICES"
+]);
+var PREFIXES = ["XDG_", "LC_", "TELECLAUDE_", "PIP_", "HF_"];
+var EXCLUDED = /* @__PURE__ */ new Set([
+  // Set by the switchboard for its own re-launch.
+  "TELECLAUDE_DETACHED",
+  // A personal access token; models are public.
+  "HF_TOKEN"
+]);
+function switchboardEnv(env = process.env) {
+  const out = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === void 0 || EXCLUDED.has(name)) {
+      continue;
+    }
+    if (NAMES.has(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+__name(switchboardEnv, "switchboardEnv");
+
+// src/shared/switchboard.ts
 async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -14700,7 +14923,7 @@ async function connectToBot(bot, deps = {}) {
     return connectOverSsh(bot.remote.ssh, bot.name, deps);
   }
   const socket = targetPaths(bot).socket;
-  const connection = await SidecarConnection.connect(socket);
+  const connection = await SwitchboardConnection.connect(socket);
   if (bot.remote !== void 0) {
     try {
       await proveUser(connection, socket, deps.relay === true);
@@ -14716,7 +14939,7 @@ async function proveUser(connection, socket, relay2 = false) {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === void 0) {
-    throw new Error("the sidecar sent no challenge");
+    throw new Error("the switchboard sent no challenge");
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
@@ -14726,7 +14949,7 @@ async function proveUser(connection, socket, relay2 = false) {
       ...relay2 && { relay: true }
     });
     if (principal === void 0) {
-      throw new Error("the sidecar did not say who this is");
+      throw new Error("the switchboard did not say who this is");
     }
     return principal.user;
   } finally {
@@ -14749,26 +14972,37 @@ function namedBot(config, name) {
   return bot;
 }
 __name(namedBot, "namedBot");
-function sidecarScript() {
-  return fileURLToPath2(new URL("./sidecar.mjs", import.meta.url));
+function switchboardScript() {
+  return fileURLToPath2(new URL("./switchboard.mjs", import.meta.url));
 }
-__name(sidecarScript, "sidecarScript");
-function connectOrStartSidecar(target) {
+__name(switchboardScript, "switchboardScript");
+async function connectOrStartSwitchboard(target) {
   if (target.bot.remote !== void 0) {
     return connectToBot(target.bot);
   }
-  const useScope = target.bot.sidecarScope && canUseScope();
+  const replaced = await stopLegacySidecar(target.bot.name, target.paths).catch(
+    (error) => `could not stop the old sidecar of ${target.bot.name}: ${error.message}`
+  );
+  if (replaced !== void 0) {
+    await appendFile2(
+      target.paths.log,
+      `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${replaced}
+`,
+      { mode: 384 }
+    ).catch(() => void 0);
+  }
+  const useScope = target.bot.switchboardScope && canUseScope();
   return connectOrStart({
-    connect: /* @__PURE__ */ __name(() => SidecarConnection.connect(target.paths.socket), "connect"),
-    command: [process.execPath, "--no-deprecation", sidecarScript(), "--bot", target.bot.name],
+    connect: /* @__PURE__ */ __name(() => SwitchboardConnection.connect(target.paths.socket), "connect"),
+    command: [process.execPath, "--no-deprecation", switchboardScript(), "--bot", target.bot.name],
     logPath: target.paths.log,
-    env: sidecarEnv(),
-    ...useScope && { scopeUnit: sidecarScopeUnit(target.bot.name) }
+    env: switchboardEnv(),
+    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) }
   });
 }
-__name(connectOrStartSidecar, "connectOrStartSidecar");
+__name(connectOrStartSwitchboard, "connectOrStartSwitchboard");
 
-// src/wrapper/custody.ts
+// src/runner/custody.ts
 import { connect as connect3 } from "node:net";
 var CUSTODIAN_SCOPE = "teleclaude-custodian.scope";
 var REQUEST_TIMEOUT_MS = 1e4;
@@ -14839,7 +15073,7 @@ function keyWarning(plan, env, warned) {
   const names = keys.join(" and ");
   return {
     condition,
-    text: `\u26A0 Setup: this session runs on the custody plan ${plan}, but ${names} ${keys.length === 1 ? "is" : "are"} set in the wrapper's environment (its service or the shell that started it), and claude takes ${keys.length === 1 ? "it" : "them"} over the plan's token: the session doesn't run on ${plan}. Remove ${keys.length === 1 ? "it" : "them"} from the wrapper's environment to use the plan.`
+    text: `\u26A0 Setup: this session runs on the custody plan ${plan}, but ${names} ${keys.length === 1 ? "is" : "are"} set in the runner's environment (its service or the shell that started it), and claude takes ${keys.length === 1 ? "it" : "them"} over the plan's token: the session doesn't run on ${plan}. Remove ${keys.length === 1 ? "it" : "them"} from the runner's environment to use the plan.`
   };
 }
 __name(keyWarning, "keyWarning");
@@ -14908,7 +15142,7 @@ async function askCustodian(request, options) {
     connect: /* @__PURE__ */ __name(() => connectSocket(paths.socket), "connect"),
     command: [process.execPath, "--no-deprecation", options.script, "custodian", "run"],
     logPath: paths.log,
-    env: sidecarEnv(),
+    env: switchboardEnv(),
     what: "the custodian",
     ...canUseScope() && { scopeUnit: CUSTODIAN_SCOPE }
   }) : await connectSocket(paths.socket);
@@ -14964,7 +15198,7 @@ var CustodianClient = class {
     if (theirs === deps.version) {
       return;
     }
-    deps.log(`the custodian runs ${theirs}, this wrapper ${deps.version}: restarting it`);
+    deps.log(`the custodian runs ${theirs}, this runner ${deps.version}: restarting it`);
     try {
       const stopped = await deps.ask({ id: nextId++, type: "stop" }, false);
       if (!stopped.ok) {
@@ -15010,7 +15244,7 @@ async function custodian(action, deps) {
       return 0;
     }
     deps.out(`the custodian isn't running (${error.message})`);
-    deps.out("a wrapper whose config has custody: starts it");
+    deps.out("a runner whose config has custody: starts it");
     return 1;
   }
   if (!reply.ok) {
@@ -15045,21 +15279,21 @@ function planLine(plan) {
 }
 __name(planLine, "planLine");
 
-// src/wrapper/harness-args.ts
+// src/runner/harness-args.ts
 var OWNED_FLAGS = /* @__PURE__ */ new Map([
-  ["-p", "the wrapper runs claude headless (-p) itself"],
-  ["--print", "the wrapper runs claude headless (-p) itself"],
-  ["--input-format", "the wrapper talks to claude in stream-json"],
-  ["--output-format", "the wrapper reads claude's stream-json"],
-  ["--verbose", "the wrapper needs claude's every event"],
-  ["--include-partial-messages", "the wrapper sets it for the live draft"],
-  ["--permission-prompt-tool", "the wrapper answers claude's permission prompts"],
-  ["--append-system-prompt", "the wrapper tells the session it is wrapped"],
-  ["-r", "the wrapper resumes the session itself"],
-  ["--resume", "the wrapper resumes the session itself"],
-  ["-c", "the wrapper resumes the session itself"],
-  ["--continue", "the wrapper resumes the session itself"],
-  ["--session-id", "the wrapper keeps the session's id itself"]
+  ["-p", "the runner runs claude headless (-p) itself"],
+  ["--print", "the runner runs claude headless (-p) itself"],
+  ["--input-format", "the runner talks to claude in stream-json"],
+  ["--output-format", "the runner reads claude's stream-json"],
+  ["--verbose", "the runner needs claude's every event"],
+  ["--include-partial-messages", "the runner sets it for the live draft"],
+  ["--permission-prompt-tool", "the runner answers claude's permission prompts"],
+  ["--append-system-prompt", "the runner tells the session it runs under the runner"],
+  ["-r", "the runner resumes the session itself"],
+  ["--resume", "the runner resumes the session itself"],
+  ["-c", "the runner resumes the session itself"],
+  ["--continue", "the runner resumes the session itself"],
+  ["--session-id", "the runner keeps the session's id itself"]
 ]);
 function flagName(arg) {
   if (!arg.startsWith("-") || arg === "-" || /^-\d/.test(arg)) {
@@ -15112,11 +15346,502 @@ function withoutFlags(args, drop) {
 }
 __name(withoutFlags, "withoutFlags");
 
-// src/wrapper/proxy.ts
-import path10 from "node:path";
+// src/runner/migrate.ts
+var import_yaml5 = __toESM(require_dist(), 1);
+import { readFileSync as readFileSync3 } from "node:fs";
+import { lstat as lstat5, readdir, readFile as readFile9, rename as rename4, rm as rm6 } from "node:fs/promises";
+import { connect as connect4 } from "node:net";
+import { homedir as homedir3 } from "node:os";
+import path11 from "node:path";
 
-// src/wrapper/service.ts
-import path9 from "node:path";
+// src/shared/config-edit.ts
+var import_yaml4 = __toESM(require_dist(), 1);
+import { randomBytes } from "node:crypto";
+import { chmod as chmod4, open as open5, readFile as readFile8, rename as rename3, rm as rm5, stat as stat5 } from "node:fs/promises";
+import path10 from "node:path";
+var ConfigEditError = class extends Error {
+  static {
+    __name(this, "ConfigEditError");
+  }
+};
+function backupStamp(ms) {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
+}
+__name(backupStamp, "backupStamp");
+async function replaceFile(file, text3, mode) {
+  const temp = path10.join(
+    path10.dirname(file),
+    `.${path10.basename(file)}.${randomBytes(6).toString("hex")}.tmp`
+  );
+  const handle = await open5(temp, "wx", 384);
+  try {
+    await handle.writeFile(text3, "utf8");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    await chmod4(temp, mode & 511);
+    await rename3(temp, file);
+  } catch (error) {
+    await rm5(temp, { force: true });
+    throw error;
+  }
+}
+__name(replaceFile, "replaceFile");
+async function writeExclusive(file, text3) {
+  const handle = await open5(file, "wx", 384);
+  try {
+    await handle.writeFile(text3, "utf8");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+__name(writeExclusive, "writeExclusive");
+async function writeConfigEdit(input) {
+  const { file, original, mode, text: text3 } = input;
+  const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
+  try {
+    await writeExclusive(backup, original);
+  } catch (error) {
+    throw new ConfigEditError(
+      `couldn't write the backup ${backup}: ${error.code ?? error.message}`
+    );
+  }
+  await replaceFile(file, text3, mode);
+  try {
+    input.check(await (input.readBack ?? ((f) => readFile8(f, "utf8")))(file));
+  } catch (error) {
+    await replaceFile(file, original, mode);
+    throw new ConfigEditError(
+      `${error.message}; the config was put back from ${backup}`
+    );
+  }
+  return backup;
+}
+__name(writeConfigEdit, "writeConfigEdit");
+
+// src/runner/migrate.ts
+var MIGRATE_USAGE = `Usage:
+  teleclaude migrate [--dry-run] [--no-stop] [--config <runner config>]... [<runner config or folder>]...
+
+Brings configs and processes left by releases before the rename of the sidecar to the
+switchboard and the wrapper to the runner up to date, and says what it changed:
+  - renames sidecar: to switchboard: (at the top and in a bot's section) and a bot's
+    wrapper: to runner:, in the central config, managed-bots.yaml and every bot's settings
+    file; comments and layout stay, and a backup (<file>.bak-<time>) is written first;
+  - checks the runner configs named (a file, or a folder with .teleclaude.yaml) and those
+    of the central config's projects;
+  - renames the runner's state files (wrapper-*.json to runner-*.json);
+  - stops a sidecar still running for a configured bot and any teleclaude-sidecar-*.scope
+    left, and removes a stale lock or socket.
+
+Options:
+  --dry-run          show what would change; write and stop nothing
+  --no-stop          leave running processes alone (the configs and state files only)
+  --config <path>    a runner config to check (repeatable), as teleclaude run --config takes it
+
+Running it again changes nothing.`;
+function parseMigrateArgs(argv) {
+  const args = { dryRun: false, stop: true, runnerConfigs: [] };
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help", usage: MIGRATE_USAGE };
+    }
+    if (arg === "--dry-run") {
+      args.dryRun = true;
+    } else if (arg === "--no-stop") {
+      args.stop = false;
+    } else if (arg === "--config" || arg.startsWith("--config=")) {
+      const value = arg === "--config" ? argv[++index] : arg.slice("--config=".length);
+      if (value === void 0 || value === "") {
+        return { kind: "error", message: "--config takes a path", usage: MIGRATE_USAGE };
+      }
+      args.runnerConfigs.push(value);
+    } else if (arg.startsWith("-")) {
+      return { kind: "error", message: `unknown option ${arg}`, usage: MIGRATE_USAGE };
+    } else {
+      args.runnerConfigs.push(arg);
+    }
+  }
+  return { kind: "migrate", migrate: args };
+}
+__name(parseMigrateArgs, "parseMigrateArgs");
+var BOT_SECTIONS = ["telegram", "telegram-test"];
+var BOT_KEYS = BOT_SECTIONS.flatMap((section) => [
+  { at: [section, "*"], from: "sidecar", to: "switchboard" },
+  { at: [section, "*"], from: "wrapper", to: "runner" }
+]);
+var CENTRAL_KEYS = [
+  { at: [], from: "sidecar", to: "switchboard" },
+  ...BOT_KEYS
+];
+var MANAGED_KEYS2 = BOT_KEYS;
+var SETTINGS_KEYS = [
+  { at: [], from: "sidecar", to: "switchboard" },
+  { at: [], from: "wrapper", to: "runner" }
+];
+var RUNNER_CONFIG_KEYS = [];
+function renameKeys(text3, renames, file) {
+  const doc = (0, import_yaml5.parseDocument)(text3);
+  if (doc.errors.length > 0) {
+    throw new ConfigEditError(`${file} has YAML errors; fix them first`);
+  }
+  const edits = [];
+  for (const rename6 of renames) {
+    for (const { map, at } of mapsAt(doc.contents, rename6.at, [])) {
+      for (const pair of map.items) {
+        const key = pair.key;
+        if (!(0, import_yaml5.isScalar)(key) || key.value !== rename6.from || !key.range) {
+          continue;
+        }
+        const where = [...at, rename6.to].join(".");
+        if (map.items.some((other) => (0, import_yaml5.isScalar)(other.key) && other.key.value === rename6.to)) {
+          throw new ConfigEditError(
+            `${file}: both ${[...at, rename6.from].join(".")} and ${where} are set; merge them by hand`
+          );
+        }
+        const [start, end] = key.range;
+        edits.push({
+          start,
+          end,
+          to: rename6.to,
+          change: { path: where, from: rename6.from, line: lineOf(text3, start) }
+        });
+      }
+    }
+  }
+  edits.sort((a, b) => b.start - a.start);
+  let out = text3;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.to + out.slice(edit.end);
+  }
+  return { text: out, changes: edits.map((edit) => edit.change).reverse() };
+}
+__name(renameKeys, "renameKeys");
+function mapsAt(node, at, where) {
+  if (!(0, import_yaml5.isMap)(node)) {
+    return [];
+  }
+  if (at.length === 0) {
+    return [{ map: node, at: where }];
+  }
+  const [head, ...rest] = at;
+  return node.items.flatMap((pair) => {
+    if (!(0, import_yaml5.isScalar)(pair.key) || typeof pair.key.value !== "string") {
+      return [];
+    }
+    if (head !== "*" && pair.key.value !== head) {
+      return [];
+    }
+    return mapsAt(pair.value, rest, [...where, pair.key.value]);
+  });
+}
+__name(mapsAt, "mapsAt");
+function lineOf(text3, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i++) {
+    if (text3.charCodeAt(i) === 10) {
+      line++;
+    }
+  }
+  return line;
+}
+__name(lineOf, "lineOf");
+async function migrate(args, deps) {
+  const { out, err } = deps;
+  const dry = args.dryRun;
+  let failed = false;
+  const fail = /* @__PURE__ */ __name((line) => {
+    failed = true;
+    err(`teleclaude migrate: ${line}`);
+  }, "fail");
+  if (dry) {
+    out("Dry run: nothing is written or stopped.");
+  }
+  const central = defaultConfigPath(deps.env);
+  const managed = managedBotsPath(central);
+  const centralText = await readFile9(central, "utf8").catch(() => void 0);
+  const managedText = await readFile9(managed, "utf8").catch(() => void 0);
+  if (centralText === void 0) {
+    out(`${central}: no central config`);
+  }
+  const targets = [];
+  const bots = [];
+  const projects = [];
+  if (centralText !== void 0) {
+    targets.push({ file: central, label: "central config", renames: CENTRAL_KEYS });
+  }
+  if (managedText !== void 0) {
+    targets.push({ file: managed, label: "managed bots", renames: MANAGED_KEYS2 });
+  }
+  for (const [text3, source] of [
+    [centralText, central],
+    [managedText, managed]
+  ]) {
+    const root = plainYaml(text3);
+    if (root === void 0) {
+      continue;
+    }
+    for (const section of BOT_SECTIONS) {
+      const entries = root[section];
+      if (entries === null || typeof entries !== "object" || Array.isArray(entries)) {
+        continue;
+      }
+      for (const [name, entry] of Object.entries(entries)) {
+        const environment = section === "telegram-test" ? "test" : "production";
+        bots.push({
+          environment,
+          name,
+          remote: typeof entry === "object" && entry !== null && "remote" in entry
+        });
+        let settings2;
+        try {
+          settings2 = botSettingsFile(entry, `${section}.${name}`, source);
+        } catch (error) {
+          fail(`${source}: ${section}.${name}.settings: ${error.message}`);
+        }
+        if (settings2 !== void 0 && !targets.some((t) => t.file === settings2)) {
+          targets.push({
+            file: settings2,
+            label: `settings of ${canonicalBotName(environment, name)}`,
+            renames: SETTINGS_KEYS
+          });
+        }
+      }
+    }
+    const listed = root.projects;
+    if (source === central && listed !== null && typeof listed === "object") {
+      for (const dir of Object.keys(listed)) {
+        projects.push(expandHome2(dir, deps.home));
+      }
+    }
+  }
+  for (const given of args.runnerConfigs) {
+    const resolved2 = path11.resolve(expandHome2(given, deps.home));
+    const info = await lstat5(resolved2).catch(() => void 0);
+    const file = info?.isDirectory() === true ? path11.join(resolved2, ".teleclaude.yaml") : resolved2;
+    if (await lstat5(file).catch(() => void 0) === void 0) {
+      fail(`${file}: no such runner config`);
+      continue;
+    }
+    addRunnerConfig(targets, file);
+  }
+  for (const dir of projects) {
+    const file = path11.join(dir, ".teleclaude.yaml");
+    if ((await lstat5(file).catch(() => void 0))?.isFile() === true) {
+      addRunnerConfig(targets, file);
+    }
+  }
+  const migrated = /* @__PURE__ */ new Map();
+  for (const target of targets) {
+    let text3;
+    try {
+      text3 = await readFile9(target.file, "utf8");
+    } catch (error) {
+      fail(
+        `${target.file} (${target.label}): ${error.code ?? error.message}`
+      );
+      continue;
+    }
+    let result;
+    try {
+      result = renameKeys(text3, target.renames, target.file);
+    } catch (error) {
+      fail(error.message);
+      continue;
+    }
+    if (result.changes.length === 0) {
+      out(`${target.file} (${target.label}): nothing to change`);
+      continue;
+    }
+    migrated.set(target.file, result.text);
+    const changes = result.changes.map((c) => `${c.from} \u2192 ${c.path} (line ${c.line})`).join("; ");
+    if (dry) {
+      out(`${target.file} (${target.label}): would rename ${changes}`);
+      continue;
+    }
+    try {
+      const backup = await writeConfigEdit({
+        file: target.file,
+        original: text3,
+        mode: (await lstat5(target.file)).mode,
+        text: result.text,
+        check: /* @__PURE__ */ __name((written) => {
+          if (renameKeys(written, target.renames, target.file).changes.length > 0) {
+            throw new ConfigEditError("the old keys are still there");
+          }
+        }, "check"),
+        ...deps.now !== void 0 && { now: deps.now }
+      });
+      out(`${target.file} (${target.label}): renamed ${changes}; backup ${backup}`);
+    } catch (error) {
+      fail(`${target.file}: ${error.message}`);
+    }
+  }
+  const newCentral = migrated.get(central) ?? centralText;
+  if (newCentral !== void 0) {
+    try {
+      const newManaged = migrated.get(managed) ?? managedText;
+      const config = parseConfig(
+        newCentral,
+        central,
+        newManaged === void 0 ? void 0 : { text: newManaged, source: managed },
+        { readFile: /* @__PURE__ */ __name((file) => migrated.get(file) ?? readFileSync3(file, "utf8"), "readFile") }
+      );
+      for (const [name, reason] of config.invalidBots ?? []) {
+        out(`note: bot ${name} is still set aside: ${reason}`);
+      }
+    } catch (error) {
+      out(
+        `note: the config doesn't load ${dry ? "even then" : "yet"}: ${error.message}`
+      );
+    }
+  }
+  const stateDir = path11.join(deps.home, ".local", "state", "teleclaude");
+  for (const name of (await readdir(stateDir).catch(() => [])).sort()) {
+    const match = /^wrapper-(.+\.json)$/.exec(name);
+    if (match === null) {
+      continue;
+    }
+    const from = path11.join(stateDir, name);
+    const to = path11.join(stateDir, `runner-${match[1]}`);
+    if (await lstat5(to).catch(() => void 0) !== void 0) {
+      out(`${from}: left alone, ${path11.basename(to)} is there already`);
+      continue;
+    }
+    if (dry) {
+      out(`${from}: would rename to ${path11.basename(to)}`);
+      continue;
+    }
+    try {
+      await rename4(from, to);
+      out(`${from}: renamed to ${path11.basename(to)}`);
+    } catch (error) {
+      fail(`${from}: ${error.code ?? error.message}`);
+    }
+  }
+  if (!args.stop) {
+    out("Running processes left alone (--no-stop).");
+    return failed ? 1 : 0;
+  }
+  const host = deps.host ?? realLegacyHost();
+  const runtime = deps.runtimeDir ?? runtimeDir(deps.env);
+  const serving = deps.serving ?? socketServes;
+  for (const bot of bots) {
+    if (bot.remote) {
+      continue;
+    }
+    const name = canonicalBotName(bot.environment, bot.name);
+    const paths = botPaths(botFileKey(bot.environment, bot.name), runtime);
+    try {
+      if (dry) {
+        const found = await findLegacySidecar(paths.lock, host);
+        if (found !== void 0) {
+          out(`would stop the old sidecar of ${name} (pid ${found.pid})`);
+        }
+      } else {
+        const stopped = await stopLegacySidecar(name, paths, host);
+        if (stopped !== void 0) {
+          out(stopped);
+        }
+      }
+    } catch (error) {
+      fail(`the old sidecar of ${name}: ${error.message}`);
+    }
+    await removeStale(name, paths, { dry, host, serving, out });
+  }
+  for (const unit of await host.legacyScopes()) {
+    if (dry) {
+      out(`would stop ${unit}`);
+    } else if (await host.stopScope(unit)) {
+      out(`stopped ${unit}`);
+    } else {
+      fail(`could not stop ${unit}; stop it with systemctl --user stop '${unit}'`);
+    }
+  }
+  if (!failed) {
+    out(dry ? "Dry run done." : "Done.");
+  }
+  return failed ? 1 : 0;
+}
+__name(migrate, "migrate");
+function addRunnerConfig(targets, file) {
+  if (!targets.some((target) => target.file === file)) {
+    targets.push({ file, label: "runner config", renames: RUNNER_CONFIG_KEYS });
+  }
+}
+__name(addRunnerConfig, "addRunnerConfig");
+async function removeStale(name, paths, ctx) {
+  const lockThere = await lstat5(paths.lock).catch(() => void 0) !== void 0;
+  const pid = lockThere ? await lockPid(paths.lock) : void 0;
+  const staleLock = lockThere && pid !== void 0 && !ctx.host.alive(pid);
+  if (staleLock) {
+    if (!ctx.dry) {
+      await rm6(paths.lock, { force: true });
+    }
+    ctx.out(
+      `${ctx.dry ? "would remove" : "removed"} the stale lock of ${name} (pid ${pid} is gone)`
+    );
+  }
+  const socketThere = await lstat5(paths.socket).catch(() => void 0) !== void 0;
+  if (socketThere && (!lockThere || staleLock) && !await ctx.serving(paths.socket)) {
+    if (!ctx.dry) {
+      await rm6(paths.socket, { force: true });
+    }
+    ctx.out(`${ctx.dry ? "would remove" : "removed"} the stale socket of ${name}`);
+  }
+}
+__name(removeStale, "removeStale");
+function socketServes(socket) {
+  return new Promise((resolve) => {
+    const connection = connect4(socket);
+    const done = /* @__PURE__ */ __name((serving) => {
+      clearTimeout(timer);
+      connection.destroy();
+      resolve(serving);
+    }, "done");
+    const timer = setTimeout(() => done(false), 500);
+    connection.once("connect", () => done(true));
+    connection.once("error", () => done(false));
+  });
+}
+__name(socketServes, "socketServes");
+function plainYaml(text3) {
+  if (text3 === void 0) {
+    return void 0;
+  }
+  try {
+    const value = (0, import_yaml5.parseDocument)(text3).toJS();
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(plainYaml, "plainYaml");
+function expandHome2(file, home) {
+  return file === "~" || file.startsWith("~/") ? path11.join(home, file.slice(1)) : file;
+}
+__name(expandHome2, "expandHome");
+function migrateDeps() {
+  return {
+    env: process.env,
+    home: homedir3(),
+    out: /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
+`), "out"),
+    err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
+`), "err")
+  };
+}
+__name(migrateDeps, "migrateDeps");
+
+// src/runner/proxy.ts
+import path13 from "node:path";
+
+// src/runner/service.ts
+import path12 from "node:path";
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
 var PROXY_SERVICE_NAME = "proxy";
 var SERVICE_MARKER = "written by teleclaude service install";
@@ -15128,7 +15853,7 @@ function validServiceName(name) {
 }
 __name(validServiceName, "validServiceName");
 function serviceNameOf(folder) {
-  const base = path9.basename(path9.resolve(folder));
+  const base = path12.basename(path12.resolve(folder));
   const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
   return cleaned === "" ? "session" : cleaned;
 }
@@ -15138,7 +15863,7 @@ function systemdUnitName(name) {
 }
 __name(systemdUnitName, "systemdUnitName");
 function systemdUnitPath(home, name) {
-  return path9.join(home, ".config", "systemd", "user", systemdUnitName(name));
+  return path12.join(home, ".config", "systemd", "user", systemdUnitName(name));
 }
 __name(systemdUnitPath, "systemdUnitPath");
 function launchdLabel(name) {
@@ -15146,14 +15871,14 @@ function launchdLabel(name) {
 }
 __name(launchdLabel, "launchdLabel");
 function launchdPlistPath(home, name) {
-  return path9.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
+  return path12.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
 }
 __name(launchdPlistPath, "launchdPlistPath");
 function launchdLogs(home, name) {
-  const dir = path9.join(home, "Library", "Logs");
+  const dir = path12.join(home, "Library", "Logs");
   return {
-    out: path9.join(dir, `teleclaude-${name}.out.log`),
-    err: path9.join(dir, `teleclaude-${name}.err.log`)
+    out: path12.join(dir, `teleclaude-${name}.out.log`),
+    err: path12.join(dir, `teleclaude-${name}.err.log`)
   };
 }
 __name(launchdLogs, "launchdLogs");
@@ -15202,7 +15927,7 @@ function systemdUnit(spec) {
     `WorkingDirectory=${systemdLiteral(spec.workingDir)}`,
     ...spec.env.map(([key, value]) => systemdEnvironment(key, value)),
     `ExecStart=${spec.command.map(systemdWord).join(" ")}`,
-    // The wrapper exits by itself only when stopped (0) or broken; either way
+    // The runner exits by itself only when stopped (0) or broken; either way
     // on-failure is what the tested units use, and `always` would fight `stop`.
     "Restart=on-failure",
     "RestartSec=15",
@@ -15260,20 +15985,20 @@ function launchdPlist(spec) {
 }
 __name(launchdPlist, "launchdPlist");
 function servicePathCandidates(home, platform) {
-  const local = path9.join(home, ".local", "bin");
+  const local = path12.join(home, ".local", "bin");
   return platform === "darwin" ? [local, "/opt/homebrew/bin", "/usr/local/bin"] : [local, "/usr/local/bin"];
 }
 __name(servicePathCandidates, "servicePathCandidates");
 var SYSTEM_PATH_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 function servicePath(options) {
-  const pluginsDir = path9.join(options.home, ".claude", "plugins");
+  const pluginsDir = path12.join(options.home, ".claude", "plugins");
   const entries = [];
   const add = /* @__PURE__ */ __name((entry) => {
-    if (entry === void 0 || entry === "" || !path9.isAbsolute(entry)) {
+    if (entry === void 0 || entry === "" || !path12.isAbsolute(entry)) {
       return;
     }
-    const normal = path9.resolve(entry);
-    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path9.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
+    const normal = path12.resolve(entry);
+    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path12.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
       return;
     }
     entries.push(normal);
@@ -15302,7 +16027,7 @@ function teleclaudeCommandOf(options) {
   if (options.launcherText?.includes(LAUNCHER_MARKER)) {
     return { ok: true, argv: [launcher] };
   }
-  const parts = path9.resolve(options.script).split(path9.sep);
+  const parts = path12.resolve(options.script).split(path12.sep);
   const cache = parts.findIndex(
     (part, index) => part === "plugins" && parts[index + 1] === "cache"
   );
@@ -15312,7 +16037,7 @@ function teleclaudeCommandOf(options) {
       message: `run /teleclaude install-cli once in a Claude Code session first: it writes ${launcher}, which follows plugin updates; the plugin's own folder changes with each update`
     };
   }
-  return { ok: true, argv: [options.nodePath, path9.resolve(options.script)] };
+  return { ok: true, argv: [options.nodePath, path12.resolve(options.script)] };
 }
 __name(teleclaudeCommandOf, "teleclaudeCommandOf");
 function managerOf(platform) {
@@ -15384,8 +16109,8 @@ function isOurs(manager, name, text3) {
     return false;
   }
   const argv = plistProgramArguments(text3);
-  const program = path9.basename(argv[0] ?? "");
-  return program === "teleclaude" && argv[1] === "run" || path9.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
+  const program = path12.basename(argv[0] ?? "");
+  return program === "teleclaude" && argv[1] === "run" || path12.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
 }
 __name(isOurs, "isOurs");
 function notOurs(manager, name, file, uid) {
@@ -15412,7 +16137,7 @@ async function buildSpec(args, manager, deps) {
       home: deps.home,
       platform: deps.platform,
       nodeDir,
-      claudeDir: claude === void 0 ? void 0 : path9.dirname(claude),
+      claudeDir: claude === void 0 ? void 0 : path12.dirname(claude),
       exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
     });
   }
@@ -15427,9 +16152,9 @@ async function buildSpec(args, manager, deps) {
   let codexInConfig = false;
   if (args.remoteControl) {
     if (args.config !== void 0) {
-      return { ok: false, message: "--remote-control runs claude, not the wrapper: no --config" };
+      return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
     }
-    workingDir = path9.resolve(deps.cwd, args.dir ?? ".");
+    workingDir = path12.resolve(deps.cwd, args.dir ?? ".");
     name ??= serviceNameOf(workingDir);
     const claude = await deps.claudePath();
     if (claude === void 0) {
@@ -15447,10 +16172,10 @@ async function buildSpec(args, manager, deps) {
     if (args.config === void 0) {
       return {
         ok: false,
-        message: "install needs --config <wrapper config> (or --remote-control)"
+        message: "install needs --config <runner config> (or --remote-control)"
       };
     }
-    const configFile = path9.resolve(deps.cwd, args.config);
+    const configFile = path12.resolve(deps.cwd, args.config);
     let configDir;
     try {
       const loaded = deps.loadConfig(configFile);
@@ -15459,8 +16184,8 @@ async function buildSpec(args, manager, deps) {
     } catch (error) {
       return { ok: false, message: error.message };
     }
-    workingDir = path9.resolve(deps.cwd, args.dir ?? configDir ?? path9.dirname(configFile));
-    name ??= serviceNameOf(path9.dirname(configFile));
+    workingDir = path12.resolve(deps.cwd, args.dir ?? configDir ?? path12.dirname(configFile));
+    name ??= serviceNameOf(path12.dirname(configFile));
     const teleclaude = await deps.teleclaudeCommand();
     if (!teleclaude.ok) {
       return { ok: false, message: teleclaude.message };
@@ -15472,7 +16197,7 @@ async function buildSpec(args, manager, deps) {
     if (args.extraArgs.length > 0) {
       command.push("--", ...args.extraArgs);
     }
-    description = `teleclaude: ${name} (headless wrapper)`;
+    description = `teleclaude: ${name} (runner)`;
   }
   if (!validServiceName(name)) {
     return {
@@ -15525,7 +16250,7 @@ async function install(args, manager, deps) {
   }
   const { spec } = built;
   if (args.remoteControl && args.codex === true) {
-    deps.err("teleclaude service install: Codex models need the wrapper: --codex takes --config");
+    deps.err("teleclaude service install: Codex models need the runner: --codex takes --config");
     return 2;
   }
   let codex = args.codex ?? (built.codexInConfig ? true : void 0);
@@ -15628,7 +16353,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
   const domain = `gui/${deps.uid}`;
   const target = `${domain}/${launchdLabel(spec.name)}`;
   if (spec.logs !== void 0 && !dryRun) {
-    await deps.makeDir(path9.dirname(spec.logs.err));
+    await deps.makeDir(path12.dirname(spec.logs.err));
   }
   if (dryRun) {
     deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
@@ -15660,7 +16385,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
 }
 __name(installLaunchd, "installLaunchd");
 async function list(manager, deps) {
-  const dir = path9.dirname(serviceFile(manager, deps.home, "x"));
+  const dir = path12.dirname(serviceFile(manager, deps.home, "x"));
   const pattern = manager === "systemd" ? /^teleclaude-(.+)\.service$/ : /^com\.teleclaude\.(.+)\.plist$/;
   const names = [];
   for (const entry of (await deps.listDir(dir)).sort()) {
@@ -15668,7 +16393,7 @@ async function list(manager, deps) {
     if (match === null) {
       continue;
     }
-    const text3 = await deps.readFile(path9.join(dir, entry));
+    const text3 = await deps.readFile(path12.join(dir, entry));
     if (text3 !== void 0 && isOurs(manager, match[1], text3)) {
       names.push(match[1]);
     }
@@ -15814,7 +16539,7 @@ async function uninstall(name, file, manager, deps, dryRun) {
 }
 __name(uninstall, "uninstall");
 
-// src/wrapper/proxy.ts
+// src/runner/proxy.ts
 var PROXY_PORT = 8317;
 var PINNED_RELEASE = {
   version: "8.1.27",
@@ -15832,13 +16557,13 @@ var CODEX_DEFAULTS = {
   haiku: "gpt-6-luna"
 };
 function proxyPaths(home) {
-  const dir = path10.join(home, ".config", "teleclaude", "proxy");
+  const dir = path13.join(home, ".config", "teleclaude", "proxy");
   return {
     dir,
-    config: path10.join(dir, "config.yaml"),
-    settings: path10.join(dir, "proxy.json"),
-    auth: path10.join(dir, "auth"),
-    install: path10.join(home, ".local", "share", "teleclaude", "proxy")
+    config: path13.join(dir, "config.yaml"),
+    settings: path13.join(dir, "proxy.json"),
+    auth: path13.join(dir, "auth"),
+    install: path13.join(home, ".local", "share", "teleclaude", "proxy")
   };
 }
 __name(proxyPaths, "proxyPaths");
@@ -15853,7 +16578,7 @@ function parseProxySettings(text3) {
     return void 0;
   }
   const { binary, port, key } = value;
-  if (typeof binary !== "string" || !path10.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
+  if (typeof binary !== "string" || !path13.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
     return void 0;
   }
   return { binary, port, key };
@@ -15990,7 +16715,7 @@ async function ensureBinary(deps, paths, dryRun) {
     deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([brew, "install", BREW_BINARY])}
 `);
     if (dryRun) {
-      return path10.join(path10.dirname(brew), BREW_BINARY);
+      return path13.join(path13.dirname(brew), BREW_BINARY);
     }
     const result = await deps.runLong(brew, ["install", BREW_BINARY]);
     const installed = deps.findProgram(BREW_BINARY);
@@ -16007,8 +16732,8 @@ async function ensureBinary(deps, paths, dryRun) {
     );
     return void 0;
   }
-  const dir = path10.join(paths.install, PINNED_RELEASE.version);
-  const binary = path10.join(dir, RELEASE_BINARY);
+  const dir = path13.join(paths.install, PINNED_RELEASE.version);
+  const binary = path13.join(dir, RELEASE_BINARY);
   if (await deps.exists(binary)) {
     deps.out(`CLIProxyAPI: ${binary}
 `);
@@ -16020,7 +16745,7 @@ async function ensureBinary(deps, paths, dryRun) {
     return binary;
   }
   await deps.makeDir(dir);
-  const tarball = path10.join(dir, asset.name);
+  const tarball = path13.join(dir, asset.name);
   try {
     await deps.download(asset.url, tarball);
     const sum = await deps.sha256(tarball);
@@ -16297,23 +17022,23 @@ async function setUpCodex(deps, dryRun) {
 }
 __name(setUpCodex, "setUpCodex");
 
-// src/wrapper/args.ts
+// src/runner/args.ts
 var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
   teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
-      Share the bot's sidecar with sessions of other OS users on this host:
+      Share the bot's switchboard with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
   teleclaude join <bot> --socket <path>
-      Use another OS user's shared sidecar for the bot: add it to this user's
+      Use another OS user's shared switchboard for the bot: add it to this user's
       config as a remote bot and check the connection.
   teleclaude join <bot> --ssh <[user@]host> [--command <teleclaude there>]
-      Use the bot's sidecar on another host, over SSH: add it to this user's
+      Use the bot's switchboard on another host, over SSH: add it to this user's
       config as a remote bot and check the connection.
   teleclaude relay <bot>
       What a session on another host runs here over SSH: connect to the bot's
-      sidecar as this account and pass the connection through stdin/stdout.
+      switchboard as this account and pass the connection through stdin/stdout.
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
       session it runs in: an installation token of the bot's GitHub App named by --app
@@ -16344,15 +17069,18 @@ var USAGE = `Usage:
   teleclaude custodian status|stop|run
       The custodian that holds this OS user's plans (credential custody, opt-in);
       teleclaude custodian --help tells more.
+  teleclaude migrate [--dry-run] [--no-stop] [<runner config>]...
+      Rewrite configs from before the sidecar became the switchboard and the wrapper
+      the runner, and stop an old sidecar still running; teleclaude migrate --help tells more.
   teleclaude --version
   teleclaude --help
 
 Options of run:
-  --config <path>           the wrapper config: the session's folder, claude's settings and
+  --config <path>           the runner config: the session's folder, claude's settings and
                             arguments, and the bots with the session's roles (default:
                             .teleclaude.yaml in this folder, when there is one); these
                             options win over it
-  --bot <name>              the wrapper's own bot, whose owner's chat is the terminal; the
+  --bot <name>              the runner's own bot, whose owner's chat is the terminal; the
                             session attaches to the config's other bots too (default: the
                             config's first bot, else the project's bot)
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
@@ -16360,21 +17088,21 @@ Options of run:
   --keep-shell              keep this process's SHELL instead
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
   --progress <none|line|each>  how much tool activity the owner sees
-                            (default: the bot's wrapper: progress:, else line)
+                            (default: the bot's runner: progress:, else line)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
-                            "typing\u2026" only (default: the bot's wrapper: drafts:, else drafts)
+                            "typing\u2026" only (default: the bot's runner: drafts:, else drafts)
   --no-updates              keep running this plugin version: no restart on a newly
-                            installed one between turns (default: the bot's wrapper: updates:)
+                            installed one between turns (default: the bot's runner: updates:)
   --no-stall-checks         don't tell the owner about a turn that stalls (default: the
-                            bot's wrapper: stall:, else on)
+                            bot's runner: stall:, else on)
   --stall-model <duration>  how long a turn may wait on Claude's API with no output
                             before the owner is told (default 2m)
   --stall-tool <duration>   how long a Bash call may run before the owner is told and
                             offered to kill it (default 10m)
   --name <name>             the session's topic in the owner's chat, when it has topics
                             (default: the project folder's name)
-  --role <role>             a role the session holds on the wrapper's own bot, as its
-                            config defines them; replaces the wrapper config's for that bot
+  --role <role>             a role the session holds on the runner's own bot, as its
+                            config defines them; replaces the runner config's for that bot
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
@@ -16386,12 +17114,12 @@ session's terminal: messages there go to the session, its answers and progress
 come back, and /stop (or Stop under the draft) interrupts the current turn.
 
 Arguments after -- go to claude as they are, e.g. teleclaude run -- --permission-mode auto.
-They and the wrapper config's are claude's only arguments: a flag given after -- replaces
-the same flag of the config's harness.args, and the flags the wrapper sets itself (-p,
+They and the runner config's are claude's only arguments: a flag given after -- replaces
+the same flag of the config's harness.args, and the flags the runner sets itself (-p,
 --input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
 refused.`;
 var SERVICE_USAGE = `Usage:
-  teleclaude service install --config <wrapper config> [--name <name>] [--dir <folder>]
+  teleclaude service install --config <runner config> [--name <name>] [--dir <folder>]
                      [--bot <name>] [--path <PATH>] [--codex|--no-codex] [--dry-run]
                      [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
@@ -16409,8 +17137,8 @@ var SERVICE_USAGE = `Usage:
       Stop it and delete its unit or plist, nothing else (its logs stay).
 
 Options of install:
-  --config <path>   the wrapper config (the headless wrapper)
-  --remote-control  run claude remote-control instead of the wrapper (no --config)
+  --config <path>   the runner config (the runner)
+  --remote-control  run claude remote-control instead of the runner (no --config)
   --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
                     (default: the config's folder, or --dir's)
   --dir <folder>    the service's folder (default: the config's dir:, else its folder)
@@ -16665,19 +17393,19 @@ var PROXY_USAGE = `Usage:
       Stop and remove its service; its config and sign-in stay.
 
 One proxy serves every session of this OS user that uses Codex models: teleclaude run
---codex, or model.provider: codex in the wrapper config (docs/codex.md).`;
+--codex, or model.provider: codex in the runner config (docs/codex.md).`;
 var CUSTODIAN_USAGE = `Usage:
   teleclaude custodian status
       Whether this OS user's custodian runs, and its plans (from
       ~/.config/teleclaude/custody.yaml), each ready or what is wrong with it; never a token.
   teleclaude custodian stop
-      Stop it; the next wrapper that needs a plan starts it again.
+      Stop it; the next runner that needs a plan starts it again.
   teleclaude custodian run
-      Run it here, in the foreground (a wrapper whose config has custody: starts it in the
+      Run it here, in the foreground (a runner whose config has custody: starts it in the
       background by itself).
 
-Credential custody runs wrapped sessions on plans (Claude setup-tokens) the custodian holds,
-instead of the account-wide login: the wrapper config's custody: names them
+Credential custody runs runner sessions on plans (Claude setup-tokens) the custodian holds,
+instead of the account-wide login: the runner config's custody: names them
 (docs/configuration.md#credential-custody).`;
 function parseCustodianArgs(rest) {
   const [action, ...more] = rest;
@@ -16759,6 +17487,9 @@ function parseArgs(argv) {
   if (command === "custodian") {
     return parseCustodianArgs(rest);
   }
+  if (command === "migrate") {
+    return parseMigrateArgs(rest);
+  }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);
     return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
@@ -16766,7 +17497,7 @@ function parseArgs(argv) {
   if (command !== "run") {
     return { kind: "error", message: `unknown command "${command}"` };
   }
-  const run3 = {
+  const run4 = {
     keepShell: false,
     roles: [],
     debug: false,
@@ -16776,8 +17507,8 @@ function parseArgs(argv) {
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
     if (arg === "--") {
-      run3.extraArgs = rest.slice(index + 1);
-      const owned = ownedFlag(run3.extraArgs);
+      run4.extraArgs = rest.slice(index + 1);
+      const owned = ownedFlag(run4.extraArgs);
       if (owned !== void 0) {
         return {
           kind: "error",
@@ -16790,27 +17521,27 @@ function parseArgs(argv) {
       return { kind: "help" };
     }
     if (arg === "--keep-shell") {
-      run3.keepShell = true;
+      run4.keepShell = true;
       continue;
     }
     if (arg === "--debug") {
-      run3.debug = true;
+      run4.debug = true;
       continue;
     }
     if (arg === "--codex") {
-      run3.codex = true;
+      run4.codex = true;
       continue;
     }
     if (arg === "--no-drafts") {
-      run3.drafts = false;
+      run4.drafts = false;
       continue;
     }
     if (arg === "--no-updates") {
-      run3.updates = false;
+      run4.updates = false;
       continue;
     }
     if (arg === "--no-stall-checks") {
-      run3.stallChecks = false;
+      run4.stallChecks = false;
       continue;
     }
     const eq = arg.indexOf("=");
@@ -16830,25 +17561,25 @@ function parseArgs(argv) {
     }
     switch (name) {
       case "--config":
-        run3.config = value;
+        run4.config = value;
         break;
       case "--bot":
-        run3.bot = value;
+        run4.bot = value;
         break;
       case "--claude":
-        run3.claude = value;
+        run4.claude = value;
         break;
       case "--shell":
-        run3.shell = value;
+        run4.shell = value;
         break;
       case "--progress":
-        if (!WRAPPER_PROGRESS.includes(value)) {
-          return { kind: "error", message: `--progress takes ${WRAPPER_PROGRESS.join(", ")}` };
+        if (!RUNNER_PROGRESS.includes(value)) {
+          return { kind: "error", message: `--progress takes ${RUNNER_PROGRESS.join(", ")}` };
         }
-        run3.progress = value;
+        run4.progress = value;
         break;
       case "--name":
-        run3.name = value;
+        run4.name = value;
         break;
       case "--role":
         if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {
@@ -16857,8 +17588,8 @@ function parseArgs(argv) {
             message: `--role takes a role the bot config defines (lowercase letters, digits and dashes), not "${value}"`
           };
         }
-        if (!run3.roles.includes(value)) {
-          run3.roles.push(value);
+        if (!run4.roles.includes(value)) {
+          run4.roles.push(value);
         }
         break;
       case "--stall-model":
@@ -16870,9 +17601,9 @@ function parseArgs(argv) {
           return { kind: "error", message: `${name} takes a duration such as 90s, 2m or 1h` };
         }
         if (name === "--stall-model") {
-          run3.stallModelMs = ms;
+          run4.stallModelMs = ms;
         } else {
-          run3.stallToolMs = ms;
+          run4.stallToolMs = ms;
         }
         break;
       }
@@ -16881,15 +17612,15 @@ function parseArgs(argv) {
         if (!Number.isFinite(seconds) || seconds < 0) {
           return { kind: "error", message: "--stop-timeout takes a number of seconds" };
         }
-        run3.stopTimeoutMs = seconds * 1e3;
+        run4.stopTimeoutMs = seconds * 1e3;
         break;
       }
     }
   }
-  if (run3.keepShell && run3.shell !== void 0) {
+  if (run4.keepShell && run4.shell !== void 0) {
     return { kind: "error", message: "--shell and --keep-shell exclude each other" };
   }
-  return { kind: "run", run: run3 };
+  return { kind: "run", run: run4 };
 }
 __name(parseArgs, "parseArgs");
 function parseShareArgs(command, rest) {
@@ -16981,27 +17712,27 @@ function projectKey(dir, hash) {
 }
 __name(projectKey, "projectKey");
 
-// src/wrapper/busy.ts
+// src/runner/busy.ts
 var BusyFolders = class {
   static {
     __name(this, "BusyFolders");
   }
   #instance;
-  #wrapper;
+  #runner;
   #own = /* @__PURE__ */ new Map();
   #others = [];
   #seq = 0;
-  /** `instance` tells this wrapper's links from another's; `wrapper` is its own session's name. */
-  constructor(instance, wrapper) {
+  /** `instance` tells this runner's links from another's; `runner` is its own session's name. */
+  constructor(instance, runner) {
     this.#instance = instance;
-    this.#wrapper = wrapper;
+    this.#runner = runner;
   }
-  /** A session of this wrapper runs in a folder (resolved). */
+  /** A session of this runner runs in a folder (resolved). */
   set(name, folder) {
     this.#own.set(name, folder);
     this.#seq += 1;
   }
-  /** A session of this wrapper stopped. */
+  /** A session of this runner stopped. */
   delete(name) {
     const had = this.#own.delete(name);
     if (had) {
@@ -17009,34 +17740,34 @@ var BusyFolders = class {
     }
     return had;
   }
-  /** The other wrappers' folders, as the sidecar last told them. */
+  /** The other runners' folders, as the switchboard last told them. */
   setOthers(folders) {
     this.#others = [...folders];
   }
-  /** What this wrapper reports. */
+  /** What this runner reports. */
   report() {
     return {
       instance: this.#instance,
-      wrapper: this.#wrapper,
+      runner: this.#runner,
       seq: this.#seq,
       folders: [...this.#own].map(([name, folder]) => ({ name, folder }))
     };
   }
-  /** Every busy folder: this wrapper's sessions', then the other wrappers'. */
+  /** Every busy folder: this runner's sessions', then the other runners'. */
   entries() {
     return [
       ...[...this.#own].map(([name, folder]) => ({ name, folder })),
-      ...this.#others.map(({ name, folder, wrapper }) => ({ name, folder, wrapper }))
+      ...this.#others.map(({ name, folder, runner }) => ({ name, folder, runner }))
     ];
   }
-  /** Who runs a session in a folder in another wrapper: "name (wrapper)"; undefined when no one. */
+  /** Who runs a session in a folder in another runner: "name (runner)"; undefined when no one. */
   elsewhere(folder) {
     const other = this.#others.find((entry) => entry.folder === folder);
-    return other === void 0 ? void 0 : `${other.name} (${other.wrapper})`;
+    return other === void 0 ? void 0 : `${other.name} (${other.runner})`;
   }
 };
 
-// src/wrapper/codex-signin.ts
+// src/runner/codex-signin.ts
 var PRESS = /^codex:(\d+):(retry)$/;
 var CodexSignIn = class {
   static {
@@ -17125,7 +17856,7 @@ ${DEVICE_CODE_HINT}`,
   }
 };
 
-// src/wrapper/asks.ts
+// src/runner/asks.ts
 var BUTTON_TEXT_MAX = 64;
 var MAX_SHOWN_INPUT = 1500;
 var DENIED_MESSAGE = "The owner denied this in Telegram.";
@@ -17255,7 +17986,7 @@ var Asks = class {
     const body = request;
     if (body.subtype !== "can_use_tool") {
       this.#deps.debug(`control request ${String(body.subtype)}: not handled`);
-      this.#deps.respond(controlError(requestId, "not handled by the teleclaude wrapper"));
+      this.#deps.respond(controlError(requestId, "not handled by the teleclaude runner"));
       return;
     }
     const input = body.input !== null && typeof body.input === "object" ? body.input : {};
@@ -17318,7 +18049,7 @@ var Asks = class {
       this.#close(pending, "\u2717 claude stopped before the answer.");
     }
   }
-  /** The owner's press under one of the wrapper's messages. */
+  /** The owner's press under one of the runner's messages. */
   onPress(event) {
     const match = /^ask:(\d+):(.+)$/.exec(event.label);
     const pending = match === null ? void 0 : this.#pending.get(Number(match[1]));
@@ -17495,9 +18226,9 @@ var Asks = class {
     let text3;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
-      const open7 = pending.questions[pending.index];
-      if (open7 !== void 0) {
-        lines.push(`\u2753 ${plain(open7.question)}`);
+      const open8 = pending.questions[pending.index];
+      if (open8 !== void 0) {
+        lines.push(`\u2753 ${plain(open8.question)}`);
       }
       if (outcome !== void 0) {
         lines.push(outcome);
@@ -17523,7 +18254,7 @@ ${outcome ?? ""}`;
   }
 };
 
-// src/wrapper/harness-commands.ts
+// src/runner/harness-commands.ts
 var INSTALL_SCOPES = ["user", "project", "local"];
 var MAX_FAILURE = 400;
 var PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$/;
@@ -18023,7 +18754,7 @@ function failure(what, result) {
 }
 __name(failure, "failure");
 
-// src/wrapper/models.ts
+// src/runner/models.ts
 var MAX_PROVIDERS = MAX_MODEL_PROVIDERS;
 var MODELS_REFRESH_MS = 24 * 60 * 60 * 1e3;
 var MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
@@ -18242,7 +18973,7 @@ var ModelCatalog = class {
     const filteredBy = [...this.#unfiltered].filter(([, all]) => all.includes(model)).map(([provider]) => provider);
     if (filteredBy.length > 0) {
       return {
-        error: `the model ${model} is filtered out here (spawn.models.${filteredBy.join(", spawn.models.")} in the wrapper config)`
+        error: `the model ${model} is filtered out here (spawn.models.${filteredBy.join(", spawn.models.")} in the runner config)`
       };
     }
     const offered = this.#list.map(
@@ -18288,7 +19019,7 @@ function proxyModelSource(deps, fallback) {
 }
 __name(proxyModelSource, "proxyModelSource");
 
-// src/wrapper/plugin-options.ts
+// src/runner/plugin-options.ts
 var MAX_OPTION_VALUE = 4e3;
 async function readOptions(cli, id) {
   const result = await cli.run(["plugin", "configure", id, "--json"]);
@@ -18432,7 +19163,7 @@ async function saveOption(cli, id, key, value, sensitive = false) {
 }
 __name(saveOption, "saveOption");
 
-// src/wrapper/plugin-menu.ts
+// src/runner/plugin-menu.ts
 var PLUGIN_MENU_PREFIX = "plg:";
 var BROWSE_PAGE = 8;
 var MAX_DESCRIPTION = 600;
@@ -18525,14 +19256,14 @@ var PluginMenu = class {
     if (asking === void 0) {
       return;
     }
-    const run3 = /* @__PURE__ */ __name(() => {
+    const run4 = /* @__PURE__ */ __name(() => {
       void this.#serial(() => this.#timedOut(asking));
     }, "run");
     const setTimer = this.#deps.setTimer;
     if (setTimer !== void 0) {
-      this.#askingTimer = setTimer(OPTION_WAIT_MS, run3);
+      this.#askingTimer = setTimer(OPTION_WAIT_MS, run4);
     } else {
-      const timer = setTimeout(run3, OPTION_WAIT_MS);
+      const timer = setTimeout(run4, OPTION_WAIT_MS);
       timer.unref?.();
       this.#askingTimer = { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
     }
@@ -19187,7 +19918,7 @@ Now: ${current}`}`,
   }
 };
 
-// src/wrapper/session-commands.ts
+// src/runner/session-commands.ts
 var HARNESS_PREFIX = "h_";
 var MAX_MENU_NAME = 32;
 var MENU_DESCRIPTION = 100;
@@ -19195,7 +19926,7 @@ function menuFor(choice, name) {
   return choice === void 0 ? [] : [...choice.sessions.get(name) ?? choice.menu];
 }
 __name(menuFor, "menuFor");
-var WRAPPER_TWINS = {
+var RUNNER_TWINS = {
   "reload-plugins": "reload_plugins",
   "reload-skills": "reload_skills",
   plugin: "plugin",
@@ -19243,7 +19974,7 @@ var CommandTable = class {
       this.#names.set(key, names);
     }
     const twins = new Map(
-      Object.entries(WRAPPER_TWINS).map(([name, wrapper]) => [menuName(name), wrapper])
+      Object.entries(RUNNER_TWINS).map(([name, runner]) => [menuName(name), runner])
     );
     const byName = new Map(commands.map((command) => [command.name, command]));
     const offered = /* @__PURE__ */ new Set();
@@ -19256,7 +19987,7 @@ var CommandTable = class {
       } else if (key === void 0) {
         this.#leftOut.push({ name, why: "its name is too long for Telegram" });
       } else if (twins.has(key)) {
-        this.#leftOut.push({ name, why: `the wrapper's own /${twins.get(key)} stands for it` });
+        this.#leftOut.push({ name, why: `the runner's own /${twins.get(key)} stands for it` });
       } else if (same.length > 1) {
         this.#leftOut.push({
           name,
@@ -19277,7 +20008,7 @@ var CommandTable = class {
   get leftOut() {
     return this.#leftOut;
   }
-  /** What a typed command (`h_…`) is, by the session's list (the wrapper's twins aside). */
+  /** What a typed command (`h_…`) is, by the session's list (the runner's twins aside). */
   lookup(command) {
     const names = this.#names.get(command.toLowerCase());
     if (names === void 0) {
@@ -19291,9 +20022,9 @@ var CommandTable = class {
 };
 function resolveCommand(table, command) {
   const key = command.toLowerCase();
-  for (const [twin, wrapper] of Object.entries(WRAPPER_TWINS)) {
+  for (const [twin, runner] of Object.entries(RUNNER_TWINS)) {
     if (menuName(twin) === key) {
-      return { kind: "wrapper", command: wrapper };
+      return { kind: "runner", command: runner };
     }
   }
   return table === void 0 ? { kind: "pending" } : table.lookup(key);
@@ -19360,7 +20091,7 @@ function unresolvedText(command, resolved2) {
 }
 __name(unresolvedText, "unresolvedText");
 
-// src/wrapper/stall.ts
+// src/runner/stall.ts
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
   "Read",
   "Grep",
@@ -19592,7 +20323,7 @@ var StallTracker = class {
   }
 };
 
-// src/wrapper/conversion.ts
+// src/runner/conversion.ts
 var PROGRESS_INTERVAL_MS = 3e3;
 var MAX_QUEUED = 20;
 var MAX_ARG = 60;
@@ -19760,7 +20491,7 @@ var API_ERROR_HINTS = {
   cloud_credential_error: "the cloud credentials were refused."
 };
 function restartPrompt(cut, background) {
-  const why = cut === void 0 ? "The wrapper running this session restarted" : `The session's process ended (${cut})`;
+  const why = cut === void 0 ? "The runner running this session restarted" : `The session's process ended (${cut})`;
   let text3 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
   if (background.length > 0) {
     text3 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
@@ -20001,7 +20732,7 @@ var Conversation = class {
   #nextRequest = 1;
   /** Questions and permission requests waiting for the owner. */
   #asks;
-  /** API errors in a row the wrapper went on after. */
+  /** API errors in a row the runner went on after. */
   #retries = 0;
   /** The wait before going on after an API error. */
   #retryTimer;
@@ -20016,7 +20747,7 @@ var Conversation = class {
   #nextOffer;
   /** Background commands and agents the session started. */
   #background = [];
-  /** The wrapper is stopping: nothing more goes to claude. */
+  /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /** The stall checks, when on. */
   #stall;
@@ -20078,7 +20809,7 @@ var Conversation = class {
         ), "edit"),
         reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload"),
         now: /* @__PURE__ */ __name(() => deps.now(), "now"),
-        setTimer: /* @__PURE__ */ __name((ms, run3) => deps.setTimer(ms, run3), "setTimer")
+        setTimer: /* @__PURE__ */ __name((ms, run4) => deps.setTimer(ms, run4), "setTimer")
       });
     }
     this.#progress = options.progress;
@@ -20119,12 +20850,12 @@ var Conversation = class {
       this.#deps.log("the previous run was cut off in a turn: asking the owner whether to go on");
     }
   }
-  /** The wrapper is stopping: nothing more goes to claude; what waits stays for the next run. */
+  /** The runner is stopping: nothing more goes to claude; what waits stays for the next run. */
   hold() {
     this.#holding = true;
   }
   /**
-   * Nothing runs, waits or is undecided: the wrapper may restart now without
+   * Nothing runs, waits or is undecided: the runner may restart now without
    * cutting anything off.
    */
   get idle() {
@@ -20148,7 +20879,7 @@ var Conversation = class {
   }
   /**
    * A new claude process: its stdin. `connecting` when the supervisor just
-   * wrote the connect command: that turn is the wrapper's own and stays out
+   * wrote the connect command: that turn is the runner's own and stays out
    * of Telegram.
    */
   attach(write, options) {
@@ -20321,7 +21052,7 @@ var Conversation = class {
     this.#stop();
   }
   /**
-   * The owner pressed a button under one of the wrapper's messages: Stop under
+   * The owner pressed a button under one of the runner's messages: Stop under
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
@@ -20602,7 +21333,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#askCommands();
     return true;
   }
-  /** claude's answer to a control request of the wrapper's: the commands, when asked. */
+  /** claude's answer to a control request of the runner's: the commands, when asked. */
   #onControlResponse(record3) {
     const response = record3.response;
     const requestId = response?.request_id;
@@ -20643,13 +21374,13 @@ The session sees the change once its plugins are reloaded.` : text3,
   }
   /**
    * `/h_<name> [args]`: Claude Code's command or skill `<name>`, written to
-   * claude as `/<name> [args]`; the twin of a command the wrapper handles is
+   * claude as `/<name> [args]`; the twin of a command the runner handles is
    * that command; anything else gets a short answer and never reaches claude.
    */
   #sessionCommand(command) {
     const resolved2 = resolveCommand(this.#commands, command.name);
     const args = command.args.trim();
-    if (resolved2.kind === "wrapper") {
+    if (resolved2.kind === "runner") {
       const text4 = `/${resolved2.command}${args === "" ? "" : ` ${args}`}`;
       this.#harness(
         harnessCommand({ text: text4, command: { name: resolved2.command, args } }) ?? {
@@ -20741,7 +21472,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#offer = offer;
     const restart2 = cut.cut === void 0;
     const waiting = this.#queue.length;
-    const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart2 ? "the wrapper restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart2 ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
+    const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart2 ? "the runner restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart2 ? "A restart of the runner" : "Claude stopping"} cut off the last turn.`;
     const text3 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
     this.#deps.log(
       `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`
@@ -20808,7 +21539,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     });
     this.#pump();
   }
-  /** Whether the wrapper waits to go on after an API error (no turn runs). */
+  /** Whether the runner waits to go on after an API error (no turn runs). */
   get #retryWaiting() {
     return this.#retryTimer !== void 0 && this.#turn === void 0 && !this.#submitted;
   }
@@ -21114,7 +21845,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#pump();
   }
   /**
-   * Another session of the wrapper switched off plan `from`, which ran out, to `to` (the owner's
+   * Another session of the runner switched off plan `from`, which ran out, to `to` (the owner's
    * press there): this one follows when it is on `from` and has `to` in its list. Whether it does.
    */
   followSwitch(from, to) {
@@ -21802,7 +22533,7 @@ function turnErrorText(record3, lastText) {
 }
 __name(turnErrorText, "turnErrorText");
 
-// src/wrapper/credential.ts
+// src/runner/credential.ts
 var TOKEN_TOOL = "github_token";
 function parseCredentialInput(text3) {
   const attributes = /* @__PURE__ */ new Map();
@@ -21815,12 +22546,12 @@ function parseCredentialInput(text3) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path18) {
-  if (path18 === void 0) {
+function repoOfPath(path21) {
+  if (path21 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path18
+    path21
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -21894,7 +22625,7 @@ async function githubToken(args, deps) {
 }
 __name(githubToken, "githubToken");
 
-// src/wrapper/extensions.ts
+// src/runner/extensions.ts
 function extensionLog(name, log2, debug) {
   const line = /* @__PURE__ */ __name((message, attributes) => {
     const extra = Object.entries(attributes ?? {}).map(([key, value]) => `${key}=${String(value)}`).join(" ");
@@ -21916,9 +22647,9 @@ function jsonSize(value) {
   }
 }
 __name(jsonSize, "jsonSize");
-var WrapperExtensions = class _WrapperExtensions {
+var RunnerExtensions = class _RunnerExtensions {
   static {
-    __name(this, "WrapperExtensions");
+    __name(this, "RunnerExtensions");
   }
   #active = /* @__PURE__ */ new Map();
   #failed = /* @__PURE__ */ new Map();
@@ -21928,7 +22659,7 @@ var WrapperExtensions = class _WrapperExtensions {
   }
   /** Activates the parts the config has sections for, one by one. */
   static async start(deps) {
-    const extensions = new _WrapperExtensions(deps);
+    const extensions = new _RunnerExtensions(deps);
     for (const [name, section] of deps.sections) {
       await extensions.#start(name, section);
     }
@@ -21942,7 +22673,7 @@ var WrapperExtensions = class _WrapperExtensions {
       }
       const definition = this.#deps.parts.find((part) => part.name === name);
       if (definition === void 0) {
-        throw new Error(`no extension named ${name} has a part for the wrapper`);
+        throw new Error(`no extension named ${name} has a part for the runner`);
       }
       const config = definition.parseConfig === void 0 ? section.value : definition.parseConfig(section.value, {
         where: section.where,
@@ -21953,7 +22684,7 @@ var WrapperExtensions = class _WrapperExtensions {
         name,
         config,
         log: extensionLog(name, log2, debug),
-        wrapper: this.#deps.wrapper,
+        runner: this.#deps.runner,
         busy: /* @__PURE__ */ __name(() => this.#deps.busy(), "busy"),
         folders: {
           provide: /* @__PURE__ */ __name((provider) => {
@@ -21965,14 +22696,14 @@ var WrapperExtensions = class _WrapperExtensions {
         }
       });
       this.#active.set(name, active);
-      log2(`extension ${name} is on (wrapper part ${definition.version})`);
+      log2(`extension ${name} is on (runner part ${definition.version})`);
     } catch (error) {
       const message = error.message;
       this.#failed.set(name, message);
       log2(`extension ${name} is off: ${message}`);
     }
   }
-  /** The parts that run, with their versions: what `wrap` reports. */
+  /** The parts that run, with their versions: what `runner` reports. */
   list() {
     return [...this.#active].map(([name, active]) => ({
       name,
@@ -21988,7 +22719,7 @@ var WrapperExtensions = class _WrapperExtensions {
     return this.#active.get(extension)?.provider;
   }
   /**
-   * The provider that claims a root folder the wrapper made (a work tree of
+   * The provider that claims a root folder the runner made (a work tree of
    * its own, for Git), with what its `state` gets; undefined when none does.
    */
   async claim(folder) {
@@ -22025,7 +22756,7 @@ var WrapperExtensions = class _WrapperExtensions {
   }
 };
 
-// src/wrapper/github-app.ts
+// src/runner/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
 var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired"]);
 async function githubApp(args, deps) {
@@ -22086,7 +22817,7 @@ async function githubApp(args, deps) {
 }
 __name(githubApp, "githubApp");
 
-// src/wrapper/link.ts
+// src/runner/link.ts
 function formatOf(options) {
   return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
 }
@@ -22096,9 +22827,9 @@ var TYPING_MS = 6e4;
 var READY_WAIT_MS = 3e4;
 var ATTACH_RETRY_MS = [500, 1e3, 2e3, 5e3];
 var ATTACH_GRACE_MS = 6e4;
-var SidecarLink = class {
+var SwitchboardLink = class {
   static {
-    __name(this, "SidecarLink");
+    __name(this, "SwitchboardLink");
   }
   #deps;
   #name;
@@ -22119,7 +22850,7 @@ var SidecarLink = class {
   /** The session's `h_` commands for the menu, sent again after a reconnect. */
   #menu;
   #sessionId;
-  #wrapped;
+  #hosted;
   #waiters = [];
   /** Wakes the run loop when the session id changes. */
   #wake;
@@ -22140,33 +22871,33 @@ var SidecarLink = class {
     this.#onBusy = options.onBusy;
     this.#models = options.models;
   }
-  /** The wrapper's models for spawns changed: told to the sidecar (when linked; else at the next `wrap`). */
+  /** The runner's models for spawns changed: told to the switchboard (when linked; else at the next `runner`). */
   reportModels() {
-    const wrapped = this.#wrapped;
+    const hosted = this.#hosted;
     const models = this.#models?.();
-    if (wrapped === void 0 || models === void 0) {
+    if (hosted === void 0 || models === void 0) {
       return;
     }
-    wrapped.connection.request({ type: "spawn-models", sessionId: wrapped.sessionId, models }).catch(
+    hosted.connection.request({ type: "spawn-models", sessionId: hosted.sessionId, models }).catch(
       (error) => this.#deps.debug(`reporting the models failed: ${error.message}`)
     );
   }
-  /** The wrapper's busy folders changed: told to the sidecar (when linked; else at the next `wrap`). */
+  /** The runner's busy folders changed: told to the switchboard (when linked; else at the next `runner`). */
   reportBusy() {
-    const wrapped = this.#wrapped;
+    const hosted = this.#hosted;
     const busy = this.#busy?.();
-    if (wrapped === void 0 || busy === void 0) {
+    if (hosted === void 0 || busy === void 0) {
       return;
     }
-    wrapped.connection.request({ type: "busy-folders", sessionId: wrapped.sessionId, busy }).catch(
+    hosted.connection.request({ type: "busy-folders", sessionId: hosted.sessionId, busy }).catch(
       (error) => this.#deps.debug(`reporting the busy folders failed: ${error.message}`)
     );
   }
-  /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
+  /** Starts what a spawn event asks for and answers the switchboard on the same connection. */
   async #spawn(connection, sessionId, event) {
     let answer;
     if (this.#onSpawn === void 0) {
-      answer = { error: "this wrapper takes no spawns" };
+      answer = { error: "this runner takes no spawns" };
     } else {
       try {
         answer = { started: await this.#onSpawn(event) };
@@ -22187,24 +22918,24 @@ var SidecarLink = class {
   }
   /**
    * Linked before claude's session attached: gives it {@link ATTACH_GRACE_MS},
-   * then asks the sidecar whether it has, and says so when it hasn't.
+   * then asks the switchboard whether it has, and says so when it hasn't.
    */
-  async #checkAttached(wrapped, signal) {
-    if (this.#toldUnattached === wrapped.sessionId) {
+  async #checkAttached(hosted, signal) {
+    if (this.#toldUnattached === hosted.sessionId) {
       return;
     }
     await this.#deps.sleep(ATTACH_GRACE_MS, signal);
-    if (signal.aborted || this.#wrapped !== wrapped) {
+    if (signal.aborted || this.#hosted !== hosted) {
       return;
     }
     try {
-      const reply = await wrapped.connection.request({
-        type: "wrap-check",
-        sessionId: wrapped.sessionId,
+      const reply = await hosted.connection.request({
+        type: "runner-check",
+        sessionId: hosted.sessionId,
         notify: true
       });
       if (reply.attached === false) {
-        this.#toldUnattached = wrapped.sessionId;
+        this.#toldUnattached = hosted.sessionId;
         this.#deps.log(
           `claude's session has not attached to the bot ${ATTACH_GRACE_MS / 1e3} s after linking: the plugin's bridge did not come up (under a service, check that node is on its PATH); the owner's messages still reach it, but its answers can't`
         );
@@ -22213,18 +22944,18 @@ var SidecarLink = class {
       this.#deps.debug(`checking the session's attachment failed: ${error.message}`);
     }
   }
-  /** The session claude runs (from its init event): wrap it, again if it changed. */
+  /** The session claude runs (from its init event): link it, again if it changed. */
   setSession(sessionId) {
     if (sessionId === this.#sessionId) {
       return;
     }
     this.#sessionId = sessionId;
-    this.#wrapped?.connection.close();
+    this.#hosted?.connection.close();
     this.#wake?.();
   }
   /** Whether the owner's chat is linked to the session now. */
   get linked() {
-    return this.#wrapped !== void 0;
+    return this.#hosted !== void 0;
   }
   /** Keeps the link up until `signal` aborts. */
   async run(signal) {
@@ -22257,7 +22988,7 @@ var SidecarLink = class {
           }
         });
         const reply = await connection.request({
-          type: "wrap",
+          type: "runner",
           sessionId,
           name: this.#name,
           ...this.#spawnDefault !== void 0 && { spawnDefault: this.#spawnDefault },
@@ -22267,22 +22998,22 @@ var SidecarLink = class {
           ...this.#busy !== void 0 && { busy: this.#busy() },
           ...this.#models !== void 0 && { models: this.#models() }
         });
-        const place = reply.wrap ?? { chatId: 0 };
-        this.#wrapped = { connection, sessionId, place };
+        const place = reply.runner ?? { chatId: 0 };
+        this.#hosted = { connection, sessionId, place };
         this.#deps.log(
           `linked to the owner's chat${place.threadId === void 0 ? "" : ` (topic ${place.threadId})`}`
         );
         if (this.#waiting) {
-          void this.#sendStatus(this.#wrapped);
+          void this.#sendStatus(this.#hosted);
         }
         if (place.attached === false) {
-          void this.#checkAttached(this.#wrapped, signal);
+          void this.#checkAttached(this.#hosted, signal);
         }
         if (this.#limits !== void 0) {
-          void this.#sendLimits(this.#wrapped, this.#limits);
+          void this.#sendLimits(this.#hosted, this.#limits);
         }
         if (this.#menu !== void 0 && this.#harness) {
-          void this.#sendMenu(this.#wrapped, this.#menu);
+          void this.#sendMenu(this.#hosted, this.#menu);
         }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
@@ -22292,19 +23023,19 @@ var SidecarLink = class {
           (resolve) => signal.addEventListener("abort", () => resolve(), { once: true })
         );
         await Promise.race([closed, aborted]);
-        this.#wrapped = void 0;
+        this.#hosted = void 0;
         if (signal.aborted) {
           connection.close();
           return;
         }
         if (this.#sessionId === sessionId) {
-          this.#deps.log("the link to the sidecar dropped; linking again");
+          this.#deps.log("the link to the switchboard dropped; linking again");
         }
       } catch (error) {
-        this.#wrapped = void 0;
+        this.#hosted = void 0;
         connection?.close();
         if (failures === 0) {
-          this.#deps.log(`linking to the sidecar failed: ${error.message}`);
+          this.#deps.log(`linking to the switchboard failed: ${error.message}`);
         }
         failures += 1;
       }
@@ -22319,21 +23050,21 @@ var SidecarLink = class {
     const format = formatOf(options);
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
-      const wrapped = await this.#ready();
-      if (wrapped === void 0) {
-        this.#deps.log("a message for the owner was dropped: not linked to the sidecar");
+      const hosted = await this.#ready();
+      if (hosted === void 0) {
+        this.#deps.log("a message for the owner was dropped: not linked to the switchboard");
         return void 0;
       }
       try {
-        const reply = await wrapped.connection.request({
+        const reply = await hosted.connection.request({
           type: "send",
-          sessionId: wrapped.sessionId,
+          sessionId: hosted.sessionId,
           text: text3,
-          chatId: wrapped.place.chatId,
-          ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
+          chatId: hosted.place.chatId,
+          ...hosted.place.threadId !== void 0 && { threadId: hosted.place.threadId },
           ...format !== void 0 && { format },
           ...options.silent === true && { silent: true },
-          // Only the owner's presses count; the sidecar passes them on to this link only.
+          // Only the owner's presses count; the switchboard passes them on to this link only.
           ...options.buttons !== void 0 && {
             buttons: options.buttons,
             who: "owner"
@@ -22342,7 +23073,7 @@ var SidecarLink = class {
         return reply.sent?.messageIds;
       } catch (error) {
         const wait2 = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1e3;
-        if (error instanceof SidecarError && error.code === "not-attached" && waited + wait2 <= READY_WAIT_MS) {
+        if (error instanceof SwitchboardError && error.code === "not-attached" && waited + wait2 <= READY_WAIT_MS) {
           waited += wait2;
           const controller = new AbortController();
           await this.#deps.sleep(wait2, controller.signal);
@@ -22355,17 +23086,17 @@ var SidecarLink = class {
   }
   /**
    * Deletes one of the owner's messages that held a secret from the chat,
-   * and its text from the sidecar's store; false when that failed.
+   * and its text from the switchboard's store; false when that failed.
    */
   async redact(messageId) {
-    const wrapped = await this.#ready();
-    if (wrapped === void 0) {
+    const hosted = await this.#ready();
+    if (hosted === void 0) {
       return false;
     }
     try {
-      await wrapped.connection.request({
-        type: "wrap-redact",
-        sessionId: wrapped.sessionId,
+      await hosted.connection.request({
+        type: "runner-redact",
+        sessionId: hosted.sessionId,
         messageId
       });
       return true;
@@ -22377,16 +23108,16 @@ var SidecarLink = class {
     }
   }
   async edit(messageId, text3, options = {}) {
-    const wrapped = await this.#ready();
-    if (wrapped === void 0) {
+    const hosted = await this.#ready();
+    if (hosted === void 0) {
       return;
     }
     const format = formatOf(options);
     try {
-      await wrapped.connection.request({
+      await hosted.connection.request({
         type: "edit",
-        sessionId: wrapped.sessionId,
-        chatId: wrapped.place.chatId,
+        sessionId: hosted.sessionId,
+        chatId: hosted.place.chatId,
         messageId,
         text: text3,
         ...format !== void 0 && { format },
@@ -22406,20 +23137,20 @@ var SidecarLink = class {
       return;
     }
     this.#waiting = waiting;
-    const wrapped = this.#wrapped;
-    if (wrapped !== void 0) {
-      void this.#sendStatus(wrapped);
+    const hosted = this.#hosted;
+    if (hosted !== void 0) {
+      void this.#sendStatus(hosted);
     }
   }
   /**
-   * The session's usage reading (#225, step 6), for the sidecar to pick the
+   * The session's usage reading (#225, step 6), for the switchboard to pick the
    * front desk by. Sent again after a reconnect.
    */
   reportLimits(reading) {
     this.#limits = reading;
-    const wrapped = this.#wrapped;
-    if (wrapped !== void 0) {
-      void this.#sendLimits(wrapped, reading);
+    const hosted = this.#hosted;
+    if (hosted !== void 0) {
+      void this.#sendLimits(hosted, reading);
     }
   }
   /**
@@ -22429,16 +23160,16 @@ var SidecarLink = class {
    */
   reportMenu(menu) {
     this.#menu = menu;
-    const wrapped = this.#wrapped;
-    if (wrapped !== void 0 && this.#harness) {
-      void this.#sendMenu(wrapped, menu);
+    const hosted = this.#hosted;
+    if (hosted !== void 0 && this.#harness) {
+      void this.#sendMenu(hosted, menu);
     }
   }
-  async #sendMenu(wrapped, menu) {
+  async #sendMenu(hosted, menu) {
     try {
-      await wrapped.connection.request({
-        type: "wrap-commands",
-        sessionId: wrapped.sessionId,
+      await hosted.connection.request({
+        type: "runner-commands",
+        sessionId: hosted.sessionId,
         commands: menu.slice(0, MAX_WRAP_COMMANDS).map(({ command, description }) => ({
           command,
           description
@@ -22450,11 +23181,11 @@ var SidecarLink = class {
       );
     }
   }
-  async #sendLimits(wrapped, reading) {
+  async #sendLimits(hosted, reading) {
     try {
-      await wrapped.connection.request({
+      await hosted.connection.request({
         type: "limits",
-        sessionId: wrapped.sessionId,
+        sessionId: hosted.sessionId,
         windows: reading.windows,
         limited: reading.limited,
         ...reading.resetsAt !== void 0 && { resetsAt: reading.resetsAt }
@@ -22463,11 +23194,11 @@ var SidecarLink = class {
       this.#deps.debug(`reporting the usage reading failed: ${error.message}`);
     }
   }
-  async #sendStatus(wrapped) {
+  async #sendStatus(hosted) {
     try {
-      await wrapped.connection.request({
-        type: "wrap-status",
-        sessionId: wrapped.sessionId,
+      await hosted.connection.request({
+        type: "runner-status",
+        sessionId: hosted.sessionId,
         status: this.#waiting ? "waiting" : "online"
       });
     } catch (error) {
@@ -22475,14 +23206,14 @@ var SidecarLink = class {
     }
   }
   async draft(draftId, text3) {
-    const wrapped = this.#wrapped;
-    if (wrapped === void 0) {
+    const hosted = this.#hosted;
+    if (hosted === void 0) {
       return true;
     }
     try {
-      await wrapped.connection.request({
+      await hosted.connection.request({
         type: "draft",
-        sessionId: wrapped.sessionId,
+        sessionId: hosted.sessionId,
         draftId,
         text: text3,
         markdown: true,
@@ -22495,16 +23226,16 @@ var SidecarLink = class {
     }
   }
   async typing() {
-    const wrapped = this.#wrapped;
-    if (wrapped === void 0) {
+    const hosted = this.#hosted;
+    if (hosted === void 0) {
       return;
     }
     try {
-      await wrapped.connection.request({
+      await hosted.connection.request({
         type: "chat-action",
-        sessionId: wrapped.sessionId,
-        chatId: wrapped.place.chatId,
-        ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
+        sessionId: hosted.sessionId,
+        chatId: hosted.place.chatId,
+        ...hosted.place.threadId !== void 0 && { threadId: hosted.place.threadId },
         action: "typing",
         durationMs: TYPING_MS
       });
@@ -22513,15 +23244,15 @@ var SidecarLink = class {
     }
   }
   async transcribe(messageId) {
-    const wrapped = await this.#ready();
-    if (wrapped === void 0) {
+    const hosted = await this.#ready();
+    if (hosted === void 0) {
       return void 0;
     }
     try {
-      const reply = await wrapped.connection.request({
+      const reply = await hosted.connection.request({
         type: "transcribe",
-        sessionId: wrapped.sessionId,
-        chatId: wrapped.place.chatId,
+        sessionId: hosted.sessionId,
+        chatId: hosted.place.chatId,
         messageId
       });
       return reply.transcript?.text;
@@ -22532,8 +23263,8 @@ var SidecarLink = class {
   }
   /** The link, waiting up to READY_WAIT_MS for it. */
   async #ready() {
-    if (this.#wrapped !== void 0) {
-      return this.#wrapped;
+    if (this.#hosted !== void 0) {
+      return this.#hosted;
     }
     const controller = new AbortController();
     await Promise.race([
@@ -22541,7 +23272,7 @@ var SidecarLink = class {
       this.#deps.sleep(READY_WAIT_MS, controller.signal)
     ]);
     controller.abort();
-    return this.#wrapped;
+    return this.#hosted;
   }
 };
 function busyFoldersOf(value) {
@@ -22549,23 +23280,23 @@ function busyFoldersOf(value) {
     return [];
   }
   return value.filter(
-    (item) => item !== null && typeof item === "object" && typeof item.name === "string" && typeof item.folder === "string" && item.folder.startsWith("/") && typeof item.wrapper === "string"
+    (item) => item !== null && typeof item === "object" && typeof item.name === "string" && typeof item.folder === "string" && item.folder.startsWith("/") && typeof item.runner === "string"
   );
 }
 __name(busyFoldersOf, "busyFoldersOf");
 
-// extensions/github/wrapper.ts
-import { homedir as homedir3 } from "node:os";
-import path12 from "node:path";
+// extensions/github/runner.ts
+import { homedir as homedir4 } from "node:os";
+import path15 from "node:path";
 
-// src/wrapper-sdk/index.ts
-function defineWrapperExtension(definition) {
+// src/runner-sdk/index.ts
+function defineRunnerExtension(definition) {
   return definition;
 }
-__name(defineWrapperExtension, "defineWrapperExtension");
+__name(defineRunnerExtension, "defineRunnerExtension");
 
 // extensions/github/git.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 var GitError = class extends Error {
   static {
     __name(this, "GitError");
@@ -22577,7 +23308,7 @@ function scrubCredentials(text3) {
 }
 __name(scrubCredentials, "scrubCredentials");
 var runGit = /* @__PURE__ */ __name((dir, args) => new Promise((resolve, reject) => {
-  execFile3(
+  execFile4(
     "git",
     ["-C", dir, ...args],
     {
@@ -22675,8 +23406,8 @@ function issueBranch(template, values) {
 __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
-import { mkdir as mkdir3, readdir, realpath as realpath2, rm as rm5, stat as stat5 } from "node:fs/promises";
-import path11 from "node:path";
+import { mkdir as mkdir3, readdir as readdir2, realpath as realpath2, rm as rm7, stat as stat6 } from "node:fs/promises";
+import path14 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS = ["ongoing", "issue", "pr", "branch", "existing"];
 function record2(value, what) {
@@ -22751,13 +23482,13 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path11.resolve(dir);
+    return path14.resolve(dir);
   }
 }
 __name(resolved, "resolved");
 async function exists(file) {
   try {
-    await stat5(file);
+    await stat6(file);
     return true;
   } catch {
     return false;
@@ -22783,7 +23514,7 @@ var GithubWorktrees = class {
   }
   /** The checkout worktrees come from. */
   get #checkout() {
-    return this.#deps.config.checkout ?? this.#deps.wrapper.folder;
+    return this.#deps.config.checkout ?? this.#deps.runner.folder;
   }
   #git(args, dir = this.#checkout) {
     return this.#deps.git(dir, args);
@@ -22821,11 +23552,11 @@ var GithubWorktrees = class {
   async #worktrees() {
     return parseWorktrees(await this.#git(["worktree", "list", "--porcelain"]));
   }
-  /** Who runs a session in a folder: "name" or "name (wrapper)"; undefined when no one. */
+  /** Who runs a session in a folder: "name" or "name (runner)"; undefined when no one. */
   async #busyIn(dir) {
     const folder = await resolved(dir);
     const entry = this.#deps.busy().find((busy) => busy.folder === folder);
-    return entry === void 0 ? void 0 : entry.wrapper === void 0 ? entry.name : `${entry.name} (${entry.wrapper})`;
+    return entry === void 0 ? void 0 : entry.runner === void 0 ? entry.name : `${entry.name} (${entry.runner})`;
   }
   /** The linked worktrees: every one but the main checkout and bare ones. */
   async #linked() {
@@ -22902,7 +23633,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path11.basename(entry.path).slice(0, 64),
+        label: path14.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -22970,7 +23701,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path11.basename(entry.path)) ?? {}
+            ...suggest(path14.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -23029,7 +23760,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn4.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path11.join(spawn4.root, spawn4.name);
+    const dir = path14.join(spawn4.root, spawn4.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -23155,13 +23886,13 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir3(path11.dirname(dir), { recursive: true });
+    await mkdir3(path14.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
       if (await exists(dir)) {
         await quietly(this.#git(["worktree", "remove", "--force", "--", dir], top));
-        await rm5(dir, { recursive: true, force: true }).catch(() => void 0);
+        await rm7(dir, { recursive: true, force: true }).catch(() => void 0);
       }
       if (newBranch !== void 0) {
         await quietly(this.#git(["branch", "-d", "--", newBranch], top));
@@ -23173,7 +23904,7 @@ var GithubWorktrees = class {
     const folder = parseKept(kept);
     let entries;
     try {
-      entries = await readdir(folder.path);
+      entries = await readdir2(folder.path);
     } catch {
       return "missing";
     }
@@ -23206,7 +23937,7 @@ var GithubWorktrees = class {
   async remove(kept) {
     const folder = parseKept(kept);
     if (folder.kind === "root") {
-      await rm5(folder.path, { recursive: true, force: true });
+      await rm7(folder.path, { recursive: true, force: true });
       return;
     }
     await this.#deps.git(folder.checkout, ["worktree", "remove", "--", folder.path]);
@@ -23235,10 +23966,10 @@ function suggest(text3) {
 }
 __name(suggest, "suggest");
 
-// extensions/github/wrapper.ts
-var GITHUB_WRAPPER_VERSION = 1;
+// extensions/github/runner.ts
+var GITHUB_RUNNER_VERSION = 1;
 var KEYS2 = ["repo", "checkout", "branch", "bot"];
-function parseGithubWrapperSection(section, place, home = homedir3()) {
+function parseGithubRunnerSection(section, place, home = homedir4()) {
   const fail = /* @__PURE__ */ __name((message) => {
     throw new Error(`${place.where}: ${message}`);
   }, "fail");
@@ -23266,7 +23997,7 @@ function parseGithubWrapperSection(section, place, home = homedir3()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text3("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path12.join(home, checkoutText.slice(1)) : path12.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path15.join(home, checkoutText.slice(1)) : path15.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text3("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -23290,16 +24021,16 @@ function parseGithubWrapperSection(section, place, home = homedir3()) {
     ...bot !== void 0 && { bot }
   };
 }
-__name(parseGithubWrapperSection, "parseGithubWrapperSection");
-var wrapper_default = defineWrapperExtension({
+__name(parseGithubRunnerSection, "parseGithubRunnerSection");
+var runner_default = defineRunnerExtension({
   name: "github",
-  version: GITHUB_WRAPPER_VERSION,
-  parseConfig: /* @__PURE__ */ __name((section, place) => parseGithubWrapperSection(section, place), "parseConfig"),
+  version: GITHUB_RUNNER_VERSION,
+  parseConfig: /* @__PURE__ */ __name((section, place) => parseGithubRunnerSection(section, place), "parseConfig"),
   activate: /* @__PURE__ */ __name((sdk) => {
     sdk.folders.provide(
       new GithubWorktrees({
         config: sdk.config,
-        wrapper: sdk.wrapper,
+        runner: sdk.runner,
         busy: sdk.busy,
         git: runGit,
         log: sdk.log
@@ -23308,11 +24039,11 @@ var wrapper_default = defineWrapperExtension({
   }, "activate")
 });
 
-// src/wrapper/parts.ts
-var WRAPPER_PARTS = [wrapper_default];
+// src/runner/parts.ts
+var RUNNER_PARTS = [runner_default];
 
-// src/wrapper/plugin-cli.ts
-import { execFile as execFile4 } from "node:child_process";
+// src/runner/plugin-cli.ts
+import { execFile as execFile5 } from "node:child_process";
 var SESSION_MARKERS = [
   "CLAUDECODE",
   "CLAUDE_CODE_CHILD_SESSION",
@@ -23342,7 +24073,7 @@ function ownerToolEnv(env) {
   return out;
 }
 __name(ownerToolEnv, "ownerToolEnv");
-function pluginCli(claude, cwd, env, exec = execFile4) {
+function pluginCli(claude, cwd, env, exec = execFile5) {
   return {
     run: /* @__PURE__ */ __name((args, input) => new Promise((resolve) => {
       const child = exec(
@@ -23372,9 +24103,9 @@ function pluginCli(claude, cwd, env, exec = execFile4) {
 }
 __name(pluginCli, "pluginCli");
 
-// src/wrapper/processes.ts
-import { execFile as execFile5 } from "node:child_process";
-import { readdir as readdir2, readFile as readFile6 } from "node:fs/promises";
+// src/runner/processes.ts
+import { execFile as execFile6 } from "node:child_process";
+import { readdir as readdir3, readFile as readFile10 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
 function shellQuote(text3) {
   return `'${text3.replace(/'/g, `'"'"'`)}'`;
@@ -23542,21 +24273,21 @@ function parsePsList(text3) {
   return out;
 }
 __name(parsePsList, "parsePsList");
-var run2 = promisify2(execFile5);
+var run3 = promisify2(execFile6);
 function systemProcessTable() {
   if (process.platform === "linux") {
     return {
       list: /* @__PURE__ */ __name(async () => {
         const out = [];
-        for (const name of await readdir2("/proc")) {
+        for (const name of await readdir3("/proc")) {
           const pid = Number(name);
           if (!Number.isSafeInteger(pid) || pid <= 0) {
             continue;
           }
           try {
-            const stat8 = parseProcStat(await readFile6(`/proc/${pid}/stat`, "utf8"));
-            if (stat8 !== void 0) {
-              out.push({ pid, ...stat8 });
+            const stat9 = parseProcStat(await readFile10(`/proc/${pid}/stat`, "utf8"));
+            if (stat9 !== void 0) {
+              out.push({ pid, ...stat9 });
             }
           } catch {
           }
@@ -23565,7 +24296,7 @@ function systemProcessTable() {
       }, "list"),
       args: /* @__PURE__ */ __name(async (pid) => {
         try {
-          const raw = await readFile6(`/proc/${pid}/cmdline`, "utf8");
+          const raw = await readFile10(`/proc/${pid}/cmdline`, "utf8");
           return raw.replace(/\0+$/, "").split("\0").join(" ");
         } catch {
           return void 0;
@@ -23575,14 +24306,14 @@ function systemProcessTable() {
   }
   return {
     list: /* @__PURE__ */ __name(async () => {
-      const { stdout } = await run2("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      const { stdout } = await run3("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
         maxBuffer: 16 * 1024 * 1024
       });
       return parsePsList(stdout);
     }, "list"),
     args: /* @__PURE__ */ __name(async (pid) => {
       try {
-        const { stdout } = await run2("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+        const { stdout } = await run3("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
           maxBuffer: 4 * 1024 * 1024
         });
         const line = stdout.replace(/\n$/, "");
@@ -23595,7 +24326,7 @@ function systemProcessTable() {
 }
 __name(systemProcessTable, "systemProcessTable");
 
-// src/wrapper/relay.ts
+// src/runner/relay.ts
 async function relay(bot, deps) {
   let target;
   try {
@@ -23606,7 +24337,7 @@ async function relay(bot, deps) {
   }
   if (target.bot.remote?.ssh !== void 0) {
     deps.err(
-      `teleclaude relay: ${target.bot.name} is reached over ssh from this account too; run the relay on the sidecar's host`
+      `teleclaude relay: ${target.bot.name} is reached over ssh from this account too; run the relay on the switchboard's host`
     );
     return 1;
   }
@@ -23615,7 +24346,7 @@ async function relay(bot, deps) {
     connection = await deps.connect(target);
   } catch (error) {
     deps.err(
-      `teleclaude relay: can't reach ${target.bot.name}'s sidecar: ${error.message}`
+      `teleclaude relay: can't reach ${target.bot.name}'s switchboard: ${error.message}`
     );
     return 1;
   }
@@ -23648,547 +24379,11 @@ function pipeBoth(stdin, stdout, socket) {
 }
 __name(pipeBoth, "pipeBoth");
 
-// src/wrapper/settings.ts
-async function settings(args, deps) {
-  let report;
-  try {
-    report = await deps.request(args.bot, { action: "list" });
-  } catch (error) {
-    deps.err(`teleclaude settings: ${error.message}`);
-    return 1;
-  }
-  if (args.action === "list" || report.overrides.length === 0) {
-    deps.out(formatSettingsReport(report, "teleclaude settings save"));
-    return 0;
-  }
-  if (report.cannotSave !== void 0) {
-    deps.out(formatSettingsReport(report));
-    return 1;
-  }
-  deps.out(formatSettingsReport(report));
-  if (args.yes !== true) {
-    if (deps.ask === void 0) {
-      deps.err("teleclaude settings save: not a terminal; add --yes to save without asking");
-      return 1;
-    }
-    if (!await deps.ask("Save? [y/N] ")) {
-      deps.out("Not saved.");
-      return 1;
-    }
-  }
-  try {
-    const saved = await deps.request(args.bot, { action: "save", expect: report.fingerprint });
-    deps.out(formatSettingsReport(saved));
-    return 0;
-  } catch (error) {
-    deps.err(`teleclaude settings save: not saved: ${error.message}`);
-    return 1;
-  }
-}
-__name(settings, "settings");
+// src/runner/runner-config.ts
+var import_yaml6 = __toESM(require_dist(), 1);
+import path16 from "node:path";
 
-// src/wrapper/share.ts
-var import_yaml4 = __toESM(require_dist(), 1);
-import { chmod as chmod4, chown, mkdir as mkdir4, open as open5, stat as stat6 } from "node:fs/promises";
-import path13 from "node:path";
-var DEFAULT_SHARE_GROUP = "teleclaude";
-var DEFAULT_SHARE_DIR = "/srv/teleclaude";
-function socketName(bot) {
-  return `${bot.fileKey}.sock`;
-}
-__name(socketName, "socketName");
-function snippet(bot, entry) {
-  const section = bot.environment === "test" ? "telegram-test" : "telegram";
-  return (0, import_yaml4.stringify)({ [section]: { [bot.configName]: entry } });
-}
-__name(snippet, "snippet");
-async function share(args, deps) {
-  const { out } = deps;
-  const config = await deps.loadConfig();
-  const invalid = config === void 0 ? void 0 : invalidBotError(config, args.bot);
-  if (invalid !== void 0) {
-    out(invalid.message);
-    return 1;
-  }
-  const bot = config?.bots.get(args.bot);
-  if (bot === void 0) {
-    out(`no bot "${args.bot}" in ${deps.configFile}`);
-    return 1;
-  }
-  if (bot.remote !== void 0) {
-    out(`${bot.name} is a remote bot: only its sidecar's owner shares it`);
-    return 1;
-  }
-  const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path13.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path13.isAbsolute(socket)) {
-    out("--socket must be an absolute path");
-    return 1;
-  }
-  if (Buffer.byteLength(socket) > 100) {
-    out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
-    return 1;
-  }
-  const dir = path13.dirname(socket);
-  const users = args.users ?? bot.share?.users;
-  const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
-  let todo = 0;
-  out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
-  const gid = await deps.groupId(group);
-  if (gid === void 0) {
-    out(`
-\u2717 There is no group ${group}. As root:`);
-    out(`    sudo groupadd ${group}`);
-    out(`    sudo usermod -aG ${group} ${deps.userName}`);
-    out("  then log in again (or run newgrp) and run this again.");
-    return 1;
-  }
-  const member = (await deps.ownGroups()).includes(gid);
-  const notMember = /* @__PURE__ */ __name(() => {
-    out(`
-\u2717 ${deps.userName} is not in ${group} (in this login). As root:`);
-    out(`    sudo usermod -aG ${group} ${deps.userName}`);
-    out("  then log in again (or run newgrp) and run this again.");
-  }, "notMember");
-  if (member) {
-    out(`\u2713 the group ${group} exists and ${deps.userName} is in it`);
-  }
-  const factsOf = deps.dirFacts ?? shareDirFacts;
-  let facts = await factsOf(dir);
-  if (!member && (facts === void 0 || !folderGivesGroup(facts, deps.uid, gid))) {
-    notMember();
-    return 1;
-  }
-  if (!member) {
-    out(
-      `\u2713 the group ${group} exists; ${deps.userName} is not in it in this login, but ${dir} is setgid to it, so the socket gets the group anyway`
-    );
-  }
-  if (facts === void 0) {
-    try {
-      await mkdir4(dir, { recursive: true, mode: 448 });
-      facts = await factsOf(dir);
-    } catch {
-      out(`
-\u2717 ${dir} does not exist, and ${deps.userName} may not make it. As root:`);
-      out(
-        `    sudo install -d -o ${deps.userName} -g ${group} -m ${SHARE_DIR_MODE.toString(8)} ${dir}`
-      );
-      out("  then run this again.");
-      return 1;
-    }
-  }
-  if (facts !== void 0 && facts.uid === deps.uid && !facts.isSymbolicLink && facts.isDirectory) {
-    if (facts.gid !== gid) {
-      await chown(dir, deps.uid, gid);
-    }
-    if (facts.mode !== SHARE_DIR_MODE) {
-      await chmod4(dir, SHARE_DIR_MODE);
-    }
-    facts = await factsOf(dir);
-  }
-  const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid, gid);
-  if (problems.length > 0) {
-    out(`
-\u2717 ${dir} ${problems.join("; ")}. As root:`);
-    out(`    sudo chown ${deps.userName}:${group} ${dir}`);
-    out(`    sudo chmod ${SHARE_DIR_MODE.toString(8)} ${dir}`);
-    return 1;
-  }
-  out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path13.dirname(dir);
-  const parentInfo = await stat6(parent).catch(() => void 0);
-  if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
-    out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
-  }
-  const wanted = {
-    socket,
-    group,
-    ...users !== void 0 && { users },
-    ...trusted !== void 0 && { trusted }
-  };
-  const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",") && String(bot.share.trusted ?? "") === String(trusted ?? "");
-  if (!configured) {
-    todo++;
-    out(`
-\u2192 Add share: to ${bot.configName} in ${deps.configFile}:
-`);
-    out(indent(snippet(bot, { share: wanted })));
-    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
-  } else {
-    out("\u2713 the config shares the bot (share:)");
-  }
-  const status2 = await deps.status(bot).catch(() => void 0);
-  if (status2 === void 0) {
-    todo++;
-    out(
-      "\n\u2192 The sidecar is not running. Start a session on the bot (or run it as a service): other users can't start it, and a shared sidecar stays up once started."
-    );
-  } else if (status2.sharedSocket !== socket && status2.sharedSocketError !== void 0) {
-    todo++;
-    out(
-      `
-\u2192 Shared socket not open: ${status2.sharedSocketError}. The sidecar tries again every minute; fix that and it opens by itself.`
-    );
-  } else if (status2.sharedSocket !== socket) {
-    todo++;
-    out(
-      `
-\u2192 The running sidecar does not listen on ${socket}: /teleclaude restart ${bot.name} after the config change (then /teleclaude doctor ${bot.name}).`
-    );
-  } else {
-    out(`\u2713 the sidecar listens on ${socket}`);
-  }
-  const here = thisHostName(deps.hostName ?? "");
-  const logins = [
-    ...new Set(
-      (users ?? []).filter((entry) => !entry.includes("*")).filter(
-        (entry) => !entry.includes("@") || entry.split("@")[1]?.toLowerCase() === here.toLowerCase()
-      ).map((entry) => entry.split("@")[0] ?? entry)
-    )
-  ];
-  const who = logins.length > 0 ? logins.join(" ") : "<user>";
-  out("\nFor each OS user whose sessions should use the bot:");
-  const add = logins.length > 1 ? `for u in ${who}; do sudo usermod -aG ${group} "$u"; done` : `sudo usermod -aG ${group} ${who}`;
-  out(`  1. As root: ${add}  (they log in again afterwards)`);
-  out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
-  out(`       teleclaude join ${bot.name} --socket ${socket}`);
-  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
-  printRemoteSteps(bot, deps);
-  return todo === 0 ? 0 : 1;
-}
-__name(share, "share");
-async function join(args, deps) {
-  const { out } = deps;
-  const environment = args.bot.startsWith("test:") ? "test" : "production";
-  const name = environment === "test" ? args.bot.slice(5) : args.bot;
-  if (!BOT_NAME.test(name)) {
-    out("bot names may contain only letters, digits, _ and -");
-    return 1;
-  }
-  let remote;
-  let entry;
-  if (args.ssh !== void 0) {
-    if (!SSH_DESTINATION.test(args.ssh)) {
-      out("--ssh takes ssh's destination: [user@]host");
-      return 1;
-    }
-    if (args.command !== void 0 && (args.command.trim() === "" || /[\n\r\0]/.test(args.command))) {
-      out("--command must be a command on one line");
-      return 1;
-    }
-    remote = { ssh: { destination: args.ssh, command: args.command ?? DEFAULT_RELAY_COMMAND } };
-    entry = {
-      remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
-    };
-  } else {
-    if (!path13.isAbsolute(args.socket)) {
-      out("--socket must be an absolute path");
-      return 1;
-    }
-    try {
-      withRemoteFromEnv(void 0, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
-    } catch (error) {
-      out(`\u2717 ${error.message}`);
-      return 1;
-    }
-    remote = { socket: args.socket };
-    entry = { remote: { socket: args.socket } };
-  }
-  const bot = remoteBot(environment, name, remote);
-  const where = args.ssh !== void 0 ? `ssh ${args.ssh}` : args.socket;
-  let config;
-  try {
-    config = await deps.loadConfig();
-  } catch (error) {
-    if (!(error instanceof ConfigError)) {
-      throw error;
-    }
-    out(`\u2717 ${error.message}`);
-    return 1;
-  }
-  if (config === void 0) {
-    await writeNewConfig(deps.configFile, snippet(bot, entry));
-    out(`\u2713 wrote ${deps.configFile} with ${bot.name} as a remote bot`);
-  } else {
-    const existing = config.bots.get(bot.name);
-    const same = args.ssh !== void 0 ? existing?.remote?.ssh?.destination === args.ssh && existing.remote.ssh.command === (args.command ?? DEFAULT_RELAY_COMMAND) : existing?.remote?.socket === args.socket;
-    if (same) {
-      out(`\u2713 ${deps.configFile} has ${bot.name} as a remote bot`);
-    } else {
-      out(
-        `\u2192 Add ${bot.name} to ${deps.configFile}` + (existing === void 0 ? "" : ` (replacing its section there)`) + ":\n"
-      );
-      out(indent(snippet(bot, entry)));
-      out("  (teleclaude does not rewrite your config); then run this again.");
-      return 1;
-    }
-  }
-  let user;
-  try {
-    user = await deps.whoAmI(bot);
-  } catch (error) {
-    out(`\u2717 the sidecar (${where}) refused: ${error.message}`);
-    if (args.ssh !== void 0) {
-      out(`  Check that \`ssh ${args.ssh}\` logs in without a prompt (a key, or ssh-agent),`);
-      out(
-        `  and that \`${relayCommandFor(bot, args.command)}\` works there (teleclaude share on the sidecar's host says how).`
-      );
-    } else {
-      out("  The sidecar's owner checks share.users in the bot's config.");
-    }
-    return 1;
-  }
-  if (user === void 0) {
-    out(`\u2717 nothing answers on ${where}.`);
-    out("  Check you are in the share group in this login (id -Gn), and ask the owner");
-    out("  whether the sidecar runs (teleclaude share on their side says).");
-    return 1;
-  }
-  const status2 = await deps.status(bot).catch(() => void 0);
-  out(
-    `\u2713 connected as ${user}` + (status2?.version === void 0 ? "" : `; the sidecar runs teleclaude ${status2.version}`)
-  );
-  out(`
-Now, in a Claude Code session: /teleclaude connect ${bot.name}`);
-  out(`or headless: teleclaude run --bot ${bot.name}`);
-  return 0;
-}
-__name(join, "join");
-function printRemoteSteps(bot, deps) {
-  const { out } = deps;
-  const host = deps.hostName ?? "<this host>";
-  out("\nFor sessions on other hosts (they dial in over SSH):");
-  out("  1. Pick the account here they log in as: yours, or one of the users above.");
-  out("     It needs the teleclaude plugin installed and /teleclaude install-cli run once");
-  out(`     (the relay runs ${DEFAULT_RELAY_COMMAND}); another user than you also needs the`);
-  out("     join step above. Put the remote user's SSH key in that account's authorized_keys.");
-  out("  2. On the other host, as the session's user, with the plugin installed:");
-  out(`       teleclaude join ${bot.name} --ssh ${deps.userName}@${host}`);
-  out("     (or <account>@<host> for another account here).");
-  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
-}
-__name(printRemoteSteps, "printRemoteSteps");
-function relayCommandFor(bot, command) {
-  return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
-}
-__name(relayCommandFor, "relayCommandFor");
-async function writeNewConfig(file, text3) {
-  await mkdir4(path13.dirname(file), { recursive: true, mode: 448 });
-  const handle = await open5(file, "wx", 384);
-  try {
-    await handle.writeFile(
-      `# Written by teleclaude join: a bot whose sidecar another OS user runs.
-${text3}`
-    );
-  } finally {
-    await handle.close();
-  }
-}
-__name(writeNewConfig, "writeNewConfig");
-function indent(text3) {
-  return text3.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
-}
-__name(indent, "indent");
-
-// src/wrapper/spawns.ts
-import path14 from "node:path";
-var NO_SPAWN_FOLDERS = {
-  provider: /* @__PURE__ */ __name(() => void 0, "provider"),
-  claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
-  busyElsewhere: /* @__PURE__ */ __name(() => void 0, "busyElsewhere")
-};
-function spawnRecordsOf(value) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const records = [];
-  for (const item of value) {
-    if (item === null || typeof item !== "object") {
-      continue;
-    }
-    const raw = item;
-    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path14.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
-      continue;
-    }
-    records.push({
-      name,
-      cwd,
-      lifetime,
-      ...Array.isArray(roles) && roles.every((role) => typeof role === "string") && { roles },
-      ...Array.isArray(plans) && plans.every((plan) => typeof plan === "string" && PLAN_NAME.test(plan)) && {
-        plans
-      },
-      created: created === true,
-      at: typeof at === "string" ? at : "",
-      ...keptExtension(extension) ?? {},
-      ...typeof label === "string" && label.length <= 200 && { label },
-      ...typeof model === "string" && SPAWN_MODEL.test(model) && { model },
-      ...(provider === "anthropic" || provider === "codex") && { provider }
-    });
-  }
-  return records;
-}
-__name(spawnRecordsOf, "spawnRecordsOf");
-function keptExtension(value) {
-  if (value === null || typeof value !== "object") {
-    return void 0;
-  }
-  const { name, kept } = value;
-  const size = jsonSize(kept);
-  if (typeof name !== "string" || !SPAWN_EXTENSION.test(name) || size === void 0 || size > MAX_FOLDER_SPEC) {
-    return void 0;
-  }
-  return { extension: { name, kept } };
-}
-__name(keptExtension, "keptExtension");
-async function spawnName(spec, taken) {
-  if (spec.name !== void 0) {
-    if (await taken(spec.name)) {
-      throw new Error(`the name ${spec.name} is taken here; pick another`);
-    }
-    return spec.name;
-  }
-  const base = spec.message === void 0 ? void 0 : slugOf(spec.message);
-  if (base !== void 0) {
-    for (let n = 1; n < 100; n++) {
-      const name = n === 1 ? base : `${base}-${n}`;
-      if (!await taken(name)) {
-        return name;
-      }
-    }
-  }
-  for (let n = 1; n < 1e3; n++) {
-    const name = `spawn-${n}`;
-    if (!await taken(name)) {
-      return name;
-    }
-  }
-  throw new Error("no free name for the spawn; give one");
-}
-__name(spawnName, "spawnName");
-async function prepareSpawn(spec, context, running, files, now, folders = NO_SPAWN_FOLDERS) {
-  const folder = spec.folder;
-  const provider = folder.kind === "extension" ? folders.provider(folder.extension) : void 0;
-  if (folder.kind === "extension" && provider === void 0) {
-    throw new Error(
-      `this wrapper has no ${folder.extension} extension (extensions.${folder.extension} in its wrapper config)`
-    );
-  }
-  const name = await spawnName(
-    spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path14.join(context.root, candidate))
-  );
-  const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
-    const who = folders.busyElsewhere(await files.realpath(dir));
-    if (who !== void 0) {
-      throw new Error(`${dir} is in use by ${who}`);
-    }
-  }, "refuseBusy");
-  let cwd;
-  let created = false;
-  let extension;
-  let label;
-  switch (folder.kind) {
-    case "same":
-      cwd = context.cwd;
-      break;
-    case "path":
-      cwd = path14.resolve(folder.path);
-      if (!await files.isDirectory(cwd)) {
-        throw new Error(`${cwd} is not a folder here`);
-      }
-      await refuseBusy(cwd);
-      break;
-    case "root":
-      cwd = path14.join(context.root, name);
-      if (await files.exists(cwd)) {
-        throw new Error(`${cwd} is there already; pick another name`);
-      }
-      await files.mkdir(cwd);
-      created = true;
-      break;
-    case "extension": {
-      const made = await provider.prepare(folder.spec, {
-        name,
-        root: context.root
-      });
-      const size = jsonSize(made.kept);
-      if (!plainAbsolute(made.path) || !await files.isDirectory(made.path) || size === void 0 || size > MAX_FOLDER_SPEC || typeof made.label !== "string") {
-        throw new Error(`the ${folder.extension} extension prepared no usable folder`);
-      }
-      cwd = made.path;
-      created = made.created;
-      if (!created) {
-        await refuseBusy(cwd);
-      }
-      extension = { name: folder.extension, kept: made.kept };
-      label = made.label.slice(0, 200);
-      break;
-    }
-  }
-  return {
-    record: {
-      name,
-      cwd,
-      lifetime: spec.lifetime ?? context.lifetime,
-      ...spec.roles !== void 0 && { roles: spec.roles },
-      created,
-      at: now.toISOString(),
-      ...extension !== void 0 && { extension },
-      ...label !== void 0 && label !== "" && { label },
-      ...spec.model !== void 0 && { model: spec.model }
-    },
-    ...spec.message !== void 0 && { message: spec.message }
-  };
-}
-__name(prepareSpawn, "prepareSpawn");
-async function revival(record3, files, folders = NO_SPAWN_FOLDERS) {
-  if (record3.lifetime === "persistent") {
-    return { kind: "revive" };
-  }
-  if (!record3.created) {
-    return { kind: "drop" };
-  }
-  const extension = record3.extension;
-  if (extension !== void 0) {
-    const provider = folders.provider(extension.name);
-    if (provider === void 0) {
-      return {
-        kind: "keep",
-        why: `its ${extension.name} extension is off here, and nothing else can tell it clean`
-      };
-    }
-    return judged(await provider.state(extension.kept), () => provider.remove(extension.kept));
-  }
-  const state = await files.folderState(record3.cwd);
-  if (state !== "bare") {
-    return judged(state, () => files.remove(record3.cwd));
-  }
-  const claim = await folders.claim(record3.cwd);
-  if (claim === void 0) {
-    return { kind: "keep", why: "nothing tells it clean (no extension claims it)" };
-  }
-  return judged(await claim.provider.state(claim.kept), () => files.remove(record3.cwd));
-}
-__name(revival, "revival");
-function judged(state, remove) {
-  switch (state) {
-    case "missing":
-      return { kind: "drop" };
-    case "empty":
-    case "clean":
-      return { kind: "remove", remove };
-    case "dirty":
-      return { kind: "keep", why: "it has uncommitted, unpushed or stashed work" };
-    case "bare":
-      return { kind: "keep", why: "it is not under version control" };
-  }
-}
-__name(judged, "judged");
-
-// src/wrapper/supervisor.ts
+// src/runner/supervisor.ts
 var PLAN_ENV = "TELECLAUDE_PLAN";
 var Relaunch = class {
   static {
@@ -24200,10 +24395,10 @@ var Relaunch = class {
     this.#listener?.();
   }
   /** The supervisor's side: `run` is called on a request, until the returned function. */
-  listen(run3) {
-    this.#listener = run3;
+  listen(run4) {
+    this.#listener = run4;
     return () => {
-      if (this.#listener === run3) {
+      if (this.#listener === run4) {
         this.#listener = void 0;
       }
     };
@@ -24226,7 +24421,7 @@ function claudeArgs(options, resume) {
     "stream-json",
     "--allowedTools",
     TELECLAUDE_TOOLS,
-    // Ahead of a flag of the wrapper's own: some of claude's options take several values.
+    // Ahead of a flag of the runner's own: some of claude's options take several values.
     ...options.configArgs ?? [],
     "--verbose",
     ...options.partialMessages === true ? ["--include-partial-messages"] : [],
@@ -24300,15 +24495,15 @@ async function supervise(options, deps) {
     }
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run3 = await runOnce(options, deps, resume, launch);
+    const run4 = await runOnce(options, deps, resume, launch);
     if (options.signal.aborted) {
       return;
     }
-    if (run3.relaunched) {
+    if (run4.relaunched) {
       deps.log("claude stopped to start again (a switch of plans); starting it now");
       continue;
     }
-    if (resume !== void 0 && run3.sessionId === void 0) {
+    if (resume !== void 0 && run4.sessionId === void 0) {
       failedResumes += 1;
       if (failedResumes >= MAX_FAILED_RESUMES) {
         deps.log(
@@ -24320,9 +24515,9 @@ async function supervise(options, deps) {
     } else {
       failedResumes = 0;
     }
-    backoff = nextBackoff(backoff, run3.ranMs);
+    backoff = nextBackoff(backoff, run4.ranMs);
     deps.log(
-      `claude exited (${run3.code === null ? "by a signal" : `code ${run3.code}`}) after ${Math.round(run3.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
+      `claude exited (${run4.code === null ? "by a signal" : `code ${run4.code}`}) after ${Math.round(run4.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
     );
     await wait(backoff, options, deps);
   }
@@ -24354,7 +24549,7 @@ async function runOnce(options, deps, resume, launch) {
   if (options.shell !== void 0) {
     env.SHELL = options.shell;
   }
-  env.TELECLAUDE_WRAPPED = "1";
+  env.TELECLAUDE_RUNNER = "1";
   if (launch !== void 0) {
     env[PLAN_ENV] = launch.plan;
   }
@@ -24441,7 +24636,7 @@ async function runOnce(options, deps, resume, launch) {
     code,
     ranMs: deps.now() - startedAt,
     ...sessionId !== void 0 && { sessionId },
-    // Stopped by the wrapper as a whole meanwhile: a stop, not a relaunch.
+    // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
     ...relaunched && !options.signal.aborted && { relaunched }
   };
 }
@@ -24471,69 +24666,13 @@ async function stopAfterTimeout(child, options, deps) {
 }
 __name(stopAfterTimeout, "stopAfterTimeout");
 
-// src/wrapper/upgrade.ts
-import path15 from "node:path";
-var UPGRADE_CHECK_MS = 6e4;
-var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
-function entryOf(root) {
-  return path15.join(root, "dist", "teleclaude.mjs");
-}
-__name(entryOf, "entryOf");
-function installedRoot(configDir, files) {
-  let list3;
-  try {
-    list3 = JSON.parse(files.read(path15.join(configDir, "plugins", "installed_plugins.json")));
-  } catch {
-    return void 0;
-  }
-  const plugins = list3?.plugins;
-  if (plugins === null || typeof plugins !== "object") {
-    return void 0;
-  }
-  let found;
-  for (const [key, value] of Object.entries(plugins)) {
-    if (!key.startsWith("teleclaude@")) {
-      continue;
-    }
-    for (const entry of [].concat(value)) {
-      const root = entry?.installPath;
-      if (typeof root !== "string" || !files.exists(entryOf(root))) {
-        continue;
-      }
-      if (found === void 0 || entry.scope === "user") {
-        found = root;
-      }
-    }
-  }
-  return found;
-}
-__name(installedRoot, "installedRoot");
-function followsUpdates(ownRoot, configDir) {
-  const cache = path15.join(configDir, "plugins", "cache") + path15.sep;
-  return path15.resolve(ownRoot).startsWith(cache);
-}
-__name(followsUpdates, "followsUpdates");
-function upgradeTarget(ownRoot, configDir, files) {
-  if (!followsUpdates(ownRoot, configDir)) {
-    return void 0;
-  }
-  const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path15.resolve(installed) === path15.resolve(ownRoot)) {
-    return void 0;
-  }
-  return installed;
-}
-__name(upgradeTarget, "upgradeTarget");
-
-// src/wrapper/wrapper-config.ts
-var import_yaml5 = __toESM(require_dist(), 1);
-import path16 from "node:path";
-var DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
+// src/runner/runner-config.ts
+var DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var MODEL_PROVIDERS = ["anthropic", "codex"];
-var WrapperConfigError = class extends Error {
+var RunnerConfigError = class extends Error {
   static {
-    __name(this, "WrapperConfigError");
+    __name(this, "RunnerConfigError");
   }
 };
 var TOP_KEYS = [
@@ -24549,15 +24688,15 @@ var TOP_KEYS = [
   "commands",
   "extensions"
 ];
-function parseWrapperConfig(text3, file, home) {
+function parseRunnerConfig(text3, file, home) {
   let raw;
   try {
-    raw = (0, import_yaml5.parse)(text3);
+    raw = (0, import_yaml6.parse)(text3);
   } catch (error) {
-    throw new WrapperConfigError(`${file}: not valid YAML: ${error.message}`);
+    throw new RunnerConfigError(`${file}: not valid YAML: ${error.message}`);
   }
   const fail = /* @__PURE__ */ __name((message) => {
-    throw new WrapperConfigError(`${file}: ${message}`);
+    throw new RunnerConfigError(`${file}: ${message}`);
   }, "fail");
   const config = {
     file,
@@ -24815,31 +24954,31 @@ function parseWrapperConfig(text3, file, home) {
   }
   return config;
 }
-__name(parseWrapperConfig, "parseWrapperConfig");
-function findWrapperConfig(given, launchDir, home, read) {
+__name(parseRunnerConfig, "parseRunnerConfig");
+function findRunnerConfig(given, launchDir, home, read) {
   if (given !== void 0) {
     const file2 = resolvePlace(given, launchDir, home);
     const text4 = read(file2);
     if (text4 === void 0) {
-      throw new WrapperConfigError(`--config: there is no ${file2}`);
+      throw new RunnerConfigError(`--config: there is no ${file2}`);
     }
-    return parseWrapperConfig(text4, file2, home);
+    return parseRunnerConfig(text4, file2, home);
   }
-  const file = path16.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const file = path16.join(launchDir, DEFAULT_RUNNER_CONFIG);
   const text3 = read(file);
-  return text3 === void 0 ? void 0 : parseWrapperConfig(text3, file, home);
+  return text3 === void 0 ? void 0 : parseRunnerConfig(text3, file, home);
 }
-__name(findWrapperConfig, "findWrapperConfig");
-function effectiveRun(run3, config, launchDir) {
+__name(findRunnerConfig, "findRunnerConfig");
+function effectiveRun(run4, config, launchDir) {
   const cwd = config?.dir ?? launchDir;
   const listed = config === void 0 ? [] : [...config.bots.entries()];
-  const bot = run3.bot ?? listed[0]?.[0];
+  const bot = run4.bot ?? listed[0]?.[0];
   const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
-  const roles = run3.roles.length > 0 ? run3.roles : configured?.roles ?? [];
+  const roles = run4.roles.length > 0 ? run4.roles : configured?.roles ?? [];
   const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
-  const claude = run3.claude ?? config?.claude;
-  const provider = run3.codex ? "codex" : config?.provider ?? "anthropic";
-  const given = flagNames(run3.extraArgs);
+  const claude = run4.claude ?? config?.claude;
+  const provider = run4.codex ? "codex" : config?.provider ?? "anthropic";
+  const given = flagNames(run4.extraArgs);
   const configArgs = [];
   if (config !== void 0) {
     for (const dir of config.addDirs) {
@@ -24928,15 +25067,609 @@ function known(value, keys, prefix, fail) {
 }
 __name(known, "known");
 
-// src/wrapper/main.ts
+// src/runner/settings.ts
+async function settings(args, deps) {
+  let report;
+  try {
+    report = await deps.request(args.bot, { action: "list" });
+  } catch (error) {
+    deps.err(`teleclaude settings: ${error.message}`);
+    return 1;
+  }
+  if (args.action === "list" || report.overrides.length === 0) {
+    deps.out(formatSettingsReport(report, "teleclaude settings save"));
+    return 0;
+  }
+  if (report.cannotSave !== void 0) {
+    deps.out(formatSettingsReport(report));
+    return 1;
+  }
+  deps.out(formatSettingsReport(report));
+  if (args.yes !== true) {
+    if (deps.ask === void 0) {
+      deps.err("teleclaude settings save: not a terminal; add --yes to save without asking");
+      return 1;
+    }
+    if (!await deps.ask("Save? [y/N] ")) {
+      deps.out("Not saved.");
+      return 1;
+    }
+  }
+  try {
+    const saved = await deps.request(args.bot, { action: "save", expect: report.fingerprint });
+    deps.out(formatSettingsReport(saved));
+    return 0;
+  } catch (error) {
+    deps.err(`teleclaude settings save: not saved: ${error.message}`);
+    return 1;
+  }
+}
+__name(settings, "settings");
+
+// src/runner/share.ts
+var import_yaml7 = __toESM(require_dist(), 1);
+import { chmod as chmod5, chown, mkdir as mkdir4, open as open6, stat as stat7 } from "node:fs/promises";
+import path17 from "node:path";
+var DEFAULT_SHARE_GROUP = "teleclaude";
+var DEFAULT_SHARE_DIR = "/srv/teleclaude";
+function socketName(bot) {
+  return `${bot.fileKey}.sock`;
+}
+__name(socketName, "socketName");
+function snippet(bot, entry) {
+  const section = bot.environment === "test" ? "telegram-test" : "telegram";
+  return (0, import_yaml7.stringify)({ [section]: { [bot.configName]: entry } });
+}
+__name(snippet, "snippet");
+async function share(args, deps) {
+  const { out } = deps;
+  const config = await deps.loadConfig();
+  const invalid = config === void 0 ? void 0 : invalidBotError(config, args.bot);
+  if (invalid !== void 0) {
+    out(invalid.message);
+    return 1;
+  }
+  const bot = config?.bots.get(args.bot);
+  if (bot === void 0) {
+    out(`no bot "${args.bot}" in ${deps.configFile}`);
+    return 1;
+  }
+  if (bot.remote !== void 0) {
+    out(`${bot.name} is a remote bot: only its switchboard's owner shares it`);
+    return 1;
+  }
+  const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
+  const socket = args.socket ?? bot.share?.socket ?? path17.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path17.isAbsolute(socket)) {
+    out("--socket must be an absolute path");
+    return 1;
+  }
+  if (Buffer.byteLength(socket) > 100) {
+    out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
+    return 1;
+  }
+  const dir = path17.dirname(socket);
+  const users = args.users ?? bot.share?.users;
+  const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
+  let todo = 0;
+  out(`Sharing ${bot.name} with the group ${group}, on ${socket}.`);
+  const gid = await deps.groupId(group);
+  if (gid === void 0) {
+    out(`
+\u2717 There is no group ${group}. As root:`);
+    out(`    sudo groupadd ${group}`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+    return 1;
+  }
+  const member = (await deps.ownGroups()).includes(gid);
+  const notMember = /* @__PURE__ */ __name(() => {
+    out(`
+\u2717 ${deps.userName} is not in ${group} (in this login). As root:`);
+    out(`    sudo usermod -aG ${group} ${deps.userName}`);
+    out("  then log in again (or run newgrp) and run this again.");
+  }, "notMember");
+  if (member) {
+    out(`\u2713 the group ${group} exists and ${deps.userName} is in it`);
+  }
+  const factsOf = deps.dirFacts ?? shareDirFacts;
+  let facts = await factsOf(dir);
+  if (!member && (facts === void 0 || !folderGivesGroup(facts, deps.uid, gid))) {
+    notMember();
+    return 1;
+  }
+  if (!member) {
+    out(
+      `\u2713 the group ${group} exists; ${deps.userName} is not in it in this login, but ${dir} is setgid to it, so the socket gets the group anyway`
+    );
+  }
+  if (facts === void 0) {
+    try {
+      await mkdir4(dir, { recursive: true, mode: 448 });
+      facts = await factsOf(dir);
+    } catch {
+      out(`
+\u2717 ${dir} does not exist, and ${deps.userName} may not make it. As root:`);
+      out(
+        `    sudo install -d -o ${deps.userName} -g ${group} -m ${SHARE_DIR_MODE.toString(8)} ${dir}`
+      );
+      out("  then run this again.");
+      return 1;
+    }
+  }
+  if (facts !== void 0 && facts.uid === deps.uid && !facts.isSymbolicLink && facts.isDirectory) {
+    if (facts.gid !== gid) {
+      await chown(dir, deps.uid, gid);
+    }
+    if (facts.mode !== SHARE_DIR_MODE) {
+      await chmod5(dir, SHARE_DIR_MODE);
+    }
+    facts = await factsOf(dir);
+  }
+  const problems = facts === void 0 ? ["does not exist"] : shareDirProblems(facts, deps.uid, gid);
+  if (problems.length > 0) {
+    out(`
+\u2717 ${dir} ${problems.join("; ")}. As root:`);
+    out(`    sudo chown ${deps.userName}:${group} ${dir}`);
+    out(`    sudo chmod ${SHARE_DIR_MODE.toString(8)} ${dir}`);
+    return 1;
+  }
+  out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
+  const parent = path17.dirname(dir);
+  const parentInfo = await stat7(parent).catch(() => void 0);
+  if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
+    out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
+  }
+  const wanted = {
+    socket,
+    group,
+    ...users !== void 0 && { users },
+    ...trusted !== void 0 && { trusted }
+  };
+  const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",") && String(bot.share.trusted ?? "") === String(trusted ?? "");
+  if (!configured) {
+    todo++;
+    out(`
+\u2192 Add share: to ${bot.configName} in ${deps.configFile}:
+`);
+    out(indent(snippet(bot, { share: wanted })));
+    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
+  } else {
+    out("\u2713 the config shares the bot (share:)");
+  }
+  const status2 = await deps.status(bot).catch(() => void 0);
+  if (status2 === void 0) {
+    todo++;
+    out(
+      "\n\u2192 The switchboard is not running. Start a session on the bot (or run it as a service): other users can't start it, and a shared switchboard stays up once started."
+    );
+  } else if (status2.sharedSocket !== socket && status2.sharedSocketError !== void 0) {
+    todo++;
+    out(
+      `
+\u2192 Shared socket not open: ${status2.sharedSocketError}. The switchboard tries again every minute; fix that and it opens by itself.`
+    );
+  } else if (status2.sharedSocket !== socket) {
+    todo++;
+    out(
+      `
+\u2192 The running switchboard does not listen on ${socket}: /teleclaude restart ${bot.name} after the config change (then /teleclaude doctor ${bot.name}).`
+    );
+  } else {
+    out(`\u2713 the switchboard listens on ${socket}`);
+  }
+  const here = thisHostName(deps.hostName ?? "");
+  const logins = [
+    ...new Set(
+      (users ?? []).filter((entry) => !entry.includes("*")).filter(
+        (entry) => !entry.includes("@") || entry.split("@")[1]?.toLowerCase() === here.toLowerCase()
+      ).map((entry) => entry.split("@")[0] ?? entry)
+    )
+  ];
+  const who = logins.length > 0 ? logins.join(" ") : "<user>";
+  out("\nFor each OS user whose sessions should use the bot:");
+  const add = logins.length > 1 ? `for u in ${who}; do sudo usermod -aG ${group} "$u"; done` : `sudo usermod -aG ${group} ${who}`;
+  out(`  1. As root: ${add}  (they log in again afterwards)`);
+  out("  2. As that user, with the teleclaude plugin installed in their Claude Code:");
+  out(`       teleclaude join ${bot.name} --socket ${socket}`);
+  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+  printRemoteSteps(bot, deps);
+  return todo === 0 ? 0 : 1;
+}
+__name(share, "share");
+async function join(args, deps) {
+  const { out } = deps;
+  const environment = args.bot.startsWith("test:") ? "test" : "production";
+  const name = environment === "test" ? args.bot.slice(5) : args.bot;
+  if (!BOT_NAME.test(name)) {
+    out("bot names may contain only letters, digits, _ and -");
+    return 1;
+  }
+  let remote;
+  let entry;
+  if (args.ssh !== void 0) {
+    if (!SSH_DESTINATION.test(args.ssh)) {
+      out("--ssh takes ssh's destination: [user@]host");
+      return 1;
+    }
+    if (args.command !== void 0 && (args.command.trim() === "" || /[\n\r\0]/.test(args.command))) {
+      out("--command must be a command on one line");
+      return 1;
+    }
+    remote = { ssh: { destination: args.ssh, command: args.command ?? DEFAULT_RELAY_COMMAND } };
+    entry = {
+      remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
+    };
+  } else {
+    if (!path17.isAbsolute(args.socket)) {
+      out("--socket must be an absolute path");
+      return 1;
+    }
+    try {
+      withRemoteFromEnv(void 0, { TELECLAUDE_SOCKET: args.socket, TELECLAUDE_BOT: args.bot });
+    } catch (error) {
+      out(`\u2717 ${error.message}`);
+      return 1;
+    }
+    remote = { socket: args.socket };
+    entry = { remote: { socket: args.socket } };
+  }
+  const bot = remoteBot(environment, name, remote);
+  const where = args.ssh !== void 0 ? `ssh ${args.ssh}` : args.socket;
+  let config;
+  try {
+    config = await deps.loadConfig();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) {
+      throw error;
+    }
+    out(`\u2717 ${error.message}`);
+    return 1;
+  }
+  if (config === void 0) {
+    await writeNewConfig(deps.configFile, snippet(bot, entry));
+    out(`\u2713 wrote ${deps.configFile} with ${bot.name} as a remote bot`);
+  } else {
+    const existing = config.bots.get(bot.name);
+    const same = args.ssh !== void 0 ? existing?.remote?.ssh?.destination === args.ssh && existing.remote.ssh.command === (args.command ?? DEFAULT_RELAY_COMMAND) : existing?.remote?.socket === args.socket;
+    if (same) {
+      out(`\u2713 ${deps.configFile} has ${bot.name} as a remote bot`);
+    } else {
+      out(
+        `\u2192 Add ${bot.name} to ${deps.configFile}` + (existing === void 0 ? "" : ` (replacing its section there)`) + ":\n"
+      );
+      out(indent(snippet(bot, entry)));
+      out("  (teleclaude does not rewrite your config); then run this again.");
+      return 1;
+    }
+  }
+  let user;
+  try {
+    user = await deps.whoAmI(bot);
+  } catch (error) {
+    out(`\u2717 the switchboard (${where}) refused: ${error.message}`);
+    if (args.ssh !== void 0) {
+      out(`  Check that \`ssh ${args.ssh}\` logs in without a prompt (a key, or ssh-agent),`);
+      out(
+        `  and that \`${relayCommandFor(bot, args.command)}\` works there (teleclaude share on the switchboard's host says how).`
+      );
+    } else {
+      out("  The switchboard's owner checks share.users in the bot's config.");
+    }
+    return 1;
+  }
+  if (user === void 0) {
+    out(`\u2717 nothing answers on ${where}.`);
+    out("  Check you are in the share group in this login (id -Gn), and ask the owner");
+    out("  whether the switchboard runs (teleclaude share on their side says).");
+    return 1;
+  }
+  const status2 = await deps.status(bot).catch(() => void 0);
+  out(
+    `\u2713 connected as ${user}` + (status2?.version === void 0 ? "" : `; the switchboard runs teleclaude ${status2.version}`)
+  );
+  out(`
+Now, in a Claude Code session: /teleclaude connect ${bot.name}`);
+  out(`or headless: teleclaude run --bot ${bot.name}`);
+  return 0;
+}
+__name(join, "join");
+function printRemoteSteps(bot, deps) {
+  const { out } = deps;
+  const host = deps.hostName ?? "<this host>";
+  out("\nFor sessions on other hosts (they dial in over SSH):");
+  out("  1. Pick the account here they log in as: yours, or one of the users above.");
+  out("     It needs the teleclaude plugin installed and /teleclaude install-cli run once");
+  out(`     (the relay runs ${DEFAULT_RELAY_COMMAND}); another user than you also needs the`);
+  out("     join step above. Put the remote user's SSH key in that account's authorized_keys.");
+  out("  2. On the other host, as the session's user, with the plugin installed:");
+  out(`       teleclaude join ${bot.name} --ssh ${deps.userName}@${host}`);
+  out("     (or <account>@<host> for another account here).");
+  out(`  3. In their sessions: /teleclaude connect ${bot.name}`);
+}
+__name(printRemoteSteps, "printRemoteSteps");
+function relayCommandFor(bot, command) {
+  return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
+}
+__name(relayCommandFor, "relayCommandFor");
+async function writeNewConfig(file, text3) {
+  await mkdir4(path17.dirname(file), { recursive: true, mode: 448 });
+  const handle = await open6(file, "wx", 384);
+  try {
+    await handle.writeFile(
+      `# Written by teleclaude join: a bot whose switchboard another OS user runs.
+${text3}`
+    );
+  } finally {
+    await handle.close();
+  }
+}
+__name(writeNewConfig, "writeNewConfig");
+function indent(text3) {
+  return text3.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
+}
+__name(indent, "indent");
+
+// src/runner/spawns.ts
+import path18 from "node:path";
+var NO_SPAWN_FOLDERS = {
+  provider: /* @__PURE__ */ __name(() => void 0, "provider"),
+  claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
+  busyElsewhere: /* @__PURE__ */ __name(() => void 0, "busyElsewhere")
+};
+function spawnRecordsOf(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const records = [];
+  for (const item of value) {
+    if (item === null || typeof item !== "object") {
+      continue;
+    }
+    const raw = item;
+    const { name, cwd, lifetime, roles, plans, created, at, extension, label, model, provider } = raw;
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path18.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+      continue;
+    }
+    records.push({
+      name,
+      cwd,
+      lifetime,
+      ...Array.isArray(roles) && roles.every((role) => typeof role === "string") && { roles },
+      ...Array.isArray(plans) && plans.every((plan) => typeof plan === "string" && PLAN_NAME.test(plan)) && {
+        plans
+      },
+      created: created === true,
+      at: typeof at === "string" ? at : "",
+      ...keptExtension(extension) ?? {},
+      ...typeof label === "string" && label.length <= 200 && { label },
+      ...typeof model === "string" && SPAWN_MODEL.test(model) && { model },
+      ...(provider === "anthropic" || provider === "codex") && { provider }
+    });
+  }
+  return records;
+}
+__name(spawnRecordsOf, "spawnRecordsOf");
+function keptExtension(value) {
+  if (value === null || typeof value !== "object") {
+    return void 0;
+  }
+  const { name, kept } = value;
+  const size = jsonSize(kept);
+  if (typeof name !== "string" || !SPAWN_EXTENSION.test(name) || size === void 0 || size > MAX_FOLDER_SPEC) {
+    return void 0;
+  }
+  return { extension: { name, kept } };
+}
+__name(keptExtension, "keptExtension");
+async function spawnName(spec, taken) {
+  if (spec.name !== void 0) {
+    if (await taken(spec.name)) {
+      throw new Error(`the name ${spec.name} is taken here; pick another`);
+    }
+    return spec.name;
+  }
+  const base = spec.message === void 0 ? void 0 : slugOf(spec.message);
+  if (base !== void 0) {
+    for (let n = 1; n < 100; n++) {
+      const name = n === 1 ? base : `${base}-${n}`;
+      if (!await taken(name)) {
+        return name;
+      }
+    }
+  }
+  for (let n = 1; n < 1e3; n++) {
+    const name = `spawn-${n}`;
+    if (!await taken(name)) {
+      return name;
+    }
+  }
+  throw new Error("no free name for the spawn; give one");
+}
+__name(spawnName, "spawnName");
+async function prepareSpawn(spec, context, running, files, now, folders = NO_SPAWN_FOLDERS) {
+  const folder = spec.folder;
+  const provider = folder.kind === "extension" ? folders.provider(folder.extension) : void 0;
+  if (folder.kind === "extension" && provider === void 0) {
+    throw new Error(
+      `this runner has no ${folder.extension} extension (extensions.${folder.extension} in its runner config)`
+    );
+  }
+  const name = await spawnName(
+    spec,
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path18.join(context.root, candidate))
+  );
+  const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
+    const who = folders.busyElsewhere(await files.realpath(dir));
+    if (who !== void 0) {
+      throw new Error(`${dir} is in use by ${who}`);
+    }
+  }, "refuseBusy");
+  let cwd;
+  let created = false;
+  let extension;
+  let label;
+  switch (folder.kind) {
+    case "same":
+      cwd = context.cwd;
+      break;
+    case "path":
+      cwd = path18.resolve(folder.path);
+      if (!await files.isDirectory(cwd)) {
+        throw new Error(`${cwd} is not a folder here`);
+      }
+      await refuseBusy(cwd);
+      break;
+    case "root":
+      cwd = path18.join(context.root, name);
+      if (await files.exists(cwd)) {
+        throw new Error(`${cwd} is there already; pick another name`);
+      }
+      await files.mkdir(cwd);
+      created = true;
+      break;
+    case "extension": {
+      const made = await provider.prepare(folder.spec, {
+        name,
+        root: context.root
+      });
+      const size = jsonSize(made.kept);
+      if (!plainAbsolute(made.path) || !await files.isDirectory(made.path) || size === void 0 || size > MAX_FOLDER_SPEC || typeof made.label !== "string") {
+        throw new Error(`the ${folder.extension} extension prepared no usable folder`);
+      }
+      cwd = made.path;
+      created = made.created;
+      if (!created) {
+        await refuseBusy(cwd);
+      }
+      extension = { name: folder.extension, kept: made.kept };
+      label = made.label.slice(0, 200);
+      break;
+    }
+  }
+  return {
+    record: {
+      name,
+      cwd,
+      lifetime: spec.lifetime ?? context.lifetime,
+      ...spec.roles !== void 0 && { roles: spec.roles },
+      created,
+      at: now.toISOString(),
+      ...extension !== void 0 && { extension },
+      ...label !== void 0 && label !== "" && { label },
+      ...spec.model !== void 0 && { model: spec.model }
+    },
+    ...spec.message !== void 0 && { message: spec.message }
+  };
+}
+__name(prepareSpawn, "prepareSpawn");
+async function revival(record3, files, folders = NO_SPAWN_FOLDERS) {
+  if (record3.lifetime === "persistent") {
+    return { kind: "revive" };
+  }
+  if (!record3.created) {
+    return { kind: "drop" };
+  }
+  const extension = record3.extension;
+  if (extension !== void 0) {
+    const provider = folders.provider(extension.name);
+    if (provider === void 0) {
+      return {
+        kind: "keep",
+        why: `its ${extension.name} extension is off here, and nothing else can tell it clean`
+      };
+    }
+    return judged(await provider.state(extension.kept), () => provider.remove(extension.kept));
+  }
+  const state = await files.folderState(record3.cwd);
+  if (state !== "bare") {
+    return judged(state, () => files.remove(record3.cwd));
+  }
+  const claim = await folders.claim(record3.cwd);
+  if (claim === void 0) {
+    return { kind: "keep", why: "nothing tells it clean (no extension claims it)" };
+  }
+  return judged(await claim.provider.state(claim.kept), () => files.remove(record3.cwd));
+}
+__name(revival, "revival");
+function judged(state, remove) {
+  switch (state) {
+    case "missing":
+      return { kind: "drop" };
+    case "empty":
+    case "clean":
+      return { kind: "remove", remove };
+    case "dirty":
+      return { kind: "keep", why: "it has uncommitted, unpushed or stashed work" };
+    case "bare":
+      return { kind: "keep", why: "it is not under version control" };
+  }
+}
+__name(judged, "judged");
+
+// src/runner/upgrade.ts
+import path19 from "node:path";
+var UPGRADE_CHECK_MS = 6e4;
+var UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
+function entryOf(root) {
+  return path19.join(root, "dist", "teleclaude.mjs");
+}
+__name(entryOf, "entryOf");
+function installedRoot(configDir, files) {
+  let list3;
+  try {
+    list3 = JSON.parse(files.read(path19.join(configDir, "plugins", "installed_plugins.json")));
+  } catch {
+    return void 0;
+  }
+  const plugins = list3?.plugins;
+  if (plugins === null || typeof plugins !== "object") {
+    return void 0;
+  }
+  let found;
+  for (const [key, value] of Object.entries(plugins)) {
+    if (!key.startsWith("teleclaude@")) {
+      continue;
+    }
+    for (const entry of [].concat(value)) {
+      const root = entry?.installPath;
+      if (typeof root !== "string" || !files.exists(entryOf(root))) {
+        continue;
+      }
+      if (found === void 0 || entry.scope === "user") {
+        found = root;
+      }
+    }
+  }
+  return found;
+}
+__name(installedRoot, "installedRoot");
+function followsUpdates(ownRoot, configDir) {
+  const cache = path19.join(configDir, "plugins", "cache") + path19.sep;
+  return path19.resolve(ownRoot).startsWith(cache);
+}
+__name(followsUpdates, "followsUpdates");
+function upgradeTarget(ownRoot, configDir, files) {
+  if (!followsUpdates(ownRoot, configDir)) {
+    return void 0;
+  }
+  const installed = installedRoot(configDir, files);
+  if (installed === void 0 || path19.resolve(installed) === path19.resolve(ownRoot)) {
+    return void 0;
+  }
+  return installed;
+}
+__name(upgradeTarget, "upgradeTarget");
+
+// src/runner/main.ts
 var readIfFile = /* @__PURE__ */ __name((file) => {
   try {
-    return readFileSync3(file, "utf8");
+    return readFileSync4(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
     }
-    throw new WrapperConfigError(`${file}: can't be read: ${error.message}`);
+    throw new RunnerConfigError(`${file}: can't be read: ${error.message}`);
   }
 }, "readIfFile");
 var isExecutable = /* @__PURE__ */ __name((file) => {
@@ -24947,7 +25680,7 @@ var isExecutable = /* @__PURE__ */ __name((file) => {
     return false;
   }
 }, "isExecutable");
-var WRAPPED_PROMPT = "You run headless under the teleclaude wrapper. The bot owner's messages in their private chat with the bot arrive as plain user messages, and your reply text (with a short line of tool progress) is sent back to that chat for you: answer them in your reply, never with the teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as teleclaude events and are answered with the teleclaude tools, as usual. AskUserQuestion and permission prompts reach the owner in that chat as buttons; an answer may take a while. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
+var RUNNER_PROMPT = "You run headless under the teleclaude runner. The bot owner's messages in their private chat with the bot arrive as plain user messages, and your reply text (with a short line of tool progress) is sent back to that chat for you: answer them in your reply, never with the teleclaude send tool. Other Telegram messages (groups, other people, topics) still arrive as teleclaude events and are answered with the teleclaude tools, as usual. AskUserQuestion and permission prompts reach the owner in that chat as buttons; an answer may take a while. Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
 var log = /* @__PURE__ */ __name((line) => {
   process.stderr.write(`teleclaude: ${line}
 `);
@@ -25039,14 +25772,14 @@ function claudeProcesses() {
   };
 }
 __name(claudeProcesses, "claudeProcesses");
-function stallSettings(run3, configured) {
-  if (run3.stallChecks === false || configured === false) {
+function stallSettings(run4, configured) {
+  if (run4.stallChecks === false || configured === false) {
     return void 0;
   }
   return {
-    ...configured ?? DEFAULT_WRAPPER_STALL,
-    ...run3.stallModelMs !== void 0 && { model: run3.stallModelMs },
-    ...run3.stallToolMs !== void 0 && { tool: run3.stallToolMs }
+    ...configured ?? DEFAULT_RUNNER_STALL,
+    ...run4.stallModelMs !== void 0 && { model: run4.stallModelMs },
+    ...run4.stallToolMs !== void 0 && { tool: run4.stallToolMs }
   };
 }
 __name(stallSettings, "stallSettings");
@@ -25055,13 +25788,13 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text3) => createHash3("sha256").update(text3).digest("hex")
   );
-  return path17.join(homedir4(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path20.join(homedir5(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 __name(stateFile, "stateFile");
 async function folderState(dir) {
   let entries;
   try {
-    entries = await readdir3(dir);
+    entries = await readdir4(dir);
   } catch (error) {
     if (error.code === "ENOENT") {
       return "missing";
@@ -25075,17 +25808,17 @@ async function resolvedFolder(dir) {
   try {
     return await realpath3(dir);
   } catch {
-    return path17.resolve(dir);
+    return path20.resolve(dir);
   }
 }
 __name(resolvedFolder, "resolvedFolder");
 var spawnFiles = {
-  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat7(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
-  exists: /* @__PURE__ */ __name(async (file) => await lstat4(file).catch(() => void 0) !== void 0, "exists"),
+  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat8(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+  exists: /* @__PURE__ */ __name(async (file) => await lstat6(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
     await mkdir5(dir, { recursive: true });
   }, "mkdir"),
-  remove: /* @__PURE__ */ __name((dir) => rm6(dir, { recursive: true, force: true }), "remove"),
+  remove: /* @__PURE__ */ __name((dir) => rm8(dir, { recursive: true, force: true }), "remove"),
   folderState,
   realpath: resolvedFolder
 };
@@ -25104,7 +25837,7 @@ var StateFile = class {
   /** Reads the file once, at start; missing or unreadable: empty. */
   async load() {
     try {
-      const value = JSON.parse(await readFile7(this.#file, "utf8"));
+      const value = JSON.parse(await readFile11(this.#file, "utf8"));
       if (value !== null && typeof value === "object" && !Array.isArray(value)) {
         this.#data = value;
       }
@@ -25141,10 +25874,10 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text3) {
-    await mkdir5(path17.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir5(path20.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile3(temp, text3, { mode: 384 });
-    await rename2(temp, this.#file);
+    await rename5(temp, this.#file);
   }
 };
 function conversationField(state) {
@@ -25153,7 +25886,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path17.join(homedir4(), ".claude");
+  return given !== void 0 && given !== "" ? given : path20.join(homedir5(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -25163,7 +25896,7 @@ async function restartOn(root) {
   const { node, replaced } = await reexecNodePath(
     process.execPath,
     process.env.PATH,
-    wellKnownNodeDirs(homedir4(), process.env)
+    wellKnownNodeDirs(homedir5(), process.env)
   );
   if (replaced) {
     log(`${process.execPath} is gone; running ${entry} with ${node}`);
@@ -25192,26 +25925,26 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path17.join(homedir4(), ".local", "bin", "claude");
+  const local = path20.join(homedir5(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
-function resolveShell(run3) {
-  if (run3.keepShell) {
+function resolveShell(run4) {
+  if (run4.keepShell) {
     return void 0;
   }
-  return run3.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
+  return run4.shell ?? findOnPath("bash", process.env.PATH, isExecutable);
 }
 __name(resolveShell, "resolveShell");
-async function runWrapper(run3) {
+async function runRunner(run4) {
   let effective;
   let configFile;
   try {
-    const config = findWrapperConfig(run3.config, process.cwd(), homedir4(), readIfFile);
+    const config = findRunnerConfig(run4.config, process.cwd(), homedir5(), readIfFile);
     configFile = config?.file;
-    effective = effectiveRun(run3, config, process.cwd());
+    effective = effectiveRun(run4, config, process.cwd());
   } catch (error) {
-    if (error instanceof WrapperConfigError) {
+    if (error instanceof RunnerConfigError) {
       process.stderr.write(`teleclaude: ${error.message}
 `);
       return 2;
@@ -25233,7 +25966,7 @@ async function runWrapper(run3) {
     );
     return 2;
   }
-  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir4())), "readSettings");
+  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir5())), "readSettings");
   let codexEnvironment;
   if (effective.provider === "codex") {
     const settings2 = await readSettings();
@@ -25292,10 +26025,14 @@ async function runWrapper(run3) {
       void catalog.refresh();
     }
   }, "onClaudeModels");
+  if (await adoptLegacyStateFile(stateFile(cwd)).catch(() => false)) {
+    log("took over the state file of the wrapper (the runner's old name)");
+  }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
-  const updatedFrom = process.env[UPDATED_FROM_ENV];
+  const updatedFrom = process.env[UPDATED_FROM_ENV] ?? process.env[LEGACY_UPDATED_FROM_ENV];
   delete process.env[UPDATED_FROM_ENV];
+  delete process.env[LEGACY_UPDATED_FROM_ENV];
   const controller = new AbortController();
   const onSignal = /* @__PURE__ */ __name((name2) => () => {
     if (controller.signal.aborted) {
@@ -25306,16 +26043,16 @@ async function runWrapper(run3) {
   }, "onSignal");
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
-  const shell = resolveShell(run3);
+  const shell = resolveShell(run4);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run3.name ?? (path17.basename(cwd) || "session");
+  const name = run4.name ?? (path20.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay3(ms, void 0, { signal }).catch(() => void 0), "sleep");
-  const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
-  const debug = run3.debug ? log : () => {
+  const updates = run4.updates ?? target.bot.runner?.updates ?? true;
+  const debug = run4.debug ? log : () => {
   };
   const sessions = /* @__PURE__ */ new Map();
-  const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
+  const busy = new BusyFolders(randomBytes2(12).toString("base64url"), name);
   const busyChanged = /* @__PURE__ */ __name(() => {
     const linked = [...sessions.values()].find((session) => session.link.linked);
     linked?.link.reportBusy();
@@ -25324,10 +26061,10 @@ async function runWrapper(run3) {
     busy.set(session, await resolvedFolder(folder));
     busyChanged();
   }, "markBusy");
-  const extensions = await WrapperExtensions.start({
-    parts: WRAPPER_PARTS,
+  const extensions = await RunnerExtensions.start({
+    parts: RUNNER_PARTS,
     sections: effective.extensions,
-    wrapper: {
+    runner: {
       name,
       folder: cwd,
       root: effective.spawn.root,
@@ -25346,6 +26083,7 @@ async function runWrapper(run3) {
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = /* @__PURE__ */ __name(() => state.update({ spawns: records.length === 0 ? void 0 : records }), "keepRecords");
   const startSpawn = /* @__PURE__ */ __name(async (record3, first) => {
+    await adoptLegacyStateFile(stateFile(record3.cwd, record3.name)).catch(() => false);
     const spawnState = new StateFile(stateFile(record3.cwd, record3.name), record3.cwd);
     const prefixed = /* @__PURE__ */ __name((line) => log(`[${record3.name}] ${line}`), "prefixed");
     const provider = record3.provider ?? effective.provider ?? "anthropic";
@@ -25363,7 +26101,7 @@ async function runWrapper(run3) {
       state: spawnState,
       saved: await spawnState.load(),
       log: prefixed,
-      debug: run3.debug ? prefixed : () => {
+      debug: run4.debug ? prefixed : () => {
       },
       ...first !== void 0 && { first }
     });
@@ -25373,7 +26111,7 @@ async function runWrapper(run3) {
   const takeSpawn = /* @__PURE__ */ __name((from) => (event) => {
     const next = spawning.then(async () => {
       if (controller.signal.aborted) {
-        throw new Error("the wrapper is stopping");
+        throw new Error("the runner is stopping");
       }
       const spec = parseSpawnSpec(event.spec);
       const own2 = effective.provider ?? "anthropic";
@@ -25425,11 +26163,11 @@ async function runWrapper(run3) {
     target,
     ...shell !== void 0 && { shell },
     configArgs: effective.configArgs,
-    extraArgs: run3.extraArgs,
-    ...run3.stopTimeoutMs !== void 0 && { stopTimeoutMs: run3.stopTimeoutMs },
-    progress: run3.progress ?? target.bot.wrapper?.progress ?? "line",
-    drafts: run3.drafts ?? target.bot.wrapper?.drafts ?? true,
-    stall: stallSettings(run3, target.bot.wrapper?.stall),
+    extraArgs: run4.extraArgs,
+    ...run4.stopTimeoutMs !== void 0 && { stopTimeoutMs: run4.stopTimeoutMs },
+    progress: run4.progress ?? target.bot.runner?.progress ?? "line",
+    drafts: run4.drafts ?? target.bot.runner?.drafts ?? true,
+    stall: stallSettings(run4, target.bot.runner?.stall),
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
@@ -25481,7 +26219,7 @@ async function runWrapper(run3) {
     `${version}: running ${claude} in ${cwd}${bot === void 0 ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === void 0 ? "" : ` with SHELL=${shell}`}`
   );
   if (configFile !== void 0) {
-    log(`wrapper config: ${configFile}`);
+    log(`runner config: ${configFile}`);
   }
   if (codexEnvironment !== void 0) {
     log(
@@ -25498,7 +26236,7 @@ async function runWrapper(run3) {
   }
   if (updatedFrom !== void 0 && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
-    void own.link.send(`\u21BB The wrapper updated itself: ${updatedFrom} \u2192 ${version}.`, {
+    void own.link.send(`\u21BB The runner updated itself: ${updatedFrom} \u2192 ${version}.`, {
       silent: true
     });
   }
@@ -25523,7 +26261,7 @@ async function runWrapper(run3) {
     } else if (what.kind === "keep") {
       log(`transient spawn ${record3.name} ended; its folder ${record3.cwd} stays: ${what.why}`);
     }
-    await rm6(stateFile(record3.cwd, record3.name), { force: true }).catch(() => void 0);
+    await rm8(stateFile(record3.cwd, record3.name), { force: true }).catch(() => void 0);
   }
   if (revived.length !== records.length) {
     records = revived;
@@ -25539,7 +26277,7 @@ async function runWrapper(run3) {
     void catalog.refresh();
   }, MODELS_REFRESH_MS);
   modelsTimer.unref();
-  const ownRoot = path17.resolve(path17.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path20.resolve(path20.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -25549,7 +26287,7 @@ async function runWrapper(run3) {
     log(`running from ${ownRoot}, not Claude Code's plugin cache: no automatic updates`);
   } else {
     const files = {
-      read: /* @__PURE__ */ __name((name2) => readFileSync3(name2, "utf8"), "read"),
+      read: /* @__PURE__ */ __name((name2) => readFileSync4(name2, "utf8"), "read"),
       exists: /* @__PURE__ */ __name((name2) => existsSync3(name2), "exists")
     };
     let announced;
@@ -25595,13 +26333,13 @@ async function runWrapper(run3) {
   log("stopped");
   return 0;
 }
-__name(runWrapper, "runWrapper");
+__name(runRunner, "runRunner");
 function startSession(common, spec) {
   const { log: log2, debug, state } = spec;
   const linkController = new AbortController();
   let conversation;
-  const link = new SidecarLink(
-    { connect: /* @__PURE__ */ __name(() => connectOrStartSidecar(common.target), "connect"), sleep: common.sleep, log: log2, debug },
+  const link = new SwitchboardLink(
+    { connect: /* @__PURE__ */ __name(() => connectOrStartSwitchboard(common.target), "connect"), sleep: common.sleep, log: log2, debug },
     {
       name: spec.name,
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
@@ -25734,7 +26472,7 @@ function startSession(common, spec) {
           ...common.bot !== void 0 && { bot: common.bot },
           name: spec.name,
           ...common.others.length > 0 && { others: common.others.map((other) => other.bot) },
-          // Keyed by the bot's name: the project's bot when the wrapper's own is not named.
+          // Keyed by the bot's name: the project's bot when the runner's own is not named.
           roles: new Map([
             [common.target.bot.name, spec.roles],
             ...common.others.map((other) => [other.bot, other.roles])
@@ -25753,10 +26491,10 @@ function startSession(common, spec) {
           configArgs: spec.model === void 0 ? common.configArgs : [...withoutFlags(common.configArgs, MODEL_FLAG), "--model", spec.model],
           extraArgs: spec.model === void 0 ? common.extraArgs : withoutFlags(common.extraArgs, MODEL_FLAG),
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
-          appendSystemPrompt: WRAPPED_PROMPT,
+          appendSystemPrompt: RUNNER_PROMPT,
           // The answer's text as it is written: for the draft, and to tell a stall from a long answer.
           partialMessages: true,
-          // Questions and permission requests come to the wrapper, which asks the owner.
+          // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
           signal: common.signal
         },
@@ -25794,15 +26532,15 @@ ${parsed.usage ?? USAGE}
 `);
       return 2;
     case "run":
-      return runWrapper(parsed.run);
+      return runRunner(parsed.run);
     case "share":
       return share(parsed.share, await shareDeps());
     case "relay":
       return relay(parsed.bot, {
         resolve: /* @__PURE__ */ __name((bot) => resolveTarget(void 0, bot), "resolve"),
-        // Another user's sidecar: proven as a relay, so share.users applies to
+        // Another user's switchboard: proven as a relay, so share.users applies to
         // the user the session names, not to this account.
-        connect: /* @__PURE__ */ __name((target) => target.bot.remote !== void 0 ? connectToBot(target.bot, { relay: true }) : connectOrStartSidecar(target), "connect"),
+        connect: /* @__PURE__ */ __name((target) => target.bot.remote !== void 0 ? connectToBot(target.bot, { relay: true }) : connectOrStartSwitchboard(target), "connect"),
         stdin: process.stdin,
         stdout: process.stdout,
         err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
@@ -25845,6 +26583,8 @@ ${parsed.usage ?? USAGE}
         err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
       });
+    case "migrate":
+      return migrate(parsed.migrate, migrateDeps());
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
@@ -25862,7 +26602,7 @@ ${parsed.usage ?? USAGE}
           }
           let connection;
           try {
-            connection = await SidecarConnection.connect(bot.remote?.socket ?? "");
+            connection = await SwitchboardConnection.connect(bot.remote?.socket ?? "");
           } catch {
             return void 0;
           }
@@ -25878,10 +26618,10 @@ ${parsed.usage ?? USAGE}
 }
 __name(main, "main");
 function serviceDeps() {
-  const home = homedir4();
+  const home = homedir5();
   const readText = /* @__PURE__ */ __name(async (file) => {
     try {
-      return await readFile7(file, "utf8");
+      return await readFile11(file, "utf8");
     } catch (error) {
       if (error.code === "ENOENT") {
         return void 0;
@@ -25906,23 +26646,23 @@ function serviceDeps() {
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
       try {
-        await stat7(file);
+        await stat8(file);
         return true;
       } catch {
         return false;
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text3) => {
-      await mkdir5(path17.dirname(file), { recursive: true });
+      await mkdir5(path20.dirname(file), { recursive: true });
       await writeFile3(file, text3, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
       await mkdir5(dir, { recursive: true });
     }, "makeDir"),
-    removeFile: /* @__PURE__ */ __name((file) => rm6(file), "removeFile"),
+    removeFile: /* @__PURE__ */ __name((file) => rm8(file), "removeFile"),
     listDir: /* @__PURE__ */ __name(async (dir) => {
       try {
-        return await readdir3(dir);
+        return await readdir4(dir);
       } catch (error) {
         if (error.code === "ENOENT") {
           return [];
@@ -25931,7 +26671,7 @@ function serviceDeps() {
       }
     }, "listDir"),
     run: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      execFile6(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
+      execFile7(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
         resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
       });
@@ -25944,12 +26684,12 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path17.join(home, ".local", "bin", "claude");
+      const local = path20.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path17.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path20.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
-      const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
+      const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
       return {
         ...config?.dir !== void 0 && { dir: config.dir },
         ...config?.provider !== void 0 && { provider: config.provider }
@@ -25975,7 +26715,7 @@ async function askYesNo(question) {
 __name(askYesNo, "askYesNo");
 async function readIfMissing(file) {
   try {
-    return await readFile7(file, "utf8");
+    return await readFile11(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -25998,7 +26738,7 @@ function proxyDeps() {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path17.join(dir, name);
+        const candidate = path20.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -26017,18 +26757,18 @@ function proxyDeps() {
       }
       await writeFile3(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
     }, "download"),
-    sha256: /* @__PURE__ */ __name(async (file) => createHash3("sha256").update(await readFile7(file)).digest("hex"), "sha256"),
+    sha256: /* @__PURE__ */ __name(async (file) => createHash3("sha256").update(await readFile11(file)).digest("hex"), "sha256"),
     writePrivate: /* @__PURE__ */ __name(async (file, text3) => {
-      await mkdir5(path17.dirname(file), { recursive: true, mode: 448 });
+      await mkdir5(path20.dirname(file), { recursive: true, mode: 448 });
       await writeFile3(file, text3, { mode: 384 });
-      await chmod5(file, 384);
+      await chmod6(file, 384);
     }, "writePrivate"),
     makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
       await mkdir5(dir, { recursive: true, mode: 448 });
-      await chmod5(dir, 448);
+      await chmod6(dir, 448);
     }, "makePrivateDir"),
-    chmod: /* @__PURE__ */ __name((file, mode) => chmod5(file, mode), "chmod"),
-    randomKey: /* @__PURE__ */ __name(() => `tc-${randomBytes(24).toString("hex")}`, "randomKey"),
+    chmod: /* @__PURE__ */ __name((file, mode) => chmod6(file, mode), "chmod"),
+    randomKey: /* @__PURE__ */ __name(() => `tc-${randomBytes2(24).toString("hex")}`, "randomKey"),
     terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
     probe: /* @__PURE__ */ __name(async (port, key) => {
       try {
@@ -26070,7 +26810,7 @@ __name(proxyDeps, "proxyDeps");
 async function tailLines(file, lines) {
   let handle;
   try {
-    handle = await open6(file, "r");
+    handle = await open7(file, "r");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -26116,10 +26856,10 @@ async function callExtensionTool(bot, sessionId, tool, input) {
   try {
     connection = await connectToBot(target.bot);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       throw error;
     }
-    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+    throw new Error(`no switchboard is running for bot ${target.bot.name}`);
   }
   try {
     const reply = await connection.request({ type: "extension-call", sessionId, tool, input });
@@ -26135,10 +26875,10 @@ async function askRuntimeSettings(bot, ask) {
   try {
     connection = await connectToBot(target.bot);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       throw error;
     }
-    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+    throw new Error(`no switchboard is running for bot ${target.bot.name}`);
   }
   try {
     const reply = await connection.request({
@@ -26147,7 +26887,7 @@ async function askRuntimeSettings(bot, ask) {
       ...ask
     });
     if (reply.runtimeSettings === void 0) {
-      throw new Error("the sidecar gave no answer (an older version? restart it)");
+      throw new Error("the switchboard gave no answer (an older version? restart it)");
     }
     return reply.runtimeSettings;
   } finally {
@@ -26161,7 +26901,7 @@ async function shareDeps() {
     configFile,
     loadConfig: /* @__PURE__ */ __name(async () => {
       try {
-        await stat7(configFile);
+        await stat8(configFile);
       } catch {
         return void 0;
       }

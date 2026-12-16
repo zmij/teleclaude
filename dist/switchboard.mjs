@@ -10789,7 +10789,7 @@ var require_composer2 = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.Composer = exports.BotError = void 0;
-    exports.run = run3;
+    exports.run = run4;
     var context_js_1 = require_context();
     var BotError = class extends Error {
       static {
@@ -10852,10 +10852,10 @@ var require_composer2 = __commonJS({
     }
     __name(pass, "pass");
     var leaf = /* @__PURE__ */ __name(() => Promise.resolve(), "leaf");
-    async function run3(middleware, ctx) {
+    async function run4(middleware, ctx) {
       await middleware(ctx, leaf);
     }
-    __name(run3, "run");
+    __name(run4, "run");
     var Composer = class _Composer {
       static {
         __name(this, "Composer");
@@ -11396,7 +11396,7 @@ var require_composer2 = __commonJS({
       fork(...middleware) {
         const composer = new _Composer(...middleware);
         const fork = flatten(composer);
-        this.use((ctx, next) => Promise.all([next(), run3(fork, ctx)]));
+        this.use((ctx, next) => Promise.all([next(), run4(fork, ctx)]));
         return composer;
       }
       /**
@@ -24999,7 +24999,7 @@ var require_jpeg_js = __commonJS({
   }
 });
 
-// src/sidecar/main.ts
+// src/switchboard/main.ts
 import { readFileSync as readFileSync7, statSync as statSync3 } from "node:fs";
 import { rm as rm14 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
@@ -27979,7 +27979,7 @@ function shareDirProblems(facts, uid, gid, names = {}) {
   const problems = [];
   if (facts.uid !== uid) {
     problems.push(
-      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+      `belongs to another user (uid ${facts.uid}, not the switchboard's uid ${uid}; the switchboard's user must own it)`
     );
   }
   if (facts.gid !== gid) {
@@ -29032,6 +29032,7 @@ function parseConfigBody(text5, source, managed, options) {
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -29044,11 +29045,11 @@ function parseConfigBody(text5, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "switchboard"
     ],
     source
   );
-  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope = root.switchboard === void 0 ? true : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -29075,6 +29076,7 @@ function parseConfigBody(text5, source, managed, options) {
         const settings = withSettings(expectMap2(value, where), where, source, readSettings);
         const bot = settings.bot;
         const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -29082,14 +29084,16 @@ function parseConfigBody(text5, source, managed, options) {
         }
         if (bot.remote !== void 0) {
           if (bot["api-key"] !== void 0) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
@@ -29119,7 +29123,7 @@ function parseConfigBody(text5, source, managed, options) {
             "permission-relay",
             "permission-relay-timeout",
             "budget-alert",
-            "sidecar",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -29134,7 +29138,7 @@ function parseConfigBody(text5, source, managed, options) {
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
             "roles",
             "instructions",
@@ -29213,7 +29217,7 @@ function parseConfigBody(text5, source, managed, options) {
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const runner = bot.runner === void 0 || bot.runner === null ? void 0 : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -29319,14 +29323,14 @@ function parseConfigBody(text5, source, managed, options) {
           ...!dmTopics && { dmTopics: false },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
-          ...wrapper !== void 0 && { wrapper },
+          ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope: bot.switchboard === void 0 ? defaultSwitchboardScope : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -29412,7 +29416,7 @@ function parseCommandEntries(value, where, options = {}) {
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
     const map = spec === null ? {} : expectMap2(spec, at);
@@ -29487,7 +29491,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run3, at) {
+function checkHandlerFiles(dir, run4, at) {
   let info2;
   try {
     info2 = statSync(dir);
@@ -29497,10 +29501,10 @@ function checkHandlerFiles(dir, run3, at) {
   if (!info2.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run3 !== "string" || run3.trim() === "" || path2.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
+  if (typeof run4 !== "string" || run4.trim() === "" || path2.isAbsolute(run4) || run4.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path2.join(dir, run3.trim());
+  const file = path2.join(dir, run4.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -29510,7 +29514,7 @@ function checkHandlerFiles(dir, run3, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run3.trim();
+  return run4.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -29551,7 +29555,7 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run4 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
@@ -29588,7 +29592,7 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run: run3, args },
+    handler: { type: "code", dir, run: run4, args },
     access: access2,
     limits,
     ...dialog !== void 0 && { dialog }
@@ -29616,7 +29620,7 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run4 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access2 = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
@@ -29627,7 +29631,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run: run3, args },
+    handler: { type: "code", dir: handler.dir, run: run4, args },
     access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
@@ -29811,7 +29815,7 @@ function remoteBot(environment, name, remote, extra = {}) {
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -29824,11 +29828,11 @@ function remoteBot(environment, name, remote, extra = {}) {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.runner !== void 0 && { runner: extra.runner },
     ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
@@ -29859,7 +29863,7 @@ function parseFacts(value, where) {
   };
 }
 __name(parseFacts, "parseFacts");
-function parseSidecar(value, base, where) {
+function parseSwitchboard(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
@@ -29870,7 +29874,7 @@ function parseSidecar(value, base, where) {
   }
   return map.scope;
 }
-__name(parseSidecar, "parseSidecar");
+__name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function githubAccessOf(legacy, extensions, where) {
   const section = extensions?.find((entry) => entry.name === "github");
@@ -31433,8 +31437,22 @@ function botSettingsFile(entry, where, source) {
   );
 }
 __name(botSettingsFile, "botSettingsFile");
-var WRAPPER_PROGRESS = ["none", "line", "each"];
-var DEFAULT_WRAPPER_STALL = {
+var RENAMED_KEYS = {
+  sidecar: "switchboard",
+  wrapper: "runner"
+};
+function refuseRenamedKeys(map, keys, where) {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
+      );
+    }
+  }
+}
+__name(refuseRenamedKeys, "refuseRenamedKeys");
+var RUNNER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
   quick: 2 * 6e4,
@@ -31633,17 +31651,17 @@ function parseRolePick(value, where, baseDir) {
   };
 }
 __name(parseRolePick, "parseRolePick");
-function parseWrapperStall(value, where) {
+function parseRunnerStall(value, where) {
   if (value === false) {
     return false;
   }
   if (value === true || value === void 0 || value === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap2(value, where);
   const keys = ["model", "tool", "quick", "background"];
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== void 0) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -31651,13 +31669,13 @@ function parseWrapperStall(value, where) {
   }
   return out;
 }
-__name(parseWrapperStall, "parseWrapperStall");
-function parseWrapper(value, where) {
+__name(parseRunnerStall, "parseRunnerStall");
+function parseRunner(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -31667,10 +31685,10 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
-__name(parseWrapper, "parseWrapper");
+__name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -31797,7 +31815,7 @@ function configuredTargets(bot) {
       return;
     }
     const record2 = value;
-    if (typeof record2.session === "string" && record2.route !== "deterministic" && // A `dms:` level whose route the sidecar answers.
+    if (typeof record2.session === "string" && record2.route !== "deterministic" && // A `dms:` level whose route the switchboard answers.
     record2.route?.route !== "deterministic" && !names.has(record2.session.toLowerCase())) {
       names.set(record2.session.toLowerCase(), record2.session);
     }
@@ -31827,726 +31845,76 @@ function detachFromParent() {
 }
 __name(detachFromParent, "detachFromParent");
 
-// src/shared/paths.ts
-import { createHash as createHash2 } from "node:crypto";
-import { chmod, lstat as lstat2, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path3 from "node:path";
-var MAX_SOCKET_PATH = 100;
-function runtimeDir(env = process.env) {
-  if (env.XDG_RUNTIME_DIR) {
-    return path3.join(env.XDG_RUNTIME_DIR, "teleclaude");
-  }
-  const uid = process.getuid?.() ?? "user";
-  return path3.join(tmpdir(), `teleclaude-${uid}`);
-}
-__name(runtimeDir, "runtimeDir");
-function botPaths(bot, dir = runtimeDir()) {
-  let socket = path3.join(dir, `${bot}.sock`);
-  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
-    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path3.join(dir, `${digest}.sock`);
-  }
-  return {
-    socket,
-    lock: path3.join(dir, `${bot}.lock`),
-    log: path3.join(dir, `${bot}.log`)
-  };
-}
-__name(botPaths, "botPaths");
-async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir(dir, { recursive: true, mode: 448 });
-  const info2 = await lstat2(dir);
-  if (!info2.isDirectory() || info2.isSymbolicLink()) {
-    throw new Error(`${dir} is not a directory`);
-  }
-  const uid = process.getuid?.();
-  if (uid !== void 0 && info2.uid !== uid) {
-    throw new Error(`${dir} belongs to another user`);
-  }
-  if ((info2.mode & 63) !== 0) {
-    await chmod(dir, 448);
-  }
-  return dir;
-}
-__name(ensureRuntimeDir, "ensureRuntimeDir");
+// src/shared/legacy-names.ts
+import { execFile as execFile2 } from "node:child_process";
+import { lstat as lstat2, readFile as readFile3, rename } from "node:fs/promises";
 
-// src/shared/scope.ts
-var SCOPE_PREFIX = "teleclaude-sidecar-";
-function ownScope(cgroup) {
-  for (const line of cgroup.split("\n")) {
-    const unit = line.trim().split("/").pop();
-    if (unit?.startsWith(SCOPE_PREFIX) && unit.endsWith(".scope")) {
-      return unit;
-    }
-  }
-  return void 0;
-}
-__name(ownScope, "ownScope");
+// src/shared/restart.ts
+import { readFile as readFile2 } from "node:fs/promises";
 
-// src/shared/telemetry/files.ts
-import {
-  appendFileSync,
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync as statSync2
-} from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import path4 from "node:path";
+// src/shared/client.ts
+import { connect } from "node:net";
 
-// src/shared/telemetry/otlp.ts
-var LEVELS = ["debug", "info", "warn", "error"];
-var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
-function anyValue(value) {
-  if (typeof value === "string") {
-    return { stringValue: value };
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+var NdjsonError = class extends Error {
+  static {
+    __name(this, "NdjsonError");
   }
-  if (typeof value === "boolean") {
-    return { boolValue: value };
-  }
-  if (typeof value === "number") {
-    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
-  }
-  if (Array.isArray(value)) {
-    return { arrayValue: { values: value.map(anyValue) } };
-  }
-  return { stringValue: "" };
+  name = "NdjsonError";
+};
+function encode(message) {
+  return `${JSON.stringify(message)}
+`;
 }
-__name(anyValue, "anyValue");
-function keyValues(attributes) {
-  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
-}
-__name(keyValues, "keyValues");
-function encodeLogLine(record2, resource, scope2) {
-  const nanos3 = `${BigInt(Math.round(record2.time)) * 1000000n}`;
-  return JSON.stringify({
-    resourceLogs: [
-      {
-        resource: { attributes: keyValues(resource) },
-        scopeLogs: [
-          {
-            scope: {
-              name: scope2.name,
-              ...scope2.version !== void 0 && { version: scope2.version }
-            },
-            logRecords: [
-              {
-                timeUnixNano: nanos3,
-                observedTimeUnixNano: nanos3,
-                severityNumber: SEVERITY[record2.level],
-                severityText: record2.level.toUpperCase(),
-                body: { stringValue: record2.body },
-                ...record2.event !== void 0 && { eventName: record2.event },
-                attributes: keyValues(record2.attributes)
-              }
-            ]
-          }
-        ]
+__name(encode, "encode");
+var NdjsonDecoder = class {
+  static {
+    __name(this, "NdjsonDecoder");
+  }
+  #buffer = "";
+  #maxLineLength;
+  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
+    this.#maxLineLength = maxLineLength;
+  }
+  /**
+   * Feeds a chunk and returns the values of every line it completes.
+   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
+   * when a line exceeds the length limit; the decoder must then be discarded.
+   */
+  push(chunk2) {
+    this.#buffer += chunk2;
+    const values2 = [];
+    let newline = this.#buffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = this.#buffer.slice(0, newline).trim();
+      this.#buffer = this.#buffer.slice(newline + 1);
+      if (line.length > this.#maxLineLength) {
+        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
       }
-    ]
-  });
-}
-__name(encodeLogLine, "encodeLogLine");
-function plainValue(value) {
-  const v = value ?? {};
-  if (typeof v.stringValue === "string") {
-    return v.stringValue;
+      if (line !== "") {
+        values2.push(parseLine(line));
+      }
+      newline = this.#buffer.indexOf("\n");
+    }
+    if (this.#buffer.length > this.#maxLineLength) {
+      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
+    }
+    return values2;
   }
-  if (typeof v.boolValue === "boolean") {
-    return v.boolValue;
+  /** True when a partial line is buffered (the stream ended mid-message). */
+  get hasPartialLine() {
+    return this.#buffer.trim() !== "";
   }
-  if (v.intValue !== void 0) {
-    return Number(v.intValue);
-  }
-  if (typeof v.doubleValue === "number") {
-    return v.doubleValue;
-  }
-  const array = v.arrayValue;
-  if (array !== void 0) {
-    return (array.values ?? []).map(plainValue);
-  }
-  return null;
-}
-__name(plainValue, "plainValue");
-var BY_SEVERITY = new Map(
-  Object.entries(SEVERITY).map(([level, n]) => [n, level])
-);
-function decodeLogLine(line) {
-  let parsed;
+};
+function parseLine(line) {
   try {
-    parsed = JSON.parse(line);
-  } catch {
-    return void 0;
-  }
-  const record2 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
-  if (record2 === void 0) {
-    return void 0;
-  }
-  const attributes = {};
-  for (const kv of record2.attributes ?? []) {
-    attributes[kv.key] = plainValue(kv.value);
-  }
-  const nanos3 = String(record2.timeUnixNano ?? "0");
-  return {
-    time: Number(BigInt(nanos3) / 1000000n),
-    level: BY_SEVERITY.get(Number(record2.severityNumber)) ?? "info",
-    body: String(record2.body?.stringValue ?? ""),
-    ...typeof record2.eventName === "string" && { event: record2.eventName },
-    attributes
-  };
-}
-__name(decodeLogLine, "decodeLogLine");
-
-// src/shared/telemetry/files.ts
-function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
-  if (platform === "darwin") {
-    return path4.join(home, "Library", "Logs", "teleclaude", "otel");
-  }
-  const base = env.XDG_STATE_HOME || path4.join(home, ".local", "state");
-  return path4.join(base, "teleclaude", "otel");
-}
-__name(defaultTelemetryDir, "defaultTelemetryDir");
-function logFilePath(dir, bot) {
-  return path4.join(dir, `${bot}.logs.jsonl`);
-}
-__name(logFilePath, "logFilePath");
-function metricsFilePath(dir, bot) {
-  return path4.join(dir, `${bot}.metrics.jsonl`);
-}
-__name(metricsFilePath, "metricsFilePath");
-function tracesFilePath(dir, bot) {
-  return path4.join(dir, `${bot}.traces.jsonl`);
-}
-__name(tracesFilePath, "tracesFilePath");
-function ensurePrivateDir(dir) {
-  mkdirSync(dir, { recursive: true, mode: 448 });
-  const info2 = lstatSync(dir);
-  if (!info2.isDirectory()) {
-    throw new Error(`${dir} is not a directory`);
-  }
-  if ((info2.mode & 63) !== 0) {
-    chmodSync(dir, 448);
+    return JSON.parse(line);
+  } catch (error2) {
+    throw new NdjsonError(`malformed JSON line: ${error2.message}`);
   }
 }
-__name(ensurePrivateDir, "ensurePrivateDir");
-var RotatingFile = class {
-  static {
-    __name(this, "RotatingFile");
-  }
-  #options;
-  #size;
-  constructor(options) {
-    this.#options = options;
-    ensurePrivateDir(path4.dirname(options.file));
-    try {
-      this.#size = statSync2(options.file).size;
-    } catch {
-      this.#size = 0;
-    }
-  }
-  append(line) {
-    const bytes2 = Buffer.byteLength(line) + 1;
-    if (this.#size > 0 && this.#size + bytes2 > this.#options.maxBytes) {
-      this.#rotate();
-    }
-    appendFileSync(this.#options.file, `${line}
-`, { mode: 384 });
-    this.#size += bytes2;
-  }
-  #rotate() {
-    const { file, keep } = this.#options;
-    if (keep <= 0) {
-      rmSync(file, { force: true });
-    } else {
-      rmSync(`${file}.${keep}`, { force: true });
-      for (let i = keep - 1; i >= 1; i--) {
-        try {
-          renameSync(`${file}.${i}`, `${file}.${i + 1}`);
-        } catch {
-        }
-      }
-      try {
-        renameSync(file, `${file}.1`);
-      } catch {
-      }
-    }
-    this.#size = 0;
-  }
-};
-function otlpFileSink(file, resource, scope2) {
-  return (record2) => file.append(encodeLogLine(record2, resource, scope2));
-}
-__name(otlpFileSink, "otlpFileSink");
-function logFiles(file, keep) {
-  const files = [];
-  for (let i = keep; i >= 1; i--) {
-    files.push(`${file}.${i}`);
-  }
-  files.push(file);
-  return files;
-}
-__name(logFiles, "logFiles");
-function resourceAttributes(base, env = process.env) {
-  const extra = {};
-  for (const pair of (env.OTEL_RESOURCE_ATTRIBUTES ?? "").split(",")) {
-    const at = pair.indexOf("=");
-    if (at > 0) {
-      const key = pair.slice(0, at).trim();
-      const raw = pair.slice(at + 1).trim();
-      let value = raw;
-      try {
-        value = decodeURIComponent(raw);
-      } catch {
-      }
-      if (key !== "") {
-        extra[key] = value;
-      }
-    }
-  }
-  const service = env.OTEL_SERVICE_NAME?.trim();
-  return {
-    ...base,
-    ...extra,
-    ...service !== void 0 && service !== "" && { "service.name": service }
-  };
-}
-__name(resourceAttributes, "resourceAttributes");
-
-// src/shared/telemetry/logger.ts
-var TOKEN_PATTERN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
-var BOT_URL_PATTERN = /\/bot[^/\s"']+/g;
-var Logger = class _Logger {
-  static {
-    __name(this, "Logger");
-  }
-  #options;
-  #component;
-  #base;
-  constructor(options, component, base = {}) {
-    this.#options = options;
-    this.#component = component;
-    this.#base = base;
-  }
-  /** A logger for a part of the sidecar, adding `component` (and any fixed attributes). */
-  child(component, base = {}) {
-    return new _Logger(this.#options, component, { ...this.#base, ...base });
-  }
-  get level() {
-    return this.#options.level;
-  }
-  enabled(level) {
-    return LEVELS.indexOf(level) >= LEVELS.indexOf(this.#options.level);
-  }
-  /** A person's display name as an attribute value: kept only with `include-names`. */
-  personName(value) {
-    return this.#options.includeNames === true ? value : void 0;
-  }
-  debug(event, body, attributes = {}) {
-    this.#emit("debug", event, body, attributes);
-  }
-  info(event, body, attributes = {}) {
-    this.#emit("info", event, body, attributes);
-  }
-  warn(event, body, attributes = {}) {
-    this.#emit("warn", event, body, attributes);
-  }
-  error(event, body, attributes = {}) {
-    this.#emit("error", event, body, attributes);
-  }
-  /**
-   * The old free-text logging, for call sites not yet moved to events: an
-   * info record with the line as its body (still redacted).
-   */
-  line = /* @__PURE__ */ __name((text5) => {
-    this.#emit("info", void 0, text5, {});
-  }, "line");
-  #emit(level, event, body, attributes) {
-    if (!this.enabled(level)) {
-      return;
-    }
-    const merged = {
-      ...this.#component !== void 0 && { component: this.#component },
-      ...this.#base,
-      ...attributes
-    };
-    const record2 = {
-      time: (this.#options.now ?? Date.now)(),
-      level,
-      body: this.redact(body),
-      ...event !== void 0 && { event },
-      attributes: this.#redactAttributes(merged)
-    };
-    for (const sink2 of this.#options.sinks) {
-      try {
-        sink2(record2);
-      } catch {
-      }
-    }
-  }
-  /** Removes the bot token and anything token-shaped from a text. */
-  redact(text5) {
-    let out = text5;
-    for (const secret of this.#options.secrets ?? []) {
-      if (secret !== "") {
-        out = out.split(secret).join("[token]");
-      }
-    }
-    return out.replace(BOT_URL_PATTERN, "/bot[token]").replace(TOKEN_PATTERN, "[token]");
-  }
-  #redactAttributes(attributes) {
-    const out = {};
-    for (const [key, value] of Object.entries(attributes)) {
-      if (value !== void 0) {
-        out[key] = this.#redactValue(value);
-      }
-    }
-    return out;
-  }
-  #redactValue(value) {
-    if (typeof value === "string") {
-      return this.redact(value);
-    }
-    if (Array.isArray(value)) {
-      return value.map((item) => this.#redactValue(item));
-    }
-    return value;
-  }
-};
-function textSink(write2, prefix2, minimum = "warn") {
-  return (record2) => {
-    if (LEVELS.indexOf(record2.level) < LEVELS.indexOf(minimum)) {
-      return;
-    }
-    const event = record2.event === void 0 ? "" : ` ${record2.event}`;
-    write2(
-      `${new Date(record2.time).toISOString()} ${prefix2} ${record2.level}${event}: ${record2.body}
-`
-    );
-  };
-}
-__name(textSink, "textSink");
-function parseLevel(value) {
-  return value !== void 0 && LEVELS.includes(value) ? value : void 0;
-}
-__name(parseLevel, "parseLevel");
-
-// src/shared/telemetry/traces.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes as randomBytes3 } from "node:crypto";
-var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
-var NOOP = {
-  traceId: "",
-  spanId: "",
-  recording: false,
-  setAttribute() {
-  },
-  setAttributes() {
-  },
-  fail() {
-  },
-  end() {
-  }
-};
-var Tracer = class {
-  static {
-    __name(this, "Tracer");
-  }
-  #options;
-  #current = new AsyncLocalStorage();
-  constructor(options) {
-    this.#options = options;
-  }
-  get enabled() {
-    return this.#options.enabled;
-  }
-  /** The span current in this async call chain, if any. */
-  get current() {
-    return this.#options.enabled ? this.#current.getStore() : void 0;
-  }
-  start(name, options = {}) {
-    if (!this.#options.enabled) {
-      return NOOP;
-    }
-    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
-    const recordingParent = parent !== null && parent?.recording === true ? parent : void 0;
-    return new RecordingSpan(
-      name,
-      options.kind ?? "internal",
-      recordingParent?.traceId ?? randomBytes3(16).toString("hex"),
-      recordingParent?.spanId,
-      options.attributes ?? {},
-      this.#options
-    );
-  }
-  /** Runs `fn` with `span` as the current span. */
-  run(span, fn) {
-    return span.recording ? this.#current.run(span, fn) : fn();
-  }
-  /**
-   * Runs `fn` inside a new span that ends when it settles, failed when it
-   * throws. Disabled, it is a plain call.
-   */
-  async withSpan(name, options, fn) {
-    if (!this.#options.enabled) {
-      return fn(NOOP);
-    }
-    const span = this.start(name, options);
-    try {
-      return await this.#current.run(span, () => fn(span));
-    } catch (error2) {
-      span.fail(error2.message ?? String(error2));
-      throw error2;
-    } finally {
-      span.end();
-    }
-  }
-};
-var RecordingSpan = class {
-  constructor(name, kind, traceId, parentSpanId, attributes, options) {
-    this.name = name;
-    this.kind = kind;
-    this.traceId = traceId;
-    this.parentSpanId = parentSpanId;
-    this.options = options;
-    this.#attributes = { ...attributes };
-    this.#start = (options.now ?? Date.now)();
-  }
-  name;
-  kind;
-  traceId;
-  parentSpanId;
-  options;
-  static {
-    __name(this, "RecordingSpan");
-  }
-  recording = true;
-  spanId = randomBytes3(8).toString("hex");
-  #attributes;
-  #start;
-  #error;
-  #ended = false;
-  setAttribute(key, value) {
-    this.#attributes[key] = value;
-  }
-  setAttributes(attributes) {
-    Object.assign(this.#attributes, attributes);
-  }
-  fail(message) {
-    this.#error = message.slice(0, 300);
-  }
-  end() {
-    if (this.#ended) {
-      return;
-    }
-    this.#ended = true;
-    const redact = this.options.redact ?? ((text5) => text5);
-    const attributes = {};
-    for (const [key, value] of Object.entries(this.#attributes)) {
-      if (value !== void 0) {
-        attributes[key] = typeof value === "string" ? redact(value) : value;
-      }
-    }
-    try {
-      this.options.sink?.({
-        traceId: this.traceId,
-        spanId: this.spanId,
-        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
-        name: this.name,
-        kind: this.kind,
-        start: this.#start,
-        end: (this.options.now ?? Date.now)(),
-        attributes,
-        ...this.#error !== void 0 && { error: redact(this.#error) }
-      });
-    } catch {
-    }
-  }
-};
-function nanos(ms) {
-  return `${BigInt(Math.round(ms)) * 1000000n}`;
-}
-__name(nanos, "nanos");
-function encodeSpanLine(span, resource, scope2) {
-  return JSON.stringify({
-    resourceSpans: [
-      {
-        resource: { attributes: keyValues(resource) },
-        scopeSpans: [
-          {
-            scope: {
-              name: scope2.name,
-              ...scope2.version !== void 0 && { version: scope2.version }
-            },
-            spans: [
-              {
-                traceId: span.traceId,
-                spanId: span.spanId,
-                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
-                name: span.name,
-                kind: SPAN_KIND[span.kind],
-                startTimeUnixNano: nanos(span.start),
-                endTimeUnixNano: nanos(span.end),
-                attributes: keyValues(span.attributes),
-                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
-                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  });
-}
-__name(encodeSpanLine, "encodeSpanLine");
-
-// src/sidecar/app.ts
-import { mkdtemp as mkdtemp4, readFile as readFile13, rm as rm13, stat as stat15 } from "node:fs/promises";
-import { tmpdir as tmpdir6 } from "node:os";
-import path25 from "node:path";
-import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
-
-// src/shared/buttons.ts
-var BUTTON_WHO = ["owner", "access"];
-function parseButtonWho(value, what = "who") {
-  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
-    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
-  }
-  return value;
-}
-__name(parseButtonWho, "parseButtonWho");
-var BUTTON_LIMITS = {
-  /** Buttons in one row. */
-  perRow: 8,
-  /** Buttons under one message. */
-  total: 100,
-  text: 64,
-  label: 256,
-  /** Telegram's limit for answerCallbackQuery text. */
-  toast: 200,
-  /** A private reply to a press: one message. */
-  reply: 4096,
-  url: 2048,
-  /** Telegram's limit for copy_text. */
-  copy: 256
-};
-function parseButtons(value) {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error("buttons must be a list of rows, each a list of buttons");
-  }
-  let total = 0;
-  const rows = value.map((row, r) => {
-    if (!Array.isArray(row) || row.length === 0) {
-      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
-    }
-    if (row.length > BUTTON_LIMITS.perRow) {
-      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
-    }
-    total += row.length;
-    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
-  });
-  if (total > BUTTON_LIMITS.total) {
-    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
-  }
-  return rows;
-}
-__name(parseButtons, "parseButtons");
-function parseButton(value, where) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be an object with a text`);
-  }
-  const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
-  const unknown = Object.keys(button).filter((key) => !known.includes(key));
-  if (button.approve !== void 0) {
-    throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
-  }
-  if (unknown.length > 0) {
-    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
-  }
-  const text5 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
-  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
-  if (kinds.length > 1) {
-    throw new Error(
-      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
-    );
-  }
-  if (button.app !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
-      );
-    }
-    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
-      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
-    }
-    return { text: text5, app: button.app };
-  }
-  if (button.url !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
-    }
-    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
-    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
-      throw new Error(`${where}: url must start with https:// or tg://`);
-    }
-    return { text: text5, url };
-  }
-  if (button.copy !== void 0) {
-    if (callbackOnly(button)) {
-      throw new Error(
-        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
-      );
-    }
-    return { text: text5, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
-  }
-  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
-  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
-  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
-  const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
-  return {
-    text: text5,
-    ...label !== void 0 && { label },
-    ...toast !== void 0 && { toast },
-    ...reply !== void 0 && { reply },
-    ...who2 !== void 0 && { who: who2 }
-  };
-}
-__name(parseButton, "parseButton");
-function approveLabel(target) {
-  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
-}
-__name(approveLabel, "approveLabel");
-function parseApproveLabel(label) {
-  const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
-    label
-  );
-  if (match === null) {
-    return void 0;
-  }
-  const [, app = "", repo = "", pr = "", sha = ""] = match;
-  return { app, repo, pr: Number(pr), sha };
-}
-__name(parseApproveLabel, "parseApproveLabel");
-var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
-function callbackOnly(button) {
-  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
-}
-__name(callbackOnly, "callbackOnly");
-function textField(value, what, max) {
-  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
-    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
-  }
-  return value;
-}
-__name(textField, "textField");
-function isCallbackButton(button) {
-  return !("url" in button) && !("copy" in button) && !("app" in button);
-}
-__name(isCallbackButton, "isCallbackButton");
+__name(parseLine, "parseLine");
 
 // src/shared/admin.ts
 var TOPIC_COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047];
@@ -33126,6 +32494,145 @@ function defined(key, value) {
   return value === void 0 ? {} : { [key]: value };
 }
 __name(defined, "defined");
+
+// src/shared/buttons.ts
+var BUTTON_WHO = ["owner", "access"];
+function parseButtonWho(value, what = "who") {
+  if (typeof value !== "string" || !BUTTON_WHO.includes(value)) {
+    throw new Error(`${what} must be ${BUTTON_WHO.join(" or ")}`);
+  }
+  return value;
+}
+__name(parseButtonWho, "parseButtonWho");
+var BUTTON_LIMITS = {
+  /** Buttons in one row. */
+  perRow: 8,
+  /** Buttons under one message. */
+  total: 100,
+  text: 64,
+  label: 256,
+  /** Telegram's limit for answerCallbackQuery text. */
+  toast: 200,
+  /** A private reply to a press: one message. */
+  reply: 4096,
+  url: 2048,
+  /** Telegram's limit for copy_text. */
+  copy: 256
+};
+function parseButtons(value) {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("buttons must be a list of rows, each a list of buttons");
+  }
+  let total = 0;
+  const rows = value.map((row, r) => {
+    if (!Array.isArray(row) || row.length === 0) {
+      throw new Error(`buttons row ${r + 1} must be a non-empty list of buttons`);
+    }
+    if (row.length > BUTTON_LIMITS.perRow) {
+      throw new Error(`buttons row ${r + 1} has more than ${BUTTON_LIMITS.perRow} buttons`);
+    }
+    total += row.length;
+    return row.map((button, b) => parseButton(button, `button ${b + 1} of row ${r + 1}`));
+  });
+  if (total > BUTTON_LIMITS.total) {
+    throw new Error(`at most ${BUTTON_LIMITS.total} buttons under one message`);
+  }
+  return rows;
+}
+__name(parseButtons, "parseButtons");
+function parseButton(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be an object with a text`);
+  }
+  const button = value;
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const unknown = Object.keys(button).filter((key) => !known.includes(key));
+  if (button.approve !== void 0) {
+    throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
+  }
+  if (unknown.length > 0) {
+    throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
+  }
+  const text5 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
+  if (kinds.length > 1) {
+    throw new Error(
+      `${where}: a button is one of a link (url), a copy button (copy) or an app button (app)`
+    );
+  }
+  if (button.app !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not app buttons`
+      );
+    }
+    if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
+      throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
+    }
+    return { text: text5, app: button.app };
+  }
+  if (button.url !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(`${where}: label, toast, reply and who are for callback buttons, not links`);
+    }
+    const url = textField(button.url, `${where} url`, BUTTON_LIMITS.url);
+    if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
+      throw new Error(`${where}: url must start with https:// or tg://`);
+    }
+    return { text: text5, url };
+  }
+  if (button.copy !== void 0) {
+    if (callbackOnly(button)) {
+      throw new Error(
+        `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
+      );
+    }
+    return { text: text5, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+  }
+  const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
+  const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
+  const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
+  const who2 = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
+  return {
+    text: text5,
+    ...label !== void 0 && { label },
+    ...toast !== void 0 && { toast },
+    ...reply !== void 0 && { reply },
+    ...who2 !== void 0 && { who: who2 }
+  };
+}
+__name(parseButton, "parseButton");
+function approveLabel(target) {
+  return `approve:${target.app}:${target.repo}#${target.pr}@${target.sha}`;
+}
+__name(approveLabel, "approveLabel");
+function parseApproveLabel(label) {
+  const match = /^approve:([a-z][a-z0-9-]{2,39}):([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100})#([1-9][0-9]{0,9})@([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+    label
+  );
+  if (match === null) {
+    return void 0;
+  }
+  const [, app = "", repo = "", pr = "", sha = ""] = match;
+  return { app, repo, pr: Number(pr), sha };
+}
+__name(parseApproveLabel, "parseApproveLabel");
+var APP_ID2 = /^[a-z][a-z0-9-]{2,39}$/;
+function callbackOnly(button) {
+  return ["label", "toast", "reply", "who"].some((key) => button[key] !== void 0);
+}
+__name(callbackOnly, "callbackOnly");
+function textField(value, what, max) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > max) {
+    throw new Error(`${what} must be a non-empty text of up to ${max} characters`);
+  }
+  return value;
+}
+__name(textField, "textField");
+function isCallbackButton(button) {
+  return !("url" in button) && !("copy" in button) && !("app" in button);
+}
+__name(isCallbackButton, "isCallbackButton");
 
 // src/shared/chat-actions.ts
 var CHAT_ACTIONS = [
@@ -34039,12 +33546,12 @@ __name(parseSpawnStarted, "parseSpawnStarted");
 var MAX_BUSY_FOLDERS = 256;
 function parseBusyReport(value) {
   const report = record(value, "busy");
-  const { instance, wrapper, seq, folders } = report;
+  const { instance, runner, seq, folders } = report;
   if (typeof instance !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(instance)) {
     throw new Error("busy.instance must be an id");
   }
-  if (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128) {
-    throw new Error("busy.wrapper must be a session's name");
+  if (typeof runner !== "string" || runner.trim() === "" || runner.length > 128) {
+    throw new Error("busy.runner must be a session's name");
   }
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) {
     throw new Error("busy.seq must be a whole number");
@@ -34054,7 +33561,7 @@ function parseBusyReport(value) {
   }
   return {
     instance,
-    wrapper,
+    runner,
     seq,
     folders: folders.map((item) => {
       const entry = record(item, "busy.folders[]");
@@ -34066,7 +33573,7 @@ function parseBusyReport(value) {
   };
 }
 __name(parseBusyReport, "parseBusyReport");
-function parseWrapperExtensions(value) {
+function parseRunnerExtensions(value) {
   if (!Array.isArray(value) || value.length > 32) {
     throw new Error("extensions must be a list (up to 32)");
   }
@@ -34078,7 +33585,7 @@ function parseWrapperExtensions(value) {
     return { name: entry.name, version: entry.version };
   });
 }
-__name(parseWrapperExtensions, "parseWrapperExtensions");
+__name(parseRunnerExtensions, "parseRunnerExtensions");
 var MAX_MODEL_PROVIDERS = 8;
 var MAX_PROVIDER_MODELS = 64;
 var MAX_MODELS_REASON = 200;
@@ -34430,10 +33937,10 @@ var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
-var WRAPPER_COMMANDS = [
-  { command: "plugin", description: "Plugins and marketplaces (wrapped session)" },
-  { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
-  { command: "reload_skills", description: "Reload the session's skills (wrapped session)" }
+var RUNNER_COMMANDS = [
+  { command: "plugin", description: "Plugins and marketplaces (runner session)" },
+  { command: "reload_plugins", description: "Reload the session's plugins (runner session)" },
+  { command: "reload_skills", description: "Reload the session's skills (runner session)" }
 ];
 var MAX_WRAP_COMMANDS = 100;
 var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
@@ -34753,7 +34260,7 @@ function parseRequestKind(record2) {
     }
     case "meter":
       return { id, type, sessionId };
-    case "wrap": {
+    case "runner": {
       const { spawnDefault } = record2;
       if (spawnDefault !== void 0 && !SPAWN_LIFETIMES.includes(spawnDefault)) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
@@ -34769,7 +34276,7 @@ function parseRequestKind(record2) {
       let report;
       let offered;
       try {
-        parts = extensions === void 0 ? void 0 : parseWrapperExtensions(extensions);
+        parts = extensions === void 0 ? void 0 : parseRunnerExtensions(extensions);
         report = busy === void 0 ? void 0 : parseBusyReport(busy);
         offered = record2.models === void 0 ? void 0 : parseProviderModels(record2.models);
       } catch (error2) {
@@ -34802,14 +34309,14 @@ function parseRequestKind(record2) {
         throw new ProtocolError(error2.message);
       }
     }
-    case "wrap-redact": {
+    case "runner-redact": {
       const { messageId } = record2;
       if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
         throw new ProtocolError("messageId must be a positive whole number");
       }
       return { id, type, sessionId, messageId };
     }
-    case "wrap-commands": {
+    case "runner-commands": {
       const { commands } = record2;
       if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
         throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
@@ -34833,14 +34340,14 @@ function parseRequestKind(record2) {
       }
       return { id, type, sessionId, commands: list };
     }
-    case "wrap-check": {
+    case "runner-check": {
       const { notify } = record2;
       if (notify !== void 0 && typeof notify !== "boolean") {
         throw new ProtocolError("notify must be a boolean");
       }
       return { id, type, sessionId, ...notify === true && { notify } };
     }
-    case "wrap-status": {
+    case "runner-status": {
       const status = record2.status;
       if (typeof status !== "string" || !WRAP_STATUSES.includes(status)) {
         throw new ProtocolError(`status must be one of ${WRAP_STATUSES.join(", ")}`);
@@ -34919,16 +34426,16 @@ function parseRequestKind(record2) {
       return { id, type, sessionId, handOff, file, offset };
     }
     case "spawn": {
-      const { wrapper } = record2;
-      if (wrapper !== void 0 && (typeof wrapper !== "string" || wrapper.trim() === "" || wrapper.length > 128)) {
-        throw new ProtocolError("wrapper must name a wrapped session: its name or identity");
+      const { runner } = record2;
+      if (runner !== void 0 && (typeof runner !== "string" || runner.trim() === "" || runner.length > 128)) {
+        throw new ProtocolError("runner must name a runner session: its name or identity");
       }
       try {
         return {
           id,
           type,
           sessionId,
-          ...typeof wrapper === "string" && { wrapper: wrapper.trim() },
+          ...typeof runner === "string" && { runner: runner.trim() },
           spec: parseSpawnSpec(record2.spec)
         };
       } catch (error2) {
@@ -35879,7 +35386,7 @@ function parseServerMessage(value) {
   if (message.type === "event" && message.event !== null && typeof message.event === "object") {
     return value;
   }
-  throw new ProtocolError("unknown message from sidecar");
+  throw new ProtocolError("unknown message from switchboard");
 }
 __name(parseServerMessage, "parseServerMessage");
 var OUTGOING_KINDS = [
@@ -36327,88 +35834,21 @@ function field(record2, name, maxLength) {
 }
 __name(field, "field");
 
-// src/shared/restart.ts
-import { readFile as readFile2 } from "node:fs/promises";
-
 // src/shared/client.ts
-import { connect } from "node:net";
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
-var NdjsonError = class extends Error {
-  static {
-    __name(this, "NdjsonError");
-  }
-  name = "NdjsonError";
-};
-function encode(message) {
-  return `${JSON.stringify(message)}
-`;
-}
-__name(encode, "encode");
-var NdjsonDecoder = class {
-  static {
-    __name(this, "NdjsonDecoder");
-  }
-  #buffer = "";
-  #maxLineLength;
-  constructor(maxLineLength = DEFAULT_MAX_LINE_LENGTH) {
-    this.#maxLineLength = maxLineLength;
-  }
-  /**
-   * Feeds a chunk and returns the values of every line it completes.
-   * Blank lines are skipped. Throws {@link NdjsonError} on a malformed line or
-   * when a line exceeds the length limit; the decoder must then be discarded.
-   */
-  push(chunk2) {
-    this.#buffer += chunk2;
-    const values2 = [];
-    let newline = this.#buffer.indexOf("\n");
-    while (newline !== -1) {
-      const line = this.#buffer.slice(0, newline).trim();
-      this.#buffer = this.#buffer.slice(newline + 1);
-      if (line.length > this.#maxLineLength) {
-        throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-      }
-      if (line !== "") {
-        values2.push(parseLine(line));
-      }
-      newline = this.#buffer.indexOf("\n");
-    }
-    if (this.#buffer.length > this.#maxLineLength) {
-      throw new NdjsonError(`line exceeds ${this.#maxLineLength} characters`);
-    }
-    return values2;
-  }
-  /** True when a partial line is buffered (the stream ended mid-message). */
-  get hasPartialLine() {
-    return this.#buffer.trim() !== "";
-  }
-};
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch (error2) {
-    throw new NdjsonError(`malformed JSON line: ${error2.message}`);
-  }
-}
-__name(parseLine, "parseLine");
-
-// src/shared/client.ts
-var SidecarError = class extends Error {
+var SwitchboardError = class extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
   code;
   static {
-    __name(this, "SidecarError");
+    __name(this, "SwitchboardError");
   }
-  name = "SidecarError";
+  name = "SwitchboardError";
 };
-var SidecarConnection = class _SidecarConnection {
+var SwitchboardConnection = class _SwitchboardConnection {
   static {
-    __name(this, "SidecarConnection");
+    __name(this, "SwitchboardConnection");
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -36436,9 +35876,9 @@ var SidecarConnection = class _SidecarConnection {
     socket.on("error", this.#onError);
     socket.on("close", this.#onSocketClose);
   }
-  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  /** A connection over a stream that already reaches a switchboard (an SSH relay's stdio). */
   static fromStream(stream) {
-    return new _SidecarConnection(stream);
+    return new _SwitchboardConnection(stream);
   }
   /**
    * Hands the underlying stream over (to relay it, #225 step 13): this
@@ -36455,21 +35895,21 @@ var SidecarConnection = class _SidecarConnection {
     this.#closed = true;
     return this.#socket;
   }
-  /** Connects to a sidecar socket; rejects if nothing is listening there. */
+  /** Connects to a switchboard socket; rejects if nothing is listening there. */
   static connect(socketPath) {
     return new Promise((resolve2, reject) => {
       const socket = connect(socketPath);
       socket.once("connect", () => {
         socket.off("error", reject);
-        resolve2(new _SidecarConnection(socket));
+        resolve2(new _SwitchboardConnection(socket));
       });
       socket.once("error", reject);
     });
   }
-  /** Sends a request and resolves with the sidecar's reply, or rejects with a {@link SidecarError}. */
+  /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
     if (this.#closed) {
-      return Promise.reject(new Error("connection to the sidecar is closed"));
+      return Promise.reject(new Error("connection to the switchboard is closed"));
     }
     const id = this.#nextId++;
     return new Promise((resolve2, reject) => {
@@ -36477,7 +35917,7 @@ var SidecarConnection = class _SidecarConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the sidecar pushes (to a registered bridge). */
+  /** Listens for events the switchboard pushes (to a registered bridge). */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -36557,7 +35997,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
-        ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
@@ -36566,7 +36006,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.botSettings !== void 0 && { botSettings: message.botSettings }
       });
     } else {
-      pending3.reject(new SidecarError(message.error, message.message));
+      pending3.reject(new SwitchboardError(message.error, message.message));
     }
   }
   #onClose() {
@@ -36575,7 +36015,7 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#closed = true;
     for (const { reject } of this.#pending.values()) {
-      reject(new Error("connection to the sidecar closed"));
+      reject(new Error("connection to the switchboard closed"));
     }
     this.#pending.clear();
     for (const listener of this.#closeListeners) {
@@ -36591,9 +36031,9 @@ var RestartError = class extends Error {
   }
   name = "RestartError";
 };
-async function restartSidecar(target, deps) {
+async function restartSwitchboard(target, deps) {
   const timeoutMs = deps.timeoutMs ?? 1e4;
-  const connect3 = deps.connect ?? ((socket) => SidecarConnection.connect(socket));
+  const connect3 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -36639,12 +36079,12 @@ async function restartSidecar(target, deps) {
   kill(pid, "SIGTERM");
   if (!await waitForExit()) {
     throw new RestartError(
-      `the sidecar (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
+      `the switchboard (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
     );
   }
   return { stopped: "signalled", pid, reason };
 }
-__name(restartSidecar, "restartSidecar");
+__name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
   const text5 = await readFile2(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text5.trim(), 10);
@@ -36660,6 +36100,696 @@ function ownProcessAlive(pid) {
   }
 }
 __name(ownProcessAlive, "ownProcessAlive");
+
+// src/shared/scope.ts
+var SCOPE_PREFIX = "teleclaude-switchboard-";
+function escapeUnitName(text5) {
+  let out = "";
+  const bytes2 = Buffer.from(text5, "utf8");
+  for (let i = 0; i < bytes2.length; i++) {
+    const byte = bytes2[i];
+    const char = String.fromCharCode(byte);
+    if (/[A-Za-z0-9:_]/.test(char) || char === "." && i > 0) {
+      out += char;
+    } else if (char === "/") {
+      out += "-";
+    } else {
+      out += `\\x${byte.toString(16).padStart(2, "0")}`;
+    }
+  }
+  return out;
+}
+__name(escapeUnitName, "escapeUnitName");
+function ownScope(cgroup) {
+  for (const line of cgroup.split("\n")) {
+    const unit = line.trim().split("/").pop();
+    if (unit?.startsWith(SCOPE_PREFIX) && unit.endsWith(".scope")) {
+      return unit;
+    }
+  }
+  return void 0;
+}
+__name(ownScope, "ownScope");
+
+// src/shared/legacy-names.ts
+var LEGACY_SCOPE_PREFIX = "teleclaude-sidecar-";
+var LEGACY_SCRIPT = /(^|[/\\])sidecar\.mjs$/;
+function legacyScopeUnit(bot) {
+  return `${LEGACY_SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
+}
+__name(legacyScopeUnit, "legacyScopeUnit");
+async function findLegacySidecar(lock, host) {
+  const pid = await lockPid(lock);
+  if (pid === void 0 || pid === process.pid || !host.alive(pid)) {
+    return void 0;
+  }
+  const scope2 = scopeOf(await host.cgroup(pid));
+  const args = await host.commandLine(pid);
+  const runsSidecar = args?.some((arg) => LEGACY_SCRIPT.test(arg)) === true;
+  if (!runsSidecar && scope2 === void 0) {
+    return void 0;
+  }
+  return { pid, ...scope2 !== void 0 && { scope: scope2 } };
+}
+__name(findLegacySidecar, "findLegacySidecar");
+function scopeOf(cgroup) {
+  for (const line of (cgroup ?? "").split("\n")) {
+    const unit = line.trim().split("/").pop();
+    if (unit?.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope")) {
+      return unit;
+    }
+  }
+  return void 0;
+}
+__name(scopeOf, "scopeOf");
+async function stopLegacySidecar(bot, paths, host = realLegacyHost()) {
+  const found = await findLegacySidecar(paths.lock, host);
+  if (found === void 0) {
+    return void 0;
+  }
+  const outcome = await host.stop(paths);
+  const how = outcome.stopped === "signalled" ? `with SIGTERM (${outcome.reason})` : outcome.stopped === "requested" ? "on request" : "(it had exited)";
+  const unit = found.scope ?? legacyScopeUnit(bot);
+  const scopeStopped = (await host.legacyScopes()).includes(unit) && await host.stopScope(unit) ? `; stopped ${unit}` : "";
+  return `stopped the old sidecar of ${bot} (pid ${found.pid}${found.scope === void 0 ? "" : `, ${found.scope}`}) ${how}${scopeStopped}`;
+}
+__name(stopLegacySidecar, "stopLegacySidecar");
+function run2(command, args) {
+  return new Promise((resolve2) => {
+    execFile2(
+      command,
+      args,
+      { timeout: 1e4, encoding: "utf8" },
+      (error2, stdout) => resolve2(error2 === null ? stdout : void 0)
+    );
+  });
+}
+__name(run2, "run");
+function realLegacyHost() {
+  return {
+    commandLine: /* @__PURE__ */ __name(async (pid) => {
+      if (process.platform === "linux") {
+        const raw = await readFile3(`/proc/${pid}/cmdline`, "utf8").catch(() => void 0);
+        return raw?.split("\0").filter((arg) => arg !== "");
+      }
+      const out = await run2("ps", ["-o", "command=", "-p", String(pid)]);
+      return out?.trim().split(/\s+/);
+    }, "commandLine"),
+    cgroup: /* @__PURE__ */ __name((pid) => process.platform === "linux" ? readFile3(`/proc/${pid}/cgroup`, "utf8").catch(() => void 0) : Promise.resolve(void 0), "cgroup"),
+    alive: ownProcessAlive,
+    stopScope: /* @__PURE__ */ __name(async (unit) => process.platform === "linux" && await run2("systemctl", ["--user", "stop", "--", unit]) !== void 0, "stopScope"),
+    legacyScopes: /* @__PURE__ */ __name(async () => {
+      if (process.platform !== "linux") {
+        return [];
+      }
+      const out = await run2("systemctl", [
+        "--user",
+        "list-units",
+        "--type=scope",
+        "--all",
+        "--plain",
+        "--no-legend",
+        "--",
+        `${LEGACY_SCOPE_PREFIX}*`
+      ]);
+      return (out ?? "").split("\n").map((line) => line.trim().split(/\s+/)[0] ?? "").filter((unit) => unit.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope"));
+    }, "legacyScopes"),
+    stop: /* @__PURE__ */ __name((target) => restartSwitchboard(target, {
+      sessionId: "switchboard",
+      reason: "replaced by the switchboard (the sidecar's new name)"
+    }), "stop")
+  };
+}
+__name(realLegacyHost, "realLegacyHost");
+
+// src/shared/paths.ts
+import { createHash as createHash2 } from "node:crypto";
+import { chmod, lstat as lstat3, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path3 from "node:path";
+var MAX_SOCKET_PATH = 100;
+function runtimeDir(env = process.env) {
+  if (env.XDG_RUNTIME_DIR) {
+    return path3.join(env.XDG_RUNTIME_DIR, "teleclaude");
+  }
+  const uid = process.getuid?.() ?? "user";
+  return path3.join(tmpdir(), `teleclaude-${uid}`);
+}
+__name(runtimeDir, "runtimeDir");
+function botPaths(bot, dir = runtimeDir()) {
+  let socket = path3.join(dir, `${bot}.sock`);
+  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
+    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
+    socket = path3.join(dir, `${digest}.sock`);
+  }
+  return {
+    socket,
+    lock: path3.join(dir, `${bot}.lock`),
+    log: path3.join(dir, `${bot}.log`)
+  };
+}
+__name(botPaths, "botPaths");
+async function ensureRuntimeDir(dir = runtimeDir()) {
+  await mkdir(dir, { recursive: true, mode: 448 });
+  const info2 = await lstat3(dir);
+  if (!info2.isDirectory() || info2.isSymbolicLink()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  const uid = process.getuid?.();
+  if (uid !== void 0 && info2.uid !== uid) {
+    throw new Error(`${dir} belongs to another user`);
+  }
+  if ((info2.mode & 63) !== 0) {
+    await chmod(dir, 448);
+  }
+  return dir;
+}
+__name(ensureRuntimeDir, "ensureRuntimeDir");
+
+// src/shared/telemetry/files.ts
+import {
+  appendFileSync,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync as statSync2
+} from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import path4 from "node:path";
+
+// src/shared/telemetry/otlp.ts
+var LEVELS = ["debug", "info", "warn", "error"];
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+function anyValue(value) {
+  if (typeof value === "string") {
+    return { stringValue: value };
+  }
+  if (typeof value === "boolean") {
+    return { boolValue: value };
+  }
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(anyValue) } };
+  }
+  return { stringValue: "" };
+}
+__name(anyValue, "anyValue");
+function keyValues(attributes) {
+  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
+}
+__name(keyValues, "keyValues");
+function encodeLogLine(record2, resource, scope2) {
+  const nanos3 = `${BigInt(Math.round(record2.time)) * 1000000n}`;
+  return JSON.stringify({
+    resourceLogs: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeLogs: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            logRecords: [
+              {
+                timeUnixNano: nanos3,
+                observedTimeUnixNano: nanos3,
+                severityNumber: SEVERITY[record2.level],
+                severityText: record2.level.toUpperCase(),
+                body: { stringValue: record2.body },
+                ...record2.event !== void 0 && { eventName: record2.event },
+                attributes: keyValues(record2.attributes)
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeLogLine, "encodeLogLine");
+function plainValue(value) {
+  const v = value ?? {};
+  if (typeof v.stringValue === "string") {
+    return v.stringValue;
+  }
+  if (typeof v.boolValue === "boolean") {
+    return v.boolValue;
+  }
+  if (v.intValue !== void 0) {
+    return Number(v.intValue);
+  }
+  if (typeof v.doubleValue === "number") {
+    return v.doubleValue;
+  }
+  const array = v.arrayValue;
+  if (array !== void 0) {
+    return (array.values ?? []).map(plainValue);
+  }
+  return null;
+}
+__name(plainValue, "plainValue");
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+function decodeLogLine(line) {
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+  const record2 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
+  if (record2 === void 0) {
+    return void 0;
+  }
+  const attributes = {};
+  for (const kv of record2.attributes ?? []) {
+    attributes[kv.key] = plainValue(kv.value);
+  }
+  const nanos3 = String(record2.timeUnixNano ?? "0");
+  return {
+    time: Number(BigInt(nanos3) / 1000000n),
+    level: BY_SEVERITY.get(Number(record2.severityNumber)) ?? "info",
+    body: String(record2.body?.stringValue ?? ""),
+    ...typeof record2.eventName === "string" && { event: record2.eventName },
+    attributes
+  };
+}
+__name(decodeLogLine, "decodeLogLine");
+
+// src/shared/telemetry/files.ts
+function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
+  if (platform === "darwin") {
+    return path4.join(home, "Library", "Logs", "teleclaude", "otel");
+  }
+  const base = env.XDG_STATE_HOME || path4.join(home, ".local", "state");
+  return path4.join(base, "teleclaude", "otel");
+}
+__name(defaultTelemetryDir, "defaultTelemetryDir");
+function logFilePath(dir, bot) {
+  return path4.join(dir, `${bot}.logs.jsonl`);
+}
+__name(logFilePath, "logFilePath");
+function metricsFilePath(dir, bot) {
+  return path4.join(dir, `${bot}.metrics.jsonl`);
+}
+__name(metricsFilePath, "metricsFilePath");
+function tracesFilePath(dir, bot) {
+  return path4.join(dir, `${bot}.traces.jsonl`);
+}
+__name(tracesFilePath, "tracesFilePath");
+function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const info2 = lstatSync(dir);
+  if (!info2.isDirectory()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  if ((info2.mode & 63) !== 0) {
+    chmodSync(dir, 448);
+  }
+}
+__name(ensurePrivateDir, "ensurePrivateDir");
+var RotatingFile = class {
+  static {
+    __name(this, "RotatingFile");
+  }
+  #options;
+  #size;
+  constructor(options) {
+    this.#options = options;
+    ensurePrivateDir(path4.dirname(options.file));
+    try {
+      this.#size = statSync2(options.file).size;
+    } catch {
+      this.#size = 0;
+    }
+  }
+  append(line) {
+    const bytes2 = Buffer.byteLength(line) + 1;
+    if (this.#size > 0 && this.#size + bytes2 > this.#options.maxBytes) {
+      this.#rotate();
+    }
+    appendFileSync(this.#options.file, `${line}
+`, { mode: 384 });
+    this.#size += bytes2;
+  }
+  #rotate() {
+    const { file, keep } = this.#options;
+    if (keep <= 0) {
+      rmSync(file, { force: true });
+    } else {
+      rmSync(`${file}.${keep}`, { force: true });
+      for (let i = keep - 1; i >= 1; i--) {
+        try {
+          renameSync(`${file}.${i}`, `${file}.${i + 1}`);
+        } catch {
+        }
+      }
+      try {
+        renameSync(file, `${file}.1`);
+      } catch {
+      }
+    }
+    this.#size = 0;
+  }
+};
+function otlpFileSink(file, resource, scope2) {
+  return (record2) => file.append(encodeLogLine(record2, resource, scope2));
+}
+__name(otlpFileSink, "otlpFileSink");
+function logFiles(file, keep) {
+  const files = [];
+  for (let i = keep; i >= 1; i--) {
+    files.push(`${file}.${i}`);
+  }
+  files.push(file);
+  return files;
+}
+__name(logFiles, "logFiles");
+function resourceAttributes(base, env = process.env) {
+  const extra = {};
+  for (const pair of (env.OTEL_RESOURCE_ATTRIBUTES ?? "").split(",")) {
+    const at = pair.indexOf("=");
+    if (at > 0) {
+      const key = pair.slice(0, at).trim();
+      const raw = pair.slice(at + 1).trim();
+      let value = raw;
+      try {
+        value = decodeURIComponent(raw);
+      } catch {
+      }
+      if (key !== "") {
+        extra[key] = value;
+      }
+    }
+  }
+  const service = env.OTEL_SERVICE_NAME?.trim();
+  return {
+    ...base,
+    ...extra,
+    ...service !== void 0 && service !== "" && { "service.name": service }
+  };
+}
+__name(resourceAttributes, "resourceAttributes");
+
+// src/shared/telemetry/logger.ts
+var TOKEN_PATTERN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
+var BOT_URL_PATTERN = /\/bot[^/\s"']+/g;
+var Logger = class _Logger {
+  static {
+    __name(this, "Logger");
+  }
+  #options;
+  #component;
+  #base;
+  constructor(options, component, base = {}) {
+    this.#options = options;
+    this.#component = component;
+    this.#base = base;
+  }
+  /** A logger for a part of the switchboard, adding `component` (and any fixed attributes). */
+  child(component, base = {}) {
+    return new _Logger(this.#options, component, { ...this.#base, ...base });
+  }
+  get level() {
+    return this.#options.level;
+  }
+  enabled(level) {
+    return LEVELS.indexOf(level) >= LEVELS.indexOf(this.#options.level);
+  }
+  /** A person's display name as an attribute value: kept only with `include-names`. */
+  personName(value) {
+    return this.#options.includeNames === true ? value : void 0;
+  }
+  debug(event, body, attributes = {}) {
+    this.#emit("debug", event, body, attributes);
+  }
+  info(event, body, attributes = {}) {
+    this.#emit("info", event, body, attributes);
+  }
+  warn(event, body, attributes = {}) {
+    this.#emit("warn", event, body, attributes);
+  }
+  error(event, body, attributes = {}) {
+    this.#emit("error", event, body, attributes);
+  }
+  /**
+   * The old free-text logging, for call sites not yet moved to events: an
+   * info record with the line as its body (still redacted).
+   */
+  line = /* @__PURE__ */ __name((text5) => {
+    this.#emit("info", void 0, text5, {});
+  }, "line");
+  #emit(level, event, body, attributes) {
+    if (!this.enabled(level)) {
+      return;
+    }
+    const merged = {
+      ...this.#component !== void 0 && { component: this.#component },
+      ...this.#base,
+      ...attributes
+    };
+    const record2 = {
+      time: (this.#options.now ?? Date.now)(),
+      level,
+      body: this.redact(body),
+      ...event !== void 0 && { event },
+      attributes: this.#redactAttributes(merged)
+    };
+    for (const sink2 of this.#options.sinks) {
+      try {
+        sink2(record2);
+      } catch {
+      }
+    }
+  }
+  /** Removes the bot token and anything token-shaped from a text. */
+  redact(text5) {
+    let out = text5;
+    for (const secret of this.#options.secrets ?? []) {
+      if (secret !== "") {
+        out = out.split(secret).join("[token]");
+      }
+    }
+    return out.replace(BOT_URL_PATTERN, "/bot[token]").replace(TOKEN_PATTERN, "[token]");
+  }
+  #redactAttributes(attributes) {
+    const out = {};
+    for (const [key, value] of Object.entries(attributes)) {
+      if (value !== void 0) {
+        out[key] = this.#redactValue(value);
+      }
+    }
+    return out;
+  }
+  #redactValue(value) {
+    if (typeof value === "string") {
+      return this.redact(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.#redactValue(item));
+    }
+    return value;
+  }
+};
+function textSink(write2, prefix2, minimum = "warn") {
+  return (record2) => {
+    if (LEVELS.indexOf(record2.level) < LEVELS.indexOf(minimum)) {
+      return;
+    }
+    const event = record2.event === void 0 ? "" : ` ${record2.event}`;
+    write2(
+      `${new Date(record2.time).toISOString()} ${prefix2} ${record2.level}${event}: ${record2.body}
+`
+    );
+  };
+}
+__name(textSink, "textSink");
+function parseLevel(value) {
+  return value !== void 0 && LEVELS.includes(value) ? value : void 0;
+}
+__name(parseLevel, "parseLevel");
+
+// src/shared/telemetry/traces.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes as randomBytes3 } from "node:crypto";
+var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
+var NOOP = {
+  traceId: "",
+  spanId: "",
+  recording: false,
+  setAttribute() {
+  },
+  setAttributes() {
+  },
+  fail() {
+  },
+  end() {
+  }
+};
+var Tracer = class {
+  static {
+    __name(this, "Tracer");
+  }
+  #options;
+  #current = new AsyncLocalStorage();
+  constructor(options) {
+    this.#options = options;
+  }
+  get enabled() {
+    return this.#options.enabled;
+  }
+  /** The span current in this async call chain, if any. */
+  get current() {
+    return this.#options.enabled ? this.#current.getStore() : void 0;
+  }
+  start(name, options = {}) {
+    if (!this.#options.enabled) {
+      return NOOP;
+    }
+    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
+    const recordingParent = parent !== null && parent?.recording === true ? parent : void 0;
+    return new RecordingSpan(
+      name,
+      options.kind ?? "internal",
+      recordingParent?.traceId ?? randomBytes3(16).toString("hex"),
+      recordingParent?.spanId,
+      options.attributes ?? {},
+      this.#options
+    );
+  }
+  /** Runs `fn` with `span` as the current span. */
+  run(span, fn) {
+    return span.recording ? this.#current.run(span, fn) : fn();
+  }
+  /**
+   * Runs `fn` inside a new span that ends when it settles, failed when it
+   * throws. Disabled, it is a plain call.
+   */
+  async withSpan(name, options, fn) {
+    if (!this.#options.enabled) {
+      return fn(NOOP);
+    }
+    const span = this.start(name, options);
+    try {
+      return await this.#current.run(span, () => fn(span));
+    } catch (error2) {
+      span.fail(error2.message ?? String(error2));
+      throw error2;
+    } finally {
+      span.end();
+    }
+  }
+};
+var RecordingSpan = class {
+  constructor(name, kind, traceId, parentSpanId, attributes, options) {
+    this.name = name;
+    this.kind = kind;
+    this.traceId = traceId;
+    this.parentSpanId = parentSpanId;
+    this.options = options;
+    this.#attributes = { ...attributes };
+    this.#start = (options.now ?? Date.now)();
+  }
+  name;
+  kind;
+  traceId;
+  parentSpanId;
+  options;
+  static {
+    __name(this, "RecordingSpan");
+  }
+  recording = true;
+  spanId = randomBytes3(8).toString("hex");
+  #attributes;
+  #start;
+  #error;
+  #ended = false;
+  setAttribute(key, value) {
+    this.#attributes[key] = value;
+  }
+  setAttributes(attributes) {
+    Object.assign(this.#attributes, attributes);
+  }
+  fail(message) {
+    this.#error = message.slice(0, 300);
+  }
+  end() {
+    if (this.#ended) {
+      return;
+    }
+    this.#ended = true;
+    const redact = this.options.redact ?? ((text5) => text5);
+    const attributes = {};
+    for (const [key, value] of Object.entries(this.#attributes)) {
+      if (value !== void 0) {
+        attributes[key] = typeof value === "string" ? redact(value) : value;
+      }
+    }
+    try {
+      this.options.sink?.({
+        traceId: this.traceId,
+        spanId: this.spanId,
+        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
+        name: this.name,
+        kind: this.kind,
+        start: this.#start,
+        end: (this.options.now ?? Date.now)(),
+        attributes,
+        ...this.#error !== void 0 && { error: redact(this.#error) }
+      });
+    } catch {
+    }
+  }
+};
+function nanos(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+__name(nanos, "nanos");
+function encodeSpanLine(span, resource, scope2) {
+  return JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeSpans: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            spans: [
+              {
+                traceId: span.traceId,
+                spanId: span.spanId,
+                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
+                name: span.name,
+                kind: SPAN_KIND[span.kind],
+                startTimeUnixNano: nanos(span.start),
+                endTimeUnixNano: nanos(span.end),
+                attributes: keyValues(span.attributes),
+                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
+                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeSpanLine, "encodeSpanLine");
+
+// src/switchboard/app.ts
+import { mkdtemp as mkdtemp4, readFile as readFile14, rm as rm13, stat as stat15 } from "node:fs/promises";
+import { tmpdir as tmpdir6 } from "node:os";
+import path25 from "node:path";
+import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // src/shared/telemetry/query.ts
 import { createReadStream, existsSync, writeFileSync } from "node:fs";
@@ -36923,7 +37053,7 @@ function buildLabel(build) {
 }
 __name(buildLabel, "buildLabel");
 
-// src/sidecar/access-requests.ts
+// src/switchboard/access-requests.ts
 var AccessRefusal = class extends Error {
   static {
     __name(this, "AccessRefusal");
@@ -37107,10 +37237,10 @@ function describe(who2) {
 }
 __name(describe, "describe");
 
-// src/sidecar/admin.ts
+// src/switchboard/admin.ts
 import { stat as stat3 } from "node:fs/promises";
 
-// src/sidecar/media.ts
+// src/switchboard/media.ts
 var MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 var MAX_CAPTION_LENGTH = 1024;
@@ -37313,7 +37443,7 @@ function albumProblem(kinds) {
 }
 __name(albumProblem, "albumProblem");
 
-// src/sidecar/routing.ts
+// src/switchboard/routing.ts
 function originName(origin) {
   switch (origin.type) {
     case "user":
@@ -37367,7 +37497,7 @@ var BOT_COMMANDS = {
     ownerOnly: true
   },
   spawn: {
-    description: "Start a new session in a wrapper: /spawn <name> [folder], its first message on the next lines",
+    description: "Start a new session in a runner: /spawn <name> [folder], its first message on the next lines",
     ownerOnly: true
   },
   budget_alert: {
@@ -37575,7 +37705,7 @@ function senderName(user) {
 }
 __name(senderName, "senderName");
 
-// src/sidecar/welcome.ts
+// src/switchboard/welcome.ts
 import path7 from "node:path";
 var WELCOME_RIGHT = "can_send_welcome_messages";
 var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
@@ -37856,7 +37986,7 @@ var WelcomeService = class {
           ...where.visibility === "ephemeral" && { ephemeralTo: userId },
           ...text5 !== void 0 && { text: text5 },
           photos,
-          by: "sidecar"
+          by: "switchboard"
         },
         where.retentionMs
       );
@@ -37959,7 +38089,7 @@ function welcomeValues(joiner, group, source) {
 }
 __name(welcomeValues, "welcomeValues");
 
-// src/sidecar/admin.ts
+// src/switchboard/admin.ts
 var CONFIRM_TIMEOUT_MS = 10 * 60 * 1e3;
 var RIGHTS_TTL_MS = 60 * 1e3;
 var MAX_PHOTO_BYTES2 = 10 * 1024 * 1024;
@@ -37979,7 +38109,7 @@ var AdminService = class {
   constructor(deps) {
     this.#deps = deps;
     for (const record2 of deps.admin.pendingActions()) {
-      deps.admin.finishAction(record2.id, "expired", "the sidecar restarted", this.#now());
+      deps.admin.finishAction(record2.id, "expired", "the switchboard restarted", this.#now());
     }
   }
   #now() {
@@ -38248,14 +38378,14 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
     if (action.kind === "grant-access") {
       const grant = this.#deps.grantAccess;
       if (grant === void 0) {
-        throw new Error("this sidecar cannot grant access");
+        throw new Error("this switchboard cannot grant access");
       }
       return { summary: grant(action) };
     }
     if (action.kind === "managed-token" || action.kind === "managed-access") {
       const managed = this.#deps.managedBot;
       if (managed === void 0) {
-        throw new Error("this sidecar cannot manage bots");
+        throw new Error("this switchboard cannot manage bots");
       }
       return { summary: await managed(action) };
     }
@@ -38475,7 +38605,7 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
   }
 };
 
-// src/sidecar/alerts.ts
+// src/switchboard/alerts.ts
 var ALERT_ERROR_THRESHOLD = 10;
 var ALERT_CHECK_INTERVAL_MS = 6e4;
 function timeOfDay(at) {
@@ -38642,7 +38772,7 @@ function recoveryText(kind, bot) {
 }
 __name(recoveryText, "recoveryText");
 
-// src/sidecar/app-tokens.ts
+// src/switchboard/app-tokens.ts
 import { createHmac, randomBytes as randomBytes4, timingSafeEqual } from "node:crypto";
 var HASH = /^[0-9a-f]{64}$/;
 var MAC = /^[A-Za-z0-9_-]{43}$/;
@@ -38720,12 +38850,12 @@ function bearerOf(header) {
 }
 __name(bearerOf, "bearerOf");
 
-// src/sidecar/apps-http.ts
+// src/switchboard/apps-http.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { readFile as readFile4 } from "node:fs/promises";
+import { readFile as readFile5 } from "node:fs/promises";
 import path10 from "node:path";
 
-// src/sidecar/app-requests.ts
+// src/switchboard/app-requests.ts
 import { randomBytes as randomBytes5 } from "node:crypto";
 var ANSWER_CODES = {
   400: "bad_request",
@@ -38872,7 +39002,7 @@ var AppRequests = class {
     }
     return entry.answer ?? "pending";
   }
-  /** Ends every wait (the sidecar stops): sync requests answer 504. */
+  /** Ends every wait (the switchboard stops): sync requests answer 504. */
   stop() {
     for (const id of [...this.#pending.keys()]) {
       this.#drop(id);
@@ -38899,8 +39029,8 @@ var AppRequests = class {
   }
 };
 
-// src/sidecar/app-sdk.ts
-var SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude sidecar; see docs/apps.md.
+// src/switchboard/app-sdk.ts
+var SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude switchboard; see docs/apps.md.
 export class AppError extends Error {
   constructor(code, status, message, retryAfter, body) {
     super(message || code);
@@ -39419,7 +39549,7 @@ export interface TeleclaudeApp extends AppContext {
   };
   /**
    * GitHub sign-in as the person through a github-user route of the app
-   * (its name in app.json). The person's tokens stay in the sidecar.
+   * (its name in app.json). The person's tokens stay in the switchboard.
    * "github.signed-in" and "github.signed-out" arrive on the "user" channel.
    */
   github(route: string): GithubSignIn;
@@ -39468,13 +39598,13 @@ export declare function connect(options?: {
 }): Promise<TeleclaudeApp>;
 `;
 
-// src/sidecar/apps-service.ts
+// src/switchboard/apps-service.ts
 import { createHash as createHash4, randomBytes as randomBytes8 } from "node:crypto";
-import { readdir as readdir2, rename, rm as rm3 } from "node:fs/promises";
+import { readdir as readdir2, rename as rename2, rm as rm3 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path9 from "node:path";
 
-// src/sidecar/app-events.ts
+// src/switchboard/app-events.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
 function canSee(audience, person2) {
   const owner = person2.access === "owner";
@@ -39655,7 +39785,7 @@ data: {}
     }
     this.#logs.delete(app);
   }
-  /** Ends every stream (the sidecar stops). */
+  /** Ends every stream (the switchboard stops). */
   stop() {
     for (const sub of [...this.#subs]) {
       this.#end(sub);
@@ -39720,7 +39850,7 @@ data: {}
   }
 };
 
-// src/sidecar/app-storage.ts
+// src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
 function refuse(status, code, message) {
   return { ok: false, status, code, message };
@@ -39832,17 +39962,17 @@ function write(store, target, key, existing, value, result) {
 }
 __name(write, "write");
 
-// src/sidecar/apps-snapshot.ts
+// src/switchboard/apps-snapshot.ts
 import { createHash as createHash3, randomBytes as randomBytes7 } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat as lstat3, mkdir as mkdir2, open as open2, readdir, readFile as readFile3, rm as rm2 } from "node:fs/promises";
+import { lstat as lstat4, mkdir as mkdir2, open as open2, readdir, readFile as readFile4, rm as rm2 } from "node:fs/promises";
 import path8 from "node:path";
 var MAX_WALK_ENTRIES = 5e3;
 var MANIFEST_FILE = "app.json";
 async function readManifest(dir) {
   const file = path8.join(dir, MANIFEST_FILE);
   try {
-    const info2 = await lstat3(file);
+    const info2 = await lstat4(file);
     if (info2.isSymbolicLink() || !info2.isFile()) {
       return { error: "app.json must be a plain file" };
     }
@@ -39856,7 +39986,7 @@ async function readManifest(dir) {
     return { error: `app.json can't be read: ${error2.message}` };
   }
   try {
-    return { manifest: JSON.parse(await readFile3(file, "utf8")) };
+    return { manifest: JSON.parse(await readFile4(file, "utf8")) };
   } catch {
     return { error: "app.json is not valid JSON" };
   }
@@ -39871,7 +40001,7 @@ async function checkFolder(dir, home) {
     return "dir must be a folder of its own, not / or the home directory";
   }
   try {
-    const info2 = await lstat3(resolved);
+    const info2 = await lstat4(resolved);
     if (info2.isSymbolicLink()) {
       return `${dir} is a symlink; give the folder itself`;
     }
@@ -39906,7 +40036,7 @@ async function walk(dir) {
       if (item.isSymbolicLink()) {
         entries.push({ rel: childRel, kind: "symlink", size: 0 });
       } else if (item.isFile()) {
-        const info2 = await lstat3(path8.join(dir, childRel));
+        const info2 = await lstat4(path8.join(dir, childRel));
         entries.push({ rel: childRel, kind: "file", size: info2.size });
       } else {
         entries.push({ rel: childRel, kind: "other", size: 0 });
@@ -40076,7 +40206,7 @@ function tempName() {
 }
 __name(tempName, "tempName");
 
-// src/sidecar/init-data.ts
+// src/switchboard/init-data.ts
 import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var INIT_DATA_MAX = 4096;
 var INIT_DATA_MAX_AGE_S = 3600;
@@ -40165,7 +40295,7 @@ function splitStartParam(value) {
 }
 __name(splitStartParam, "splitStartParam");
 
-// src/sidecar/apps-service.ts
+// src/switchboard/apps-service.ts
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
 var SWEEP_INTERVAL_MS = 10 * 60 * 1e3;
 var OLD_VERSION_GRACE_MS = 5e3;
@@ -40206,7 +40336,7 @@ var AppsService = class {
   requests;
   /** Open pages' event streams and the events they get (#157). */
   channels;
-  /** Named channels' access, per app, as the session set it (kept until the sidecar restarts). */
+  /** Named channels' access, per app, as the session set it (kept until the switchboard restarts). */
   #tokenKey;
   constructor(deps) {
     this.#deps = deps;
@@ -40582,9 +40712,9 @@ var AppsService = class {
     return `${live.length} app(s)`;
   }
   #serial(task) {
-    const run3 = this.#queue.then(task, task);
-    this.#queue = run3.catch(() => void 0);
-    return run3;
+    const run4 = this.#queue.then(task, task);
+    this.#queue = run4.catch(() => void 0);
+    return run4;
   }
   async #publish(action, by) {
     const { config } = this.#deps;
@@ -40716,7 +40846,7 @@ var AppsService = class {
       };
     }
     const version = (existing?.version ?? 0) + 1;
-    await rename(temp, path9.join(appDir, String(version)));
+    await rename2(temp, path9.join(appDir, String(version)));
     for (const other of replaced) {
       await this.#discard(other, `replaced by ${spec.id}`);
     }
@@ -40932,7 +41062,7 @@ var AppsService = class {
       return `${config.id}: unchanged, version ${current.version} at ${this.url(current)}`;
     }
     const version = (current?.version ?? 0) + 1;
-    await rename(temp, path9.join(appDir, String(version)));
+    await rename2(temp, path9.join(appDir, String(version)));
     if (current !== void 0 && current.mount !== config.mount) {
       this.#deps.store.revoke(config.id);
     }
@@ -41685,7 +41815,7 @@ function nameFields(data) {
 }
 __name(nameFields, "nameFields");
 
-// src/sidecar/apps-http.ts
+// src/switchboard/apps-http.ts
 var TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 var PUBLIC_REQUESTS_PER_MINUTE = 600;
 var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
@@ -42173,7 +42303,7 @@ var AppsHttp = class {
     }
     let data;
     try {
-      data = await readFile4(absolute);
+      data = await readFile5(absolute);
     } catch {
       json(res, 404, headers, error("gone", "this version was replaced; reload"));
       return;
@@ -42764,7 +42894,7 @@ var AppsHttp = class {
       return void 0;
     }
     try {
-      const text5 = (await readFile4(absolute, "utf8")).trim();
+      const text5 = (await readFile5(absolute, "utf8")).trim();
       return text5 === "" ? void 0 : text5.slice(0, MAX_ROUTE_INSTRUCTIONS);
     } catch {
       return void 0;
@@ -42997,7 +43127,7 @@ function sendExtensionAnswer(req, res, headers, answer2) {
 }
 __name(sendExtensionAnswer, "sendExtensionAnswer");
 
-// src/sidecar/attribution.ts
+// src/switchboard/attribution.ts
 var MAX_PART = 64;
 function part(text5) {
   const flat = text5.replace(/\s+/g, " ").trim();
@@ -43034,7 +43164,7 @@ ${text5}`;
 }
 __name(withAttributionPlain, "withAttributionPlain");
 
-// src/sidecar/boosts.ts
+// src/switchboard/boosts.ts
 var BoostService = class {
   static {
     __name(this, "BoostService");
@@ -43177,7 +43307,7 @@ function boostValues(user, group, count3) {
 }
 __name(boostValues, "boostValues");
 
-// src/sidecar/code-commands.ts
+// src/switchboard/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
 import { randomBytes as randomBytes10 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
@@ -43235,7 +43365,7 @@ var CodeCommands = class {
   /**
    * Runs the handler for one call. Resolves when the process ended (or was
    * refused before it started: the reason, for the person). A `system` run (a
-   * dialog's end run, which the sidecar starts, not a person) skips the
+   * dialog's end run, which the switchboard starts, not a person) skips the
    * command's access and rate: it tidies up what the person's runs left.
    */
   async run(name, spec, call, target, options = {}) {
@@ -43452,7 +43582,7 @@ var CodeCommands = class {
     }
     return `answered request ${request} (data only: nothing was sent)`;
   }
-  /** Stops every run (the sidecar stops). */
+  /** Stops every run (the switchboard stops). */
   stop() {
     for (const child of this.#children) {
       child.kill("SIGKILL");
@@ -43466,9 +43596,9 @@ var CodeCommands = class {
     }
   }
   #spawn(spec, env) {
-    const { dir, run: run3, args } = spec.handler;
-    const file = path11.join(dir, run3);
-    const node = /\.(mjs|cjs|js)$/.test(run3);
+    const { dir, run: run4, args } = spec.handler;
+    const file = path11.join(dir, run4);
+    const node = /\.(mjs|cjs|js)$/.test(run4);
     const command = node ? process.execPath : file;
     const argv = node ? [file, ...args] : args;
     if (this.#deps.spawn !== void 0) {
@@ -43772,7 +43902,7 @@ var CodeCommands = class {
     if (topic !== void 0) {
       const choose = this.#deps.host.topic;
       if (choose === void 0) {
-        throw new CallError("this sidecar cannot send to topics");
+        throw new CallError("this switchboard cannot send to topics");
       }
       choice = await choose(chatId, topic, this.#mayCreateTopic(name));
       if (choice.created === true) {
@@ -43860,7 +43990,7 @@ var CodeCommands = class {
   #dialog(name, spec, invocation, target, args) {
     const dialogs = this.#deps.dialogs;
     if (dialogs === void 0) {
-      throw new CallError("this sidecar keeps no dialogues");
+      throw new CallError("this switchboard keeps no dialogues");
     }
     const key = dialogKeyOf(target);
     if (key === void 0 || invocation.chat === void 0 || invocation.kind === "inline" || invocation.kind === "inline-chosen" || invocation.kind === "pick") {
@@ -43929,7 +44059,7 @@ var CodeCommands = class {
     }
     const choose = this.#deps.host.topic;
     if (choose === void 0) {
-      throw new CallError("this sidecar cannot send to topics");
+      throw new CallError("this switchboard cannot send to topics");
     }
     const choice = await choose(target.chatId, topic, this.#mayCreateTopic(name));
     if (choice.created === true) {
@@ -43988,7 +44118,7 @@ var CodeCommands = class {
   #chatAction(target, args) {
     const show = this.#deps.host.chatAction;
     if (show === void 0) {
-      throw new CallError("this sidecar cannot show chat actions");
+      throw new CallError("this switchboard cannot show chat actions");
     }
     if (args.stop === true || args.action === void 0 || args.action === null) {
       this.#showing.delete(target);
@@ -44121,7 +44251,7 @@ var CodeCommands = class {
     }
     const stickers = this.#deps.host.stickers;
     if (stickers === void 0) {
-      throw new CallError("this sidecar has no sticker operations yet");
+      throw new CallError("this switchboard has no sticker operations yet");
     }
     for (const key of ["chatId", "chat"]) {
       if (args[key] !== void 0 && args[key] !== target.chatId) {
@@ -44181,7 +44311,7 @@ var CodeCommands = class {
   async #stash(name, args) {
     const stash = this.#deps.host.stash;
     if (stash === void 0) {
-      throw new CallError("this sidecar keeps no stashed stickers");
+      throw new CallError("this switchboard keeps no stashed stickers");
     }
     switch (args.op) {
       case "add": {
@@ -44513,7 +44643,7 @@ function inlineButtonsOf(value, where) {
 }
 __name(inlineButtonsOf, "inlineButtonsOf");
 
-// src/sidecar/command-topics.ts
+// src/switchboard/command-topics.ts
 var CommandTopics = class {
   static {
     __name(this, "CommandTopics");
@@ -44612,7 +44742,7 @@ function formatUsage(report) {
 }
 __name(formatUsage, "formatUsage");
 
-// src/sidecar/health.ts
+// src/switchboard/health.ts
 var LONG_POLL_SECONDS = 30;
 var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
 var ERROR_WINDOW_MS = 5 * 60 * 1e3;
@@ -44722,7 +44852,7 @@ function ago2(ms) {
 }
 __name(ago2, "ago");
 
-// src/sidecar/commands.ts
+// src/switchboard/commands.ts
 var INFO_MAX_GROUPS = 10;
 var RECENT_FORWARD_MS = 10 * 60 * 1e3;
 async function answerCommand(command, args, message, context) {
@@ -44794,7 +44924,7 @@ function budgetAlertCommand(args, store, configured = false) {
   return word === "on" ? "Budget alerts are on: I tell you once at warning and once at critical for each usage window, again after it resets." : "Budget alerts are off.";
 }
 __name(budgetAlertCommand, "budgetAlertCommand");
-var SPAWN_USAGE = "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a wrapper (teleclaude): in a session's own topic, that session's wrapper starts it; elsewhere, the only wrapper running. The folder is a new one under the wrapper's spawn root when left out, . for the wrapper's own folder, or an absolute path. Lines after the first are the new session's first message.";
+var SPAWN_USAGE = "Send /spawn <name> [folder] in your private chat with the bot to start a new session in a runner (teleclaude): in a session's own topic, that session's runner starts it; elsewhere, the only runner running. The folder is a new one under the runner's spawn root when left out, . for the runner's own folder, or an absolute path. Lines after the first are the new session's first message.";
 function parseSpawnArgs(args) {
   const newline = args.indexOf("\n");
   const head = (newline === -1 ? args : args.slice(0, newline)).trim();
@@ -45119,7 +45249,7 @@ function describeScope(scope2) {
 }
 __name(describeScope, "describeScope");
 
-// src/sidecar/dialogs.ts
+// src/switchboard/dialogs.ts
 var DIALOGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dialogs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45287,7 +45417,7 @@ var Dialogs = class {
     this.#onEnd = deps.onEnd;
     this.#now = deps.now ?? Date.now;
   }
-  /** Ends those that expired (while the sidecar was down too), and sets the timer for the next. */
+  /** Ends those that expired (while the switchboard was down too), and sets the timer for the next. */
   sweep() {
     if (this.#stopped) {
       return;
@@ -45298,7 +45428,7 @@ var Dialogs = class {
     }
     this.#arm();
   }
-  /** Stops the timer (the sidecar stops); dialogs stay in the store. */
+  /** Stops the timer (the switchboard stops); dialogs stay in the store. */
   stop() {
     this.#stopped = true;
     if (this.#timer !== void 0) {
@@ -45472,14 +45602,14 @@ var Dialogs = class {
   }
 };
 
-// src/sidecar/telegram.ts
+// src/switchboard/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
-import { rename as rename2, rm as rm4 } from "node:fs/promises";
+import { rename as rename3, rm as rm4 } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-// src/sidecar/telemetry.ts
+// src/switchboard/telemetry.ts
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
 // src/shared/telemetry/metrics.ts
@@ -45726,7 +45856,7 @@ function numberValue(value) {
 }
 __name(numberValue, "numberValue");
 
-// src/sidecar/telemetry.ts
+// src/switchboard/telemetry.ts
 function classifyApiError(code) {
   switch (code) {
     case 400:
@@ -45750,9 +45880,9 @@ var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
 var PERMISSION_BUCKETS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
-var SidecarTelemetry = class {
+var SwitchboardTelemetry = class {
   static {
-    __name(this, "SidecarTelemetry");
+    __name(this, "SwitchboardTelemetry");
   }
   registry = new MetricsRegistry();
   tracer;
@@ -45833,7 +45963,7 @@ var SidecarTelemetry = class {
     this.#updateLag = r.histogram(
       {
         name: "teleclaude.update.lag",
-        description: "Time from a message being sent to the sidecar receiving it",
+        description: "Time from a message being sent to the switchboard receiving it",
         unit: "s"
       },
       LAG_BUCKETS
@@ -45860,7 +45990,7 @@ var SidecarTelemetry = class {
     });
     this.#sent = r.counter({
       name: "teleclaude.messages.sent",
-      description: "Messages the bot sent, by who sent them (session or sidecar)",
+      description: "Messages the bot sent, by who sent them (session or switchboard)",
       unit: "{message}"
     });
     this.#sessionEvents = r.counter({
@@ -45968,7 +46098,7 @@ var SidecarTelemetry = class {
     r.gauge(
       {
         name: "teleclaude.start_time",
-        description: "When the sidecar started (Unix time)",
+        description: "When the switchboard started (Unix time)",
         unit: "s"
       },
       () => this.startedAt / 1e3
@@ -46223,7 +46353,7 @@ var SidecarTelemetry = class {
   }
 };
 
-// src/sidecar/unrecognised.ts
+// src/switchboard/unrecognised.ts
 function describeUpdate(raw) {
   const type = Object.keys(raw).find((key) => key !== "update_id") ?? "unknown";
   const chatId = chatIdOf(raw[type]);
@@ -46352,7 +46482,7 @@ var OncePerKind = class {
 var MAX_KINDS = 256;
 var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
 
-// src/sidecar/telegram.ts
+// src/switchboard/telegram.ts
 var MAX_MESSAGE_LENGTH = 4096;
 var MissingThreadError = class extends Error {
   constructor(chatId, threadId) {
@@ -46597,7 +46727,7 @@ var Telegram = class {
         limit,
         createWriteStream(partial, { flags: "wx", mode: 384 })
       );
-      await rename2(partial, destination);
+      await rename3(partial, destination);
     } catch (error2) {
       await rm4(partial, { force: true });
       throw error2;
@@ -47291,7 +47421,7 @@ function replyParams(options) {
 }
 __name(replyParams, "replyParams");
 
-// src/sidecar/dm-topics.ts
+// src/switchboard/dm-topics.ts
 function sessionRole(identity) {
   return `session:${identity}`;
 }
@@ -47364,7 +47494,7 @@ var DmTopicStore = class {
     return row?.role.slice("session:".length);
   }
   /**
-   * Makes a thread an identity's own topic: a wrapped session's named topic
+   * Makes a thread an identity's own topic: a runner session's named topic
    * becomes its session topic, so each session has one.
    */
   adopt(chatId, identity, threadId, at = Date.now()) {
@@ -47448,14 +47578,14 @@ var DmTopics = class {
   get disabled() {
     return this.#deps.disabled === true;
   }
-  /** The sidecar turned the bot's private-chat topics on (setMySettings): remembered as on. */
+  /** The switchboard turned the bot's private-chat topics on (setMySettings): remembered as on. */
   markEnabled() {
     this.#enabled = { value: true, at: this.#deps.now() };
   }
   /**
    * A session's own topic in the owner's chat (#225), by its identity, made on
    * first use and named after the session. With `adoptNamed`, a topic named
-   * `name` from before identities (a wrapped session's) is taken over instead.
+   * `name` from before identities (a runner session's) is taken over instead.
    * Undefined when the owner's chat has no topics or creating failed.
    */
   async sessionTopic(identity, name, adoptNamed = false) {
@@ -47497,7 +47627,7 @@ var DmTopics = class {
       return false;
     }
   }
-  /** Makes a thread of the owner's chat an identity's own topic (a wrapped session's). */
+  /** Makes a thread of the owner's chat an identity's own topic (a runner session's). */
   adopt(identity, threadId) {
     try {
       this.#deps.store.adopt(this.#deps.ownerId, identity, threadId, this.#deps.now());
@@ -47654,7 +47784,7 @@ var DmThreads = class {
     return this.#topics.thread(chatId, "general");
   }
   /**
-   * Whether a thread is one the sidecar picked or keeps (a standing topic or
+   * Whether a thread is one the switchboard picked or keeps (a standing topic or
    * the owner's active one), so a send there should learn when it is gone
    * instead of quietly landing outside every topic.
    */
@@ -47719,7 +47849,7 @@ function dmTopicPort(port, threads) {
 }
 __name(dmTopicPort, "dmTopicPort");
 
-// src/sidecar/event-router.ts
+// src/switchboard/event-router.ts
 var EventRouter = class {
   static {
     __name(this, "EventRouter");
@@ -47893,7 +48023,7 @@ var EventRouter = class {
   }
 };
 
-// src/sidecar/extensions.ts
+// src/switchboard/extensions.ts
 import { mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync4 } from "node:fs";
 import path13 from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -47904,7 +48034,7 @@ var EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 var COMMAND_NAME3 = /^[a-z][a-z0-9_]{0,31}$/;
 
-// src/sidecar/handoff.ts
+// src/switchboard/handoff.ts
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmdirSync, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import path12 from "node:path";
 function handoffPath(storeFile, extension) {
@@ -47945,7 +48075,7 @@ function removeHandoff(storeFile, extension) {
 }
 __name(removeHandoff, "removeHandoff");
 
-// src/sidecar/extensions.ts
+// src/switchboard/extensions.ts
 var EXTENSION_BUTTON_PREFIX = "x:";
 var MAX_CALLBACK_DATA = 64;
 function bundledLoader(distDir) {
@@ -48346,11 +48476,11 @@ var ExtensionHost = class {
     this.#claims.add(pending3);
     return { document: document2, cancel: /* @__PURE__ */ __name(() => settle(void 0), "cancel") };
   }
-  // What the sidecar asks.
+  // What the switchboard asks.
   /**
    * Takes a message that an extension is waiting for (takeOwnerDocument): a
    * document from the owner in their private chat. True when taken: the
-   * sidecar then neither stores nor routes it. The message is deleted from
+   * switchboard then neither stores nor routes it. The message is deleted from
    * Telegram first, then its file is read into memory for the extension.
    */
   async takeDocument(message) {
@@ -48493,14 +48623,14 @@ ${loaded.skills.join("\n\n")}`);
     );
   }
   /** Runs an extension's Telegram command; undefined when none has that name. */
-  async runTelegramCommand(name, run3) {
+  async runTelegramCommand(name, run4) {
     for (const loaded of this.#loaded.values()) {
       const command = loaded.telegramCommands.get(name);
       if (command === void 0) {
         continue;
       }
       try {
-        return { answer: await command.handle(run3) };
+        return { answer: await command.handle(run4) };
       } catch (error2) {
         this.#deps.events.warn("extension.command_failed", "an extension's command failed", {
           extension: loaded.name,
@@ -48657,7 +48787,7 @@ var KvStorage = class {
   }
 };
 
-// src/sidecar/fan-out.ts
+// src/switchboard/fan-out.ts
 import { randomBytes as randomBytes11 } from "node:crypto";
 function parseFanOut(text5) {
   const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text5);
@@ -48768,7 +48898,7 @@ var FanOuts = class {
   }
 };
 
-// src/sidecar/guard.ts
+// src/switchboard/guard.ts
 var INVITE_RIGHT = "can_invite_users";
 var GUARD_QUERY_TIMEOUT_MS = 7e3;
 var GUARD_REQUEST_TIMEOUT_MS = 6e4;
@@ -49290,7 +49420,7 @@ function groupText(record2) {
 }
 __name(groupText, "groupText");
 
-// src/sidecar/inline.ts
+// src/switchboard/inline.ts
 var STRANGER_CACHE_SECONDS = 300;
 var STICKER_SET_TTL_MS = 5 * 6e4;
 var MAX_CACHED = 2e3;
@@ -49482,11 +49612,11 @@ var InlineService = class {
   async #run(handler, userId, argument, offset, cacheTime, context) {
     switch (handler.type) {
       case "command": {
-        const run3 = this.#d.command;
-        if (run3 === void 0) {
-          throw new Error("this sidecar runs no code commands for inline queries");
+        const run4 = this.#d.command;
+        if (run4 === void 0) {
+          throw new Error("this switchboard runs no code commands for inline queries");
         }
-        const answer2 = await run3(handler, {
+        const answer2 = await run4(handler, {
           from: context.from,
           argument,
           offset,
@@ -49686,7 +49816,7 @@ function handlerOf(id) {
 }
 __name(handlerOf, "handlerOf");
 
-// src/sidecar/kept-board.ts
+// src/switchboard/kept-board.ts
 var PREFIX2 = "kq:";
 function roleText(role) {
   return role === "front-desk" ? "the front desk" : `role ${role}`;
@@ -49890,7 +50020,7 @@ var KeptBoard = class {
 // src/shared/managed-config.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes12 } from "node:crypto";
-import { chmod as chmod2, mkdir as mkdir3, open as open3, readFile as readFile5, rename as rename3, rm as rm5 } from "node:fs/promises";
+import { chmod as chmod2, mkdir as mkdir3, open as open3, readFile as readFile6, rename as rename4, rm as rm5 } from "node:fs/promises";
 import path14 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
@@ -49904,7 +50034,7 @@ __name(sectionOf, "sectionOf");
 async function readMaps(file) {
   let text5;
   try {
-    text5 = await readFile5(file, "utf8");
+    text5 = await readFile6(file, "utf8");
   } catch (error2) {
     if (error2.code === "ENOENT") {
       return {};
@@ -49939,7 +50069,7 @@ async function writePrivate(file, text5) {
   }
   try {
     await chmod2(temp, 384);
-    await rename3(temp, file);
+    await rename4(temp, file);
   } catch (error2) {
     await rm5(temp, { force: true });
     throw error2;
@@ -49992,7 +50122,7 @@ async function holdsToken(environment, name, token, file = managedBotsPath()) {
 }
 __name(holdsToken, "holdsToken");
 
-// src/sidecar/managed-bots.ts
+// src/switchboard/managed-bots.ts
 function handle(bot) {
   return bot.username !== void 0 ? `@${bot.username}` : `bot ${bot.botId}`;
 }
@@ -50033,7 +50163,7 @@ __name(fetchToken, "fetchToken");
 async function requireManager(deps) {
   if (!await deps.manager.canManageBots()) {
     throw new Error(
-      `${deps.manager.name} cannot manage bots: turn on Bot Management Mode for it in BotFather's mini app (Bot Settings), then restart its sidecar`
+      `${deps.manager.name} cannot manage bots: turn on Bot Management Mode for it in BotFather's mini app (Bot Settings), then restart its switchboard`
     );
   }
 }
@@ -50255,7 +50385,7 @@ async function applyManagedAction(deps, action) {
   if (action.kind === "managed-token") {
     const token = await fetchToken(deps, action.botId, "replaceManagedBotToken");
     const where = await storeToken(deps, bot, token, true);
-    return where.configured !== void 0 ? `${handle(bot)} has a new token, stored for ${where.configured}; its sidecar restarts with it` : `${handle(bot)} has a new token; ${where.detail ?? "not stored"}`;
+    return where.configured !== void 0 ? `${handle(bot)} has a new token, stored for ${where.configured}; its switchboard restarts with it` : `${handle(bot)} has a new token; ${where.detail ?? "not stored"}`;
   }
   await deps.callApi("setManagedBotAccessSettings", {
     user_id: action.botId,
@@ -50266,8 +50396,8 @@ async function applyManagedAction(deps, action) {
 }
 __name(applyManagedAction, "applyManagedAction");
 
-// src/sidecar/media-service.ts
-import { lstat as lstat4, stat as stat4 } from "node:fs/promises";
+// src/switchboard/media-service.ts
+import { lstat as lstat5, stat as stat4 } from "node:fs/promises";
 import path15 from "node:path";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
@@ -50294,7 +50424,7 @@ async function downloadMedia(store, telegram, request) {
     throw new Error(`${dir} is not a directory`);
   }
   const destination = path15.join(dir, downloadName(request.chatId, request.messageId, media));
-  if ((await lstat4(destination).catch(() => void 0))?.isSymbolicLink()) {
+  if ((await lstat5(destination).catch(() => void 0))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
   const size = await telegram.downloadFile(media.fileId, destination);
@@ -50361,7 +50491,7 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
 }
 __name(sendMedia, "sendMedia");
 
-// src/sidecar/membership.ts
+// src/switchboard/membership.ts
 var MEMBERSHIP_RETRY_MS = 10 * 6e4;
 var MembershipLearner = class {
   static {
@@ -50440,7 +50570,7 @@ var MembershipLearner = class {
   }
 };
 
-// src/sidecar/notices.ts
+// src/switchboard/notices.ts
 var NOTICE_POLICY = {
   attached: { quiet: true },
   reattached: { quiet: true },
@@ -50467,7 +50597,7 @@ function noticeSilent(kind, quietNotices) {
 }
 __name(noticeSilent, "noticeSilent");
 
-// src/sidecar/owner-topic.ts
+// src/switchboard/owner-topic.ts
 var OwnerTopic = class {
   static {
     __name(this, "OwnerTopic");
@@ -50510,7 +50640,7 @@ var OwnerTopic = class {
   }
 };
 
-// src/sidecar/peers.ts
+// src/switchboard/peers.ts
 var MINUTE_MS = 6e4;
 var PeerGuard = class {
   static {
@@ -50561,7 +50691,7 @@ function peerGuardNotice(verdict, chat) {
 }
 __name(peerGuardNotice, "peerGuardNotice");
 
-// src/sidecar/permission-relay.ts
+// src/switchboard/permission-relay.ts
 import { randomBytes as randomBytes13 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
@@ -50885,7 +51015,7 @@ var PermissionRelay = class {
   }
 };
 
-// src/sidecar/polls.ts
+// src/switchboard/polls.ts
 var UNREACHABLE = /bot was kicked|bot is not a member|chat not found|upgraded to a supergroup|migrate_to_chat_id|bot was blocked by the user|user is deactivated|message to stop not found|poll can't be stopped/i;
 function isUnreachablePollError(error2) {
   return error2 instanceof Error && UNREACHABLE.test(error2.message);
@@ -50898,7 +51028,7 @@ var PollManager = class {
   }
   #deps;
   #timers = /* @__PURE__ */ new Map();
-  /** Polls being closed by the sidecar, so Telegram's own close update is not taken for another. */
+  /** Polls being closed by the switchboard, so Telegram's own close update is not taken for another. */
   #closing = /* @__PURE__ */ new Set();
   constructor(deps) {
     this.#deps = deps;
@@ -50929,7 +51059,7 @@ var PollManager = class {
       ...spec.correctOptions !== void 0 && { correct_option_ids: spec.correctOptions },
       ...spec.explanation !== void 0 && { explanation: spec.explanation },
       ...spec.description !== void 0 && spec.description !== "" && { description: spec.description },
-      // Telegram closes it on time too, even while the sidecar is not running.
+      // Telegram closes it on time too, even while the switchboard is not running.
       ...closesAt !== void 0 && { close_date: Math.ceil(closesAt / 1e3) },
       ...spec.silent !== void 0 && { disable_notification: spec.silent },
       ...spec.protectContent !== void 0 && { protect_content: spec.protectContent },
@@ -51220,16 +51350,16 @@ function toSender(user) {
 }
 __name(toSender, "toSender");
 
-// src/sidecar/runtime-settings.ts
+// src/switchboard/runtime-settings.ts
 var import_yaml4 = __toESM(require_dist(), 1);
 import { createHash as createHash5 } from "node:crypto";
 import { readFileSync as readFileSync5 } from "node:fs";
-import { readFile as readFile7 } from "node:fs/promises";
+import { readFile as readFile8 } from "node:fs/promises";
 
 // src/shared/config-edit.ts
 var import_yaml3 = __toESM(require_dist(), 1);
 import { randomBytes as randomBytes14 } from "node:crypto";
-import { chmod as chmod3, open as open4, readFile as readFile6, rename as rename4, rm as rm6, stat as stat5 } from "node:fs/promises";
+import { chmod as chmod3, open as open4, readFile as readFile7, rename as rename5, rm as rm6, stat as stat5 } from "node:fs/promises";
 import path16 from "node:path";
 var ConfigEditError = class extends Error {
   static {
@@ -51254,7 +51384,7 @@ async function replaceFile(file, text5, mode) {
   }
   try {
     await chmod3(temp, mode & 511);
-    await rename4(temp, file);
+    await rename5(temp, file);
   } catch (error2) {
     await rm6(temp, { force: true });
     throw error2;
@@ -51272,7 +51402,7 @@ async function writeExclusive(file, text5) {
 }
 __name(writeExclusive, "writeExclusive");
 async function readConfigDocument(file) {
-  const original = await readFile6(file, "utf8");
+  const original = await readFile7(file, "utf8");
   const info2 = await stat5(file);
   const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
@@ -51297,7 +51427,7 @@ async function writeConfigEdit(input) {
   }
   await replaceFile(file, text5, mode);
   try {
-    input.check(await (input.readBack ?? ((f) => readFile6(f, "utf8")))(file));
+    input.check(await (input.readBack ?? ((f) => readFile7(f, "utf8")))(file));
   } catch (error2) {
     await replaceFile(file, original, mode);
     throw new ConfigEditError(
@@ -51308,7 +51438,7 @@ async function writeConfigEdit(input) {
 }
 __name(writeConfigEdit, "writeConfigEdit");
 
-// src/sidecar/runtime-settings.ts
+// src/switchboard/runtime-settings.ts
 var KEYS2 = { "all-watch": "watch", "budget-alert": "budget-alert" };
 var RuntimeSettings = class {
   static {
@@ -51356,9 +51486,9 @@ var RuntimeSettings = class {
    * nothing is written and a ConfigEditError says so.
    */
   save(expected) {
-    const run3 = this.#queue.then(() => this.#save(expected));
-    this.#queue = run3.catch(() => void 0);
-    return run3;
+    const run4 = this.#queue.then(() => this.#save(expected));
+    this.#queue = run4.catch(() => void 0);
+    return run4;
   }
   async #save(expected) {
     const overrides = this.overrides();
@@ -51401,7 +51531,7 @@ var RuntimeSettings = class {
     }
     let bot;
     try {
-      bot = this.#loadBot(await readFile7(this.#deps.configFile, "utf8"), void 0);
+      bot = this.#loadBot(await readFile8(this.#deps.configFile, "utf8"), void 0);
       verify(bot, overrides);
     } catch (error2) {
       await this.#restore(written);
@@ -51616,7 +51746,7 @@ function readFileSyncUtf8(file) {
 }
 __name(readFileSyncUtf8, "readFileSyncUtf8");
 
-// src/sidecar/server.ts
+// src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
@@ -51625,7 +51755,7 @@ import { createServer } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
 import path20 from "node:path";
 
-// src/sidecar/all-watch.ts
+// src/switchboard/all-watch.ts
 var ALL_WATCH_UNREADABLE_FIX = "For every @all of yours there to fan out, make the bot an administrator in the group, or turn its privacy mode off in @BotFather (/setprivacy, Disable).";
 var ALL_WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS all_watches (
@@ -51684,7 +51814,7 @@ var AllWatch = class {
     this.#config = new Set(config);
     this.#keeper = keeper;
   }
-  /** The groups the config watches, as the sidecar has it now. */
+  /** The groups the config watches, as the switchboard has it now. */
   configured() {
     return [...this.#config];
   }
@@ -51734,7 +51864,7 @@ var AllWatch = class {
   }
 };
 
-// src/sidecar/limits.ts
+// src/switchboard/limits.ts
 function readingOf(windows, limited, resetsAt) {
   let percentUsed;
   for (const window2 of windows) {
@@ -51760,7 +51890,7 @@ function untilText2(resetsAt, now, timeZone) {
 }
 __name(untilText2, "untilText");
 
-// src/sidecar/attachment.ts
+// src/switchboard/attachment.ts
 var Attachments = class {
   static {
     __name(this, "Attachments");
@@ -52396,7 +52526,7 @@ var Attachments = class {
   }
 };
 
-// src/sidecar/bot-settings-store.ts
+// src/switchboard/bot-settings-store.ts
 var BOT_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS bot_settings (
     key        TEXT PRIMARY KEY,
@@ -52518,7 +52648,7 @@ ${window2}`);
   }
 };
 
-// src/sidecar/budget-alerts.ts
+// src/switchboard/budget-alerts.ts
 var BudgetAlerts = class {
   static {
     __name(this, "BudgetAlerts");
@@ -52569,7 +52699,7 @@ var BudgetAlerts = class {
   }
 };
 
-// src/sidecar/busy-folders.ts
+// src/switchboard/busy-folders.ts
 function othersBusy(links) {
   const latest = /* @__PURE__ */ new Map();
   for (const { group, report } of links) {
@@ -52591,7 +52721,7 @@ function othersBusy(links) {
         continue;
       }
       for (const { name, folder } of other.folders) {
-        folders.push({ name, folder, wrapper: other.wrapper });
+        folders.push({ name, folder, runner: other.runner });
       }
     }
     told.set(link, folders);
@@ -52600,7 +52730,7 @@ function othersBusy(links) {
 }
 __name(othersBusy, "othersBusy");
 
-// src/sidecar/collect.ts
+// src/switchboard/collect.ts
 var TELEGRAM_TEXT_LIMIT = 4096;
 function answerText(source, format) {
   try {
@@ -52882,18 +53012,18 @@ function splitKeepingEntities(formatted, max) {
 }
 __name(splitKeepingEntities, "splitKeepingEntities");
 
-// src/sidecar/hand-offs.ts
+// src/switchboard/hand-offs.ts
 import { randomBytes as randomBytes15 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import {
   chmod as chmod4,
   chown,
   copyFile,
-  lstat as lstat5,
+  lstat as lstat6,
   mkdir as mkdir4,
   open as open5,
   readdir as readdir3,
-  readFile as readFile8,
+  readFile as readFile9,
   rm as rm7,
   stat as stat6,
   writeFile
@@ -53108,7 +53238,7 @@ var HandOffs = class {
       const createdAt = await readRecord(dir).then(
         (record2) => record2.createdAt,
         // No record (a hand-off cut short): by the folder's own age.
-        async () => (await lstat5(dir).catch(() => void 0))?.mtimeMs ?? 0
+        async () => (await lstat6(dir).catch(() => void 0))?.mtimeMs ?? 0
       );
       if (this.#now() - createdAt >= HAND_OFF_TTL_MS) {
         await rm7(dir, { recursive: true, force: true }).catch(() => void 0);
@@ -53130,7 +53260,7 @@ var HandOffs = class {
   }
   /**
    * The hand-off folder, made when missing. One that is there must be a real
-   * folder of the sidecar's user: in a shared folder, another member of the
+   * folder of the switchboard's user: in a shared folder, another member of the
    * group could have made it first.
    */
   async #base(folder) {
@@ -53142,10 +53272,10 @@ var HandOffs = class {
         }
       }
     );
-    const info2 = await lstat5(folder.dir);
+    const info2 = await lstat6(folder.dir);
     if (!info2.isDirectory() || this.#uid !== void 0 && info2.uid !== this.#uid) {
       throw new Error(
-        `the hand-off folder ${folder.dir} is not the sidecar's own: remove it and try again`
+        `the hand-off folder ${folder.dir} is not the switchboard's own: remove it and try again`
       );
     }
     await this.#own(folder.dir, folder, 488);
@@ -53180,7 +53310,7 @@ async function checkSource(file) {
 }
 __name(checkSource, "checkSource");
 async function readRecord(dir) {
-  const parsed = JSON.parse(await readFile8(path17.join(dir, RECORD), "utf8"));
+  const parsed = JSON.parse(await readFile9(path17.join(dir, RECORD), "utf8"));
   if (typeof parsed.createdAt !== "number" || !Array.isArray(parsed.files) || !Array.isArray(parsed.fetched)) {
     throw new Error("a broken hand-off record");
   }
@@ -53188,7 +53318,7 @@ async function readRecord(dir) {
 }
 __name(readRecord, "readRecord");
 
-// src/sidecar/multicast.ts
+// src/switchboard/multicast.ts
 import { randomBytes as randomBytes16 } from "node:crypto";
 var MULTICAST_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_MULTICASTS = 1e3;
@@ -53248,10 +53378,10 @@ var Multicasts = class {
   }
 };
 
-// src/sidecar/peer-paths.ts
-import { execFile as execFile2 } from "node:child_process";
+// src/switchboard/peer-paths.ts
+import { execFile as execFile3 } from "node:child_process";
 import { constants as constants3 } from "node:fs";
-import { access, lstat as lstat6, readdir as readdir4, realpath, stat as stat7 } from "node:fs/promises";
+import { access, lstat as lstat7, readdir as readdir4, realpath, stat as stat7 } from "node:fs/promises";
 import path18 from "node:path";
 import { promisify as promisify2 } from "node:util";
 function permits(facts, who2, bits) {
@@ -53284,15 +53414,15 @@ async function ancestorsProblem(target, who2) {
   return void 0;
 }
 __name(ancestorsProblem, "ancestorsProblem");
-async function sidecarProblem(target, mode) {
+async function switchboardProblem(target, mode) {
   try {
     await access(target, mode);
     return void 0;
   } catch {
-    return `the sidecar's user can't read ${target}`;
+    return `the switchboard's user can't read ${target}`;
   }
 }
-__name(sidecarProblem, "sidecarProblem");
+__name(switchboardProblem, "switchboardProblem");
 async function fileProblem(file, who2) {
   if (!path18.isAbsolute(file)) {
     return `${file}: paths must be absolute`;
@@ -53314,7 +53444,7 @@ async function fileProblem(file, who2) {
   if (!permits(info2, who2, 4)) {
     return `${who2.user} can't read ${file} (its mode bits don't let them)`;
   }
-  return sidecarProblem(real, constants3.R_OK);
+  return switchboardProblem(real, constants3.R_OK);
 }
 __name(fileProblem, "fileProblem");
 function skipped(name) {
@@ -53346,9 +53476,9 @@ async function folderProblem(dir, who2) {
     if (!permits(facts, who2, 5)) {
       return `${who2.user} can't read the folder ${folder}`;
     }
-    const sidecar = await sidecarProblem(folder, constants3.R_OK | constants3.X_OK);
-    if (sidecar !== void 0) {
-      return sidecar;
+    const switchboard = await switchboardProblem(folder, constants3.R_OK | constants3.X_OK);
+    if (switchboard !== void 0) {
+      return switchboard;
     }
     for (const item of await readdir4(folder, { withFileTypes: true })) {
       if (++count3 > MAX_ENTRIES) {
@@ -53363,13 +53493,13 @@ async function folderProblem(dir, who2) {
           }
         }
       } else if (item.isFile()) {
-        const file = await lstat6(child);
+        const file = await lstat7(child);
         if (!permits(file, who2, 4)) {
           return `${who2.user} can't read ${child} (its mode bits don't let them)`;
         }
-        const sidecarFile = await sidecarProblem(child, constants3.R_OK);
-        if (sidecarFile !== void 0) {
-          return sidecarFile;
+        const switchboardFile = await switchboardProblem(child, constants3.R_OK);
+        if (switchboardFile !== void 0) {
+          return switchboardFile;
         }
       }
     }
@@ -53378,9 +53508,9 @@ async function folderProblem(dir, who2) {
   return visit(real);
 }
 __name(folderProblem, "folderProblem");
-var run2 = promisify2(execFile2);
+var run3 = promisify2(execFile3);
 async function groupsOf(user) {
-  const { stdout } = await run2("id", ["-G", "--", user]);
+  const { stdout } = await run3("id", ["-G", "--", user]);
   return stdout.trim().split(/\s+/).map(Number).filter((gid) => Number.isInteger(gid) && gid >= 0);
 }
 __name(groupsOf, "groupsOf");
@@ -53399,7 +53529,7 @@ function cachedGroups(lookup = groupsOf, now = Date.now) {
 }
 __name(cachedGroups, "cachedGroups");
 
-// src/sidecar/role-dispatch.ts
+// src/switchboard/role-dispatch.ts
 function dispatchRole(dispatch, holders, state, lead, chosen) {
   if (holders.length === 0) {
     return { to: [], state: dispatch === "one-active" ? {} : state };
@@ -53430,7 +53560,7 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
 }
 __name(dispatchRole, "dispatchRole");
 
-// src/sidecar/session-messages.ts
+// src/switchboard/session-messages.ts
 var UUID2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function resolvePeer(to, attached, away, knownIdentity) {
   const wanted = to.trim();
@@ -53486,17 +53616,17 @@ function describeCandidates(list) {
 }
 __name(describeCandidates, "describeCandidates");
 
-// src/sidecar/session-routing.ts
+// src/switchboard/session-routing.ts
 var ORDER = [
   "topic",
   "reply",
   "target",
-  "creator",
+  "origin",
   "watch"
 ];
 function decideRoute(facts) {
   if (facts.notOwner === true) {
-    const meant = facts.reply ?? facts.target ?? facts.creator;
+    const meant = facts.reply ?? facts.target ?? facts.origin;
     return {
       action: "deliver",
       rule: "front-desk",
@@ -53581,7 +53711,7 @@ function widgetTargetSetting(settings, type) {
 }
 __name(widgetTargetSetting, "widgetTargetSetting");
 
-// src/sidecar/transfers.ts
+// src/switchboard/transfers.ts
 import { randomBytes as randomBytes17 } from "node:crypto";
 import { appendFile, mkdir as mkdir5, mkdtemp, open as open6, rm as rm8, stat as stat8 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
@@ -53725,7 +53855,7 @@ var Transfers = class {
   }
 };
 
-// src/sidecar/unanswered-peers.ts
+// src/switchboard/unanswered-peers.ts
 var UNANSWERED_TTL_MS = 24 * 60 * 60 * 1e3;
 var MAX_UNANSWERED_PER_RECIPIENT = 20;
 var EXCERPT_LENGTH = 80;
@@ -53800,7 +53930,7 @@ var UnansweredPeers = class {
   }
 };
 
-// src/sidecar/server.ts
+// src/switchboard/server.ts
 var SETUP_MODE_REQUESTS = /* @__PURE__ */ new Set([
   "register",
   "detach",
@@ -53834,8 +53964,8 @@ var LIFECYCLE_NOTICES = /* @__PURE__ */ new Set([
   "front-desk"
 ]);
 var NO_SESSION_REPLY = "No Claude session is attached to this bot.";
-var MAX_WRAPPER_DRAFTS = 64;
-var MAX_WRAPPER_BUTTONS = 256;
+var MAX_RUNNER_DRAFTS = 64;
+var MAX_RUNNER_BUTTONS = 256;
 var MAX_CREATED = 1024;
 var BROADCAST_EVENTS = /* @__PURE__ */ new Set([
   "polling-stopped",
@@ -53893,20 +54023,20 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
 ]);
 var COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_COLLECTIONS = 1e3;
-var SidecarServer = class {
+var SwitchboardServer = class {
   static {
-    __name(this, "SidecarServer");
+    __name(this, "SwitchboardServer");
   }
   #attachments;
   #connections = /* @__PURE__ */ new Map();
-  /** Who is on each connection (#225, step 12); absent means the sidecar's own user. */
+  /** Who is on each connection (#225, step 12); absent means the switchboard's own user. */
   #principals = /* @__PURE__ */ new Map();
   /**
    * Whose each registered session is: `local`, or `user:<name>` for another
    * OS user's; a session of one user can't be named by another's requests.
    */
   #sessionOwners = /* @__PURE__ */ new Map();
-  /** The shared socket, when the bot shares its sidecar. */
+  /** The shared socket, when the bot shares its switchboard. */
   #shared;
   /**
    * The configured shared socket while it is not open: why the last try
@@ -53975,24 +54105,24 @@ var SidecarServer = class {
    * by identity and name, not by its harness id), then dropped.
    */
   #leftIdentities = /* @__PURE__ */ new Map();
-  /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
-  #wrappers = /* @__PURE__ */ new Map();
-  /** What each wrapper's link was last told of its group's busy folders, as JSON. */
+  /** Sessions run by the runner: its connection, and the owner's-chat topic it takes. */
+  #runners = /* @__PURE__ */ new Map();
+  /** What each runner's link was last told of its group's busy folders, as JSON. */
   #toldBusy = /* @__PURE__ */ new Map();
-  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
-  #reportedWrapperCommands = JSON.stringify([false, []]);
-  /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
-  #wrapperDrafts = /* @__PURE__ */ new Map();
-  /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
-  #wrapperButtons = /* @__PURE__ */ new Map();
+  /** What {@link SwitchboardServerOptions.onRunnerCommandsChange} last reported, as JSON. */
+  #reportedRunnerCommands = JSON.stringify([false, []]);
+  /** Drafts with a Stop button that runners sent, newest last: whose a Stop press is. */
+  #runnerDrafts = /* @__PURE__ */ new Map();
+  /** Messages with buttons that runners sent (`chat:message`), newest last: whose a press is. */
+  #runnerButtons = /* @__PURE__ */ new Map();
   /**
-   * Who made what (creator and reply routing, #225): messages sessions sent
+   * Who made what (origin and reply routing, #225): messages sessions sent
    * (`chat:message`) and polls (`poll:<id>`), by harness session id, newest
    * last. The store keeps the same by identity ({@link SessionRecorder.noteMade}),
-   * so it outlives a sidecar restart; this covers sessions without one.
+   * so it outlives a switchboard restart; this covers sessions without one.
    */
   #created = /* @__PURE__ */ new Map();
-  /** The coarse status of wrapped sessions' topics, by thread. */
+  /** The coarse status of runner sessions' topics, by thread. */
   #topicStatus = /* @__PURE__ */ new Map();
   /** Sessions' own topics in the owner's chat (#225), by identity, and whether each is online. */
   #ownTopics = /* @__PURE__ */ new Map();
@@ -54011,7 +54141,7 @@ var SidecarServer = class {
   /**
    * The identity the owner last made the front desk (`/frontdesk`): it gets
    * the role back when it attaches again by itself (a reconnect after a
-   * sidecar restart, or a resume), until the owner chooses another, it ends
+   * switchboard restart, or a resume), until the owner chooses another, it ends
    * on purpose, or the role moves away from it while it is attached. Loaded
    * from the store on first use (`null` until then).
    */
@@ -54020,7 +54150,7 @@ var SidecarServer = class {
    * What each attached session was last told about the front desk, by
    * session id: `true` when it believes it holds the role. Taken from the
    * attach (`wasFront`, the plugin's own record, which outlives a reconnect
-   * and a sidecar restart), then kept by the notices this sidecar sends, so a
+   * and a switchboard restart), then kept by the notices this switchboard sends, so a
    * notice goes out only when it changes what the session believes.
    */
   #frontBelief = /* @__PURE__ */ new Map();
@@ -54028,7 +54158,7 @@ var SidecarServer = class {
    * The one-active roles each attached session believes it leads, by session
    * id, as {@link #frontBelief} does for the front desk: from the attach
    * (`leads`, the plugin's record), then kept by the `role-lead` notices this
-   * sidecar sends, so a lead that comes back to a role it led is told nothing.
+   * switchboard sends, so a lead that comes back to a role it led is told nothing.
    */
   #leadBelief = /* @__PURE__ */ new Map();
   /**
@@ -54064,7 +54194,7 @@ var SidecarServer = class {
   #heldUntilHeadroom = /* @__PURE__ */ new Set();
   /**
    * The `collect` response policy's collections (docs/design/fan-out.md,
-   * Response policies), in memory: a sidecar restart ends them. By fan-out
+   * Response policies), in memory: a switchboard restart ends them. By fan-out
    * id: the answers posted as one reply where the message came from.
    */
   #collections = /* @__PURE__ */ new Map();
@@ -54084,13 +54214,13 @@ var SidecarServer = class {
   #syncing = false;
   #syncAgain = false;
   #closing = false;
-  /** What {@link SidecarServerOptions.onCommandsChange} last reported. */
+  /** What {@link SwitchboardServerOptions.onCommandsChange} last reported. */
   #reportedCommands = "{}";
-  /** The front desk {@link SidecarServerOptions.onAttachedChange} last reported. */
+  /** The front desk {@link SwitchboardServerOptions.onAttachedChange} last reported. */
   #reportedAttached;
   /** Its name then, for telling the next front desk who held the role after it left. */
   #reportedAttachedName;
-  /** The attached sessions {@link SidecarServerOptions.onSessionsChange} last reported. */
+  /** The attached sessions {@link SwitchboardServerOptions.onSessionsChange} last reported. */
   #reportedSessions = "";
   #options;
   #server;
@@ -54111,13 +54241,13 @@ var SidecarServer = class {
   #roleStandIns = /* @__PURE__ */ new Map();
   /** Triage picks waiting for a plugin's answer, by request id. */
   #pickRequests = /* @__PURE__ */ new Map();
-  /** Spawns waiting for their wrapper's answer, by request id: the wrapper's link. */
+  /** Spawns waiting for their runner's answer, by request id: the runner's link. */
   #spawnRequests = /* @__PURE__ */ new Map();
   /** The last delivery queued per `pick` role and chat, so its messages keep their order. */
   #pickOrder = /* @__PURE__ */ new Map();
   /** Per `pick` role, the misconfiguration the owner was last told about (cleared once a pick works). */
   #pickTold = /* @__PURE__ */ new Map();
-  /** Wakes the sidecar when an attached session's usage limit lifts. */
+  /** Wakes the switchboard when an attached session's usage limit lifts. */
   #resetTimer;
   constructor(options) {
     this.#options = options;
@@ -54193,7 +54323,7 @@ var SidecarServer = class {
   }
   /**
    * Where handed-over files go: next to a shared bot's socket, for its
-   * group, else the sidecar's private folder.
+   * group, else the switchboard's private folder.
    */
   #handOffFolder() {
     const shared = this.#shared;
@@ -54219,7 +54349,7 @@ var SidecarServer = class {
       (error2) => this.#log(`sweeping hand-offs failed: ${error2.message}`)
     );
   }
-  /** The shared socket, while the sidecar listens on one. */
+  /** The shared socket, while the switchboard listens on one. */
   get sharedSocket() {
     return this.#shared?.config.socket;
   }
@@ -54297,10 +54427,10 @@ var SidecarServer = class {
     }
     this.#closing = true;
     for (const pending3 of [...this.#pickRequests.values()]) {
-      pending3.settle({ error: "the sidecar stops" });
+      pending3.settle({ error: "the switchboard stops" });
     }
     for (const pending3 of [...this.#spawnRequests.values()]) {
-      pending3.settle({ error: "the sidecar stops" });
+      pending3.settle({ error: "the switchboard stops" });
     }
     for (const state of this.#topicStatus.values()) {
       clearTimeout(state.timer);
@@ -54327,7 +54457,7 @@ var SidecarServer = class {
   /**
    * Routes a forwarded Telegram message to a session, or says nobody is
    * there. The routing rules (#225, see session-routing.ts): the owner's
-   * message in a session's own topic goes to that session (or its wrapper);
+   * message in a session's own topic goes to that session (or its runner);
    * a reply to a message a session sent goes to that session; a message
    * delivered for a watch goes to the session that set it; everything else to
    * the front desk, the oldest attached session. A message for a session that
@@ -54341,9 +54471,9 @@ var SidecarServer = class {
     if (fanOut !== void 0) {
       return this.#fanOut(message, fanOut);
     }
-    const wrapper = notOwner ? void 0 : this.#topicWrapper(message);
-    if (wrapper !== void 0) {
-      this.#write(wrapper, { type: "event", event: { type: "message", ...message } });
+    const runner = notOwner ? void 0 : this.#topicRunner(message);
+    if (runner !== void 0) {
+      this.#write(runner, { type: "event", event: { type: "message", ...message } });
       return true;
     }
     const dmTarget = notOwner && message.chat.type === "private" ? this.#routeTarget(named2(route2) ? route2 : this.#options.dmSession?.(message.from.id), true) : void 0;
@@ -54543,7 +54673,7 @@ var SidecarServer = class {
       this.#log(`fan-out (${prefix2.label}): no recipient`);
     }
     try {
-      await this.#options.messenger.send(message.chat.id, line, threadId, "sidecar", {
+      await this.#options.messenger.send(message.chat.id, line, threadId, "switchboard", {
         silent: true,
         ...message.messageId !== void 0 && { replyTo: message.messageId }
       });
@@ -54605,7 +54735,7 @@ var SidecarServer = class {
             NO_SESSION_REPLY,
             message.chat.threadId,
             { toUserId: message.from.id, replyToEphemeral: message.ephemeral.id },
-            "sidecar"
+            "switchboard"
           );
         } catch (error2) {
           this.#log(`answering in chat ${message.chat.id} failed: ${error2.message}`);
@@ -54662,7 +54792,7 @@ var SidecarServer = class {
    * are told, with who holds the role now and why. A session that is no
    * longer attached is not told, nor one that lost the role for being out of
    * usage limits (it could not take the notice in). The session taking the
-   * role is told, the first one to attach too (after a sidecar restart, say)
+   * role is told, the first one to attach too (after a switchboard restart, say)
    * when the role matters: another session is attached, or one had its own
    * topic in the owner's chat (several were attached at some time). A lone
    * session is not told it holds the role.
@@ -54710,8 +54840,8 @@ var SidecarServer = class {
   }
   /**
    * A session that attaches believing it holds the front desk (it was last
-   * told so, by this sidecar or one that ran before a restart) and does not
-   * hold it now is told so, once: a restarted sidecar has no previous holder
+   * told so, by this switchboard or one that ran before a restart) and does not
+   * hold it now is told so, once: a restarted switchboard has no previous holder
    * to tell. Not a session out of usage limits (it could not take it in).
    */
   #correctStaleFront(sessionId) {
@@ -54734,7 +54864,7 @@ var SidecarServer = class {
         type: "front-desk",
         front: false,
         note: to === void 0 ? "No front desk." : `Front desk is now ${to.name}.`,
-        reason: "the sidecar restarted",
+        reason: "the switchboard restarted",
         ...to !== void 0 && { to }
       }
     });
@@ -55007,7 +55137,7 @@ var SidecarServer = class {
    * The owner's `/role lead <role>` (or the session's `/teleclaude role lead`)
    * for a `one-active` role other than the front desk: the session attached
    * under that identity takes the role's work now, and is the owner's choice
-   * when the one taking it goes (it outlives a sidecar restart). A session
+   * when the one taking it goes (it outlives a switchboard restart). A session
    * that does not hold the role gets it, as `/frontdesk` gives the front desk.
    */
   async makeRoleLead(identity, role) {
@@ -55095,7 +55225,7 @@ var SidecarServer = class {
    * The bot config's `pick` roles whose chooser is not configured: no `pick:`
    * (nothing says where the holder is chosen), or `route: deterministic`
    * without a `handler:`. They are routed as `first-available`, and the owner
-   * is told once, when the sidecar starts (not again at each message).
+   * is told once, when the switchboard starts (not again at each message).
    */
   #reportPickRoles() {
     const lines = [];
@@ -55155,11 +55285,11 @@ var SidecarServer = class {
       if (chooser?.route === "triage") {
         answer2 = await this.#triagePick(pick, chooser.instructions, chooser.model);
       } else {
-        const run3 = this.#options.runPick;
-        if (chooser?.handler === void 0 || run3 === void 0) {
-          throw new Error("this sidecar runs no pick handlers");
+        const run4 = this.#options.runPick;
+        if (chooser?.handler === void 0 || run4 === void 0) {
+          throw new Error("this switchboard runs no pick handlers");
         }
-        answer2 = await run3(chooser.handler, {
+        answer2 = await run4(chooser.handler, {
           user: user ?? { id: 0, access: "none" },
           pick
         });
@@ -55209,8 +55339,8 @@ var SidecarServer = class {
    */
   #inPickOrder(key, task) {
     const before = this.#pickOrder.get(key) ?? Promise.resolve();
-    const run3 = before.then(task);
-    const settled = run3.then(
+    const run4 = before.then(task);
+    const settled = run4.then(
       () => void 0,
       () => void 0
     );
@@ -55220,7 +55350,7 @@ var SidecarServer = class {
         this.#pickOrder.delete(key);
       }
     });
-    return run3;
+    return run4;
   }
   /** A `pick` role fell back to first-available: logged, and the owner told once per reason. */
   #pickFailed(role, why) {
@@ -55422,7 +55552,7 @@ var SidecarServer = class {
     }
     const now = current === void 0 ? void 0 : this.#attachments.attachedSession(current);
     if (now !== void 0 && this.#attachments.hasHeadroom(now.sessionId) && (previous !== void 0 || this.#roleMatters(now)) && // A session that already believes it leads the role (it led it when it
-    // left, or before the sidecar restarted) is told nothing: nothing changed for it.
+    // left, or before the switchboard restarted) is told nothing: nothing changed for it.
     this.#leadBelief.get(now.sessionId)?.has(role) !== true) {
       this.#believesLead(now.sessionId, role);
       this.#write(now.connection, {
@@ -55442,9 +55572,9 @@ var SidecarServer = class {
   }
   /**
    * A session that attaches believing it leads one-active roles (it was last
-   * told so, by this sidecar or one that ran before a restart) and does not
+   * told so, by this switchboard or one that ran before a restart) and does not
    * lead one now is told so, once per role, with who leads it: a restarted
-   * sidecar has no previous lead to tell. Not a session out of usage limits
+   * switchboard has no previous lead to tell. Not a session out of usage limits
    * (it could not take it in).
    */
   #correctStaleLeads(sessionId) {
@@ -55470,7 +55600,7 @@ var SidecarServer = class {
           type: "role-lead",
           lead: false,
           role,
-          reason: "the sidecar restarted",
+          reason: "the switchboard restarted",
           ...to !== void 0 && { to }
         }
       });
@@ -55889,7 +56019,7 @@ var SidecarServer = class {
   #topicTarget(message) {
     const topics = this.#options.sessionTopics;
     const threadId = message.chat.threadId;
-    if (topics === void 0 || threadId === void 0 || !this.#forWrapper(message, threadId)) {
+    if (topics === void 0 || threadId === void 0 || !this.#forRunner(message, threadId)) {
       return void 0;
     }
     const identity = topics.identityOf(threadId);
@@ -55986,9 +56116,9 @@ var SidecarServer = class {
   }
   /**
    * The session that made something (a message, poll, widget, app), attached
-   * or away: by the identity the store recorded (which outlives a sidecar
+   * or away: by the identity the store recorded (which outlives a switchboard
    * restart and a harness's new session id), else by the harness session
-   * this sidecar remembers, while it is attached.
+   * this switchboard remembers, while it is attached.
    */
   #madeByTarget(key) {
     let identity;
@@ -56065,7 +56195,7 @@ var SidecarServer = class {
         chat.id,
         text5 ?? offlineReply(name),
         chat.threadId,
-        "sidecar"
+        "switchboard"
       );
     } catch (error2) {
       this.#log(
@@ -56132,7 +56262,7 @@ var SidecarServer = class {
   }
   /**
    * Delivers held items to a session (#225): events one by one, as they
-   * came; messages for its wrapper one by one too (the owner's own turns);
+   * came; messages for its runner one by one too (the owner's own turns);
    * the rest together, as one `held-messages` event when there are several,
    * so the session reads them as a whole (they may contradict or cancel each
    * other). `meantFor` marks messages handed over from another session;
@@ -56263,7 +56393,7 @@ var SidecarServer = class {
   /**
    * Threaded DMs per session (#225, step 3). With two sessions attached or
    * more, the bot's private-chat topics are turned on and each attached
-   * session gets its own topic, named after its identity (a wrapped
+   * session gets its own topic, named after its identity (a hosted
    * session's topic becomes its identity's). A session that comes back gets
    * 🟢 on its topic and what was held for it; one that went away gets 🔴. A
    * single session makes no topics: threaded DMs stay opt-in.
@@ -56280,11 +56410,11 @@ var SidecarServer = class {
       }
       const threaded = live.size >= 2 && await topics.enable();
       for (const [identity, { name, session }] of live) {
-        const wrapper = this.#wrappers.get(session.sessionId);
+        const runner = this.#runners.get(session.sessionId);
         let threadId = topics.known(identity);
-        if (threadId === void 0 && wrapper?.threadId !== void 0) {
-          topics.adopt(identity, wrapper.threadId);
-          threadId = wrapper.threadId;
+        if (threadId === void 0 && runner?.threadId !== void 0) {
+          topics.adopt(identity, runner.threadId);
+          threadId = runner.threadId;
         } else if (threadId === void 0 && threaded) {
           threadId = await topics.ensure(identity, name);
         }
@@ -56295,7 +56425,7 @@ var SidecarServer = class {
         if (state?.online === true && state.threadId === threadId) {
           continue;
         }
-        const label = wrapper?.name ?? name;
+        const label = runner?.name ?? name;
         this.#ownTopics.set(identity, { threadId, name: label, online: true });
         this.#offlineTold.delete(identity);
         this.#setTopicStatus(threadId, label, "online");
@@ -56356,7 +56486,7 @@ var SidecarServer = class {
     if (messages.length === 0) {
       return;
     }
-    const sessionId = this.#attachments.registration(connection)?.sessionId ?? this.#wrapperSession(connection);
+    const sessionId = this.#attachments.registration(connection)?.sessionId ?? this.#runnerSession(connection);
     if (sessionId === void 0) {
       return;
     }
@@ -56444,10 +56574,10 @@ var SidecarServer = class {
   #takeDelivered(sessionId, chatId, threadId) {
     return this.#deliveredTo.get(sessionId)?.delete(placeKey(chatId, threadId)) ?? false;
   }
-  /** The session whose wrapper a connection is, if it is one. */
-  #wrapperSession(connection) {
-    for (const [sessionId, wrapper] of this.#wrappers) {
-      if (wrapper.connection === connection) {
+  /** The session whose runner a connection is, if it is one. */
+  #runnerSession(connection) {
+    for (const [sessionId, runner] of this.#runners) {
+      if (runner.connection === connection) {
         return sessionId;
       }
     }
@@ -56479,10 +56609,10 @@ var SidecarServer = class {
     }
     return this.#options.sessionTopics?.known(identity);
   }
-  /** Where a message for a session goes: its wrapper, when the message is for it, else its bridge. */
+  /** Where a message for a session goes: its runner, when the message is for it, else its bridge. */
   #connectionFor(session, message) {
-    const wrapper = this.#wrappers.get(session.sessionId);
-    return wrapper !== void 0 && this.#forWrapper(message, wrapper.threadId) ? wrapper.connection : session.connection;
+    const runner = this.#runners.get(session.sessionId);
+    return runner !== void 0 && this.#forRunner(message, runner.threadId) ? runner.connection : session.connection;
   }
   /**
    * The session a reply goes to (rule 2 of the routing design, #225): the one
@@ -56509,84 +56639,84 @@ var SidecarServer = class {
     return owner === void 0 ? void 0 : this.#sessionTarget(owner);
   }
   /**
-   * The wrapper whose own topic in the owner's chat a message is in, when its
+   * The runner whose own topic in the owner's chat a message is in, when its
    * session is attached: the owner's message there goes to it, whichever
    * session is the front desk.
    */
-  #topicWrapper(message) {
+  #topicRunner(message) {
     const threadId = message.chat.threadId;
     if (threadId === void 0) {
       return void 0;
     }
-    for (const [sessionId, wrapper] of this.#wrappers) {
-      if (wrapper.threadId === threadId && this.#attachments.canSend(sessionId) && this.#forWrapper(message, threadId)) {
-        return wrapper.connection;
+    for (const [sessionId, runner] of this.#runners) {
+      if (runner.threadId === threadId && this.#attachments.canSend(sessionId) && this.#forRunner(message, threadId)) {
+        return runner.connection;
       }
     }
     return void 0;
   }
   /**
-   * Whether a message goes to the attached session's wrapper: the owner's own,
-   * in the owner's private chat, in the wrapper's topic when it has one.
+   * Whether a message goes to the attached session's runner: the owner's own,
+   * in the owner's private chat, in the runner's topic when it has one.
    */
-  #forWrapper(message, threadId) {
+  #forRunner(message, threadId) {
     const owner = this.#options.ownerChatId;
     return message.chat.type === "private" && message.chat.id === owner && message.from.id === owner && message.ephemeral === void 0 && (threadId === void 0 || message.chat.threadId === threadId);
   }
   /**
    * The owner pressed Stop under a draft (Bot API stopped_message_generation):
-   * the wrapper that sent it hears of it. Anyone else's chat, or a draft no
-   * wrapper sent, is ignored. Returns whether a wrapper was told.
+   * the runner that sent it hears of it. Anyone else's chat, or a draft no
+   * runner sent, is ignored. Returns whether a runner was told.
    */
   draftStopped(chatId, draftId) {
     if (chatId !== this.#options.ownerChatId) {
       return false;
     }
-    const connection = this.#wrapperDrafts.get(draftId);
+    const connection = this.#runnerDrafts.get(draftId);
     if (connection === void 0 || !this.#connections.has(connection)) {
       return false;
     }
-    this.#wrapperDrafts.delete(draftId);
+    this.#runnerDrafts.delete(draftId);
     this.#write(connection, { type: "event", event: { type: "draft-stopped", draftId } });
     return true;
   }
   /**
-   * Someone with access pressed a button. A press under one of a wrapper's
-   * messages (its questions and permission requests) goes to that wrapper
+   * Someone with access pressed a button. A press under one of a runner's
+   * messages (its questions and permission requests) goes to that runner
    * only, and only when the owner pressed; anyone else's press there, or one
-   * after the wrapper went away, goes nowhere. Other presses go to the
+   * after the runner went away, goes nowhere. Other presses go to the
    * attached session, as before.
    */
   buttonPressed(event) {
-    const connection = event.ephemeral === true ? void 0 : this.#wrapperButtons.get(`${event.chatId}:${event.messageId}`);
+    const connection = event.ephemeral === true ? void 0 : this.#runnerButtons.get(`${event.chatId}:${event.messageId}`);
     if (connection === void 0) {
       this.notifyAttached(event);
       return;
     }
     if (event.user.id !== this.#options.ownerChatId || !this.#connections.has(connection)) {
-      this.#log(`a press under wrapper message ${event.messageId} was not passed on`);
+      this.#log(`a press under runner message ${event.messageId} was not passed on`);
       return;
     }
     this.#write(connection, { type: "event", event });
   }
-  #noteWrapperButtons(chatId, messageIds, connection) {
+  #noteRunnerButtons(chatId, messageIds, connection) {
     for (const messageId of messageIds) {
       const key = `${chatId}:${messageId}`;
-      this.#wrapperButtons.delete(key);
-      this.#wrapperButtons.set(key, connection);
+      this.#runnerButtons.delete(key);
+      this.#runnerButtons.set(key, connection);
     }
-    while (this.#wrapperButtons.size > MAX_WRAPPER_BUTTONS) {
-      const oldest = this.#wrapperButtons.keys().next().value;
+    while (this.#runnerButtons.size > MAX_RUNNER_BUTTONS) {
+      const oldest = this.#runnerButtons.keys().next().value;
       if (oldest === void 0) {
         break;
       }
-      this.#wrapperButtons.delete(oldest);
+      this.#runnerButtons.delete(oldest);
     }
   }
-  /** Shows a wrapped session's status in its topic's name, after a moment, on a change only. */
+  /** Shows a runner session's status in its topic's name, after a moment, on a change only. */
   #setTopicStatus(threadId, name, status) {
-    const rename5 = this.#options.renameWrapperTopic;
-    if (rename5 === void 0 || this.#closing) {
+    const rename6 = this.#options.renameRunnerTopic;
+    if (rename6 === void 0 || this.#closing) {
       return;
     }
     let state = this.#topicStatus.get(threadId);
@@ -56606,24 +56736,24 @@ var SidecarServer = class {
       if (title2 === current.shown || this.#closing) {
         return;
       }
-      rename5(threadId, title2).then(
+      rename6(threadId, title2).then(
         () => {
           current.shown = title2;
         },
-        (error2) => this.#log(`renaming the wrapped session's topic failed: ${error2.message}`)
+        (error2) => this.#log(`renaming the runner session's topic failed: ${error2.message}`)
       );
     }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
     current.timer.unref?.();
   }
-  #noteWrapperDraft(draftId, connection) {
-    this.#wrapperDrafts.delete(draftId);
-    this.#wrapperDrafts.set(draftId, connection);
-    while (this.#wrapperDrafts.size > MAX_WRAPPER_DRAFTS) {
-      const oldest = this.#wrapperDrafts.keys().next().value;
+  #noteRunnerDraft(draftId, connection) {
+    this.#runnerDrafts.delete(draftId);
+    this.#runnerDrafts.set(draftId, connection);
+    while (this.#runnerDrafts.size > MAX_RUNNER_DRAFTS) {
+      const oldest = this.#runnerDrafts.keys().next().value;
       if (oldest === void 0) {
         break;
       }
-      this.#wrapperDrafts.delete(oldest);
+      this.#runnerDrafts.delete(oldest);
     }
   }
   /**
@@ -56643,18 +56773,18 @@ var SidecarServer = class {
       }
       return;
     }
-    const key = this.#creatorOf(event);
-    let creator = key === void 0 ? void 0 : this.#madeByTarget(key);
+    const key = this.#originOf(event);
+    let origin = key === void 0 ? void 0 : this.#madeByTarget(key);
     let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
-    if (event.type === "widget-query" && creator?.session === void 0) {
-      creator = void 0;
+    if (event.type === "widget-query" && origin?.session === void 0) {
+      origin = void 0;
     }
     if (SHORT_LIVED_EVENTS.has(event.type) && target !== void 0 && target.session === void 0) {
       target = void 0;
     }
     const decision = decideRoute({
       target,
-      creator,
+      origin,
       notOwner: event.type === "button-press" && this.#notOwner({ id: event.chatId }, event.user.id),
       offline: /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline"),
       roleOffline: /* @__PURE__ */ __name((role) => this.#roleOfflineRule(role), "roleOffline"),
@@ -56697,8 +56827,8 @@ var SidecarServer = class {
     const noted = decision.meantFor !== void 0 && roled.type === "button-press" ? { ...roled, meantFor: decision.meantFor } : roled;
     this.#write(attached.connection, { type: "event", event: noted });
   }
-  /** The creator-routing key of what an event is about, if it has one. */
-  #creatorOf(event) {
+  /** The origin-routing key of what an event is about, if it has one. */
+  #originOf(event) {
     switch (event.type) {
       case "button-press":
         return event.ephemeral === true ? void 0 : createdKey(event.chatId, event.messageId);
@@ -56715,7 +56845,7 @@ var SidecarServer = class {
         return void 0;
     }
   }
-  /** Remembers which session made a message or poll, for creator and reply routing. */
+  /** Remembers which session made a message or poll, for origin and reply routing. */
   #noteCreated(sessionId, keys) {
     const identity = this.#identities.get(sessionId)?.id;
     if (identity !== void 0 && keys.length > 0) {
@@ -57045,37 +57175,37 @@ var SidecarServer = class {
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
   /**
-   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-runners):
-   * each wrapper's link hears of the folders of the other wrappers of its OS
+   * Passes on busy folders (docs/design/runner-extensions.md#busy-folders-across-runners):
+   * each runner's link hears of the folders of the other runners of its OS
    * user on its host, when they changed. Never across users or hosts.
    */
   #shareBusy() {
     const links = [];
-    for (const wrapper of this.#wrappers.values()) {
-      const group = this.#busyGroup(wrapper.connection);
+    for (const runner of this.#runners.values()) {
+      const group = this.#busyGroup(runner.connection);
       if (group !== void 0) {
         links.push({
-          link: String(wrapper.connection),
+          link: String(runner.connection),
           group,
-          ...wrapper.busy !== void 0 && { report: wrapper.busy }
+          ...runner.busy !== void 0 && { report: runner.busy }
         });
       }
     }
     const told = othersBusy(links);
-    for (const wrapper of this.#wrappers.values()) {
-      const folders = told.get(String(wrapper.connection));
-      if (folders === void 0 || wrapper.busy === void 0) {
+    for (const runner of this.#runners.values()) {
+      const folders = told.get(String(runner.connection));
+      if (folders === void 0 || runner.busy === void 0) {
         continue;
       }
       const text5 = JSON.stringify(folders);
-      if (this.#toldBusy.get(wrapper.connection) === text5) {
+      if (this.#toldBusy.get(runner.connection) === text5) {
         continue;
       }
-      this.#toldBusy.set(wrapper.connection, text5);
-      this.#write(wrapper.connection, { type: "event", event: { type: "busy-folders", folders } });
+      this.#toldBusy.set(runner.connection, text5);
+      this.#write(runner.connection, { type: "event", event: { type: "busy-folders", folders } });
     }
   }
-  /** A wrapper's group for busy folders: its proven OS user and host. */
+  /** A runner's group for busy folders: its proven OS user and host. */
   #busyGroup(connection) {
     const principal = this.#principalOf(connection);
     if (principal.kind === "local") {
@@ -57086,23 +57216,23 @@ var SidecarServer = class {
     }
     return void 0;
   }
-  /** Whether a linked wrapper takes the harness commands (the owner's chat's menu lists them). */
-  get wrapperCommandsOffered() {
-    return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
+  /** Whether a linked runner takes the harness commands (the owner's chat's menu lists them). */
+  get runnerCommandsOffered() {
+    return [...this.#runners.values()].some((runner) => runner.harness === true);
   }
   /**
-   * The wrapped sessions' own `h_` commands for the owner's menu: those of
-   * every linked wrapper that takes the harness commands, in the order they
-   * linked, each name once (the first wrapper's description).
+   * The runner sessions' own `h_` commands for the owner's menu: those of
+   * every linked runner that takes the harness commands, in the order they
+   * linked, each name once (the first runner's description).
    */
-  get wrapperSessionCommands() {
+  get runnerSessionCommands() {
     const seen = /* @__PURE__ */ new Set();
     const list = [];
-    for (const wrapper of this.#wrappers.values()) {
-      if (wrapper.harness !== true) {
+    for (const runner of this.#runners.values()) {
+      if (runner.harness !== true) {
         continue;
       }
-      for (const entry of wrapper.commands ?? []) {
+      for (const entry of runner.commands ?? []) {
         if (!seen.has(entry.command)) {
           seen.add(entry.command);
           list.push(entry);
@@ -57111,14 +57241,14 @@ var SidecarServer = class {
     }
     return list;
   }
-  /** Reports a change of {@link wrapperCommandsOffered} or {@link wrapperSessionCommands}. */
-  #checkWrapperCommands() {
-    const offered = this.wrapperCommandsOffered;
-    const session = this.wrapperSessionCommands;
+  /** Reports a change of {@link runnerCommandsOffered} or {@link runnerSessionCommands}. */
+  #checkRunnerCommands() {
+    const offered = this.runnerCommandsOffered;
+    const session = this.runnerSessionCommands;
     const key = JSON.stringify([offered, session]);
-    if (key !== this.#reportedWrapperCommands) {
-      this.#reportedWrapperCommands = key;
-      this.#options.onWrapperCommandsChange?.(offered, session);
+    if (key !== this.#reportedRunnerCommands) {
+      this.#reportedRunnerCommands = key;
+      this.#options.onRunnerCommandsChange?.(offered, session);
     }
   }
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
@@ -57207,21 +57337,21 @@ var SidecarServer = class {
       void this.#apply(this.#attachments.unregister(connection));
       for (const pending3 of [...this.#spawnRequests.values()]) {
         if (pending3.connection === connection) {
-          pending3.settle({ error: "the wrapper disconnected before it answered" });
+          pending3.settle({ error: "the runner disconnected before it answered" });
         }
       }
-      for (const [wrapped, wrapper] of this.#wrappers) {
-        if (wrapper.connection === connection) {
-          this.#wrappers.delete(wrapped);
-          this.#log(`session ${wrapped}: its wrapper disconnected`);
-          if (wrapper.threadId !== void 0) {
-            this.#setTopicStatus(wrapper.threadId, wrapper.name, "offline");
+      for (const [hosted, runner] of this.#runners) {
+        if (runner.connection === connection) {
+          this.#runners.delete(hosted);
+          this.#log(`session ${hosted}: its runner disconnected`);
+          if (runner.threadId !== void 0) {
+            this.#setTopicStatus(runner.threadId, runner.name, "offline");
           }
         }
       }
       this.#toldBusy.delete(connection);
       this.#shareBusy();
-      this.#checkWrapperCommands();
+      this.#checkRunnerCommands();
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
         this.#delegations.delete(sessionId);
@@ -57280,7 +57410,7 @@ var SidecarServer = class {
     await this.#requester.run(allowed.sessionId, () => this.#serve(connection, allowed));
   }
   /**
-   * What a connection may ask (#225, step 12). The sidecar's own user's may
+   * What a connection may ask (#225, step 12). The switchboard's own user's may
    * ask anything, as before. A shared-socket connection first proves its OS
    * user; then it may not make owner-level requests, name files (they travel
    * as contents), act for another user's sessions, or claim another user's
@@ -57395,7 +57525,7 @@ var SidecarServer = class {
     } else if (request.type === "stickers") {
       const { action } = request;
       if (action.kind === "create") {
-        return "sticker_create writes its file as the sidecar's user, into a folder of yours: it is for the owner's own sessions";
+        return "sticker_create writes its file as the switchboard's user, into a folder of yours: it is for the owner's own sessions";
       }
       const sources = [
         ..."stickers" in action ? action.stickers.map((sticker) => sticker.source) : [],
@@ -57445,7 +57575,7 @@ var SidecarServer = class {
   }
   /**
    * Whether an OS user's sessions have the owner's rights (`share.trusted`).
-   * The sidecar's own user has them: a session of the owner's on another
+   * The switchboard's own user has them: a session of the owner's on another
    * host is the owner's, as it is here.
    */
   #isTrusted(principal) {
@@ -57505,7 +57635,7 @@ var SidecarServer = class {
       );
       return;
     }
-    const via = principal.kind === "relay" ? principal.via : principal.kind === "shared" ? principal.user : this.#ownUser() ?? "the sidecar's user";
+    const via = principal.kind === "relay" ? principal.via : principal.kind === "shared" ? principal.user : this.#ownUser() ?? "the switchboard's user";
     const uid = principal.kind === "local" ? this.#shared?.deps.uid ?? process.getuid?.() : principal.uid;
     this.#principals.set(connection, { kind: "shared", uid: uid ?? -1, user, host, via });
     this.#log(`relay: connection ${connection} is ${user}@${host} via ssh (as ${via})`);
@@ -57543,7 +57673,7 @@ var SidecarServer = class {
   /**
    * An attached session's facts (docs/design/session-metadata.md): what it
    * reported on attach, its model as attribution knows it, how it reaches this
-   * sidecar, and its bridge's latest periodic facts. Undefined when it isn't
+   * switchboard, and its bridge's latest periodic facts. Undefined when it isn't
    * attached.
    */
   factsOf(sessionId) {
@@ -57791,7 +57921,7 @@ var SidecarServer = class {
       case "usage": {
         const report = this.#options.usage?.(request.range, request.by);
         if (report === void 0) {
-          this.#respond(connection, id, "usage-failed", "this sidecar keeps no usage");
+          this.#respond(connection, id, "usage-failed", "this switchboard keeps no usage");
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, usage: report });
@@ -57960,17 +58090,17 @@ var SidecarServer = class {
         }
         return;
       }
-      case "wrap": {
+      case "runner": {
         let threadId;
         const identity = this.#identities.get(sessionId) ?? this.#knownIdentity(sessionId);
         const topics = this.#options.sessionTopics;
         try {
-          threadId = identity !== void 0 && topics !== void 0 ? await topics.ensure(identity.id, request.name, true) : await this.#options.wrapperTopic?.(request.name);
+          threadId = identity !== void 0 && topics !== void 0 ? await topics.ensure(identity.id, request.name, true) : await this.#options.runnerTopic?.(request.name);
         } catch (error2) {
-          this.#log(`the topic for wrapped session ${sessionId}: ${error2.message}`);
+          this.#log(`the topic for runner session ${sessionId}: ${error2.message}`);
         }
         const wrapName = identity?.name ?? request.name;
-        this.#wrappers.set(sessionId, {
+        this.#runners.set(sessionId, {
           connection,
           name: wrapName,
           ...threadId !== void 0 && { threadId },
@@ -57981,18 +58111,18 @@ var SidecarServer = class {
           ...request.busy !== void 0 && { busy: request.busy },
           ...request.models !== void 0 && { models: request.models }
         });
-        this.#checkWrapperCommands();
+        this.#checkRunnerCommands();
         if (threadId !== void 0) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }
         this.#log(
-          `session ${sessionId} is wrapped${threadId === void 0 ? "" : ` (topic ${threadId})`}`
+          `session ${sessionId} is a runner session${threadId === void 0 ? "" : ` (topic ${threadId})`}`
         );
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          wrap: {
+          runner: {
             chatId: this.#options.ownerChatId,
             ...threadId !== void 0 && { threadId },
             attached: this.#attachments.canSend(sessionId)
@@ -58002,39 +58132,39 @@ var SidecarServer = class {
         return;
       }
       case "spawn-models": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner reports these");
           return;
         }
-        wrapper.models = request.models;
+        runner.models = request.models;
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "busy-folders": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the session's wrapper reports these");
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner reports these");
           return;
         }
-        wrapper.busy = request.busy;
+        runner.busy = request.busy;
         this.#write(connection, { type: "response", id, ok: true });
         this.#shareBusy();
         return;
       }
-      case "wrap-redact": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the session's wrapper redacts");
+      case "runner-redact": {
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner redacts");
           return;
         }
         const redact = this.#options.redactOwnerMessage;
         if (redact === void 0) {
-          this.#respond(connection, id, "bad-request", "this sidecar can't redact messages");
+          this.#respond(connection, id, "bad-request", "this switchboard can't redact messages");
           return;
         }
         try {
-          if (!await redact(request.messageId, wrapper.threadId)) {
+          if (!await redact(request.messageId, runner.threadId)) {
             this.#respond(
               connection,
               id,
@@ -58050,41 +58180,41 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
-      case "wrap-commands": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the session's wrapper sets these");
+      case "runner-commands": {
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner sets these");
           return;
         }
-        if (wrapper.harness !== true) {
+        if (runner.harness !== true) {
           this.#respond(
             connection,
             id,
             "bad-request",
-            "only a wrapper that takes the harness commands sets these"
+            "only a runner that takes the harness commands sets these"
           );
           return;
         }
-        wrapper.commands = request.commands;
-        this.#checkWrapperCommands();
+        runner.commands = request.commands;
+        this.#checkRunnerCommands();
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
-      case "wrap-check": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the session's wrapper checks it");
+      case "runner-check": {
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's runner checks it");
           return;
         }
         const attached = this.#attachments.canSend(sessionId);
         if (!attached && request.notify === true) {
-          this.#log(`wrapped session ${sessionId} has not attached to the bot`);
+          this.#log(`runner session ${sessionId} has not attached to the bot`);
           try {
             await this.#options.messenger.send(
               this.#options.ownerChatId,
-              `${wrapper.name} runs, but its session has not attached to the bot: the plugin's bridge did not come up. Check the session's log; under a service, node must be on its PATH.`,
-              wrapper.threadId,
-              "sidecar"
+              `${runner.name} runs, but its session has not attached to the bot: the plugin's bridge did not come up. Check the session's log; under a service, node must be on its PATH.`,
+              runner.threadId,
+              "switchboard"
             );
           } catch (error2) {
             this.#log(`telling the owner about ${sessionId}: ${error2.message}`);
@@ -58093,19 +58223,19 @@ var SidecarServer = class {
         this.#write(connection, { type: "response", id, ok: true, attached });
         return;
       }
-      case "wrap-status": {
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper === void 0 || wrapper.connection !== connection) {
+      case "runner-status": {
+        const runner = this.#runners.get(sessionId);
+        if (runner === void 0 || runner.connection !== connection) {
           this.#respond(
             connection,
             id,
             "not-attached",
-            "only the session's wrapper sets its status"
+            "only the session's runner sets its status"
           );
           return;
         }
-        if (wrapper.threadId !== void 0) {
-          this.#setTopicStatus(wrapper.threadId, wrapper.name, request.status);
+        if (runner.threadId !== void 0) {
+          this.#setTopicStatus(runner.threadId, runner.name, request.status);
         }
         this.#write(connection, { type: "response", id, ok: true });
         return;
@@ -58145,7 +58275,7 @@ var SidecarServer = class {
             connection,
             id,
             "spawn-unknown",
-            `request ${request.request} is not waiting for this wrapper's answer: unknown, answered, or too late`
+            `request ${request.request} is not waiting for this runner's answer: unknown, answered, or too late`
           );
           return;
         }
@@ -58340,7 +58470,12 @@ var SidecarServer = class {
       case "health": {
         const health = this.#options.health;
         if (health === void 0) {
-          this.#respond(connection, id, "bad-request", "this sidecar does not report its health");
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "this switchboard does not report its health"
+          );
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, health: await health() });
@@ -58349,7 +58484,7 @@ var SidecarServer = class {
       case "metrics": {
         const metrics = this.#options.metrics;
         if (metrics === void 0) {
-          this.#respond(connection, id, "bad-request", "this sidecar does not report metrics");
+          this.#respond(connection, id, "bad-request", "this switchboard does not report metrics");
           return;
         }
         this.#write(connection, { type: "response", id, ok: true, metrics: metrics() });
@@ -58539,7 +58674,7 @@ var SidecarServer = class {
       case "info": {
         const describe3 = this.#options.describe;
         if (describe3 === void 0) {
-          this.#respond(connection, id, "info-failed", "this sidecar cannot describe its bot");
+          this.#respond(connection, id, "info-failed", "this switchboard cannot describe its bot");
           return;
         }
         try {
@@ -58561,7 +58696,12 @@ var SidecarServer = class {
       case "shutdown": {
         const onShutdown = this.#options.onShutdown;
         if (onShutdown === void 0) {
-          this.#respond(connection, id, "bad-request", "this sidecar cannot be shut down remotely");
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "this switchboard cannot be shut down remotely"
+          );
           return;
         }
         const by = this.#attachments.bySession(sessionId)?.label ?? "teleclaude ctl";
@@ -58585,7 +58725,7 @@ var SidecarServer = class {
       case "resume-polling": {
         const polling = this.#options.polling;
         if (polling === void 0) {
-          this.#respond(connection, id, "polling-failed", "this sidecar does not poll");
+          this.#respond(connection, id, "polling-failed", "this switchboard does not poll");
           return;
         }
         try {
@@ -58609,7 +58749,7 @@ var SidecarServer = class {
         }
         const polls = this.#options.polls;
         if (polls === void 0) {
-          this.#respond(connection, id, "poll-failed", "this sidecar does not run polls");
+          this.#respond(connection, id, "poll-failed", "this switchboard does not run polls");
           return;
         }
         try {
@@ -58677,7 +58817,7 @@ var SidecarServer = class {
         }
         const { history, historyCount } = this.#options;
         if (history === void 0 || historyCount === void 0) {
-          this.#respond(connection, id, "history-failed", "this sidecar keeps no history");
+          this.#respond(connection, id, "history-failed", "this switchboard keeps no history");
           return;
         }
         const lookup = {
@@ -58734,7 +58874,7 @@ var SidecarServer = class {
         }
         const retention = this.#options.retention;
         if (retention === void 0) {
-          this.#respond(connection, id, "retention-failed", "this sidecar keeps no messages");
+          this.#respond(connection, id, "retention-failed", "this switchboard keeps no messages");
           return;
         }
         try {
@@ -58773,7 +58913,7 @@ var SidecarServer = class {
         }
         const retention = this.#options.retention;
         if (retention === void 0) {
-          this.#respond(connection, id, "retention-failed", "this sidecar keeps no pins");
+          this.#respond(connection, id, "retention-failed", "this switchboard keeps no pins");
           return;
         }
         try {
@@ -58821,7 +58961,7 @@ var SidecarServer = class {
         }
         const topics = this.#options.topics;
         if (topics === void 0) {
-          this.#respond(connection, id, "history-failed", "this sidecar keeps no topics");
+          this.#respond(connection, id, "history-failed", "this switchboard keeps no topics");
           return;
         }
         try {
@@ -58843,7 +58983,7 @@ var SidecarServer = class {
         }
         const contacts = this.#options.contacts;
         if (contacts === void 0) {
-          this.#respond(connection, id, "contacts-failed", "this sidecar keeps no contacts");
+          this.#respond(connection, id, "contacts-failed", "this switchboard keeps no contacts");
           return;
         }
         try {
@@ -58870,7 +59010,7 @@ var SidecarServer = class {
         }
         const logs = this.#options.logs;
         if (logs === void 0) {
-          this.#respond(connection, id, "logs-failed", "this sidecar keeps no log file");
+          this.#respond(connection, id, "logs-failed", "this switchboard keeps no log file");
           return;
         }
         try {
@@ -58902,7 +59042,12 @@ var SidecarServer = class {
         }
         const transcribe = this.#options.transcribe;
         if (transcribe === void 0) {
-          this.#respond(connection, id, "transcribe-failed", "this sidecar does not transcribe");
+          this.#respond(
+            connection,
+            id,
+            "transcribe-failed",
+            "this switchboard does not transcribe"
+          );
           return;
         }
         try {
@@ -58954,7 +59099,7 @@ var SidecarServer = class {
         }
         const media = this.#options.media;
         if (media === void 0) {
-          this.#respond(connection, id, "bad-request", "this sidecar does not handle media");
+          this.#respond(connection, id, "bad-request", "this switchboard does not handle media");
           return;
         }
         if (request.type === "download") {
@@ -59063,9 +59208,9 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.admin;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "admin-failed", "this sidecar cannot do admin actions");
+        const run4 = this.#options.admin;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "admin-failed", "this switchboard cannot do admin actions");
           return;
         }
         const badCreateRole = request.action.kind === "topic-create" ? this.#undefinedRole([request.action.watch?.role]) : void 0;
@@ -59074,7 +59219,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const admin = await run3(request.chatId, request.action);
+          const admin = await run4(request.chatId, request.action);
           if (request.action.kind === "topic-create" && request.action.watch !== void 0) {
             const watched = this.#watchCreatedTopic(sessionId, admin, request.action.watch);
             this.#write(connection, { type: "response", id, ok: true, admin: watched });
@@ -59091,13 +59236,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.access;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "access-failed", "this sidecar cannot manage access");
+        const run4 = this.#options.access;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "access-failed", "this switchboard cannot manage access");
           return;
         }
         try {
-          const access2 = await run3({
+          const access2 = await run4({
             action: request.action,
             ...request.target !== void 0 && { target: request.target },
             ...request.who !== void 0 && { who: request.who },
@@ -59114,13 +59259,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.welcomePost;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "welcome-failed", "this sidecar posts no welcomes");
+        const run4 = this.#options.welcomePost;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "welcome-failed", "this switchboard posts no welcomes");
           return;
         }
         try {
-          const welcome = await run3({
+          const welcome = await run4({
             welcomeId: request.welcomeId,
             text: request.text,
             by: request.by,
@@ -59137,8 +59282,8 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.apps;
-        if (run3 === void 0) {
+        const run4 = this.#options.apps;
+        if (run4 === void 0) {
           this.#respond(
             connection,
             id,
@@ -59148,7 +59293,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const apps = await run3(request.action);
+          const apps = await run4(request.action);
           if (request.action.kind === "publish" && apps.app !== void 0) {
             this.#noteCreated(sessionId, [appKey(apps.app.id)]);
           }
@@ -59163,9 +59308,14 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.stickers;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "stickers-failed", "this sidecar does not handle stickers");
+        const run4 = this.#options.stickers;
+        if (run4 === void 0) {
+          this.#respond(
+            connection,
+            id,
+            "stickers-failed",
+            "this switchboard does not handle stickers"
+          );
           return;
         }
         const action = withDefaultChat(request.action, this.#options.ownerChatId);
@@ -59179,7 +59329,7 @@ var SidecarServer = class {
           return;
         }
         try {
-          const stickers = await run3(action);
+          const stickers = await run4(action);
           this.#write(connection, { type: "response", id, ok: true, stickers });
         } catch (error2) {
           this.#respond(connection, id, "stickers-failed", error2);
@@ -59191,13 +59341,13 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.commandAnswer;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "command-failed", "this sidecar runs no code commands");
+        const run4 = this.#options.commandAnswer;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "command-failed", "this switchboard runs no code commands");
           return;
         }
         try {
-          const summary = run3(request.answer, request.by);
+          const summary = run4(request.answer, request.by);
           this.#write(connection, { type: "response", id, ok: true, commandAnswer: { summary } });
         } catch (error2) {
           this.#respond(connection, id, "command-failed", error2);
@@ -59227,13 +59377,18 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.guardDecide;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "guard-failed", "this sidecar answers no join requests");
+        const run4 = this.#options.guardDecide;
+        if (run4 === void 0) {
+          this.#respond(
+            connection,
+            id,
+            "guard-failed",
+            "this switchboard answers no join requests"
+          );
           return;
         }
         try {
-          const guard = await run3({
+          const guard = await run4({
             requestId: request.requestId,
             decision: request.decision,
             ...request.reason !== void 0 && { reason: request.reason }
@@ -59274,7 +59429,7 @@ var SidecarServer = class {
             connection,
             id,
             "settings-failed",
-            "this sidecar cannot save runtime settings"
+            "this switchboard cannot save runtime settings"
           );
           return;
         }
@@ -59292,13 +59447,18 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.inline;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "inline-failed", "this sidecar cannot change inline mode");
+        const run4 = this.#options.inline;
+        if (run4 === void 0) {
+          this.#respond(
+            connection,
+            id,
+            "inline-failed",
+            "this switchboard cannot change inline mode"
+          );
           return;
         }
         try {
-          const inline2 = await run3(request.action, request.placeholder);
+          const inline2 = await run4(request.action, request.placeholder);
           this.#write(connection, { type: "response", id, ok: true, inline: inline2 });
         } catch (error2) {
           this.#respond(connection, id, "inline-failed", error2);
@@ -59310,14 +59470,14 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.bots;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "bots-failed", "this sidecar cannot manage bots");
+        const run4 = this.#options.bots;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "bots-failed", "this switchboard cannot manage bots");
           return;
         }
         try {
           const { id: _id, type: _type, sessionId: _session, ...ask } = request;
-          const bots = await run3(ask);
+          const bots = await run4(ask);
           this.#write(connection, { type: "response", id, ok: true, bots });
         } catch (error2) {
           this.#respond(connection, id, "bots-failed", error2);
@@ -59329,9 +59489,9 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can do this");
           return;
         }
-        const run3 = this.#options.widgets;
-        if (run3 === void 0) {
-          this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
+        const run4 = this.#options.widgets;
+        if (run4 === void 0) {
+          this.#respond(connection, id, "widget-failed", "this switchboard cannot send widgets");
           return;
         }
         const widgetChat = request.chatId ?? this.#options.ownerChatId;
@@ -59345,7 +59505,7 @@ var SidecarServer = class {
           action = { ...action, ...reply.replyTo !== void 0 && { replyTo: reply.replyTo } };
         }
         try {
-          const widget = await run3(widgetChat, action);
+          const widget = await run4(widgetChat, action);
           if (action.kind === "create") {
             this.#notePosted(sessionId, widgetChat, action.threadId);
           }
@@ -59366,18 +59526,18 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only an attached session can do this");
           return;
         }
-        const run3 = this.#options.permission;
-        if (run3 === void 0) {
+        const run4 = this.#options.permission;
+        if (run4 === void 0) {
           this.#respond(
             connection,
             id,
             "permission-failed",
-            "this sidecar has no permission relay"
+            "this switchboard has no permission relay"
           );
           return;
         }
         try {
-          const permission = await run3(sessionId, attached.label, request.action);
+          const permission = await run4(sessionId, attached.label, request.action);
           this.#write(connection, { type: "response", id, ok: true, permission });
         } catch (error2) {
           this.#respond(connection, id, "permission-failed", error2);
@@ -59475,12 +59635,12 @@ var SidecarServer = class {
         }
         this.#answeredIn(sessionId, chatId);
         const threadId = toOrigin ? request.threadId ?? fanOut.threadId : this.#ownThread(sessionId, chatId, request);
-        const fromWrapper = this.#wrappers.get(sessionId)?.connection === connection;
+        const fromRunner = this.#runners.get(sessionId)?.connection === connection;
         const reply = fanOut !== void 0 || request.toUserId !== void 0 ? {} : this.#replyFor(
           sessionId,
           chatId,
           threadId,
-          request.reply ?? (fromWrapper ? "none" : void 0)
+          request.reply ?? (fromRunner ? "none" : void 0)
         );
         if ("error" in reply) {
           this.#respond(connection, id, "send-failed", reply.error);
@@ -59541,7 +59701,7 @@ var SidecarServer = class {
           return;
         }
         this.#noteAttributed(chatId, sent.messageIds, attribution);
-        if (sent.messageIds.length > 0 && !fromWrapper) {
+        if (sent.messageIds.length > 0 && !fromRunner) {
           this.#notePosted(sessionId, chatId, threadId);
         }
         if (request.notifyReactions === true) {
@@ -59555,8 +59715,8 @@ var SidecarServer = class {
             sent.messageIds.map((messageId) => createdKey(chatId, messageId))
           );
         }
-        if (request.buttons !== void 0 && request.toUserId === void 0 && this.#wrappers.get(sessionId)?.connection === connection) {
-          this.#noteWrapperButtons(chatId, sent.messageIds, connection);
+        if (request.buttons !== void 0 && request.toUserId === void 0 && this.#runners.get(sessionId)?.connection === connection) {
+          this.#noteRunnerButtons(chatId, sent.messageIds, connection);
         }
         this.#write(connection, { type: "response", id, ok: true, sent });
         return;
@@ -59588,7 +59748,7 @@ var SidecarServer = class {
         }
         const forward = this.#options.forward;
         if (forward === void 0) {
-          this.#respond(connection, id, "send-failed", "this sidecar cannot forward messages");
+          this.#respond(connection, id, "send-failed", "this switchboard cannot forward messages");
           return;
         }
         let messageIds;
@@ -59618,10 +59778,10 @@ var SidecarServer = class {
           this.#respond(connection, id, "not-attached", "only the attached session can stream");
           return;
         }
-        const wrapper = this.#wrappers.get(sessionId);
-        const byWrapper = wrapper !== void 0 && wrapper.connection === connection;
+        const runner = this.#runners.get(sessionId);
+        const byRunner = runner !== void 0 && runner.connection === connection;
         const draft = this.#options.draft;
-        if (draft === void 0 || !byWrapper && this.#options.streamDrafts !== true) {
+        if (draft === void 0 || !byRunner && this.#options.streamDrafts !== true) {
           this.#respond(
             connection,
             id,
@@ -59630,26 +59790,26 @@ var SidecarServer = class {
           );
           return;
         }
-        if (request.canStop === true && !byWrapper) {
+        if (request.canStop === true && !byRunner) {
           this.#respond(
             connection,
             id,
             "bad-request",
-            "only the session's wrapper shows a Stop button under a draft"
+            "only the session's runner shows a Stop button under a draft"
           );
           return;
         }
-        if (byWrapper && (request.chatId !== void 0 && request.chatId !== this.#options.ownerChatId || request.threadId !== void 0 && request.threadId !== wrapper.threadId)) {
+        if (byRunner && (request.chatId !== void 0 && request.chatId !== this.#options.ownerChatId || request.threadId !== void 0 && request.threadId !== runner.threadId)) {
           this.#respond(
             connection,
             id,
             "chat-not-allowed",
-            "a wrapper's drafts go to the owner's chat (its topic) only"
+            "a runner's drafts go to the owner's chat (its topic) only"
           );
           return;
         }
-        if (byWrapper && request.canStop === true) {
-          this.#noteWrapperDraft(request.draftId, connection);
+        if (byRunner && request.canStop === true) {
+          this.#noteRunnerDraft(request.draftId, connection);
         }
         const chatId = request.chatId ?? this.#options.ownerChatId;
         if (chatId <= 0) {
@@ -59668,7 +59828,7 @@ var SidecarServer = class {
         try {
           await draft({
             chatId,
-            threadId: request.threadId ?? (byWrapper ? wrapper.threadId : void 0),
+            threadId: request.threadId ?? (byRunner ? runner.threadId : void 0),
             draftId: request.draftId,
             text: request.text,
             ...request.markdown === true && { markdown: true },
@@ -59699,7 +59859,12 @@ var SidecarServer = class {
         }
         const own = this.#options.ownMessages;
         if (own === void 0) {
-          this.#respond(connection, id, "send-failed", "this sidecar cannot change its messages");
+          this.#respond(
+            connection,
+            id,
+            "send-failed",
+            "this switchboard cannot change its messages"
+          );
           return;
         }
         try {
@@ -59731,7 +59896,7 @@ var SidecarServer = class {
         }
         const chatActions = this.#options.chatActions;
         if (chatActions === void 0) {
-          this.#respond(connection, id, "send-failed", "this sidecar cannot show chat actions");
+          this.#respond(connection, id, "send-failed", "this switchboard cannot show chat actions");
           return;
         }
         const threadId = this.#ownThread(sessionId, chatId, request);
@@ -59767,7 +59932,12 @@ var SidecarServer = class {
         }
         const reactions = this.#options.reactions;
         if (reactions === void 0) {
-          this.#respond(connection, id, "react-failed", "this sidecar does not handle reactions");
+          this.#respond(
+            connection,
+            id,
+            "react-failed",
+            "this switchboard does not handle reactions"
+          );
           return;
         }
         if (request.type === "react") {
@@ -59796,7 +59966,7 @@ var SidecarServer = class {
   }
   /**
    * A session's spawn, for the user who asked it for a new session
-   * (docs/design/spawning.md): the wrapper named, else the asker's own, else the
+   * (docs/design/spawning.md): the runner named, else the asker's own, else the
    * only one; with several and none named it is refused. The first message is
    * the user's request, delivered as theirs.
    */
@@ -59806,28 +59976,28 @@ var SidecarServer = class {
       this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
       return;
     }
-    const wrappers = this.#spawnWrappers();
-    const describe3 = /* @__PURE__ */ __name(() => wrappers.length === 0 ? "none" : wrappers.map((wrapper) => wrapper.name).join(", "), "describe");
+    const runners = this.#spawnRunners();
+    const describe3 = /* @__PURE__ */ __name(() => runners.length === 0 ? "none" : runners.map((runner) => runner.name).join(", "), "describe");
     let chosen;
     let refusal;
-    if (request.wrapper !== void 0) {
-      const named3 = request.wrapper;
-      const matches2 = wrappers.filter(
-        (wrapper) => wrapper.identity === named3 || wrapper.name === named3
+    if (request.runner !== void 0) {
+      const named3 = request.runner;
+      const matches2 = runners.filter(
+        (runner) => runner.identity === named3 || runner.name === named3
       );
       if (matches2.length === 1) {
         chosen = matches2[0];
       } else {
-        refusal = matches2.length === 0 ? `no wrapped session ${JSON.stringify(named3)}; wrapped: ${describe3()}` : `more than one wrapped session is called ${JSON.stringify(named3)}; name it by identity`;
+        refusal = matches2.length === 0 ? `no runner session ${JSON.stringify(named3)}; runner sessions: ${describe3()}` : `more than one runner session is called ${JSON.stringify(named3)}; name it by identity`;
       }
     } else {
-      chosen = wrappers.find((wrapper) => wrapper.wrapped === sessionId) ?? (wrappers.length === 1 ? wrappers[0] : void 0);
+      chosen = runners.find((runner) => runner.hosted === sessionId) ?? (runners.length === 1 ? runners[0] : void 0);
       if (chosen === void 0) {
-        refusal = wrappers.length === 0 ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions" : `more than one wrapper runs; name one with wrapper: ${describe3()}`;
+        refusal = runners.length === 0 ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions" : `more than one runner runs; name one with runner: ${describe3()}`;
       }
     }
     if (chosen === void 0) {
-      this.#respond(connection, id, "spawn-failed", refusal ?? "no wrapper to start it");
+      this.#respond(connection, id, "spawn-failed", refusal ?? "no runner to start it");
       return;
     }
     const self = this.#identities.get(sessionId);
@@ -59840,18 +60010,18 @@ var SidecarServer = class {
     this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
   }
   /**
-   * The wrapper an owner's spawn goes to (docs/design/spawning.md). `here` is
-   * the session's own topic the owner asked in: that session's wrapper takes
-   * it. Else the only wrapper there is; with several, choosing is the wizard's
+   * The runner an owner's spawn goes to (docs/design/spawning.md). `here` is
+   * the session's own topic the owner asked in: that session's runner takes
+   * it. Else the only runner there is; with several, choosing is the wizard's
    * (step 2), so it is refused. With it, the lifetime its config gives a spawn
-   * that names none (`spawn.default`), when the wrapper said.
+   * that names none (`spawn.default`), when the runner said.
    */
-  spawnWrapperFor(here) {
-    const chosen = this.#ownerSpawnWrapper(here);
+  spawnRunnerFor(here) {
+    const chosen = this.#ownerSpawnRunner(here);
     if (!chosen.ok) {
       return chosen;
     }
-    const { name, spawnDefault, models } = chosen.wrapper;
+    const { name, spawnDefault, models } = chosen.runner;
     return {
       ok: true,
       name,
@@ -59860,46 +60030,46 @@ var SidecarServer = class {
     };
   }
   /**
-   * The owner's spawn (docs/design/spawning.md): carries it to the wrapper
-   * {@link spawnWrapperFor} names and waits for its answer.
+   * The owner's spawn (docs/design/spawning.md): carries it to the runner
+   * {@link spawnRunnerFor} names and waits for its answer.
    */
   async spawnForOwner(here, spec) {
-    const chosen = this.#ownerSpawnWrapper(here);
+    const chosen = this.#ownerSpawnRunner(here);
     if (!chosen.ok) {
       return chosen;
     }
-    return this.#carrySpawn(chosen.wrapper, spec, "the owner");
+    return this.#carrySpawn(chosen.runner, spec, "the owner");
   }
-  #ownerSpawnWrapper(here) {
-    const wrappers = this.#spawnWrappers();
+  #ownerSpawnRunner(here) {
+    const runners = this.#spawnRunners();
     if (here !== void 0) {
-      const chosen = wrappers.find(
-        (wrapper) => wrapper.identity === here.identity || wrapper.threadId === here.threadId
+      const chosen = runners.find(
+        (runner) => runner.identity === here.identity || runner.threadId === here.threadId
       );
       return chosen === void 0 ? {
         ok: false,
-        reason: "this session is not run by a wrapper (teleclaude), and only a wrapper spawns"
-      } : { ok: true, wrapper: chosen };
+        reason: "this session is not run by a runner (teleclaude), and only a runner spawns"
+      } : { ok: true, runner: chosen };
     }
-    const [only] = wrappers;
-    if (wrappers.length === 1 && only !== void 0) {
-      return { ok: true, wrapper: only };
+    const [only] = runners;
+    if (runners.length === 1 && only !== void 0) {
+      return { ok: true, runner: only };
     }
     return {
       ok: false,
-      reason: wrappers.length === 0 ? "no wrapper runs on this bot: only a wrapper (teleclaude) spawns sessions" : `more than one wrapper runs (${wrappers.map((wrapper) => wrapper.name).join(", ")}); send /spawn in the topic of the session whose wrapper should start it`
+      reason: runners.length === 0 ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions" : `more than one runner runs (${runners.map((runner) => runner.name).join(", ")}); send /spawn in the topic of the session whose runner should start it`
     };
   }
-  /** The wrapped sessions, with their wrappers and identities: where a spawn can go. */
-  #spawnWrappers() {
-    return [...this.#wrappers].map(([wrapped, wrapper]) => ({
-      wrapped,
-      ...wrapper,
-      identity: this.#identities.get(wrapped)?.id
+  /** The runner sessions, with their runners and identities: where a spawn can go. */
+  #spawnRunners() {
+    return [...this.#runners].map(([hosted, runner]) => ({
+      hosted,
+      ...runner,
+      identity: this.#identities.get(hosted)?.id
     }));
   }
   /**
-   * Carries a spawn to the wrapper chosen for it and waits for its answer. A
+   * Carries a spawn to the runner chosen for it and waits for its answer. A
    * spawn is the owner's act (docs/design/spawning.md), whether they asked
    * with /spawn or a session asked for them: `via` only names who carried it,
    * for the log.
@@ -59908,14 +60078,14 @@ var SidecarServer = class {
     if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_PROTOCOL) {
       return {
         ok: false,
-        reason: `${target.name}'s wrapper is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`
+        reason: `${target.name}'s runner is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`
       };
     }
     const folder = spec.folder;
     if (folder.kind === "extension" && !(target.extensions ?? []).some((part2) => part2.name === folder.extension)) {
       return {
         ok: false,
-        reason: `${target.name}'s wrapper has no ${folder.extension} extension (extensions.${folder.extension} in its wrapper config)`
+        reason: `${target.name}'s runner has no ${folder.extension} extension (extensions.${folder.extension} in its runner config)`
       };
     }
     const waitMs = this.#options.spawnAnswerMs ?? (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
@@ -59924,7 +60094,7 @@ var SidecarServer = class {
       const timer = setTimeout(() => {
         if (this.#spawnRequests.delete(spawnId)) {
           resolve2({
-            error: `no answer from ${target.name}'s wrapper within ${Math.ceil(waitMs / 1e3)} s`
+            error: `no answer from ${target.name}'s runner within ${Math.ceil(waitMs / 1e3)} s`
           });
         }
       }, waitMs);
@@ -59943,10 +60113,10 @@ var SidecarServer = class {
       });
     });
     if (answer2.started === void 0) {
-      return { ok: false, reason: answer2.error ?? "the wrapper started nothing" };
+      return { ok: false, reason: answer2.error ?? "the runner started nothing" };
     }
-    this.#log(`${via} spawned ${answer2.started.name} through ${target.name}'s wrapper`);
-    return { ok: true, spawn: { ...answer2.started, wrapper: target.name } };
+    this.#log(`${via} spawned ${answer2.started.name} through ${target.name}'s runner`);
+    return { ok: true, spawn: { ...answer2.started, runner: target.name } };
   }
   /**
    * A message from one of the bot's sessions to another (#225, step 11). The
@@ -60485,7 +60655,7 @@ var SidecarServer = class {
     const record2 = this.#multicasts.get(replyTo);
     if (record2 === void 0) {
       fail(
-        `no multicast ${replyTo} is known (they are kept for a week, and a sidecar restart forgets them); send to its sender by name`
+        `no multicast ${replyTo} is known (they are kept for a week, and a switchboard restart forgets them); send to its sender by name`
       );
       return;
     }
@@ -60682,7 +60852,7 @@ var SidecarServer = class {
         const messageIds = messenger.sendStyled !== void 0 ? (await messenger.sendStyled(chatId, chunk2.text, threadId, {
           ...extras,
           formatted: chunk2
-        })).messageIds : await messenger.send(chatId, chunk2.text, threadId, "sidecar", extras);
+        })).messageIds : await messenger.send(chatId, chunk2.text, threadId, "switchboard", extras);
         const [messageId] = messageIds;
         if (messageId === void 0) {
           return;
@@ -60700,7 +60870,7 @@ var SidecarServer = class {
       await own.edit(chatId, {
         id: 0,
         type: "edit",
-        sessionId: "sidecar",
+        sessionId: "switchboard",
         chatId,
         messageId: posted.messageId,
         text: chunk2.text,
@@ -60949,7 +61119,7 @@ var SidecarServer = class {
         roles: this.#heldBy(attached.sessionId),
         ...otherUser !== void 0 && { otherUser },
         ...this.#viaSsh(attached.sessionId) && { viaSsh: true },
-        ...this.#wrappers.has(attached.sessionId) && { wrapped: true },
+        ...this.#runners.has(attached.sessionId) && { hosted: true },
         ...(() => {
           const facts = this.factsOf(attached.sessionId);
           return facts === void 0 ? {} : { facts };
@@ -61007,7 +61177,7 @@ var SidecarServer = class {
     }
     const store = this.#options.sessions;
     if (store?.renameIdentity === void 0) {
-      return refused("rename-failed", "this sidecar keeps no session names");
+      return refused("rename-failed", "this switchboard keeps no session names");
     }
     const previous = this.#currentName(identity);
     if (previous === name) {
@@ -61029,9 +61199,9 @@ var SidecarServer = class {
       if (known.id === identity) {
         known.name = name;
         session = this.#attachments.attachedSession(sessionId) ?? session;
-        const wrapper = this.#wrappers.get(sessionId);
-        if (wrapper !== void 0) {
-          wrapper.name = name;
+        const runner = this.#runners.get(sessionId);
+        if (runner !== void 0) {
+          runner.name = name;
         }
       }
     }
@@ -61326,7 +61496,7 @@ var SidecarServer = class {
       }
     }
   }
-  /** Sends one of the sidecar's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
+  /** Sends one of the switchboard's own notices, as loudly as NOTICE_POLICY and `quiet-notices` say. */
   async #notice(kind, chatId, text5, threadId) {
     const board = this.#options.statusBoard;
     if (board !== void 0 && chatId === this.#options.ownerChatId && board.handles(kind)) {
@@ -61355,7 +61525,7 @@ var SidecarServer = class {
         chatId,
         text5,
         thread,
-        "sidecar",
+        "switchboard",
         silent ? { silent: true } : void 0
       );
     } catch (error2) {
@@ -61405,7 +61575,7 @@ var SidecarServer = class {
     if (roles.size === 0) {
       return event;
     }
-    const sessionId = this.#attachments.registration(connection)?.sessionId ?? [...this.#wrappers].find(([, wrapper]) => wrapper.connection === connection)?.[0];
+    const sessionId = this.#attachments.registration(connection)?.sessionId ?? [...this.#runners].find(([, runner]) => runner.connection === connection)?.[0];
     if (sessionId === void 0) {
       return event;
     }
@@ -61652,7 +61822,7 @@ function roleOfflineReply(role) {
 }
 __name(roleOfflineReply, "roleOfflineReply");
 
-// src/sidecar/status-message.ts
+// src/switchboard/status-message.ts
 var STATUS_KINDS = /* @__PURE__ */ new Set([
   "attached",
   "reattached",
@@ -61731,9 +61901,9 @@ var StatusBoard = class {
     return STATUS_KINDS.has(kind);
   }
   /**
-   * Starts with the sidecar: picks up the recent events of the message left
-   * by the previous sidecar and notes the start. `dropped` says a session was
-   * attached when the previous sidecar stopped: if it doesn't come back, the
+   * Starts with the switchboard: picks up the recent events of the message left
+   * by the previous switchboard and notes the start. `dropped` says a session was
+   * attached when the previous switchboard stopped: if it doesn't come back, the
    * disconnected line follows as for any dropped session.
    */
   start(note2, dropped) {
@@ -61749,7 +61919,7 @@ var StatusBoard = class {
   }
   /**
    * A lifecycle notice: noted in the message. A restart is written at once
-   * (the sidecar is about to exit); the rest are coalesced.
+   * (the switchboard is about to exit); the rest are coalesced.
    */
   async event(kind, text5) {
     this.#push(text5);
@@ -61962,13 +62132,13 @@ var StatusBoard = class {
   }
 };
 
-// src/sidecar/stickers.ts
+// src/switchboard/stickers.ts
 import { createHash as createHash6, randomBytes as randomBytes18 } from "node:crypto";
-import { lstat as lstat7, mkdtemp as mkdtemp2, readFile as readFile9, rm as rm10, stat as stat10, writeFile as writeFile2 } from "node:fs/promises";
+import { lstat as lstat8, mkdtemp as mkdtemp2, readFile as readFile10, rm as rm10, stat as stat10, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path21 from "node:path";
 
-// src/sidecar/image.ts
+// src/switchboard/image.ts
 var import_jpeg_js = __toESM(require_jpeg_js(), 1);
 import { deflateSync as deflateSync2, inflateSync } from "node:zlib";
 var MAX_INPUT_BYTES = 20 * 1024 * 1024;
@@ -62598,8 +62768,8 @@ function posterize(image, bits) {
 }
 __name(posterize, "posterize");
 
-// src/sidecar/video-sticker.ts
-import { execFile as execFile3 } from "node:child_process";
+// src/switchboard/video-sticker.ts
+import { execFile as execFile4 } from "node:child_process";
 import { stat as stat9 } from "node:fs/promises";
 var MAX_VIDEO_STICKER_BYTES = 256 * 1024;
 var MAX_VIDEO_STICKER_SECONDS = 3;
@@ -62647,7 +62817,7 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       "good",
       output
     ];
-    execFile3(
+    execFile4(
       binary,
       args,
       { timeout: 12e4, maxBuffer: 1024 * 1024 },
@@ -62687,7 +62857,7 @@ async function encodeVideoSticker(encoder, input, output) {
 }
 __name(encodeVideoSticker, "encodeVideoSticker");
 
-// src/sidecar/stickers.ts
+// src/switchboard/stickers.ts
 var STICKER_SIDE = 512;
 var MAX_STICKER_BYTES = 512 * 1024;
 var THUMBNAIL_SIDE = 100;
@@ -62928,7 +63098,7 @@ var StickerService = class {
   }
   #stash() {
     if (this.#o.stash === void 0) {
-      throw new Error("this sidecar keeps no stashed stickers");
+      throw new Error("this switchboard keeps no stashed stickers");
     }
     return this.#o.stash;
   }
@@ -62952,7 +63122,7 @@ var StickerService = class {
     if (!STASH_PHOTO_TYPES.includes(path21.extname(file).toLowerCase())) {
       throw new Error(`a stashed photo must be a ${STASH_PHOTO_TYPES.join(", ")} file`);
     }
-    const info2 = await lstat7(file).catch(() => void 0);
+    const info2 = await lstat8(file).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error("a stashed photo's source must be a file");
     }
@@ -63003,7 +63173,7 @@ var StickerService = class {
       let extension;
       if (video !== void 0) {
         const webm = await this.#video(bytes2, video, temp);
-        data = await readFile9(webm);
+        data = await readFile10(webm);
         extension = "webm";
       } else {
         const png = makeStickerPng(bytes2, cleanup);
@@ -63014,7 +63184,7 @@ var StickerService = class {
       }
       const name = `sticker-${createHash6("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path21.join(dir, name);
-      if ((await lstat7(destination).catch(() => void 0))?.isSymbolicLink()) {
+      if ((await lstat8(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
       await writeFile2(destination, data, { mode: 420 });
@@ -63105,7 +63275,7 @@ var StickerService = class {
       if (info2.size > MAX_INPUT_BYTES) {
         throw new Error(`${source.path} is larger than 20 MB`);
       }
-      return readFile9(source.path);
+      return readFile10(source.path);
     }
     const media = this.#media(source);
     if (media.kind !== "photo" && media.kind !== "document" && media.kind !== "sticker") {
@@ -63116,7 +63286,7 @@ var StickerService = class {
     }
     const file = path21.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
-    return readFile9(file);
+    return readFile10(file);
   }
   #media(source) {
     const chatId = source.chatId ?? this.#o.defaultChat();
@@ -63236,13 +63406,13 @@ function encodeUnder(image, limit) {
 }
 __name(encodeUnder, "encodeUnder");
 
-// src/sidecar/store.ts
+// src/switchboard/store.ts
 import { chmodSync as chmodSync2, closeSync, existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync as mkdirSync5, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import path22 from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
-// src/sidecar/admin-store.ts
+// src/switchboard/admin-store.ts
 var ADMIN_SCHEMA = `
   CREATE TABLE IF NOT EXISTS bot_membership (
     chat_id     INTEGER PRIMARY KEY,
@@ -63471,7 +63641,7 @@ function readSource(json2) {
 }
 __name(readSource, "readSource");
 
-// src/sidecar/app-store.ts
+// src/switchboard/app-store.ts
 var APPS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS apps (
     id            TEXT    PRIMARY KEY,
@@ -63800,7 +63970,7 @@ var AppStore = class {
   }
 };
 
-// src/sidecar/boost-store.ts
+// src/switchboard/boost-store.ts
 var BOOST_SCHEMA = `
   CREATE TABLE IF NOT EXISTS boosts (
     chat_id     INTEGER NOT NULL,
@@ -63900,7 +64070,7 @@ function toRecord(row) {
 }
 __name(toRecord, "toRecord");
 
-// src/sidecar/fan-out-store.ts
+// src/switchboard/fan-out-store.ts
 var FAN_OUT_SCHEMA = `
   CREATE TABLE IF NOT EXISTS fan_outs (
     id         TEXT PRIMARY KEY,
@@ -63982,7 +64152,7 @@ var FanOutStore = class {
   }
 };
 
-// src/sidecar/guard-store.ts
+// src/switchboard/guard-store.ts
 var GUARD_SCHEMA = `
   CREATE TABLE IF NOT EXISTS join_requests (
     chat_id          INTEGER NOT NULL,
@@ -64085,7 +64255,7 @@ var GuardStore = class {
   }
 };
 
-// src/sidecar/poll-store.ts
+// src/switchboard/poll-store.ts
 var POLL_SCHEMA = `
   CREATE TABLE IF NOT EXISTS polls (
     id            TEXT    PRIMARY KEY,   -- Telegram's poll id
@@ -64259,7 +64429,7 @@ function toSummary(row) {
 }
 __name(toSummary, "toSummary");
 
-// src/sidecar/session-store.ts
+// src/switchboard/session-store.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var SESSIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
@@ -64274,7 +64444,7 @@ var SESSIONS_SCHEMA = `
 var SESSION_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS session_settings (
     session_id TEXT    PRIMARY KEY,
-    settings   TEXT    NOT NULL,     -- JSON object, opaque to the sidecar
+    settings   TEXT    NOT NULL,     -- JSON object, opaque to the switchboard
     updated_at INTEGER NOT NULL
   );
 `;
@@ -64406,7 +64576,7 @@ var ROLES_HELD_SCHEMA = `
 var IDENTITY_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS identity_settings (
     identity   TEXT    PRIMARY KEY,   -- session_identities.id
-    settings   TEXT    NOT NULL,      -- JSON object, opaque to the sidecar
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the switchboard
     updated_at INTEGER NOT NULL
   );
 `;
@@ -64744,7 +64914,7 @@ var SessionStore = class {
   }
   /**
    * The identity the owner last made the front desk (`/frontdesk`), while
-   * that choice stands; it survives a sidecar restart.
+   * that choice stands; it survives a switchboard restart.
    */
   frontDeskChoice() {
     const row = this.#frontDeskChoice.get();
@@ -64866,7 +65036,7 @@ var SessionStore = class {
   /**
    * A session attached under an identity: its row opens (again). The session
    * it took over on purpose, if any, ends `taken-over`. Other sessions stay
-   * open: several attach side by side (#225); rows left open by a sidecar that
+   * open: several attach side by side (#225); rows left open by a switchboard that
    * died are ended on start-up ({@link dropOpen}). Settings stay with their
    * identities.
    */
@@ -64906,7 +65076,7 @@ var SessionStore = class {
     const row = this.#label.get(sessionId);
     return row?.label;
   }
-  /** Ends whatever is still open as `dropped`: on start-up, after a sidecar that died. */
+  /** Ends whatever is still open as `dropped`: on start-up, after a switchboard that died. */
   dropOpen(at = Date.now()) {
     this.#endOpen.run("dropped", at);
   }
@@ -64926,7 +65096,7 @@ var SessionStore = class {
   }
 };
 
-// src/sidecar/sticker-store.ts
+// src/switchboard/sticker-store.ts
 var STICKER_SETS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sticker_sets (
     name        TEXT PRIMARY KEY,   -- the full name, <name>_by_<bot>
@@ -65034,12 +65204,12 @@ function stashFromRow(row) {
 }
 __name(stashFromRow, "stashFromRow");
 
-// src/sidecar/store-baseline.ts
+// src/switchboard/store-baseline.ts
 var BASELINE_VERSION = 50;
 var BASELINE_SCHEMA = `
 CREATE TABLE messages (
     id              INTEGER PRIMARY KEY,
-    received_at     INTEGER NOT NULL,  -- when the sidecar got it, ms since epoch
+    received_at     INTEGER NOT NULL,  -- when the switchboard got it, ms since epoch
     sent_at         INTEGER NOT NULL,  -- Telegram's message date, ms since epoch
     chat_id         INTEGER NOT NULL,
     chat_type       TEXT    NOT NULL,
@@ -65487,7 +65657,7 @@ CREATE TABLE session_identities (
 
 CREATE TABLE identity_settings (
     identity   TEXT    PRIMARY KEY,   -- session_identities.id
-    settings   TEXT    NOT NULL,      -- JSON object, opaque to the sidecar
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the switchboard
     updated_at INTEGER NOT NULL
   );
 
@@ -65559,7 +65729,7 @@ CREATE INDEX made_by_identity ON made_by (identity);
 CREATE INDEX held_messages_identity ON held_messages (identity, id);
 `;
 
-// src/sidecar/watch-store.ts
+// src/switchboard/watch-store.ts
 var WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS watch_cursors (
     source       TEXT NOT NULL,
@@ -65651,7 +65821,7 @@ var WatchStore = class {
   }
 };
 
-// src/sidecar/usage-store.ts
+// src/switchboard/usage-store.ts
 var USAGE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS usage_daily (
     day           TEXT    NOT NULL,     -- UTC, YYYY-MM-DD
@@ -65779,7 +65949,7 @@ var UsageStore = class {
   }
 };
 
-// src/sidecar/welcome-store.ts
+// src/switchboard/welcome-store.ts
 var WELCOME_SCHEMA = `
   CREATE TABLE IF NOT EXISTS welcomes (
     chat_id   INTEGER NOT NULL,
@@ -65843,7 +66013,7 @@ var WelcomeStore = class {
   }
 };
 
-// src/sidecar/widget-store.ts
+// src/switchboard/widget-store.ts
 var WIDGETS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS widgets (
     id           INTEGER PRIMARY KEY,
@@ -66007,7 +66177,7 @@ var WidgetStore = class {
   }
 };
 
-// src/sidecar/store.ts
+// src/switchboard/store.ts
 function replyId(message) {
   const target = replyTarget(message);
   return target !== void 0 && !isEphemeral(target) ? target.message_id : null;
@@ -66022,7 +66192,7 @@ function storePath(bot, dir = dataDir()) {
   return path22.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 56;
+var SCHEMA_VERSION = 57;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -66165,7 +66335,7 @@ var REACTIONS_SCHEMA = `
 var SCHEMA = `
   CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
-    received_at     INTEGER NOT NULL,  -- when the sidecar got it, ms since epoch
+    received_at     INTEGER NOT NULL,  -- when the switchboard got it, ms since epoch
     sent_at         INTEGER NOT NULL,  -- Telegram's message date, ms since epoch
     chat_id         INTEGER NOT NULL,
     chat_type       TEXT    NOT NULL,
@@ -66264,10 +66434,10 @@ function upgradeTags(db) {
   }
 }
 __name(upgradeTags, "upgradeTags");
-function scopeOf(chatId, threadId) {
+function scopeOf2(chatId, threadId) {
   return threadId === void 0 ? { scope: "chat_id = ?", params: [chatId] } : { scope: "chat_id = ? AND thread_id = ?", params: [chatId, threadId] };
 }
-__name(scopeOf, "scopeOf");
+__name(scopeOf2, "scopeOf");
 var MEDIA_COLUMNS = "kind, file_id, file_unique_id, mime, size, file_name, width, height, duration, emoji, transcript, transcript_status";
 function toMediaInfo(row) {
   return {
@@ -66336,7 +66506,7 @@ var MessageStore = class _MessageStore {
     __name(this, "MessageStore");
   }
   #db;
-  /** The store's file: handoff files for extensions sit beside it (src/sidecar/handoff.ts). */
+  /** The store's file: handoff files for extensions sit beside it (src/switchboard/handoff.ts). */
   file;
   /** Polls the bot sent and their votes. */
   polls;
@@ -66463,6 +66633,12 @@ var MessageStore = class _MessageStore {
     }
     if (version < 56) {
       db.exec(DIALOGS_SCHEMA);
+    }
+    if (version < 57) {
+      db.exec(`
+        UPDATE messages SET sent_by = 'switchboard' WHERE sent_by = 'sidecar';
+        UPDATE message_edits SET by = 'switchboard' WHERE by = 'sidecar';
+      `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -66628,7 +66804,7 @@ var MessageStore = class _MessageStore {
     ).get(chatId, messageId);
     return row === void 0 || row.kind === null ? void 0 : toMediaInfo(row);
   }
-  /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  /** When the switchboard received an ephemeral message in a chat (ms since epoch), if it did. */
   /**
    * Whether the chat (and thread: none is the chat itself) holds a message
    * newer than `messageId`, from anyone, the bot's own included: the
@@ -66754,12 +66930,12 @@ var MessageStore = class _MessageStore {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text5, at, row);
   }
   /**
-   * A status message Telegram no longer lets the bot edit: an ordinary sidecar
+   * A status message Telegram no longer lets the bot edit: an ordinary switchboard
    * message again, and no longer pinned as far as the store knows.
    */
   retireStatusMessage(row) {
     this.#db.prepare(
-      `UPDATE messages SET sent_by = 'sidecar', keep_until = NULL, keep_reason = NULL,
+      `UPDATE messages SET sent_by = 'switchboard', keep_until = NULL, keep_reason = NULL,
            pinned_at = NULL, pinned_by = NULL, pinned_by_username = NULL, pin_source = NULL
          WHERE id = ?`
     ).run(row);
@@ -66962,7 +67138,7 @@ var MessageStore = class _MessageStore {
   }
   /**
    * Blanks the text of a person's message and marks it deleted: it held a
-   * secret (a plugin option's value the wrapper took, `wrap-redact`), and no
+   * secret (a plugin option's value the runner took, `runner-redact`), and no
    * history may show it. Only a message `senderId` sent in that chat and
    * thread (none: outside any topic); false when there is none.
    */
@@ -67154,7 +67330,7 @@ var MessageStore = class _MessageStore {
   }
   /** Unread forwarded messages in a chat (and thread, if given). */
   unreadCount(chatId, threadId) {
-    const { scope: scope2, params } = scopeOf(chatId, threadId);
+    const { scope: scope2, params } = scopeOf2(chatId, threadId);
     const row = this.#db.prepare(`SELECT count(*) AS n FROM messages WHERE ${scope2} AND ${UNREAD}`).get(...params);
     return row.n;
   }
@@ -67175,7 +67351,7 @@ var MessageStore = class _MessageStore {
    * delivered message (instruction) arrived; ms since epoch.
    */
   activity(chatId, threadId) {
-    const { scope: scope2, params } = scopeOf(chatId, threadId);
+    const { scope: scope2, params } = scopeOf2(chatId, threadId);
     const row = this.#db.prepare(
       `SELECT max(received_at) AS last,
                 max(CASE WHEN action = 'forward' THEN received_at END) AS instruction
@@ -67336,7 +67512,7 @@ var MessageStore = class _MessageStore {
     return describeReaction(text5, (id) => this.customEmoji([id]).get(id));
   }
   #historyWhere(query) {
-    const { scope: scope2, params: scopeParams } = scopeOf(query.chatId, query.threadId);
+    const { scope: scope2, params: scopeParams } = scopeOf2(query.chatId, query.threadId);
     const params = [...scopeParams];
     const where = [scope2];
     const range = query.range;
@@ -67730,7 +67906,7 @@ var MessageStore = class _MessageStore {
   }
   /**
    * Groups the bot has stored messages from but no membership record of
-   * (added while the sidecar was not running), most recently active first.
+   * (added while the switchboard was not running), most recently active first.
    */
   groupsWithoutMembership() {
     const rows = this.#db.prepare(
@@ -68158,7 +68334,7 @@ function upgradeToBaseline(db, version, file) {
 }
 __name(upgradeToBaseline, "upgradeToBaseline");
 
-// src/sidecar/strangers.ts
+// src/switchboard/strangers.ts
 var HOUR_MS = 60 * 60 * 1e3;
 var PREVIEW_CHARS = 200;
 var StrangerGate = class {
@@ -68381,7 +68557,7 @@ function when(ms) {
 }
 __name(when, "when");
 
-// src/sidecar/tags.ts
+// src/switchboard/tags.ts
 function hashtagsOf(message) {
   const text5 = message.text ?? message.caption ?? "";
   const entities = message.text !== void 0 ? message.entities : message.caption_entities;
@@ -68476,7 +68652,7 @@ function tagDelivery(match, addressed, forwardedFrom) {
 }
 __name(tagDelivery, "tagDelivery");
 
-// src/sidecar/topic-watch.ts
+// src/switchboard/topic-watch.ts
 var TOPIC_SOURCE = "topic";
 function matchTopic(watch, allowed, stranger) {
   const asTag = {
@@ -68650,21 +68826,21 @@ var TopicQueue = class {
   }
 };
 
-// src/sidecar/transcriber.ts
-import { execFile as execFile5 } from "node:child_process";
+// src/switchboard/transcriber.ts
+import { execFile as execFile6 } from "node:child_process";
 import { mkdtemp as mkdtemp3, rm as rm12 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
 import path24 from "node:path";
 
 // src/shared/transcription-env.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
-import { mkdir as mkdir6, readdir as readdir5, readFile as readFile11, realpath as realpath2, rm as rm11, stat as stat12, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir6, readdir as readdir5, readFile as readFile12, realpath as realpath2, rm as rm11, stat as stat12, writeFile as writeFile3 } from "node:fs/promises";
 import path23 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// src/sidecar/lock.ts
-import { open as open7, readFile as readFile10, stat as stat11, unlink } from "node:fs/promises";
+// src/switchboard/lock.ts
+import { open as open7, readFile as readFile11, stat as stat11, unlink } from "node:fs/promises";
 import { connect as connect2 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -68784,7 +68960,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text5 = await readFile10(file, "utf8").catch(() => "");
+  const text5 = await readFile11(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text5.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -68799,7 +68975,7 @@ var MARKER = ".teleclaude-whisper";
 var PACKAGES = ["faster-whisper==1.2.1", "av<16"];
 var GPU_PACKAGES = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*"];
 var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2) => {
-  execFile4(
+  execFile5(
     program,
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
@@ -68840,7 +69016,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile11(path23.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile12(path23.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -68857,7 +69033,7 @@ async function envState(dir) {
 }
 __name(envState, "envState");
 async function installEnv(config, deps = {}) {
-  const run3 = deps.run ?? runProgram;
+  const run4 = deps.run ?? runProgram;
   const progress = deps.progress ?? (() => {
   });
   const python = deps.python ?? "python3";
@@ -68883,7 +69059,7 @@ async function installEnv(config, deps = {}) {
   };
   const step = /* @__PURE__ */ __name(async (label, program, args) => {
     progress(label);
-    const result = await run3(program, args);
+    const result = await run4(program, args);
     if (result.code !== 0) {
       throw new TranscriptionEnvError(
         `${label} failed: ${lastLines(result.stderr || result.stdout)}`
@@ -68893,7 +69069,7 @@ async function installEnv(config, deps = {}) {
   }, "step");
   try {
     if (before.state !== "managed") {
-      const check = await run3(python, ["-c", "import venv, ensurepip"]);
+      const check = await run4(python, ["-c", "import venv, ensurepip"]);
       if (check.code !== 0) {
         throw new TranscriptionEnvError(
           `${python} cannot create virtual environments; install python3-venv (Debian/Ubuntu: sudo apt install python3-venv)`
@@ -68923,7 +69099,7 @@ async function installEnv(config, deps = {}) {
       "--model-dir",
       path23.join(dir, "models")
     ]);
-    const version = await run3(path23.join(bin, "python"), [
+    const version = await run4(path23.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -68971,8 +69147,8 @@ function transcriberScript(from = import.meta.url) {
   return candidates2.find((file) => existsSync4(file)) ?? candidates2[0];
 }
 __name(transcriberScript, "transcriberScript");
-async function hasNvidiaGpu(run3 = runProgram) {
-  const result = await run3("nvidia-smi", ["-L"]);
+async function hasNvidiaGpu(run4 = runProgram) {
+  const result = await run4("nvidia-smi", ["-L"]);
   return result.code === 0 && /GPU/.test(result.stdout);
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
@@ -68986,9 +69162,9 @@ function lastLines(text5) {
 }
 __name(lastLines, "lastLines");
 
-// src/sidecar/transcriber.ts
+// src/switchboard/transcriber.ts
 var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promise((resolve2) => {
-  execFile5(
+  execFile6(
     program,
     [...args],
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
@@ -69121,7 +69297,7 @@ var Transcriber = class {
   }
 };
 
-// src/sidecar/transcription.ts
+// src/switchboard/transcription.ts
 import { stat as stat13 } from "node:fs/promises";
 var Transcription = class {
   static {
@@ -69206,7 +69382,7 @@ var Transcription = class {
   }
 };
 
-// src/sidecar/typing.ts
+// src/switchboard/typing.ts
 var TYPING_INTERVAL_MS = 4e3;
 var TYPING_TIMEOUT_MS = CHAT_ACTION_MAX_MS;
 var TypingIndicator = class {
@@ -69277,7 +69453,7 @@ function keyOf(chatId, threadId) {
 }
 __name(keyOf, "keyOf");
 
-// src/sidecar/webhook-server.ts
+// src/switchboard/webhook-server.ts
 import { createServer as createServer2 } from "node:http";
 var WebhookServer = class {
   static {
@@ -69438,8 +69614,8 @@ async function readBody(req, cap) {
 }
 __name(readBody, "readBody");
 
-// src/sidecar/widgets.ts
-import { readFile as readFile12, stat as stat14 } from "node:fs/promises";
+// src/switchboard/widgets.ts
+import { readFile as readFile13, stat as stat14 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -69857,7 +70033,7 @@ var WidgetService = class {
         answered_by: by ?? "unknown"
       });
       throw new WidgetError(
-        "no open request with that id: it was answered already, or the sidecar answered it empty after about 12 s"
+        "no open request with that id: it was answered already, or the switchboard answered it empty after about 12 s"
       );
     }
     this.#settle(queryId);
@@ -70045,13 +70221,13 @@ async function readLayout(path26) {
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile12(path26);
+  const bytes2 = await readFile13(path26);
   const text5 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text5;
 }
 __name(readLayout, "readLayout");
 
-// src/sidecar/app.ts
+// src/switchboard/app.ts
 var RECENT_JOINS = 5;
 function recentJoins(events) {
   return events.flatMap((event) => {
@@ -70086,7 +70262,7 @@ function nameOf2(user) {
 }
 __name(nameOf2, "nameOf");
 var MAX_MENU_COMMANDS = 100;
-function wrapperMenu(base, wrapper) {
+function runnerMenu(base, runner) {
   const taken = new Set(base.map(({ command }) => command));
   const extra = [];
   const add = /* @__PURE__ */ __name(({ command, description }) => {
@@ -70095,14 +70271,14 @@ function wrapperMenu(base, wrapper) {
       extra.push({ command, description });
     }
   }, "add");
-  if (wrapper.offered) {
-    WRAPPER_COMMANDS.forEach(add);
-    wrapper.session.forEach(add);
+  if (runner.offered) {
+    RUNNER_COMMANDS.forEach(add);
+    runner.session.forEach(add);
   }
   return extra;
 }
-__name(wrapperMenu, "wrapperMenu");
-async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: false, session: [] }) {
+__name(runnerMenu, "runnerMenu");
+async function publishMenus(telegram, bot, commands, log2, runner = { offered: false, session: [] }) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
   const configured = /* @__PURE__ */ __name((inGroups, owner = false) => sorted.filter(([, spec]) => owner || spec.ownerOnly !== true).map(([command, { description, ephemeral }]) => ({
     command,
@@ -70117,7 +70293,7 @@ async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: 
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
   const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
-  const harness = wrapperMenu(ownerBase, wrapper);
+  const harness = runnerMenu(ownerBase, runner);
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -70145,7 +70321,7 @@ async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: 
         await telegram.setCommands(commands2, scope2);
         if (commands2.length < menu.commands.length) {
           log2(
-            `menu: Telegram took ${commands2.length} of the owner's ${menu.commands.length} commands; the last wrapper ones are left out`
+            `menu: Telegram took ${commands2.length} of the owner's ${menu.commands.length} commands; the last runner ones are left out`
           );
         }
         break;
@@ -70219,7 +70395,7 @@ function topicLink(chatId, threadId, botUsername) {
 }
 __name(topicLink, "topicLink");
 var PRUNE_INTERVAL_MS = 60 * 60 * 1e3;
-async function startSidecar(deps) {
+async function startSwitchboard(deps) {
   const { bot, store, log: log2 } = deps;
   const now = deps.now ?? Date.now;
   const ownerTopic = new OwnerTopic(
@@ -70245,7 +70421,7 @@ async function startSidecar(deps) {
       return topic.message_thread_id;
     }, "create"),
     // Telegram clients hide a topic with no message in it, so every topic the
-    // sidecar creates gets a first message (#225).
+    // switchboard creates gets a first message (#225).
     intro: /* @__PURE__ */ __name(async (chatId, threadId, role, name) => {
       const text5 = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
       const [messageId] = await deps.telegram.send(chatId, text5, { threadId, silent: true });
@@ -70296,11 +70472,11 @@ async function startSidecar(deps) {
     othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
   const telegram = dmTopicPort(deps.telegram, dmThreads);
-  const telemetry = deps.telemetry ?? new SidecarTelemetry();
+  const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
   const adminSpans = /* @__PURE__ */ new Map();
   const recordSent = /* @__PURE__ */ __name((sent) => {
     store.recordSent(sent);
-    telemetry.sent(sent.by === "sidecar" ? "sidecar" : "session", sent.messageIds.length);
+    telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
   }, "recordSent");
   const events = deps.logger ?? new Logger({ level: "debug", sinks: [(record2) => log2(record2.body)] });
   const startedAt = now();
@@ -70350,9 +70526,9 @@ async function startSidecar(deps) {
     extensions.telegramCommands()
   ), "commands");
   let menus = Promise.resolve();
-  let wrapperCommands = { offered: false, session: [] };
+  let runnerCommands = { offered: false, session: [] };
   const updateMenus = /* @__PURE__ */ __name(() => {
-    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2, wrapperCommands));
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2, runnerCommands));
   }, "updateMenus");
   let recentForward;
   const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
@@ -70582,12 +70758,12 @@ async function startSidecar(deps) {
       throw error2;
     }
   }, "formatFor");
-  const withEntities = /* @__PURE__ */ __name(async (entities, run3, onFallback) => {
+  const withEntities = /* @__PURE__ */ __name(async (entities, run4, onFallback) => {
     if (entities.length === 0) {
-      return run3(void 0);
+      return run4(void 0);
     }
     try {
-      return await run3([...entities]);
+      return await run4([...entities]);
     } catch (error2) {
       if (!isEntityError(error2)) {
         throw error2;
@@ -70595,7 +70771,7 @@ async function startSidecar(deps) {
       onFallback(
         `Telegram refused the formatting (${error2.message}): sent as plain text`
       );
-      return run3(void 0);
+      return run4(void 0);
     }
   }, "withEntities");
   const sendStyled = /* @__PURE__ */ __name(async (chatId, text5, threadId, by, extras, target) => {
@@ -70872,11 +71048,11 @@ async function startSidecar(deps) {
         text5,
         threadOf(message),
         { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
-        "sidecar"
+        "switchboard"
       );
       return;
     }
-    await sendText(message.chat.id, text5, threadOf(message), "sidecar");
+    await sendText(message.chat.id, text5, threadOf(message), "switchboard");
   }, "answerIn");
   const photoIds = /* @__PURE__ */ new Map();
   const sendConfiguredPhoto = /* @__PURE__ */ __name(async (chatId, file, key, options) => {
@@ -70944,7 +71120,7 @@ async function startSidecar(deps) {
       if (ephemeral === void 0) {
         log2(`sending the picture of a configured response failed: ${error2.message}`);
         if (text5 !== void 0) {
-          await sendText(chatId, text5, threadId, "sidecar");
+          await sendText(chatId, text5, threadId, "switchboard");
         }
         return;
       }
@@ -70960,7 +71136,7 @@ async function startSidecar(deps) {
       threadId,
       messageIds: [sent],
       text: describe4,
-      by: "sidecar",
+      by: "switchboard",
       ...ephemeralTo !== void 0 && { ephemeralTo }
     });
     if (text5 !== void 0 && caption === void 0) {
@@ -71076,7 +71252,7 @@ async function startSidecar(deps) {
         ]
       }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "sidecar" });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "switchboard" });
   }, "frontDeskCommand");
   const roleCommand = /* @__PURE__ */ __name(async (message, args) => {
     const threadId = threadOf(message);
@@ -71243,9 +71419,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const threadId = threadOf(message);
     const identity2 = threadId === void 0 ? void 0 : sessionTopics.identityOf(threadId);
     const here = threadId === void 0 || identity2 === void 0 ? void 0 : { identity: identity2, threadId };
-    const wrapper = server.spawnWrapperFor(here);
-    if (!wrapper.ok) {
-      await answerIn(message, `Not spawned: ${wrapper.reason}.`);
+    const runner = server.spawnRunnerFor(here);
+    if (!runner.ok) {
+      await answerIn(message, `Not spawned: ${runner.reason}.`);
       return;
     }
     const choice = nextSpawnChoice++;
@@ -71259,19 +71435,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     const { spec } = parsed;
     const where = spec.folder.kind === "root" ? "a new folder under its spawn root" : spec.folder.kind === "same" ? "its own folder" : spec.folder.kind === "path" ? spec.folder.path : `a folder its ${spec.folder.extension} extension makes`;
-    const text5 = `Spawn ${spec.name} in ${where}, run by ${wrapper.name}'s wrapper. How long does it live? Persistent comes back when the wrapper restarts; transient doesn't.`;
+    const text5 = `Spawn ${spec.name} in ${where}, run by ${runner.name}'s runner. How long does it live? Persistent comes back when the runner restarts; transient doesn't.`;
     const messageIds = await telegram.send(message.chat.id, text5, {
       threadId,
       replyMarkup: {
         inline_keyboard: [
           SPAWN_LIFETIMES.map((lifetime) => ({
-            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === wrapper.spawnDefault ? " (default)" : ""}`,
+            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === runner.spawnDefault ? " (default)" : ""}`,
             callback_data: `sp:${choice}:${lifetime}`
           }))
         ]
       }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "sidecar" });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "switchboard" });
   }, "spawnCommand");
   const settingsChoices = /* @__PURE__ */ new Map();
   let nextSettingsChoice = 1;
@@ -71318,7 +71494,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         ]
       }
     });
-    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "sidecar" });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text: text5, by: "switchboard" });
   }, "settingsCommand");
   const onSettingsPress = /* @__PURE__ */ __name(async (press) => {
     const match = /^ss:(\d+):(save|cancel)$/.exec(press.data ?? "");
@@ -71368,7 +71544,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`/settings save failed: ${error2.message}`);
       text5 = `Not saved: ${error2.message}`;
     }
-    await sendText(chatId, text5, threadId, "sidecar");
+    await sendText(chatId, text5, threadId, "switchboard");
     return true;
   }, "onSettingsPress");
   const onSpawnPress = /* @__PURE__ */ __name(async (press) => {
@@ -71411,9 +71587,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       const result = await server.spawnForOwner(pending3.here, { ...pending3.spec, lifetime });
       await sendText(
         pending3.chatId,
-        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === void 0 ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.wrapper}'s wrapper.` : `Not spawned: ${result.reason}.`,
+        result.ok ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === void 0 ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.runner}'s runner.` : `Not spawned: ${result.reason}.`,
         pending3.threadId,
-        "sidecar"
+        "switchboard"
       );
     })().catch((error2) => log2(`/spawn failed: ${error2.message}`));
     return true;
@@ -71434,7 +71610,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     server: /* @__PURE__ */ __name(() => server, "server"),
     ownerId: bot.ownerId,
     statusThread: /* @__PURE__ */ __name(() => sessionTopics.status(), "statusThread"),
-    recordSent: /* @__PURE__ */ __name((sent) => recordSent({ ...sent, by: "sidecar" }), "recordSent"),
+    recordSent: /* @__PURE__ */ __name((sent) => recordSent({ ...sent, by: "switchboard" }), "recordSent"),
     log: log2
   });
   const onFrontDeskPress = /* @__PURE__ */ __name(async (press) => {
@@ -71497,14 +71673,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
     }
   }, "updateGeneralIntro");
-  const answerBySidecar = /* @__PURE__ */ __name(async (message, decision) => {
+  const answerBySwitchboard = /* @__PURE__ */ __name(async (message, decision) => {
     if (decision.action === "refuse") {
       events.info("message.refused", "refused a private message", {
         user_id: message.from?.id,
         username: message.from?.username,
         user_name: events.personName(senderName(message.from))
       });
-      await sendText(message.chat.id, REFUSAL, threadOf(message), "sidecar");
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "switchboard");
       return;
     }
     if (decision.action === "respond" && decision.app !== void 0) {
@@ -71608,7 +71784,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (decision.command === "status" && message.from?.id === bot.ownerId) {
       await statusBoard?.refresh();
     }
-  }, "answerBySidecar");
+  }, "answerBySwitchboard");
   const backlogs = /* @__PURE__ */ new Map();
   const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
   const holdStale = /* @__PURE__ */ __name((message, decision) => {
@@ -71635,7 +71811,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "holdStale");
   const flushStale = /* @__PURE__ */ __name(async (backlog) => {
     for (const { message, decision } of backlog.answers.values()) {
-      await answerBySidecar(message, decision);
+      await answerBySwitchboard(message, decision);
     }
     const { forwards } = backlog;
     const last = forwards.at(-1);
@@ -71649,7 +71825,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       count: forwards.length
     });
     if (server.attachedLabel === void 0) {
-      await sendText(chatId, NO_SESSION_REPLY, threadId, "sidecar");
+      await sendText(chatId, NO_SESSION_REPLY, threadId, "switchboard");
       return;
     }
     const times = forwards.map((message) => message.date * 1e3);
@@ -71669,7 +71845,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       newest: Math.max(...times),
       ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id)
     });
-    await sendText(chatId, staleNotice(forwards.length), threadId, "sidecar", {
+    await sendText(chatId, staleNotice(forwards.length), threadId, "switchboard", {
       silent: noticeSilent("offline-backlog", bot.quietNotices)
     });
   }, "flushStale");
@@ -71745,7 +71921,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     setupAnswered.set(from.id, now());
-    await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "sidecar");
+    await sendText(message.chat.id, setupReply(bot.name, from.id), void 0, "switchboard");
   }, "handleSetup");
   const incoming = /* @__PURE__ */ __name(async (message, text5, extra) => {
     const { chat, from } = message;
@@ -71854,7 +72030,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const noticePeerGuard = /* @__PURE__ */ __name(async (message, verdict) => {
     const chat = message.chat.title !== void 0 ? `"${message.chat.title}"` : "a group";
     try {
-      await sendText(bot.ownerId, peerGuardNotice(verdict, chat), void 0, "sidecar", {
+      await sendText(bot.ownerId, peerGuardNotice(verdict, chat), void 0, "switchboard", {
         silent: noticeSilent("peer-guard", bot.quietNotices)
       });
     } catch (error2) {
@@ -71871,7 +72047,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         replyMarkup: keyboard,
         threadId
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "switchboard" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the request");
@@ -71903,7 +72079,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         threadId: request.lastThreadId,
         messageIds,
         text: text5,
-        by: "sidecar"
+        by: "switchboard"
       });
     }, "replyToUser"),
     log: log2,
@@ -71925,7 +72101,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       const threadId = threadOf(message);
       try {
         if (chat.type === "private") {
-          await sendText(chat.id, text5, threadId, "sidecar");
+          await sendText(chat.id, text5, threadId, "switchboard");
           events.info("message.refused", "refused a private message", attributes);
         } else {
           const plan = await planEphemeral(chat.id, {
@@ -71942,7 +72118,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
               threadId,
               messageIds: ephemeralIds,
               text: text5,
-              by: "sidecar",
+              by: "switchboard",
               ephemeralTo: from.id
             });
             events.info("stranger.refused", "refused a stranger ephemerally", attributes);
@@ -72068,7 +72244,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           threadId: fromThread,
           messageIds: ids,
           text: text5,
-          by: "sidecar",
+          by: "switchboard",
           ...ephemeral !== void 0 && { ephemeralTo: from.id }
         });
       } catch (error2) {
@@ -72249,7 +72425,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     if (decision.action === "command" || decision.action === "respond") {
-      await answerBySidecar(message, decision);
+      await answerBySwitchboard(message, decision);
       return;
     }
     if (decision.action === "collect") {
@@ -72257,7 +72433,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     if (decision.action === "refuse") {
-      await answerBySidecar(message, decision);
+      await answerBySwitchboard(message, decision);
       return;
     }
     const { chat } = message;
@@ -72485,7 +72661,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             threadId: threadOfPress,
             messageIds: [sent.ephemeral_message_id],
             text: button.privateReply,
-            by: "sidecar",
+            by: "switchboard",
             ephemeralTo: press.from.id
           });
         }
@@ -72808,7 +72984,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     async (stopped) => {
       if (!server.draftStopped(stopped.chatId, stopped.draftId)) {
-        events.debug("draft.stop.ignored", "a Stop press under a draft no wrapper streams", {
+        events.debug("draft.stop.ignored", "a Stop press under a draft no runner streams", {
           chat_id: stopped.chatId,
           draft_id: stopped.draftId
         });
@@ -72910,7 +73086,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       threadId: post.threadId,
       messageIds: ids,
       text: text5?.text ?? "[welcome picture]",
-      by: post.by === "sidecar" ? "sidecar" : `welcome (${post.by})`,
+      by: post.by === "switchboard" ? "switchboard" : `welcome (${post.by})`,
       ephemeralTo: post.ephemeralTo
     });
     return ids;
@@ -72930,12 +73106,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         threadId: post.threadId,
         messageIds,
         text: post.text.text,
-        by: "sidecar",
+        by: "switchboard",
         ephemeralTo: post.ephemeralTo
       });
     }, "post"),
     tellOwner: /* @__PURE__ */ __name(async (text5) => {
-      await sendText(bot.ownerId, text5, void 0, "sidecar", {
+      await sendText(bot.ownerId, text5, void 0, "switchboard", {
         silent: noticeSilent("boost", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -72960,7 +73136,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           silent: true,
           replyMarkup: extensionKeyboard(extra)
         });
-        recordSent({ chatId, threadId, messageIds: messageIds2, text: text5.text, by: "sidecar" });
+        recordSent({ chatId, threadId, messageIds: messageIds2, text: text5.text, by: "switchboard" });
         return;
       }
       const messageIds = await telegram.send(chatId, text5.text, {
@@ -72968,7 +73144,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         entities: text5.entities,
         silent: true
       });
-      recordSent({ chatId, threadId, messageIds, text: text5.text, by: "sidecar" });
+      recordSent({ chatId, threadId, messageIds, text: text5.text, by: "switchboard" });
     }, "post"),
     now
   });
@@ -72998,13 +73174,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }, "push"),
       notify: /* @__PURE__ */ __name(async (target, text5) => {
         if (target === "owner") {
-          await sendText(bot.ownerId, text5, void 0, "sidecar", { silent: true });
+          await sendText(bot.ownerId, text5, void 0, "switchboard", { silent: true });
           return;
         }
         if (!store.canReplyTo(target, bot.ownerId)) {
           throw new Error("the bot may not post in that chat");
         }
-        await sendText(target, text5, void 0, "sidecar", { silent: true });
+        await sendText(target, text5, void 0, "switchboard", { silent: true });
       }, "notify"),
       get: /* @__PURE__ */ __name((appId) => {
         const app = apps?.get(appId);
@@ -73044,7 +73220,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           threadId: options.threadId,
           messageIds,
           text: formatted.text,
-          by: "sidecar"
+          by: "switchboard"
         });
         return messageIds;
       }, "send"),
@@ -73053,7 +73229,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           ...caption !== void 0 && { caption },
           silent: true
         });
-        recordSent({ chatId, threadId: void 0, messageIds, text: caption ?? "", by: "sidecar" });
+        recordSent({
+          chatId,
+          threadId: void 0,
+          messageIds,
+          text: caption ?? "",
+          by: "switchboard"
+        });
         return messageIds;
       }, "sendFile"),
       // A claimed document (a key the owner hands over): read through a private
@@ -73063,7 +73245,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         try {
           const file = path25.join(dir, "document");
           await telegram.downloadFile(fileId, file);
-          return await readFile13(file);
+          return await readFile14(file);
         } finally {
           await rm13(dir, { recursive: true, force: true });
         }
@@ -73160,7 +73342,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           threadId: link.threadId,
           messageIds: messageIds2,
           text: link.text,
-          by: "sidecar",
+          by: "switchboard",
           ephemeralTo: link.userId
         });
         return "ephemerally in the group";
@@ -73178,7 +73360,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       threadId,
       replyMarkup: privateMarkup
     });
-    recordSent({ chatId: link.userId, threadId, messageIds, text: text5, by: "sidecar" });
+    recordSent({ chatId: link.userId, threadId, messageIds, text: text5, by: "switchboard" });
     return link.chatId !== void 0 && link.chatId < 0 ? "in their private chat: the group can't take an ephemeral message now" : "in their private chat";
   }, "sendAppLink");
   if (bot.apps !== void 0 && bot.webhooks !== void 0) {
@@ -73207,7 +73389,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           threadId: post.threadId,
           messageIds,
           text: post.text,
-          by: "sidecar"
+          by: "switchboard"
         });
       }, "postShared"),
       botUsername: /* @__PURE__ */ __name(() => identity.username, "botUsername"),
@@ -73240,7 +73422,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         page: /* @__PURE__ */ __name((extension, pagePath) => extensions.appPage(extension, pagePath), "page")
       },
       notifyOwner: /* @__PURE__ */ __name(async (text5) => {
-        await sendText(bot.ownerId, text5, void 0, "sidecar", { silent: true });
+        await sendText(bot.ownerId, text5, void 0, "switchboard", { silent: true });
       }, "notifyOwner"),
       commandTaken: /* @__PURE__ */ __name((name) => Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name) ? "one of teleclaude's own commands" : bot.commands.has(name) ? "a command of the bot's configuration" : Object.hasOwn(server.attachedCommands, name) ? "a command of the session's project" : void 0, "commandTaken"),
       onCommandsChange: /* @__PURE__ */ __name(() => updateMenus(), "onCommandsChange"),
@@ -73847,7 +74029,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         threadId,
         silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices)
       });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "switchboard" });
       const [id] = messageIds;
       if (id === void 0) {
         throw new Error("Telegram returned no message for the notice");
@@ -73886,12 +74068,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     callAs: deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
     askOwner: /* @__PURE__ */ __name((action) => admin.request(void 0, action, sessionBy()), "askOwner"),
     sendLink: /* @__PURE__ */ __name(async (text5, button, url) => {
-      await sendText(bot.ownerId, text5, void 0, "sidecar", {
+      await sendText(bot.ownerId, text5, void 0, "switchboard", {
         buttons: [[{ text: button, url }]]
       });
     }, "sendLink"),
     tellOwner: /* @__PURE__ */ __name(async (text5) => {
-      await sendText(bot.ownerId, text5, void 0, "sidecar", {
+      await sendText(bot.ownerId, text5, void 0, "switchboard", {
         silent: noticeSilent("managed-bot", bot.quietNotices)
       });
     }, "tellOwner"),
@@ -73901,7 +74083,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     restartBot: deps.restartBot ?? (async (name) => {
       const environment = name.startsWith("test:") ? "test" : "production";
       const configName = name.replace(/^test:/, "");
-      await restartSidecar(botPaths(botFileKey(environment, configName)), {
+      await restartSwitchboard(botPaths(botFileKey(environment, configName)), {
         sessionId: `manager ${bot.name}`,
         reason: "its token was replaced"
       });
@@ -74032,7 +74214,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         silent: noticeSilent(notice, bot.quietNotices)
       });
       try {
-        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "sidecar" });
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "switchboard" });
       } catch (error2) {
         log2(`recording an alert failed: ${error2.message}`);
       }
@@ -74047,7 +74229,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       try {
         const own = store.ownMessage(bot.ownerId, { messageId });
         if (own !== void 0) {
-          store.recordEdit(own, text5, "sidecar");
+          store.recordEdit(own, text5, "switchboard");
         }
       } catch (error2) {
         log2(`recording an alert's edit failed: ${error2.message}`);
@@ -74105,7 +74287,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       if (messageId === void 0) {
         throw new Error("Telegram returned no message id");
       }
-      telemetry.sent("sidecar", 1);
+      telemetry.sent("switchboard", 1);
       return messageId;
     }, "send"),
     // In a private chat with topics, the board lives in the owner's Status topic.
@@ -74174,7 +74356,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     sendLine: /* @__PURE__ */ __name(async (text5) => {
       const threadId = await dmThreads.resolve(bot.ownerId, void 0);
       const messageIds = await telegram.send(bot.ownerId, text5, { silent: true, threadId });
-      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "sidecar" });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text5, by: "switchboard" });
     }, "sendLine"),
     now,
     disconnectedAfterMs: statusConfig.disconnectedAfterMs,
@@ -74187,11 +74369,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }
   const droppedAtStart = (() => {
     const latest = store.sessions.latest();
-    return latest !== void 0 && (latest.ended === void 0 || latest.ended === "dropped") ? `${latest.label} disconnected (the sidecar restarted).` : void 0;
+    return latest !== void 0 && (latest.ended === void 0 || latest.ended === "dropped") ? `${latest.label} disconnected (the switchboard restarted).` : void 0;
   })();
   store.sessions.dropOpen();
   let budgetAlertConfigured = bot.budgetAlert === true;
-  const server = new SidecarServer({
+  const server = new SwitchboardServer({
     ...bot.offline !== void 0 && { offlineRule: bot.offline },
     ...bot.roles !== void 0 && { roles: bot.roles },
     ...bot.dms !== void 0 && { dmSession: /* @__PURE__ */ __name((userId) => dmSession(bot.dms, userId), "dmSession") },
@@ -74208,8 +74390,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     health,
     messenger: {
       send: /* @__PURE__ */ __name(async (chatId, text5, threadId, from, extras) => {
-        if (from === "sidecar") {
-          return sendText(chatId, text5, threadId, "sidecar", extras);
+        if (from === "switchboard") {
+          return sendText(chatId, text5, threadId, "switchboard", extras);
         }
         const messageIds = await sendText(chatId, text5, threadId, sessionBy(extras?.via), extras);
         await answered(chatId);
@@ -74233,7 +74415,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           text5,
           threadId,
           target,
-          from === "sidecar" ? "sidecar" : sessionBy(extras?.via),
+          from === "switchboard" ? "switchboard" : sessionBy(extras?.via),
           extras
         );
         if (from === "session") {
@@ -74297,7 +74479,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         botId: identity.id,
         askOwner: /* @__PURE__ */ __name((grant) => admin.request(void 0, grant, sessionBy()), "askOwner"),
         tellOwner: /* @__PURE__ */ __name(async (text5) => {
-          await sendText(bot.ownerId, text5, void 0, "sidecar", {
+          await sendText(bot.ownerId, text5, void 0, "switchboard", {
             silent: noticeSilent("access-changed", bot.quietNotices)
           });
         }, "tellOwner"),
@@ -74363,15 +74545,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       get: /* @__PURE__ */ __name(() => store.settings.allWatchUnreadableTold(), "get"),
       set: /* @__PURE__ */ __name((chatIds) => store.settings.setAllWatchUnreadableTold(chatIds), "set")
     },
-    wrapperTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "wrapperTopic"),
+    runnerTopic: /* @__PURE__ */ __name((name) => dmTopics.named(name), "runnerTopic"),
     sessionTopics,
-    renameWrapperTopic: /* @__PURE__ */ __name(async (threadId, name) => {
+    renameRunnerTopic: /* @__PURE__ */ __name(async (threadId, name) => {
       await telegram.callApi("editForumTopic", {
         chat_id: bot.ownerId,
         message_thread_id: threadId,
         name
       });
-    }, "renameWrapperTopic"),
+    }, "renameRunnerTopic"),
     quietNotices: bot.quietNotices,
     budgetAlerts: /* @__PURE__ */ __name(() => {
       try {
@@ -74571,21 +74753,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return false;
       }
       await telegram.callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId });
-      log2(`deleted the owner's message ${messageId}: it held a secret for the wrapper`);
+      log2(`deleted the owner's message ${messageId}: it held a secret for the runner`);
       return true;
     }, "redactOwnerMessage"),
-    onWrapperCommandsChange: /* @__PURE__ */ __name((offered, session) => {
-      if (offered !== wrapperCommands.offered) {
+    onRunnerCommandsChange: /* @__PURE__ */ __name((offered, session) => {
+      if (offered !== runnerCommands.offered) {
         log2(
-          `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`
+          `menu: the runner's harness commands ${offered ? "added to" : "removed from"} the owner's`
         );
       }
-      if (JSON.stringify(session) !== JSON.stringify(wrapperCommands.session)) {
-        log2(`menu: ${session.length} h_ command(s) from wrapped sessions`);
+      if (JSON.stringify(session) !== JSON.stringify(runnerCommands.session)) {
+        log2(`menu: ${session.length} h_ command(s) from runner sessions`);
       }
-      wrapperCommands = { offered, session };
+      runnerCommands = { offered, session };
       updateMenus();
-    }, "onWrapperCommandsChange"),
+    }, "onRunnerCommandsChange"),
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
@@ -74670,7 +74852,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
   }
   await webhooks?.start();
-  statusBoard?.start(`Sidecar started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
+  statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   membership.backfill(store.groupsWithoutMembership()).catch((error2) => {
     log2(`learning group memberships failed: ${error2.message}`);
   });
@@ -74685,7 +74867,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       clearInterval(alertTimer);
       loopDelay.disable();
       for (const span of adminSpans.values()) {
-        span.fail("the sidecar stopped");
+        span.fail("the switchboard stopped");
         span.end();
       }
       adminSpans.clear();
@@ -74713,19 +74895,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
   };
 }
-__name(startSidecar, "startSidecar");
+__name(startSwitchboard, "startSwitchboard");
 var SETUP_REPLY_INTERVAL_MS = 60 * 1e3;
 function setupReply(botName2, userId) {
   return `Setup mode: your Telegram id is ${userId}.
-Set it as owner-id for the bot ${botName2} in ~/.config/teleclaude/config.yaml (then restart its sidecar). Until then this bot only tells people their id.`;
+Set it as owner-id for the bot ${botName2} in ~/.config/teleclaude/config.yaml (then restart its switchboard). Until then this bot only tells people their id.`;
 }
 __name(setupReply, "setupReply");
 function setupModeReason(botName2) {
-  return `${botName2} is in setup mode: it has no owner-id yet, so it only tells people their id. Message the bot privately to learn yours, set it as owner-id in the config, then restart the sidecar.`;
+  return `${botName2} is in setup mode: it has no owner-id yet, so it only tells people their id. Message the bot privately to learn yours, set it as owner-id in the config, then restart the switchboard.`;
 }
 __name(setupModeReason, "setupModeReason");
 
-// src/sidecar/main.ts
+// src/switchboard/main.ts
 var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
 var { values } = parseArgs({
   options: {
@@ -74739,7 +74921,7 @@ if (!values.foreground) {
   detachFromParent();
 }
 var botName = values.bot ?? "";
-var prefix = `sidecar[${botName}:${process.pid}]`;
+var prefix = `switchboard[${botName}:${process.pid}]`;
 var logger = new Logger({
   level: "info",
   sinks: [textSink((line) => process.stderr.write(line), prefix, "debug")]
@@ -74766,7 +74948,7 @@ function commandSdk() {
 __name(commandSdk, "commandSdk");
 async function main() {
   if (botName === "") {
-    log("usage: sidecar --bot <name> [--config <path>] [--idle-timeout <seconds>]");
+    log("usage: switchboard --bot <name> [--config <path>] [--idle-timeout <seconds>]");
     return 2;
   }
   const idleTimeoutS = Number(values["idle-timeout"] ?? DEFAULT_IDLE_TIMEOUT_S);
@@ -74787,7 +74969,7 @@ async function main() {
   }
   if (bot.remote !== void 0) {
     log(
-      `${botName} is a remote bot: its sidecar is ${bot.remote.ssh !== void 0 ? `on ${bot.remote.ssh.destination}, reached over ssh` : `another user's (${bot.remote.socket})`}`
+      `${botName} is a remote bot: its switchboard is ${bot.remote.ssh !== void 0 ? `on ${bot.remote.ssh.destination}, reached over ssh` : `another user's (${bot.remote.socket})`}`
     );
     return 2;
   }
@@ -74795,14 +74977,14 @@ async function main() {
   const sinks = [textSink((line) => process.stderr.write(line), prefix, "warn")];
   const dir = telemetry.dir ?? defaultTelemetryDir();
   const resource = resourceAttributes({
-    "service.name": "teleclaude-sidecar",
+    "service.name": "teleclaude-switchboard",
     "service.version": pluginVersion(),
     "service.instance.id": `${hostname2()}:${process.pid}`,
     "teleclaude.bot": bot.name,
     "telegram.environment": bot.environment,
     "process.pid": process.pid
   });
-  const scope2 = { name: "teleclaude.sidecar", version: pluginVersion() };
+  const scope2 = { name: "teleclaude.switchboard", version: pluginVersion() };
   const otlpFile = /* @__PURE__ */ __name((file) => {
     try {
       return new RotatingFile({ file, maxBytes: telemetry.logMaxBytes, keep: telemetry.logFiles });
@@ -74823,9 +75005,9 @@ async function main() {
     includeNames: telemetry.includeNames,
     secrets: [bot.token.reveal()],
     sinks
-  }).child("sidecar");
+  }).child("switchboard");
   log = logger.line;
-  logger.info("sidecar.start", "sidecar starting", { version: pluginVersion() });
+  logger.info("switchboard.start", "switchboard starting", { version: pluginVersion() });
   for (const warning of warningsFor(config, bot.name)) {
     logger.warn("config.unknown-key", warning);
   }
@@ -74834,7 +75016,7 @@ async function main() {
   }
   const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : void 0;
   const redactor = logger;
-  const metrics = new SidecarTelemetry({
+  const metrics = new SwitchboardTelemetry({
     tracer: new Tracer({
       enabled: tracesFile !== void 0,
       redact: /* @__PURE__ */ __name((text5) => redactor.redact(text5), "redact"),
@@ -74865,9 +75047,20 @@ async function main() {
   }
   await ensureRuntimeDir();
   const paths = botPaths(bot.fileKey);
+  try {
+    const replaced = await stopLegacySidecar(bot.name, paths);
+    if (replaced !== void 0) {
+      logger.info("switchboard.handover", replaced);
+    }
+  } catch (error2) {
+    logger.warn(
+      "switchboard.handover",
+      `could not stop the old sidecar: ${error2.message}`
+    );
+  }
   const lock = await acquireLock(paths.lock, { isServing: /* @__PURE__ */ __name(() => socketIsServing(paths.socket), "isServing") });
   if (lock === void 0) {
-    logger.info("sidecar.duplicate", "another sidecar serves this bot; exiting");
+    logger.info("switchboard.duplicate", "another switchboard serves this bot; exiting");
     return 0;
   }
   try {
@@ -74885,10 +75078,10 @@ async function main() {
       scope3 = void 0;
     }
     logger.info(
-      "sidecar.scope",
+      "switchboard.scope",
       scope3 === void 0 ? "running without a scope of its own" : `running in ${scope3}`
     );
-    const sidecar = await startSidecar({
+    const switchboard = await startSwitchboard({
       ...scope3 !== void 0 && { scope: scope3 },
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
@@ -74903,11 +75096,11 @@ async function main() {
         if (bot.share !== void 0) {
           return;
         }
-        logger.info("sidecar.idle", "no sessions; exiting");
+        logger.info("switchboard.idle", "no sessions; exiting");
         shutdown();
       }, "onIdle"),
       onShutdown: /* @__PURE__ */ __name((by, reason) => {
-        logger.info("sidecar.shutdown", "restart requested; exiting", {
+        logger.info("switchboard.shutdown", "restart requested; exiting", {
           by,
           ...reason !== void 0 && { reason }
         });
@@ -74917,11 +75110,11 @@ async function main() {
       logger: logger.child("app"),
       ...commandSdk() !== void 0 && { commandSdkPath: commandSdk() }
     });
-    logger.info("sidecar.serving", "serving the socket", { socket: paths.socket });
+    logger.info("switchboard.serving", "serving the socket", { socket: paths.socket });
     process.once("SIGTERM", () => shutdown());
     process.once("SIGINT", () => shutdown());
     await stopped;
-    await sidecar.stop();
+    await switchboard.stop();
     metrics.close();
     store.close();
     await rm14(paths.socket, { force: true });
@@ -74934,8 +75127,8 @@ __name(main, "main");
 main().then(
   (code) => process.exit(code),
   (error2) => {
-    logger.error("sidecar.fatal", `fatal: ${describeError(error2)}`);
+    logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);
   }
 );
-//# sourceMappingURL=sidecar.mjs.map
+//# sourceMappingURL=switchboard.mjs.map

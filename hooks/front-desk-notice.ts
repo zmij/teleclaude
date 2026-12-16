@@ -1,15 +1,15 @@
 /**
  * The front desk's notices (`front-desk-changed`) as the plugin hands them to
- * its session. The sidecar sends one the moment the role moves, but the
+ * its session. The switchboard sends one the moment the role moves, but the
  * session reads it only when it is idle: after the turn it is in, or after a
  * restart of its own. By then the role may have moved again (the session
  * that left came back and took it, say), and a notice that names the wrong
  * front desk only misleads. So the plugin keeps the latest notice per bot
  * while a turn runs and, as the notice's own turn starts (its `prompt.submit`
- * hook), asks the sidecar who holds the role now: a notice that is no longer
+ * hook), asks the switchboard who holds the role now: a notice that is no longer
  * true is dropped.
  *
- * Pure; the plugin asks the sidecar (`ctl sessions`) and submits the prompt.
+ * Pure; the plugin asks the switchboard (`ctl sessions`) and submits the prompt.
  */
 
 /** Who held the role, or holds it (the `front-desk` event's `from` and `to`). */
@@ -36,7 +36,7 @@ export interface ListedSession {
 
 /**
  * Why a notice is no longer true, given the sessions attached now (from the
- * sidecar), or undefined when it still is (or the sidecar could not say).
+ * switchboard), or undefined when it still is (or the switchboard could not say).
  *
  * - `front: true` says this session holds the role: stale when it does not.
  * - `front: false` says it does not, and names who does (`to`, none: nobody):

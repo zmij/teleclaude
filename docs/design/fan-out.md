@@ -247,29 +247,29 @@ In a watched group:
 
 ## Steps
 
-After the `pick` choosers land, since both touch routing in `src/sidecar/server.ts`.
+After the `pick` choosers land, since both touch routing in `src/switchboard/server.ts`.
 
 1. **Fan-out in the owner's private chat:** the parser (pure, its own module), recipients from the
    attachments and their limits, the recipients line, delivery with the context above (a fan-out
    envelope in the plugin, and the guidance in the `telegram` skill), the fan-out id on `send`, and
-   the loop guard. _Built:_ `src/sidecar/fan-out.ts` and `#fanOut` in `src/sidecar/server.ts`.
-   Each fan-out is kept once in the bot's store (`src/sidecar/fan-out-store.ts`, schema 51: where
+   the loop guard. _Built:_ `src/switchboard/fan-out.ts` and `#fanOut` in `src/switchboard/server.ts`.
+   Each fan-out is kept once in the bot's store (`src/switchboard/fan-out-store.ts`, schema 51: where
    the `@all` came from and who received it), for the bot's retention; answers naming it are
    posted as replies to the `@all`. A bare `@all` does nothing. Runner sessions get their copy as
    a teleclaude event on their bridge, like interactive ones.
 2. **Attribution:** the plugin reports the session's model; the italic prefix on the owner's
    private chat posts outside a session's own topic, and on group answers to the owner's `@all`.
    _Built:_ the plugin sends the model (`$.session.model()`) with `attach` and, when it changed,
-   with `session-model` at the start of a turn; `#attributionFor` in `src/sidecar/server.ts`
-   decides the line, `src/sidecar/attribution.ts` puts it in front of the post's parsed text as
+   with `session-model` at the start of a turn; `#attributionFor` in `src/switchboard/server.ts`
+   decides the line, `src/switchboard/attribution.ts` puts it in front of the post's parsed text as
    an italic entity (so every format comes out the same, with nothing to escape), on texts, media
    captions (not stickers) and edits of an attributed post. `reply` marks an `@all` answer, or a
    post where the session was handed a message since it last posted there. While a session has
    no own topic (the owner's chat has no session topics) its posts there get none. Group answers
    to the owner's `@all` are attributed too; they came with the group watch (step 5).
 3. **Multicast:** the `sessions` role filter and `session_send` to a role or a list of sessions.
-   _Built:_ `src/sidecar/multicast.ts` (the ids and the records, in memory for a week, at most
-   1000) and `#multicast` and `#multicastAnswer` in `src/sidecar/server.ts`. Recipients follow
+   _Built:_ `src/switchboard/multicast.ts` (the ids and the records, in memory for a week, at most
+   1000) and `#multicast` and `#multicastAnswer` in `src/switchboard/server.ts`. Recipients follow
    the fan-out rule (`fanOutRecipients`); the sender is excluded. Away and out-of-usage sessions
    were skipped at first; now the message is held for them (`hold: false` skips them): an away
    one gets it when it attaches again, an attached one out of usage once it has usage again.
@@ -278,10 +278,10 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    whatever its `to`, from its recipients only. The record keeps the roles named, for step 4.
 4. **Response policies:** `response:` on roles, `collect` (in memory) for `all` dispatch,
    `@all:<role>` and multicast to a role. _Built:_ `response: each|collect` on roles (`one` is
-   refused until step 6); `src/sidecar/collect.ts` (a collection: the answers in the order they
+   refused until step 6); `src/switchboard/collect.ts` (a collection: the answers in the order they
    came, passes, skips, late holders, the count line, each answer kept as text and entities with
    the attribution line in italics in front, and the reply split at Telegram's length without
-   cutting an entity); in `src/sidecar/server.ts`, `#fanOut` (one collect role
+   cutting an entity); in `src/switchboard/server.ts`, `#fanOut` (one collect role
    named), `#collectAll` (an `all` dispatch to two or more holders: the message becomes a fan-out,
    kept like an `@all`, so answers name it), the `send` and `send-media` handlers (an answer to a
    collected fan-out is kept; the first posts the reply, later ones edit it through
@@ -295,17 +295,17 @@ After the `pick` choosers land, since both touch routing in `src/sidecar/server.
    A multicast's `deadline` (1s to 24h; 5m by default when it is collected) is on its request,
    its result and each recipient's `session-message`.
 5. **The group watch:** the `watch.all` key and the `all_watch` tool. _Built:_ `watch: all:` in
-   `src/shared/config.ts` (group chat id → true; false leaves it off); `src/sidecar/all-watch.ts`
+   `src/shared/config.ts` (group chat id → true; false leaves it off); `src/switchboard/all-watch.ts`
    (the config's groups and the owner's changes over them, one row per group in the bot's store,
    schema 55, kept only where it differs from the config, so `remove` turns a configured group
    off and `add` turns it back on); the `all-watch` request (`list`, `add`, `remove`), owner-only
    through `OWNER_ONLY_REQUESTS`, changes from the attached session only. `#fanOutPrefix` in
-   `src/sidecar/server.ts` takes the owner's `@all` in a watched group; `src/sidecar/app.ts`
+   `src/switchboard/server.ts` takes the owner's `@all` in a watched group; `src/switchboard/app.ts`
    delivers the owner's unaddressed `@all` there (with privacy mode off) instead of ignoring it.
    The recipients line, the answers as replies to the `@all` with their attribution, and
    `collect` needed no change: they already go where the `@all` came from. Follow-ups: a reply to
-   the owner's `@all` addresses nobody by replying (`ownerFanOut` in `src/sidecar/routing.ts`'s
-   `Access`, from `FanOutStore.fromOwner`); `allWatchReport` in `src/sidecar/server.ts` marks the
+   the owner's `@all` addresses nobody by replying (`ownerFanOut` in `src/switchboard/routing.ts`'s
+   `Access`, from `FanOutStore.fromOwner`); `allWatchReport` in `src/switchboard/server.ts` marks the
    watched groups the bot can't read (`unreadable`, from the `readsGroups` option: getMe, else
    getChatMember), in the `all-watch` result and `status`, and tells the owner (notice kind
    `all-watch`, silent) of those not told yet, kept in `bot_settings`

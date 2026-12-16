@@ -24632,7 +24632,7 @@ function proofPath(socket, nonce) {
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) {
-    throw new Error("the sidecar sent an invalid challenge");
+    throw new Error("the switchboard sent an invalid challenge");
   }
   const file = proofPath(socket, nonce);
   const handle = await open(file, "wx", 384);
@@ -24677,7 +24677,7 @@ function shareDirProblems(facts, uid, gid, names = {}) {
   const problems = [];
   if (facts.uid !== uid) {
     problems.push(
-      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`
+      `belongs to another user (uid ${facts.uid}, not the switchboard's uid ${uid}; the switchboard's user must own it)`
     );
   }
   if (facts.gid !== gid) {
@@ -25522,6 +25522,7 @@ function parseConfigBody(text4, source, managed, options2) {
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -25534,11 +25535,11 @@ function parseConfigBody(text4, source, managed, options2) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "switchboard"
     ],
     source
   );
-  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope = root.switchboard === void 0 ? true : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -25565,6 +25566,7 @@ function parseConfigBody(text4, source, managed, options2) {
         const settings = withSettings(expectMap2(value, where), where, source, readSettings);
         const bot = settings.bot;
         const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -25572,14 +25574,16 @@ function parseConfigBody(text4, source, managed, options2) {
         }
         if (bot.remote !== void 0) {
           if (bot["api-key"] !== void 0) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
@@ -25609,7 +25613,7 @@ function parseConfigBody(text4, source, managed, options2) {
             "permission-relay",
             "permission-relay-timeout",
             "budget-alert",
-            "sidecar",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -25624,7 +25628,7 @@ function parseConfigBody(text4, source, managed, options2) {
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
             "roles",
             "instructions",
@@ -25703,7 +25707,7 @@ function parseConfigBody(text4, source, managed, options2) {
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const runner = bot.runner === void 0 || bot.runner === null ? void 0 : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -25809,14 +25813,14 @@ function parseConfigBody(text4, source, managed, options2) {
           ...!dmTopics && { dmTopics: false },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
-          ...wrapper !== void 0 && { wrapper },
+          ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope: bot.switchboard === void 0 ? defaultSwitchboardScope : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -25942,7 +25946,7 @@ function parseCommandEntries(value, where, options2 = {}) {
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
     const map = spec === null ? {} : expectMap2(spec, at);
@@ -26341,7 +26345,7 @@ function remoteBot(environment, name, remote, extra = {}) {
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -26354,11 +26358,11 @@ function remoteBot(environment, name, remote, extra = {}) {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.runner !== void 0 && { runner: extra.runner },
     ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
@@ -26417,7 +26421,7 @@ function withRemoteFromEnv(config, env = process.env) {
   };
 }
 __name(withRemoteFromEnv, "withRemoteFromEnv");
-function parseSidecar(value, base, where) {
+function parseSwitchboard(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
@@ -26428,7 +26432,7 @@ function parseSidecar(value, base, where) {
   }
   return map.scope;
 }
-__name(parseSidecar, "parseSidecar");
+__name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function githubAccessOf(legacy, extensions, where) {
   const section = extensions?.find((entry) => entry.name === "github");
@@ -27976,8 +27980,22 @@ function resolvePath(value, where, baseDir) {
   return path3.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var WRAPPER_PROGRESS = ["none", "line", "each"];
-var DEFAULT_WRAPPER_STALL = {
+var RENAMED_KEYS = {
+  sidecar: "switchboard",
+  wrapper: "runner"
+};
+function refuseRenamedKeys(map, keys, where) {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
+      );
+    }
+  }
+}
+__name(refuseRenamedKeys, "refuseRenamedKeys");
+var RUNNER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
   quick: 2 * 6e4,
@@ -28176,17 +28194,17 @@ function parseRolePick(value, where, baseDir) {
   };
 }
 __name(parseRolePick, "parseRolePick");
-function parseWrapperStall(value, where) {
+function parseRunnerStall(value, where) {
   if (value === false) {
     return false;
   }
   if (value === true || value === void 0 || value === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap2(value, where);
   const keys = ["model", "tool", "quick", "background"];
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== void 0) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -28194,13 +28212,13 @@ function parseWrapperStall(value, where) {
   }
   return out;
 }
-__name(parseWrapperStall, "parseWrapperStall");
-function parseWrapper(value, where) {
+__name(parseRunnerStall, "parseRunnerStall");
+function parseRunner(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -28210,10 +28228,10 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
-__name(parseWrapper, "parseWrapper");
+__name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -29515,7 +29533,7 @@ function harnessOf(env) {
 }
 __name(harnessOf, "harnessOf");
 function modeOf(env) {
-  if (env.TELECLAUDE_WRAPPED === "1") {
+  if (env.TELECLAUDE_RUNNER === "1") {
     return "headless";
   }
   if (env.CLAUDE_CODE_ENVIRONMENT_KIND === "bridge") {
@@ -30069,7 +30087,7 @@ function parseServerMessage(value) {
   if (message.type === "event" && message.event !== null && typeof message.event === "object") {
     return value;
   }
-  throw new ProtocolError("unknown message from sidecar");
+  throw new ProtocolError("unknown message from switchboard");
 }
 __name(parseServerMessage, "parseServerMessage");
 var MAX_DRAFT_ID = 2 ** 31 - 1;
@@ -30233,20 +30251,20 @@ __name(optionalInteger2, "optionalInteger");
 var SESSION_FEATURES = ["hand-offs"];
 
 // src/shared/client.ts
-var SidecarError = class extends Error {
+var SwitchboardError = class extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
   code;
   static {
-    __name(this, "SidecarError");
+    __name(this, "SwitchboardError");
   }
-  name = "SidecarError";
+  name = "SwitchboardError";
 };
-var SidecarConnection = class _SidecarConnection {
+var SwitchboardConnection = class _SwitchboardConnection {
   static {
-    __name(this, "SidecarConnection");
+    __name(this, "SwitchboardConnection");
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -30274,9 +30292,9 @@ var SidecarConnection = class _SidecarConnection {
     socket.on("error", this.#onError);
     socket.on("close", this.#onSocketClose);
   }
-  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  /** A connection over a stream that already reaches a switchboard (an SSH relay's stdio). */
   static fromStream(stream) {
-    return new _SidecarConnection(stream);
+    return new _SwitchboardConnection(stream);
   }
   /**
    * Hands the underlying stream over (to relay it, #225 step 13): this
@@ -30293,21 +30311,21 @@ var SidecarConnection = class _SidecarConnection {
     this.#closed = true;
     return this.#socket;
   }
-  /** Connects to a sidecar socket; rejects if nothing is listening there. */
+  /** Connects to a switchboard socket; rejects if nothing is listening there. */
   static connect(socketPath) {
     return new Promise((resolve, reject) => {
       const socket = connect(socketPath);
       socket.once("connect", () => {
         socket.off("error", reject);
-        resolve(new _SidecarConnection(socket));
+        resolve(new _SwitchboardConnection(socket));
       });
       socket.once("error", reject);
     });
   }
-  /** Sends a request and resolves with the sidecar's reply, or rejects with a {@link SidecarError}. */
+  /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
     if (this.#closed) {
-      return Promise.reject(new Error("connection to the sidecar is closed"));
+      return Promise.reject(new Error("connection to the switchboard is closed"));
     }
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
@@ -30315,7 +30333,7 @@ var SidecarConnection = class _SidecarConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the sidecar pushes (to a registered bridge). */
+  /** Listens for events the switchboard pushes (to a registered bridge). */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -30395,7 +30413,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
-        ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
@@ -30404,7 +30422,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.botSettings !== void 0 && { botSettings: message.botSettings }
       });
     } else {
-      pending.reject(new SidecarError(message.error, message.message));
+      pending.reject(new SwitchboardError(message.error, message.message));
     }
   }
   #onClose() {
@@ -30413,7 +30431,7 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#closed = true;
     for (const { reject } of this.#pending.values()) {
-      reject(new Error("connection to the sidecar closed"));
+      reject(new Error("connection to the switchboard closed"));
     }
     this.#pending.clear();
     for (const listener of this.#closeListeners) {
@@ -30462,7 +30480,7 @@ async function uploadFile(connection, sessionId, file) {
         ...upload === void 0 ? { name: path5.basename(file) } : { upload }
       });
       if (reply.transfer === void 0) {
-        throw new Error("the sidecar did not take the upload");
+        throw new Error("the switchboard did not take the upload");
       }
       upload = reply.transfer.id;
       offset += bytesRead;
@@ -30481,7 +30499,7 @@ async function fetchDownload(connection, sessionId, transfer, dir, name) {
     for (; ; ) {
       const reply = await connection.request({ type: "fetch", sessionId, transfer, offset });
       if (reply.chunk === void 0) {
-        throw new Error("the sidecar sent no contents");
+        throw new Error("the switchboard sent no contents");
       }
       const bytes2 = Buffer.from(reply.chunk.data, "base64");
       await handle.write(bytes2, 0, bytes2.length, offset);
@@ -30573,7 +30591,7 @@ async function fetchHandOff(connection, sessionId, handOff, inbox) {
           offset
         });
         if (reply.chunk === void 0) {
-          throw new Error("the sidecar sent no contents");
+          throw new Error("the switchboard sent no contents");
         }
         const bytes2 = Buffer.from(reply.chunk.data, "base64");
         await handle.write(bytes2, 0, bytes2.length, offset);
@@ -30612,7 +30630,7 @@ import path8 from "node:path";
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
 import path6 from "node:path";
-var SCOPE_PREFIX = "teleclaude-sidecar-";
+var SCOPE_PREFIX = "teleclaude-switchboard-";
 function escapeUnitName(text4) {
   let out = "";
   const bytes2 = Buffer.from(text4, "utf8");
@@ -30630,10 +30648,10 @@ function escapeUnitName(text4) {
   return out;
 }
 __name(escapeUnitName, "escapeUnitName");
-function sidecarScopeUnit(bot) {
+function switchboardScopeUnit(bot) {
   return `${SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
 }
-__name(sidecarScopeUnit, "sidecarScopeUnit");
+__name(switchboardScopeUnit, "switchboardScopeUnit");
 var realHost = /* @__PURE__ */ __name(() => ({
   platform: process.platform,
   env: process.env,
@@ -30765,7 +30783,7 @@ __name(shouldUpgrade, "shouldUpgrade");
 
 // src/shared/doctor.ts
 var REQUIRED_NODE_MAJOR = 24;
-var BUNDLES = ["sidecar.mjs", "bridge.mjs", "ctl.mjs"];
+var BUNDLES = ["switchboard.mjs", "bridge.mjs", "ctl.mjs"];
 var STALE_START_MS = 7 * 24 * 60 * 60 * 1e3;
 var RANK = { pass: 0, warn: 1, fail: 2 };
 async function runDoctor(deps) {
@@ -30803,7 +30821,7 @@ async function runDoctor(deps) {
         checks.push(...await checkRemote(bot, deps));
         continue;
       }
-      checks.push(...await checkSidecar(bot, deps));
+      checks.push(...await checkSwitchboard(bot, deps));
       const venv = bot.transcribe?.kind === "managed" ? bot.transcribe.venv : void 0;
       if (bot.transcribe !== void 0 && (venv === void 0 || !venvs.has(venv))) {
         if (venv !== void 0) {
@@ -31030,7 +31048,7 @@ async function checkTelemetryDir(dir, uid) {
     return {
       name: "telemetry folder",
       status: "fail",
-      detail: `${dir} is not writable: the sidecar can't write its logs`,
+      detail: `${dir} is not writable: the switchboard can't write its logs`,
       hint: `chmod u+w ${dir}, or set telemetry: dir: to another folder`
     };
   }
@@ -31088,12 +31106,12 @@ async function checkStartupLog(file, now) {
 }
 __name(checkStartupLog, "checkStartupLog");
 function checkScope(bot, status, deps) {
-  const name = "sidecar scope";
+  const name = "switchboard scope";
   if (status.scope !== void 0) {
     return { name, status: "pass", bot: bot.name, detail: `runs in ${status.scope}` };
   }
-  if (!bot.sidecarScope) {
-    return { name, status: "pass", bot: bot.name, detail: "n/a: sidecar.scope is off" };
+  if (!bot.switchboardScope) {
+    return { name, status: "pass", bot: bot.name, detail: "n/a: switchboard.scope is off" };
   }
   if (!(deps.canUseScope ?? canUseScope)()) {
     return { name, status: "pass", bot: bot.name, detail: "n/a: no systemd user session here" };
@@ -31102,7 +31120,7 @@ function checkScope(bot, status, deps) {
     name,
     status: "warn",
     bot: bot.name,
-    detail: `started directly, not in ${sidecarScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
+    detail: `started directly, not in ${switchboardScopeUnit(bot.name)}: it dies with the service or terminal that started it`,
     hint: `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} if it falls back again`
   };
 }
@@ -31122,17 +31140,17 @@ function checkTargets(bot, status) {
   };
 }
 __name(checkTargets, "checkTargets");
-async function checkSidecar(bot, deps) {
+async function checkSwitchboard(bot, deps) {
   let answers;
   try {
     answers = await deps.ask(bot);
   } catch (error) {
     return [
       {
-        name: "sidecar",
+        name: "switchboard",
         status: "fail",
         bot: bot.name,
-        detail: `the sidecar did not answer: ${redact(error.message)}`,
+        detail: `the switchboard did not answer: ${redact(error.message)}`,
         hint: `/teleclaude restart ${bot.name}`
       }
     ];
@@ -31140,7 +31158,7 @@ async function checkSidecar(bot, deps) {
   if (answers === void 0) {
     return [
       {
-        name: "sidecar",
+        name: "switchboard",
         status: "pass",
         bot: bot.name,
         detail: "not running (it starts when a session connects; Telegram not checked)"
@@ -31156,7 +31174,7 @@ async function checkSidecar(bot, deps) {
     const polling = status?.polling === false ? "not polling" : "polling";
     const heard = status?.lastUpdateAt !== void 0 ? `; last update ${shortAge(deps.now() - status.lastUpdateAt)} ago` : "";
     checks.push({
-      name: "sidecar",
+      name: "switchboard",
       status: verdict,
       bot: bot.name,
       detail: problems.length === 0 ? `running, ${polling}${heard}` : `${health.status}: ${problems.map((check) => `${check.name}: ${redact(check.detail)}`).join("; ")}`,
@@ -31183,8 +31201,8 @@ async function checkSidecar(bot, deps) {
     });
     const installed = buildLabel(deps.build);
     checks.push(
-      running === installed ? { name: "sidecar build", status: "pass", bot: bot.name, detail: `runs ${running}` } : {
-        name: "sidecar build",
+      running === installed ? { name: "switchboard build", status: "pass", bot: bot.name, detail: `runs ${running}` } : {
+        name: "switchboard build",
         status: "warn",
         bot: bot.name,
         detail: `runs ${running}, not the installed ${installed}`,
@@ -31214,7 +31232,7 @@ async function checkSidecar(bot, deps) {
   }
   return checks;
 }
-__name(checkSidecar, "checkSidecar");
+__name(checkSwitchboard, "checkSwitchboard");
 async function checkShare(bot, deps) {
   const share = bot.share;
   if (share === void 0) {
@@ -31269,7 +31287,7 @@ async function checkShare(bot, deps) {
       name,
       status: "warn",
       bot: bot.name,
-      detail: `${dir} is ready, but the sidecar is not running: other users can't start it`,
+      detail: `${dir} is ready, but the switchboard is not running: other users can't start it`,
       hint: "start a session on the bot, or run it as a service (docs/running-as-a-service.md)"
     });
   } else if (answers.status.sharedSocket !== share.socket) {
@@ -31278,8 +31296,8 @@ async function checkShare(bot, deps) {
       name,
       status: "fail",
       bot: bot.name,
-      detail: why !== void 0 ? `shared socket not open: ${why} (the sidecar tries again every minute)` : "the running sidecar does not listen on the shared socket",
-      hint: why !== void 0 ? "fix what it names; the sidecar opens the socket by itself within a minute" : `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`
+      detail: why !== void 0 ? `shared socket not open: ${why} (the switchboard tries again every minute)` : "the running switchboard does not listen on the shared socket",
+      hint: why !== void 0 ? "fix what it names; the switchboard opens the socket by itself within a minute" : `/teleclaude restart ${bot.name}, then /teleclaude logs ${bot.name} for share.failed`
     });
   } else {
     checks.push({
@@ -31300,7 +31318,7 @@ async function checkRemote(bot, deps) {
   if (socket === void 0) {
     return [];
   }
-  const name = "remote sidecar";
+  const name = "remote switchboard";
   const canConnect = deps.share?.canConnect ?? ((at) => access2(at, constants2.W_OK).then(
     () => true,
     () => false
@@ -31312,8 +31330,8 @@ async function checkRemote(bot, deps) {
         name,
         status: "fail",
         bot: bot.name,
-        detail: exists ? `${socket} is there, but this user may not connect to it` : `there is no ${socket}: the sidecar is not running, or its folder is closed to this user`,
-        hint: exists ? "the sidecar's owner adds this user to the bot's share group (then log in again)" : "ask the sidecar's owner to start it; check this user is in the share group (id -Gn)"
+        detail: exists ? `${socket} is there, but this user may not connect to it` : `there is no ${socket}: the switchboard is not running, or its folder is closed to this user`,
+        hint: exists ? "the switchboard's owner adds this user to the bot's share group (then log in again)" : "ask the switchboard's owner to start it; check this user is in the share group (id -Gn)"
       }
     ];
   }
@@ -31326,8 +31344,8 @@ async function checkRemote(bot, deps) {
         name,
         status: "fail",
         bot: bot.name,
-        detail: `the sidecar refused this user: ${redact(error.message)}`,
-        hint: "the sidecar's owner checks share.users in the bot's config"
+        detail: `the switchboard refused this user: ${redact(error.message)}`,
+        hint: "the switchboard's owner checks share.users in the bot's config"
       }
     ];
   }
@@ -31338,7 +31356,7 @@ async function checkRemote(bot, deps) {
         status: "fail",
         bot: bot.name,
         detail: `nothing answers on ${socket}`,
-        hint: "ask the sidecar's owner to start it"
+        hint: "ask the switchboard's owner to start it"
       }
     ];
   }
@@ -31355,8 +31373,8 @@ async function checkRemote(bot, deps) {
 }
 __name(checkRemote, "checkRemote");
 async function checkSsh(bot, ssh, deps) {
-  const name = "remote sidecar";
-  const hint = `check that \`ssh ${ssh.destination}\` logs in without a prompt (a key, or ssh-agent) and that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the sidecar's host says how)`;
+  const name = "remote switchboard";
+  const hint = `check that \`ssh ${ssh.destination}\` logs in without a prompt (a key, or ssh-agent) and that \`${relayCommand(ssh, bot.name)}\` runs there (teleclaude share on the switchboard's host says how)`;
   let answers;
   try {
     answers = await deps.ask(bot);
@@ -31655,9 +31673,9 @@ var RestartError = class extends Error {
   }
   name = "RestartError";
 };
-async function restartSidecar(target, deps) {
+async function restartSwitchboard(target, deps) {
   const timeoutMs = deps.timeoutMs ?? 1e4;
-  const connect2 = deps.connect ?? ((socket) => SidecarConnection.connect(socket));
+  const connect2 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -31703,12 +31721,12 @@ async function restartSidecar(target, deps) {
   kill(pid, "SIGTERM");
   if (!await waitForExit()) {
     throw new RestartError(
-      `the sidecar (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
+      `the switchboard (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
     );
   }
   return { stopped: "signalled", pid, reason };
 }
-__name(restartSidecar, "restartSidecar");
+__name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
   const text4 = await readFile5(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text4.trim(), 10);
@@ -31725,8 +31743,8 @@ function ownProcessAlive(pid) {
 }
 __name(ownProcessAlive, "ownProcessAlive");
 
-// src/shared/sidecar.ts
-import { rm as rm4 } from "node:fs/promises";
+// src/shared/switchboard.ts
+import { appendFile, rm as rm4 } from "node:fs/promises";
 
 // src/shared/ssh-relay.ts
 import { spawn } from "node:child_process";
@@ -31764,19 +31782,19 @@ async function connectOverSsh(ssh, bot, deps = {}) {
       child.kill();
     }
   });
-  const connection = SidecarConnection.fromStream(stream);
+  const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
     await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
   } catch (error) {
     connection.close();
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       throw error;
     }
     const code = await Promise.race([exited, delay(2e3).then(() => void 0)]);
     const why = errors.trim().split("\n").filter(Boolean).slice(-3).join("; ");
     throw new Error(
-      `ssh ${ssh.destination} could not reach the sidecar${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
+      `ssh ${ssh.destination} could not reach the switchboard${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
     );
   }
   return connection;
@@ -31787,7 +31805,7 @@ function delay(ms) {
 }
 __name(delay, "delay");
 
-// src/shared/sidecar.ts
+// src/shared/switchboard.ts
 async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -31818,7 +31836,7 @@ async function connectToBot(bot, deps = {}) {
     return connectOverSsh(bot.remote.ssh, bot.name, deps);
   }
   const socket = targetPaths(bot).socket;
-  const connection = await SidecarConnection.connect(socket);
+  const connection = await SwitchboardConnection.connect(socket);
   if (bot.remote !== void 0) {
     try {
       await proveUser(connection, socket, deps.relay === true);
@@ -31834,7 +31852,7 @@ async function proveUser(connection, socket, relay = false) {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === void 0) {
-    throw new Error("the sidecar sent no challenge");
+    throw new Error("the switchboard sent no challenge");
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
@@ -31844,7 +31862,7 @@ async function proveUser(connection, socket, relay = false) {
       ...relay && { relay: true }
     });
     if (principal === void 0) {
-      throw new Error("the sidecar did not say who this is");
+      throw new Error("the switchboard did not say who this is");
     }
     return principal.user;
   } finally {
@@ -32027,7 +32045,7 @@ import { mkdir as mkdir5, readdir as readdir2, readFile as readFile7, realpath a
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// src/sidecar/lock.ts
+// src/switchboard/lock.ts
 import { open as open3, readFile as readFile6, stat as stat4, unlink } from "node:fs/promises";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -32591,7 +32609,7 @@ function formatUsage(report) {
 }
 __name(formatUsage, "formatUsage");
 
-// src/sidecar/health.ts
+// src/switchboard/health.ts
 var LONG_POLL_SECONDS = 30;
 var HEARTBEAT_STALE_MS = (2 * LONG_POLL_SECONDS + 15) * 1e3;
 var ERROR_WINDOW_MS = 5 * 60 * 1e3;
@@ -32601,7 +32619,7 @@ function healthExitCode(status) {
 }
 __name(healthExitCode, "healthExitCode");
 
-// src/sidecar/session-store.ts
+// src/switchboard/session-store.ts
 import { DatabaseSync } from "node:sqlite";
 function toRecord(row) {
   return {
@@ -32650,26 +32668,26 @@ function readResumable(file, sessionId, identity) {
 }
 __name(readResumable, "readResumable");
 
-// src/sidecar/store.ts
+// src/switchboard/store.ts
 import { homedir as homedir4 } from "node:os";
 import path12 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
-// src/sidecar/telegram.ts
+// src/switchboard/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
 
-// src/sidecar/media.ts
+// src/switchboard/media.ts
 var MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 var MAX_UPLOAD_BYTES2 = 50 * 1024 * 1024;
 
-// src/sidecar/unrecognised.ts
+// src/switchboard/unrecognised.ts
 var UNRECOGNISED_WINDOW_MS = 60 * 60 * 1e3;
 
-// src/sidecar/dm-topics.ts
+// src/switchboard/dm-topics.ts
 var TOPICS_ENABLED_TTL_MS = 10 * 6e4;
 var CREATE_RETRY_MS = 10 * 6e4;
 
-// src/sidecar/watch-store.ts
+// src/switchboard/watch-store.ts
 var WATCH_DROPPED_SCHEMA = `
   CREATE TABLE IF NOT EXISTS watch_dropped (
     source   TEXT NOT NULL,
@@ -32679,10 +32697,10 @@ var WATCH_DROPPED_SCHEMA = `
   );
 `;
 
-// src/sidecar/usage-store.ts
+// src/switchboard/usage-store.ts
 var DAY_MS3 = 24 * 60 * 60 * 1e3;
 
-// src/sidecar/store.ts
+// src/switchboard/store.ts
 function dataDir(env = process.env) {
   const base = env.XDG_DATA_HOME || path12.join(homedir4(), ".local", "share");
   return path12.join(base, "teleclaude");
@@ -32831,10 +32849,10 @@ var options = {
   deadline: { type: "string" },
   // hand-off: the hand-off a session-message named (its files; fetched here from another host).
   "hand-off": { type: "string" },
-  // spawn: the wrapped session whose wrapper starts it, where it runs (same, root, an
+  // spawn: the runner session whose runner starts it, where it runs (same, root, an
   // absolute path, or extension: --extension names it and --folder-spec gives its spec as JSON)
   // and whether it is revived (persistent or transient); --name, --roles and --model too.
-  wrapper: { type: "string" },
+  runner: { type: "string" },
   folder: { type: "string" },
   "folder-spec": { type: "string" },
   lifetime: { type: "string" },
@@ -33049,7 +33067,7 @@ async function request(verb, sessionId) {
         ...values["was-front"] === true && { wasFront: true },
         ...values.leads !== void 0 && values.leads !== "" && { leads: parseRoleList(values.leads) },
         ...values.model !== void 0 && values.model !== "" && { model: values.model },
-        // What this build's plugin does with the sidecar's events (it receives hand-offs).
+        // What this build's plugin does with the switchboard's events (it receives hand-offs).
         features: [...SESSION_FEATURES]
       };
     case "session-model":
@@ -33568,7 +33586,7 @@ async function request(verb, sessionId) {
       return {
         type: "spawn",
         sessionId,
-        ...values.wrapper !== void 0 && { wrapper: values.wrapper },
+        ...values.runner !== void 0 && { runner: values.runner },
         spec: parseSpawnSpec({
           folder,
           ...values.name !== void 0 && { name: values.name },
@@ -33835,7 +33853,7 @@ async function transcription(action) {
   }
   if (bot.remote !== void 0) {
     throw new Error(
-      `${bot.name}'s sidecar is another user's: its transcription is theirs to set up`
+      `${bot.name}'s switchboard is another user's: its transcription is theirs to set up`
     );
   }
   const settings = bot.transcribe;
@@ -33952,7 +33970,7 @@ async function resumableBots(sessionId) {
   return found;
 }
 __name(resumableBots, "resumableBots");
-async function askSidecar(bot) {
+async function askSwitchboard(bot) {
   let connection;
   try {
     connection = await connectToBot(bot);
@@ -33989,7 +34007,7 @@ async function askSidecar(bot) {
     connection.close();
   }
 }
-__name(askSidecar, "askSidecar");
+__name(askSwitchboard, "askSwitchboard");
 async function doctor() {
   const uid = process.getuid?.();
   const report = await runDoctor({
@@ -34001,7 +34019,7 @@ async function doctor() {
     dataDir: dataDir(),
     telemetryDir: /* @__PURE__ */ __name((bot) => bot.telemetry.dir ?? defaultTelemetryDir(), "telemetryDir"),
     startupLog: path13.join(homedir5(), ".local", "state", "teleclaude", "plugin-start.log"),
-    ask: askSidecar,
+    ask: askSwitchboard,
     transcription: /* @__PURE__ */ __name((bot) => envStatus(bot.transcribe), "transcription"),
     now: Date.now,
     ...uid !== void 0 && { uid },
@@ -34049,12 +34067,14 @@ async function main() {
         ok: false,
         bot: target2.bot.name,
         error: "restart-failed",
-        message: target2.bot.remote.ssh !== void 0 ? `${target2.bot.name}'s sidecar runs on another host (${target2.bot.remote.ssh.destination}): restart it there` : `${target2.bot.name}'s sidecar is another user's: only they restart it`
+        message: target2.bot.remote.ssh !== void 0 ? `${target2.bot.name}'s switchboard runs on another host (${target2.bot.remote.ssh.destination}): restart it there` : `${target2.bot.name}'s switchboard is another user's: only they restart it`
       });
       return 1;
     }
     try {
-      const outcome = await restartSidecar(target2.paths, { sessionId: values.session || "ctl" });
+      const outcome = await restartSwitchboard(target2.paths, {
+        sessionId: values.session || "ctl"
+      });
       print({ ok: true, bot: target2.bot.name, ...outcome });
       return 0;
     } catch (error) {
@@ -34098,7 +34118,7 @@ async function main() {
   try {
     connection = await connectToBot(target.bot);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       print({ ok: false, error: error.code, message: error.message });
       return 1;
     }
@@ -34122,7 +34142,7 @@ async function main() {
         running: false,
         health: {
           status: "down",
-          checks: [{ name: "sidecar", status: "down", detail: "no sidecar is running" }]
+          checks: [{ name: "switchboard", status: "down", detail: "no switchboard is running" }]
         }
       });
       return healthExitCode("down");
@@ -34130,7 +34150,7 @@ async function main() {
     print({
       ok: false,
       error: "not-running",
-      message: `no sidecar is running for bot ${target.bot.name}; is the session's bridge up?`
+      message: `no switchboard is running for bot ${target.bot.name}; is the session's bridge up?`
     });
     return 1;
   }
@@ -34145,7 +34165,7 @@ async function main() {
     try {
       reply = await connection.request(body);
     } catch (error) {
-      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" || !(error instanceof SidecarError) || error.code !== "not-shared") {
+      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" || !(error instanceof SwitchboardError) || error.code !== "not-shared") {
         throw error;
       }
       body = await asContents(connection, original, false);
@@ -34211,7 +34231,7 @@ async function main() {
     });
     return reply.health === void 0 ? 0 : healthExitCode(reply.health.status);
   } catch (error) {
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       print({ ok: false, error: error.code, message: error.message });
       return 1;
     }

@@ -46,10 +46,10 @@ function connect(input = process.stdin, output = process.stdout) {
     lines.on("close", () => {
       closed = true;
       if (invocation === void 0) {
-        rejectClient(new Error("no call came from the sidecar (is this run by teleclaude?)"));
+        rejectClient(new Error("no call came from the switchboard (is this run by teleclaude?)"));
       }
       for (const entry of waiting.values()) {
-        entry.reject(new CallFailed("the sidecar closed the connection"));
+        entry.reject(new CallFailed("the switchboard closed the connection"));
       }
       waiting.clear();
     });

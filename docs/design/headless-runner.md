@@ -73,7 +73,7 @@ service instead of `claude`:
    session to the bot exactly as in an interactive session; from then on Telegram messages reach
    the session the way they do today (the plugin submits them between turns).
 3. Reads stdout to the end (closing it early can stop background commands), keeps the session id
-   from the `system/init` event in `~/.local/state/teleclaude/wrapper-<project>.json`, and logs
+   from the `system/init` event in `~/.local/state/teleclaude/runner-<project>.json`, and logs
    events at debug level without message text.
 4. **Supervises:** when `claude` exits, starts it again with `--resume <id>` after a back-off
    (5 s, doubling to 5 min), and writes `/teleclaude connect` again: a resumed `-p` session
@@ -118,7 +118,7 @@ owner's private chat becomes the session's terminal:
 | owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                         |
 
 **How it is built** (phase 2, first part). The runner links to the bot's switchboard as a client of
-its own and sends `wrap` with the session's id once claude reports it. From then on, while that
+its own and sends `runner` with the session's id once claude reports it. From then on, while that
 session is attached, the switchboard routes the owner's own private-chat messages (in the session's
 topic, when the chat has topics) to the runner's connection instead of the session's bridge, so
 nothing arrives twice; everything else still goes to the bridge, and when the runner's connection
@@ -148,7 +148,7 @@ by the owner only, matched to that turn and that message, repeated on each edit 
 the keyboard drops it) and taken off when the turn ends. With `none` there is no progress message
 to carry it, by the owner's choice; `/stop` remains. The runner may always draft in the owner's chat; the bot's
 `stream-drafts` setting is for plugin sessions. Where drafts don't work (an older API, an error),
-the runner falls back to "typing…" for the rest of the turn; `--no-drafts` or `wrapper: drafts:
+the runner falls back to "typing…" for the rest of the turn; `--no-drafts` or `runner: drafts:
 false` turns them off. Markdown list items ("- ", "* ") become "• ", since Telegram has no lists.
 
 **API errors.** claude reports a failed API call as an assistant message with an `error` kind
@@ -220,7 +220,7 @@ they change, so a crash or a kill leaves them too.
   - There is no timeout: the question waits. Another restart asks again and takes the earlier
     question's buttons off.
 
-  The connection dot comes back with the link: the `wrap` request sets 🟢. Question and permission messages
+  The connection dot comes back with the link: the `runner` request sets 🟢. Question and permission messages
   of the cut turn keep their buttons; a press under them is ignored.
 
 **Updates.** The runner runs from a plugin version's folder
@@ -232,9 +232,9 @@ entry point, a user install over a project one. When that isn't the folder it ru
 until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM and runs the new
 version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
 PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
-resumes the session, links again, and posts a silent "↻ The wrapper updated itself: 0.1.143 →
+resumes the session, links again, and posts a silent "↻ The runner updated itself: 0.1.143 →
 0.1.144". Only a runner running from Claude Code's plugin cache follows updates; one started from
-a checkout or a copy says so in its log and stays. `--no-updates` or `wrapper: updates: false`
+a checkout or a copy says so in its log and stays. `--no-updates` or `runner: updates: false`
 turns it off.
 
 **Stall checks.** A turn can hang: the API stops answering mid-response, or a command never ends.
@@ -269,7 +269,7 @@ in a silent message with the owner's buttons, and the progress line's head shows
 - **⏳ Keep waiting**: not told again about this one.
 
 When the stall ends by itself, the message says so ("✓ ▶️ pnpm test finished after 12 m") and
-loses its buttons; so it does when the turn ends. `wrapper: stall:` sets the thresholds, `stall:
+loses its buttons; so it does when the turn ends. `runner: stall:` sets the thresholds, `stall:
 false` turns the checks off, and `--stall-model`, `--stall-tool` and `--no-stall-checks` override
 the config for one run.
 
@@ -278,14 +278,14 @@ runner config's first, else the project's), and that bot's owner chat is the ter
 session itself can attach to any number of bots: the runner writes a `/teleclaude connect <bot>`
 for each bot in the runner config, its own first; on the others it is an ordinary attached
 session. Planned ([#287](https://github.com/zmij/teleclaude/issues/287), the owner's decision): every attached bot's owner chat becomes a
-terminal too, one runner link per bot, each with its bot's `wrapper:` settings; a permission
+terminal too, one runner link per bot, each with its bot's `runner:` settings; a permission
 prompt goes to all of them and the first answer decides. Several sessions sharing one bot (a topic each) came with
 [#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
 `--role <role>` (repeatable) sets the roles on the runner's own bot, the runner config the ones
 on each bot; they reach the plugin in `TELECLAUDE_ROLES` (`bot=role,role;bot=role`), which it
 sends on attach to each bot as roles given at launch ([roles](roles.md)).
 
-**The runner config** (`src/wrapper/wrapper-config.ts`): `--config <path>`, or `.teleclaude.yaml`
+**The runner config** (`src/runner/runner-config.ts`): `--config <path>`, or `.teleclaude.yaml`
 in the launch folder when there is one, holds the session's folder, extra folders, the harness and
 its settings (plugins, settings as a file or inline, allowed and denied tools), the model and its
 effort, the `/h_` entries the owner's menu offers (`commands`, [below](#harness-commands)), and the bots with the session's roles on each ([roles: runner config](roles.md#runner-config); the
@@ -311,7 +311,7 @@ Relation to what exists:
   prompt tool (`--permission-prompt-tool stdio`: claude writes a `can_use_tool` control request
   on stdout, for permissions and for AskUserQuestion alike, and reads the answer as a
   `control_response` on stdin; an interrupt makes it send `control_cancel_request`), so there is
-  one place that asks; the plugin's relay stands aside when `TELECLAUDE_WRAPPED` is set.
+  one place that asks; the plugin's relay stands aside when `TELECLAUDE_RUNNER` is set.
   Interactive sessions keep the plugin's relay. The switchboard routes presses under the runner's
   messages to the runner only, and only the owner's.
 - **The switchboard stays the only thing that talks to Telegram.** The runner is a switchboard client like
@@ -333,7 +333,7 @@ Security:
 ## Harness commands
 
 The owner's harness commands, in the session's own chat or topic ([#220](https://github.com/zmij/teleclaude/issues/220);
-`src/wrapper/harness-commands.ts`, `src/wrapper/plugin-menu.ts`). None of them reaches the model,
+`src/runner/harness-commands.ts`, `src/runner/plugin-menu.ts`). None of them reaches the model,
 but the `/h_` commands below, which are Claude Code's own commands and the session's skills.
 
 - **`/reload-plugins` and `/reload-skills`** are Claude Code's own, and they work in a headless
@@ -364,11 +364,11 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   [list]`, `/plugin marketplace add <source>` (one word, never an option), `/plugin marketplace
   remove <name>`, `/plugin marketplace update [name|all]`. Adding a marketplace takes a typed
   source, so it has no button.
-- **The `/` menu:** the runner says on `wrap` that it takes these commands (`harness: true`), and
+- **The `/` menu:** the runner says on `runner` that it takes these commands (`harness: true`), and
   while one such runner is linked the switchboard adds `/plugin`, `/reload_plugins` and
   `/reload_skills` to the command menu of the owner's private chat (`BotCommandScopeChat`), after
   the other commands and never in place of a command of the same name (the bot's, the attached
-  session's project's or teleclaude's own). The switchboard holds the list (`WRAPPER_COMMANDS` in
+  session's project's or teleclaude's own). The switchboard holds the list (`RUNNER_COMMANDS` in
   `src/shared/protocol.ts`), so a runner can't put other words in the menu; they leave it when the
   last such runner disconnects. The menu is the chat's: in a chat with topics they show in every
   topic, and only the runner session's topic takes them.
@@ -398,7 +398,7 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   owner's own press in Telegram, which reaches it only through the switchboard's owner-only buttons:
   the same kind of human approval the permission relay gives a tool call. So the runner runs its
   `claude plugin …` calls as the owner's tool, not as something inside the session
-  (`src/wrapper/plugin-cli.ts`): their environment leaves out the variables Claude Code puts in a
+  (`src/runner/plugin-cli.ts`): their environment leaves out the variables Claude Code puts in a
   session's shell (`SESSION_MARKERS`). Claude Code 2.1.341 sets `CLAUDECODE=1` and
   `CLAUDE_CODE_CHILD_SESSION` there (the binary names the latter when it ignores an offer "started
   from a Claude Code session's shell (CLAUDE_CODE_CHILD_SESSION is set in its environment)"), and
@@ -432,11 +432,11 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   with it, and the menu names the options left unset and points to the plugin's Options button.
   Another button stops it too. While an option waits, the owner's next message without a command
   is its value and never reaches claude. A sensitive one's message is deleted at
-  once (`wrap-redact`: the switchboard blanks its text in the store, then deletes it from Telegram;
+  once (`runner-redact`: the switchboard blanks its text in the store, then deletes it from Telegram;
   only the session's runner, only the owner's messages in its chat or topic), and the value goes
   only to the CLI's stdin: never logged, shown or kept. A plugin's page has Options (when `claude
   plugin list --json` says `hasUserConfig`) to see and change them.
-- **Claude Code's commands and skills as `/h_<name>`** (`src/wrapper/session-commands.ts`). One
+- **Claude Code's commands and skills as `/h_<name>`** (`src/runner/session-commands.ts`). One
   flat command namespace would hold the bot's commands, the runner's and Claude Code's, so Claude
   Code's take the `h_` prefix: `/h_<name> [args]` from the owner, in the session's own chat or
   topic, is written to claude as `/<name> [args]`. A menu name is `h_` and the name lowercased,
@@ -456,7 +456,7 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   `/reload-plugins` or `/reload-skills`, the runner asks again. The `/plugin` command isn't in a
   headless session's list (it is interactive), which is why the runner has its own.
 - **The runner's twins:** where the runner handles a Claude Code command itself
-  (`reload-plugins`, `reload-skills`, `plugin`, `plugins`; `WRAPPER_TWINS`), its `h_` twin is
+  (`reload-plugins`, `reload-skills`, `plugin`, `plugins`; `RUNNER_TWINS`), its `h_` twin is
   never listed, and typed, it is the runner's command with the same arguments (`/h_plugin list`
   is `/plugin list`; arguments the runner's command doesn't take get its usage), whether or not
   claude lists it: never a pass-through. `/plans` (custody) is the runner's own and no Claude
@@ -469,15 +469,15 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   listed or not. A listed name the session doesn't have, one that collides, one too long, or a
   runner's twin is left out, and the runner logs it once per name (`CommandTable.leftOut`); the
   config is checked at start for names that could never be entries (a `/`, a space, too long).
-- **The `h_` menu:** the runner sends the list (`wrap-commands`: one-line descriptions, cut at
+- **The `h_` menu:** the runner sends the list (`runner-commands`: one-line descriptions, cut at
   100 characters) once linked, again after a reconnect and whenever it changes. The switchboard takes
   it only from the session's own runner on its own connection, one that takes the harness commands
-  (`wrap` with `harness`), checks each name (`h_` and up to 30 of `a-z0-9_`) and description (one
+  (`runner` with `harness`), checks each name (`h_` and up to 30 of `a-z0-9_`) and description (one
   line, 1 to 256 characters), at most 100, and lists them in the owner's private chat's menu after
   the runner's harness commands, never in place of a command of the same name; with several
   runners, each name once, in the order they linked. Telegram's menu holds 100 commands: what
-  doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`wrapperMenu` in
-  `src/sidecar/app.ts`). They leave the menu with their runner.
+  doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`runnerMenu` in
+  `src/switchboard/app.ts`). They leave the menu with their runner.
 
 ## Phases
 

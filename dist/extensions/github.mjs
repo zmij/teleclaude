@@ -10291,6 +10291,7 @@ function parseConfigBody(text3, source, managed, options) {
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -10303,11 +10304,11 @@ function parseConfigBody(text3, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "switchboard"
     ],
     source
   );
-  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope = root.switchboard === void 0 ? true : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -10334,6 +10335,7 @@ function parseConfigBody(text3, source, managed, options) {
         const settings = withSettings(expectMap2(value2, where), where, source, readSettings);
         const bot = settings.bot;
         const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -10341,14 +10343,16 @@ function parseConfigBody(text3, source, managed, options) {
         }
         if (bot.remote !== void 0) {
           if (bot["api-key"] !== void 0) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
@@ -10378,7 +10382,7 @@ function parseConfigBody(text3, source, managed, options) {
             "permission-relay",
             "permission-relay-timeout",
             "budget-alert",
-            "sidecar",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -10393,7 +10397,7 @@ function parseConfigBody(text3, source, managed, options) {
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
             "roles",
             "instructions",
@@ -10472,7 +10476,7 @@ function parseConfigBody(text3, source, managed, options) {
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const runner = bot.runner === void 0 || bot.runner === null ? void 0 : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -10578,14 +10582,14 @@ function parseConfigBody(text3, source, managed, options) {
           ...!dmTopics && { dmTopics: false },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
-          ...wrapper !== void 0 && { wrapper },
+          ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope: bot.switchboard === void 0 ? defaultSwitchboardScope : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -10666,7 +10670,7 @@ function parseCommandEntries(value2, where, options = {}) {
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
     const map = spec === null ? {} : expectMap2(spec, at);
@@ -11065,7 +11069,7 @@ function remoteBot(environment, name, remote, extra = {}) {
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -11078,11 +11082,11 @@ function remoteBot(environment, name, remote, extra = {}) {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.runner !== void 0 && { runner: extra.runner },
     ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
@@ -11113,7 +11117,7 @@ function parseFacts(value2, where) {
   };
 }
 __name(parseFacts, "parseFacts");
-function parseSidecar(value2, base, where) {
+function parseSwitchboard(value2, base, where) {
   const map = expectMap2(value2, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
@@ -11124,7 +11128,7 @@ function parseSidecar(value2, base, where) {
   }
   return map.scope;
 }
-__name(parseSidecar, "parseSidecar");
+__name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function githubAccessOf(legacy, extensions, where) {
   const section = extensions?.find((entry) => entry.name === "github");
@@ -12672,8 +12676,22 @@ function resolvePath(value2, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var WRAPPER_PROGRESS = ["none", "line", "each"];
-var DEFAULT_WRAPPER_STALL = {
+var RENAMED_KEYS = {
+  sidecar: "switchboard",
+  wrapper: "runner"
+};
+function refuseRenamedKeys(map, keys, where) {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
+      );
+    }
+  }
+}
+__name(refuseRenamedKeys, "refuseRenamedKeys");
+var RUNNER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
   quick: 2 * 6e4,
@@ -12872,17 +12890,17 @@ function parseRolePick(value2, where, baseDir) {
   };
 }
 __name(parseRolePick, "parseRolePick");
-function parseWrapperStall(value2, where) {
+function parseRunnerStall(value2, where) {
   if (value2 === false) {
     return false;
   }
   if (value2 === true || value2 === void 0 || value2 === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap2(value2, where);
   const keys = ["model", "tool", "quick", "background"];
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== void 0) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -12890,13 +12908,13 @@ function parseWrapperStall(value2, where) {
   }
   return out;
 }
-__name(parseWrapperStall, "parseWrapperStall");
-function parseWrapper(value2, where) {
+__name(parseRunnerStall, "parseRunnerStall");
+function parseRunner(value2, where) {
   const map = expectMap2(value2, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -12906,10 +12924,10 @@ function parseWrapper(value2, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
-__name(parseWrapper, "parseWrapper");
+__name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -14074,7 +14092,7 @@ var AppCreator = class {
     }
     return started;
   }
-  /** Where a flow is; undefined for a flow this sidecar doesn't know. */
+  /** Where a flow is; undefined for a flow this switchboard doesn't know. */
   state(id) {
     return this.#flows.get(id)?.status;
   }
@@ -14103,7 +14121,7 @@ var AppCreator = class {
       }
     ];
   }
-  /** Stops every flow (the sidecar stops). */
+  /** Stops every flow (the switchboard stops). */
   stop() {
     for (const flow of this.#flows.values()) {
       this.#end(flow);
@@ -14375,7 +14393,7 @@ var AppCreator = class {
       ...files.webhookSecretFile === void 0 ? [] : [
         files.edit?.webhookSecret === "set" ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.` : files.edit?.webhookSecret === "kept" ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.` : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`
       ],
-      files.edit !== void 0 ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's sidecar to load it.` : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
+      files.edit !== void 0 ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's switchboard to load it.` : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
       repos.length === 0 ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on." : `Install it on the bot's repositories, none of which it is on yet: ${repos.join(", ")}.`,
       ...foreign.length === 0 ? [] : [
         `A private App installs only on its owner's account: ${foreign.join(", ")} belong to others (make the App public on GitHub, or create one there).`
@@ -14610,7 +14628,7 @@ ${CREATE_HELP}`;
       if ("flow" in asked) {
         const state = creator.state(asked.flow);
         if (state === void 0) {
-          return { text: `no flow ${asked.flow} on this sidecar`, error: true };
+          return { text: `no flow ${asked.flow} on this switchboard`, error: true };
         }
         return { text: describeFlow(state), data: { ...state } };
       }
@@ -14636,7 +14654,7 @@ Flow ${flow.flow}: call again with flow to see how it went.`,
     }, "handle")
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's sidecar must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell."
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell."
   );
 }
 __name(registerAppCreation, "registerAppCreation");
@@ -14647,7 +14665,7 @@ function describeFlow(state) {
     case "working":
       return "GitHub sent the App back: saving it";
     case "created":
-      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's sidecar to load it.`;
+      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's switchboard to load it.`;
     case "failed":
       return `failed: ${state.error}`;
     case "expired":

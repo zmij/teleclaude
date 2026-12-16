@@ -4,7 +4,7 @@ Status: steps 2 and 3 built (the custodian, `custody.yaml`, the runner's launch 
 switching; see [Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
-[Open questions](#open-questions). Builds on [the runner](headless-wrapper.md),
+[Open questions](#open-questions). Builds on [the runner](headless-runner.md),
 [spawning](spawning.md), [Codex models](../codex.md) and the
 [budget fact](session-metadata.md#the-budget).
 
@@ -84,7 +84,7 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   ([#12829](https://github.com/anthropics/claude-code/issues/12829)); undocumented by Anthropic.
   They come with model requests, so they work for any token that can make them.
 - **`rate_limit_event`:** a headless session reports them in its stream, and the runner already
-  reads it (`src/wrapper/conversion.ts`): `status` (`allowed`, `allowed_warning`, `rejected`),
+  reads it (`src/runner/conversion.ts`): `status` (`allowed`, `allowed_warning`, `rejected`),
   `rateLimitType`, `utilization`, `resetsAt`, `isUsingOverage`, and `unifiedWindows` with each
   window's utilisation, reset and status.
 - **Tried with a real `setup-token` (2026-12-16):**
@@ -167,7 +167,7 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 - **Account details** in `/status` and `claude auth status`: no e-mail or plan.
 - **The bridge's budget poll** (`claude -p "/usage"` per config folder): no windows with the token;
   under custody the plan's facts replace it ([below](#usage-and-limits)).
-- Nothing in the runner (`src/wrapper/`) reads the account or uses Remote Control or connectors.
+- Nothing in the runner (`src/runner/`) reads the account or uses Remote Control or connectors.
 
 ## The model
 

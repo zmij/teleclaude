@@ -8998,7 +8998,7 @@ function proofPath(socket, nonce) {
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) {
-    throw new Error("the sidecar sent an invalid challenge");
+    throw new Error("the switchboard sent an invalid challenge");
   }
   const file = proofPath(socket, nonce);
   const handle = await open(file, "wx", 384);
@@ -9638,6 +9638,7 @@ function parseConfigBody(text3, source, managed, options) {
       `${source}: github: moved to each bot's extensions.github.apps (the bot's GitHub Apps; see docs/github-tokens.md)`
     );
   }
+  refuseRenamedKeys(root, ["sidecar"], source);
   rejectUnknownKeys(
     root,
     [
@@ -9650,11 +9651,11 @@ function parseConfigBody(text3, source, managed, options) {
       "transcribe",
       "confirm",
       "telemetry",
-      "sidecar"
+      "switchboard"
     ],
     source
   );
-  const defaultSidecarScope = root.sidecar === void 0 ? true : parseSidecar(root.sidecar, true, `${source}: sidecar`);
+  const defaultSwitchboardScope = root.switchboard === void 0 ? true : parseSwitchboard(root.switchboard, true, `${source}: switchboard`);
   const defaultTelemetry = root.telemetry === void 0 ? DEFAULT_TELEMETRY : parseTelemetry(root.telemetry, DEFAULT_TELEMETRY, `${source}: telemetry`);
   const defaultConfirm = root.confirm === void 0 ? "destructive" : parseConfirm(root.confirm, `${source}: confirm`);
   const defaultStaleAfterMs = root["stale-after"] === void 0 ? DEFAULT_STALE_AFTER_MS : parseStaleAfter(root["stale-after"], `${source}: stale-after`);
@@ -9681,6 +9682,7 @@ function parseConfigBody(text3, source, managed, options) {
         const settings = withSettings(expectMap2(value, where), where, source, readSettings);
         const bot = settings.bot;
         const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
+        refuseRenamedKeys(bot, ["sidecar", "wrapper"], where);
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -9688,14 +9690,16 @@ function parseConfigBody(text3, source, managed, options) {
         }
         if (bot.remote !== void 0) {
           if (bot["api-key"] !== void 0) {
-            throw new ConfigError(`${where}: a remote bot has no api-key; its sidecar holds it`);
+            throw new ConfigError(
+              `${where}: a remote bot has no api-key; its switchboard holds it`
+            );
           }
-          rejectUnknownKeys(bot, ["remote", "wrapper", "facts"], where);
+          rejectUnknownKeys(bot, ["remote", "runner", "facts"], where);
           const remoteFacts = parseFacts(bot.facts, `${where}.facts`);
           bots.set(
             canonical,
             remoteBot(environment, name, parseRemote(bot.remote, `${where}.remote`), {
-              ...bot.wrapper !== void 0 && bot.wrapper !== null && { wrapper: parseWrapper(bot.wrapper, `${where}.wrapper`) },
+              ...bot.runner !== void 0 && bot.runner !== null && { runner: parseRunner(bot.runner, `${where}.runner`) },
               ...remoteFacts !== void 0 && { facts: remoteFacts }
             })
           );
@@ -9725,7 +9729,7 @@ function parseConfigBody(text3, source, managed, options) {
             "permission-relay",
             "permission-relay-timeout",
             "budget-alert",
-            "sidecar",
+            "switchboard",
             "alerts",
             "tags",
             "peers",
@@ -9740,7 +9744,7 @@ function parseConfigBody(text3, source, managed, options) {
             "apps",
             "github",
             "inline",
-            "wrapper",
+            "runner",
             "share",
             "roles",
             "instructions",
@@ -9819,7 +9823,7 @@ function parseConfigBody(text3, source, managed, options) {
         if (typeof streamDrafts !== "boolean") {
           throw new ConfigError(`${where}: stream-drafts must be true or false`);
         }
-        const wrapper = bot.wrapper === void 0 || bot.wrapper === null ? void 0 : parseWrapper(bot.wrapper, `${where}.wrapper`);
+        const runner = bot.runner === void 0 || bot.runner === null ? void 0 : parseRunner(bot.runner, `${where}.runner`);
         const facts = parseFacts(bot.facts, `${where}.facts`);
         const sessionInstructions = parseInstructionsSource(
           { instructions: bot.instructions, "instructions-file": bot["instructions-file"] },
@@ -9925,14 +9929,14 @@ function parseConfigBody(text3, source, managed, options) {
           ...!dmTopics && { dmTopics: false },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
-          ...wrapper !== void 0 && { wrapper },
+          ...runner !== void 0 && { runner },
           ...facts !== void 0 && { facts },
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
           ...budgetAlert && { budgetAlert: true },
-          // A bot's own sidecar section overrides the top-level one.
-          sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
+          // A bot's own switchboard section overrides the top-level one.
+          switchboardScope: bot.switchboard === void 0 ? defaultSwitchboardScope : parseSwitchboard(bot.switchboard, defaultSwitchboardScope, `${where}.switchboard`),
           alerts,
           tags,
           peers,
@@ -10058,7 +10062,7 @@ function parseCommandEntries(value, where, options = {}) {
     }
     if (isReservedCommand(name)) {
       throw new ConfigError(
-        `${at}: /${name} is one of teleclaude's own commands, which the sidecar answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
+        `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
     const map = spec === null ? {} : expectMap2(spec, at);
@@ -10133,7 +10137,7 @@ function parseCommandEntries(value, where, options = {}) {
   return commands;
 }
 __name(parseCommandEntries, "parseCommandEntries");
-function checkHandlerFiles(dir, run2, at) {
+function checkHandlerFiles(dir, run3, at) {
   let info;
   try {
     info = statSync(dir);
@@ -10143,10 +10147,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path2.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run3 !== "string" || run3.trim() === "" || path2.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path2.join(dir, run2.trim());
+  const file = path2.join(dir, run3.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -10156,7 +10160,7 @@ function checkHandlerFiles(dir, run2, at) {
   if (!isFile) {
     throw new ConfigError(`${at}.run: ${file} is not a file`);
   }
-  return run2.trim();
+  return run3.trim();
 }
 __name(checkHandlerFiles, "checkHandlerFiles");
 function checkHandlerArgs(args, at) {
@@ -10197,7 +10201,7 @@ function parseCodeCommand(map, at, baseDir) {
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
-  const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = {
@@ -10234,7 +10238,7 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run: run2, args },
+    handler: { type: "code", dir, run: run3, args },
     access,
     limits,
     ...dialog !== void 0 && { dialog }
@@ -10262,7 +10266,7 @@ function checkCodeSpec(value, at) {
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
-  const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
+  const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap2(map.limits, `${at}.limits`);
@@ -10273,7 +10277,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run: run2, args },
+    handler: { type: "code", dir: handler.dir, run: run3, args },
     access,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
@@ -10457,7 +10461,7 @@ function remoteBot(environment, name, remote, extra = {}) {
     environment,
     configName: name,
     fileKey: botFileKey(environment, name),
-    // No token: the sidecar holds it, and nothing here talks to Telegram.
+    // No token: the switchboard holds it, and nothing here talks to Telegram.
     token: new Secret(""),
     ownerId: 0,
     setupMode: false,
@@ -10470,11 +10474,11 @@ function remoteBot(environment, name, remote, extra = {}) {
     quietNotices: true,
     permissionRelay: false,
     permissionRelayTimeoutMs: DEFAULT_PERMISSION_RELAY_TIMEOUT_MS,
-    sidecarScope: false,
+    switchboardScope: false,
     alerts: DEFAULT_ALERTS,
     tags: [],
     remote,
-    ...extra.wrapper !== void 0 && { wrapper: extra.wrapper },
+    ...extra.runner !== void 0 && { runner: extra.runner },
     ...extra.facts !== void 0 && { facts: extra.facts }
   };
 }
@@ -10533,7 +10537,7 @@ function withRemoteFromEnv(config, env = process.env) {
   };
 }
 __name(withRemoteFromEnv, "withRemoteFromEnv");
-function parseSidecar(value, base, where) {
+function parseSwitchboard(value, base, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["scope"], where);
   if (map.scope === void 0) {
@@ -10544,7 +10548,7 @@ function parseSidecar(value, base, where) {
   }
   return map.scope;
 }
-__name(parseSidecar, "parseSidecar");
+__name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function githubAccessOf(legacy, extensions, where) {
   const section = extensions?.find((entry) => entry.name === "github");
@@ -12092,8 +12096,22 @@ function resolvePath(value, where, baseDir) {
   return path2.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
-var WRAPPER_PROGRESS = ["none", "line", "each"];
-var DEFAULT_WRAPPER_STALL = {
+var RENAMED_KEYS = {
+  sidecar: "switchboard",
+  wrapper: "runner"
+};
+function refuseRenamedKeys(map, keys, where) {
+  for (const key of keys) {
+    if (Object.hasOwn(map, key)) {
+      throw new ConfigError(
+        `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
+      );
+    }
+  }
+}
+__name(refuseRenamedKeys, "refuseRenamedKeys");
+var RUNNER_PROGRESS = ["none", "line", "each"];
+var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
   quick: 2 * 6e4,
@@ -12292,17 +12310,17 @@ function parseRolePick(value, where, baseDir) {
   };
 }
 __name(parseRolePick, "parseRolePick");
-function parseWrapperStall(value, where) {
+function parseRunnerStall(value, where) {
   if (value === false) {
     return false;
   }
   if (value === true || value === void 0 || value === null) {
-    return { ...DEFAULT_WRAPPER_STALL };
+    return { ...DEFAULT_RUNNER_STALL };
   }
   const map = expectMap2(value, where);
   const keys = ["model", "tool", "quick", "background"];
   rejectUnknownKeys(map, [...keys], where);
-  const out = { ...DEFAULT_WRAPPER_STALL };
+  const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
     if (map[key] !== void 0) {
       out[key] = parseShortDuration(map[key], `${where}.${key}`);
@@ -12310,13 +12328,13 @@ function parseWrapperStall(value, where) {
   }
   return out;
 }
-__name(parseWrapperStall, "parseWrapperStall");
-function parseWrapper(value, where) {
+__name(parseRunnerStall, "parseRunnerStall");
+function parseRunner(value, where) {
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
   const progress = map.progress ?? "line";
-  if (typeof progress !== "string" || !WRAPPER_PROGRESS.includes(progress)) {
-    throw new ConfigError(`${where}.progress must be one of ${WRAPPER_PROGRESS.join(", ")}`);
+  if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
+    throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -12326,10 +12344,10 @@ function parseWrapper(value, where) {
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseWrapperStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
-__name(parseWrapper, "parseWrapper");
+__name(parseRunner, "parseRunner");
 var SECRET_BOT_KEYS = ["api-key", "webhooks", "github"];
 function readSettingsFile(file) {
   return readFileSync(file, "utf8");
@@ -12791,26 +12809,26 @@ function parseServerMessage(value) {
   if (message.type === "event" && message.event !== null && typeof message.event === "object") {
     return value;
   }
-  throw new ProtocolError("unknown message from sidecar");
+  throw new ProtocolError("unknown message from switchboard");
 }
 __name(parseServerMessage, "parseServerMessage");
 var MAX_DRAFT_ID = 2 ** 31 - 1;
 
 // src/shared/client.ts
-var SidecarError = class extends Error {
+var SwitchboardError = class extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
   code;
   static {
-    __name(this, "SidecarError");
+    __name(this, "SwitchboardError");
   }
-  name = "SidecarError";
+  name = "SwitchboardError";
 };
-var SidecarConnection = class _SidecarConnection {
+var SwitchboardConnection = class _SwitchboardConnection {
   static {
-    __name(this, "SidecarConnection");
+    __name(this, "SwitchboardConnection");
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -12838,9 +12856,9 @@ var SidecarConnection = class _SidecarConnection {
     socket.on("error", this.#onError);
     socket.on("close", this.#onSocketClose);
   }
-  /** A connection over a stream that already reaches a sidecar (an SSH relay's stdio). */
+  /** A connection over a stream that already reaches a switchboard (an SSH relay's stdio). */
   static fromStream(stream) {
-    return new _SidecarConnection(stream);
+    return new _SwitchboardConnection(stream);
   }
   /**
    * Hands the underlying stream over (to relay it, #225 step 13): this
@@ -12857,21 +12875,21 @@ var SidecarConnection = class _SidecarConnection {
     this.#closed = true;
     return this.#socket;
   }
-  /** Connects to a sidecar socket; rejects if nothing is listening there. */
+  /** Connects to a switchboard socket; rejects if nothing is listening there. */
   static connect(socketPath) {
     return new Promise((resolve, reject) => {
       const socket = connect(socketPath);
       socket.once("connect", () => {
         socket.off("error", reject);
-        resolve(new _SidecarConnection(socket));
+        resolve(new _SwitchboardConnection(socket));
       });
       socket.once("error", reject);
     });
   }
-  /** Sends a request and resolves with the sidecar's reply, or rejects with a {@link SidecarError}. */
+  /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
     if (this.#closed) {
-      return Promise.reject(new Error("connection to the sidecar is closed"));
+      return Promise.reject(new Error("connection to the switchboard is closed"));
     }
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
@@ -12879,7 +12897,7 @@ var SidecarConnection = class _SidecarConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the sidecar pushes (to a registered bridge). */
+  /** Listens for events the switchboard pushes (to a registered bridge). */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -12959,7 +12977,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
-        ...message.wrap !== void 0 && { wrap: message.wrap },
+        ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
         ...message.principal !== void 0 && { principal: message.principal },
@@ -12968,7 +12986,7 @@ var SidecarConnection = class _SidecarConnection {
         ...message.botSettings !== void 0 && { botSettings: message.botSettings }
       });
     } else {
-      pending.reject(new SidecarError(message.error, message.message));
+      pending.reject(new SwitchboardError(message.error, message.message));
     }
   }
   #onClose() {
@@ -12977,7 +12995,7 @@ var SidecarConnection = class _SidecarConnection {
     }
     this.#closed = true;
     for (const { reject } of this.#pending.values()) {
-      reject(new Error("connection to the sidecar closed"));
+      reject(new Error("connection to the switchboard closed"));
     }
     this.#pending.clear();
     for (const listener of this.#closeListeners) {
@@ -13128,9 +13146,9 @@ var RestartError = class extends Error {
   }
   name = "RestartError";
 };
-async function restartSidecar(target, deps) {
+async function restartSwitchboard(target, deps) {
   const timeoutMs = deps.timeoutMs ?? 1e4;
-  const connect2 = deps.connect ?? ((socket) => SidecarConnection.connect(socket));
+  const connect2 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
   const sleep2 = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -13176,12 +13194,12 @@ async function restartSidecar(target, deps) {
   kill(pid, "SIGTERM");
   if (!await waitForExit()) {
     throw new RestartError(
-      `the sidecar (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
+      `the switchboard (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`
     );
   }
   return { stopped: "signalled", pid, reason };
 }
-__name(restartSidecar, "restartSidecar");
+__name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
   const text3 = await readFile2(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text3.trim(), 10);
@@ -13198,8 +13216,8 @@ function ownProcessAlive(pid) {
 }
 __name(ownProcessAlive, "ownProcessAlive");
 
-// src/shared/sidecar.ts
-import { rm as rm2 } from "node:fs/promises";
+// src/shared/switchboard.ts
+import { appendFile as appendFile2, rm as rm2 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 // src/shared/launcher.ts
@@ -13209,7 +13227,7 @@ import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
 import path5 from "node:path";
-var SCOPE_PREFIX = "teleclaude-sidecar-";
+var SCOPE_PREFIX = "teleclaude-switchboard-";
 function escapeUnitName(text3) {
   let out = "";
   const bytes = Buffer.from(text3, "utf8");
@@ -13227,10 +13245,10 @@ function escapeUnitName(text3) {
   return out;
 }
 __name(escapeUnitName, "escapeUnitName");
-function sidecarScopeUnit(bot) {
+function switchboardScopeUnit(bot) {
   return `${SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
 }
-__name(sidecarScopeUnit, "sidecarScopeUnit");
+__name(switchboardScopeUnit, "switchboardScopeUnit");
 var realHost = /* @__PURE__ */ __name(() => ({
   platform: process.platform,
   env: process.env,
@@ -13280,10 +13298,10 @@ async function connectOrStart(options) {
   } catch {
   }
   if (options.command[0] === void 0) {
-    throw new Error("no sidecar command given");
+    throw new Error("no switchboard command given");
   }
   const spawn3 = options.spawn ?? nodeSpawn;
-  const what = options.what ?? "the sidecar";
+  const what = options.what ?? "the switchboard";
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
@@ -13383,60 +13401,102 @@ async function readFrom(file, offset) {
 }
 __name(readFrom, "readFrom");
 
+// src/shared/legacy-names.ts
+import { execFile as execFile2 } from "node:child_process";
+import { lstat as lstat4, readFile as readFile3, rename } from "node:fs/promises";
+var LEGACY_SCOPE_PREFIX = "teleclaude-sidecar-";
+var LEGACY_SCRIPT = /(^|[/\\])sidecar\.mjs$/;
+function legacyScopeUnit(bot) {
+  return `${LEGACY_SCOPE_PREFIX}${escapeUnitName(bot)}.scope`;
+}
+__name(legacyScopeUnit, "legacyScopeUnit");
+async function findLegacySidecar(lock, host) {
+  const pid = await lockPid(lock);
+  if (pid === void 0 || pid === process.pid || !host.alive(pid)) {
+    return void 0;
+  }
+  const scope2 = scopeOf(await host.cgroup(pid));
+  const args = await host.commandLine(pid);
+  const runsSidecar = args?.some((arg) => LEGACY_SCRIPT.test(arg)) === true;
+  if (!runsSidecar && scope2 === void 0) {
+    return void 0;
+  }
+  return { pid, ...scope2 !== void 0 && { scope: scope2 } };
+}
+__name(findLegacySidecar, "findLegacySidecar");
+function scopeOf(cgroup) {
+  for (const line of (cgroup ?? "").split("\n")) {
+    const unit = line.trim().split("/").pop();
+    if (unit?.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope")) {
+      return unit;
+    }
+  }
+  return void 0;
+}
+__name(scopeOf, "scopeOf");
+async function stopLegacySidecar(bot, paths, host = realLegacyHost()) {
+  const found = await findLegacySidecar(paths.lock, host);
+  if (found === void 0) {
+    return void 0;
+  }
+  const outcome = await host.stop(paths);
+  const how = outcome.stopped === "signalled" ? `with SIGTERM (${outcome.reason})` : outcome.stopped === "requested" ? "on request" : "(it had exited)";
+  const unit = found.scope ?? legacyScopeUnit(bot);
+  const scopeStopped = (await host.legacyScopes()).includes(unit) && await host.stopScope(unit) ? `; stopped ${unit}` : "";
+  return `stopped the old sidecar of ${bot} (pid ${found.pid}${found.scope === void 0 ? "" : `, ${found.scope}`}) ${how}${scopeStopped}`;
+}
+__name(stopLegacySidecar, "stopLegacySidecar");
+function run2(command, args) {
+  return new Promise((resolve) => {
+    execFile2(
+      command,
+      args,
+      { timeout: 1e4, encoding: "utf8" },
+      (error, stdout) => resolve(error === null ? stdout : void 0)
+    );
+  });
+}
+__name(run2, "run");
+function realLegacyHost() {
+  return {
+    commandLine: /* @__PURE__ */ __name(async (pid) => {
+      if (process.platform === "linux") {
+        const raw = await readFile3(`/proc/${pid}/cmdline`, "utf8").catch(() => void 0);
+        return raw?.split("\0").filter((arg) => arg !== "");
+      }
+      const out = await run2("ps", ["-o", "command=", "-p", String(pid)]);
+      return out?.trim().split(/\s+/);
+    }, "commandLine"),
+    cgroup: /* @__PURE__ */ __name((pid) => process.platform === "linux" ? readFile3(`/proc/${pid}/cgroup`, "utf8").catch(() => void 0) : Promise.resolve(void 0), "cgroup"),
+    alive: ownProcessAlive,
+    stopScope: /* @__PURE__ */ __name(async (unit) => process.platform === "linux" && await run2("systemctl", ["--user", "stop", "--", unit]) !== void 0, "stopScope"),
+    legacyScopes: /* @__PURE__ */ __name(async () => {
+      if (process.platform !== "linux") {
+        return [];
+      }
+      const out = await run2("systemctl", [
+        "--user",
+        "list-units",
+        "--type=scope",
+        "--all",
+        "--plain",
+        "--no-legend",
+        "--",
+        `${LEGACY_SCOPE_PREFIX}*`
+      ]);
+      return (out ?? "").split("\n").map((line) => line.trim().split(/\s+/)[0] ?? "").filter((unit) => unit.startsWith(LEGACY_SCOPE_PREFIX) && unit.endsWith(".scope"));
+    }, "legacyScopes"),
+    stop: /* @__PURE__ */ __name((target) => restartSwitchboard(target, {
+      sessionId: "switchboard",
+      reason: "replaced by the switchboard (the sidecar's new name)"
+    }), "stop")
+  };
+}
+__name(realLegacyHost, "realLegacyHost");
+
 // src/shared/project.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
-
-// src/shared/sidecar-env.ts
-var NAMES = /* @__PURE__ */ new Set([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "LANG",
-  "LANGUAGE",
-  "TZ",
-  "TMPDIR",
-  // systemd-run reaches the user manager through it.
-  "DBUS_SESSION_BUS_ADDRESS",
-  "OTEL_SERVICE_NAME",
-  "OTEL_RESOURCE_ATTRIBUTES",
-  // The network as the user set it up: Telegram, and pip for transcription.
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "ALL_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-  "all_proxy",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "NODE_EXTRA_CA_CERTS",
-  "REQUESTS_CA_BUNDLE",
-  // The transcriber's GPU choice.
-  "CUDA_VISIBLE_DEVICES"
-]);
-var PREFIXES = ["XDG_", "LC_", "TELECLAUDE_", "PIP_", "HF_"];
-var EXCLUDED = /* @__PURE__ */ new Set([
-  // Set by the sidecar for its own re-launch.
-  "TELECLAUDE_DETACHED",
-  // A personal access token; models are public.
-  "HF_TOKEN"
-]);
-function sidecarEnv(env = process.env) {
-  const out = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (value === void 0 || EXCLUDED.has(name)) {
-      continue;
-    }
-    if (NAMES.has(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      out[name] = value;
-    }
-  }
-  return out;
-}
-__name(sidecarEnv, "sidecarEnv");
 
 // src/shared/ssh-relay.ts
 import { spawn } from "node:child_process";
@@ -13474,19 +13534,19 @@ async function connectOverSsh(ssh, bot, deps = {}) {
       child.kill();
     }
   });
-  const connection = SidecarConnection.fromStream(stream);
+  const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
     await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
   } catch (error) {
     connection.close();
-    if (error instanceof SidecarError) {
+    if (error instanceof SwitchboardError) {
       throw error;
     }
     const code = await Promise.race([exited, delay(2e3).then(() => void 0)]);
     const why = errors.trim().split("\n").filter(Boolean).slice(-3).join("; ");
     throw new Error(
-      `ssh ${ssh.destination} could not reach the sidecar${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
+      `ssh ${ssh.destination} could not reach the switchboard${code === void 0 || code === null ? "" : ` (exit ${code})`}${why === "" ? "" : `: ${why}`}`
     );
   }
   return connection;
@@ -13497,7 +13557,58 @@ function delay(ms) {
 }
 __name(delay, "delay");
 
-// src/shared/sidecar.ts
+// src/shared/switchboard-env.ts
+var NAMES = /* @__PURE__ */ new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "LANG",
+  "LANGUAGE",
+  "TZ",
+  "TMPDIR",
+  // systemd-run reaches the user manager through it.
+  "DBUS_SESSION_BUS_ADDRESS",
+  "OTEL_SERVICE_NAME",
+  "OTEL_RESOURCE_ATTRIBUTES",
+  // The network as the user set it up: Telegram, and pip for transcription.
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "REQUESTS_CA_BUNDLE",
+  // The transcriber's GPU choice.
+  "CUDA_VISIBLE_DEVICES"
+]);
+var PREFIXES = ["XDG_", "LC_", "TELECLAUDE_", "PIP_", "HF_"];
+var EXCLUDED = /* @__PURE__ */ new Set([
+  // Set by the switchboard for its own re-launch.
+  "TELECLAUDE_DETACHED",
+  // A personal access token; models are public.
+  "HF_TOKEN"
+]);
+function switchboardEnv(env = process.env) {
+  const out = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === void 0 || EXCLUDED.has(name)) {
+      continue;
+    }
+    if (NAMES.has(name) || PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+__name(switchboardEnv, "switchboardEnv");
+
+// src/shared/switchboard.ts
 async function resolveTarget(projectDir, botName) {
   const config = await loadClientConfig();
   const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
@@ -13528,7 +13639,7 @@ async function connectToBot(bot, deps = {}) {
     return connectOverSsh(bot.remote.ssh, bot.name, deps);
   }
   const socket = targetPaths(bot).socket;
-  const connection = await SidecarConnection.connect(socket);
+  const connection = await SwitchboardConnection.connect(socket);
   if (bot.remote !== void 0) {
     try {
       await proveUser(connection, socket, deps.relay === true);
@@ -13544,7 +13655,7 @@ async function proveUser(connection, socket, relay = false) {
   const sessionId = "auth";
   const { challenge } = await connection.request({ type: "auth-challenge", sessionId });
   if (challenge === void 0) {
-    throw new Error("the sidecar sent no challenge");
+    throw new Error("the switchboard sent no challenge");
   }
   const file = await writeProof(socket, challenge.nonce);
   try {
@@ -13554,7 +13665,7 @@ async function proveUser(connection, socket, relay = false) {
       ...relay && { relay: true }
     });
     if (principal === void 0) {
-      throw new Error("the sidecar did not say who this is");
+      throw new Error("the switchboard did not say who this is");
     }
     return principal.user;
   } finally {
@@ -13577,24 +13688,35 @@ function namedBot(config, name) {
   return bot;
 }
 __name(namedBot, "namedBot");
-function sidecarScript() {
-  return fileURLToPath(new URL("./sidecar.mjs", import.meta.url));
+function switchboardScript() {
+  return fileURLToPath(new URL("./switchboard.mjs", import.meta.url));
 }
-__name(sidecarScript, "sidecarScript");
-function connectOrStartSidecar(target) {
+__name(switchboardScript, "switchboardScript");
+async function connectOrStartSwitchboard(target) {
   if (target.bot.remote !== void 0) {
     return connectToBot(target.bot);
   }
-  const useScope = target.bot.sidecarScope && canUseScope();
+  const replaced = await stopLegacySidecar(target.bot.name, target.paths).catch(
+    (error) => `could not stop the old sidecar of ${target.bot.name}: ${error.message}`
+  );
+  if (replaced !== void 0) {
+    await appendFile2(
+      target.paths.log,
+      `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${replaced}
+`,
+      { mode: 384 }
+    ).catch(() => void 0);
+  }
+  const useScope = target.bot.switchboardScope && canUseScope();
   return connectOrStart({
-    connect: /* @__PURE__ */ __name(() => SidecarConnection.connect(target.paths.socket), "connect"),
-    command: [process.execPath, "--no-deprecation", sidecarScript(), "--bot", target.bot.name],
+    connect: /* @__PURE__ */ __name(() => SwitchboardConnection.connect(target.paths.socket), "connect"),
+    command: [process.execPath, "--no-deprecation", switchboardScript(), "--bot", target.bot.name],
     logPath: target.paths.log,
-    env: sidecarEnv(),
-    ...useScope && { scopeUnit: sidecarScopeUnit(target.bot.name) }
+    env: switchboardEnv(),
+    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) }
   });
 }
-__name(connectOrStartSidecar, "connectOrStartSidecar");
+__name(connectOrStartSwitchboard, "connectOrStartSwitchboard");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
@@ -13722,29 +13844,29 @@ function busyWith(status) {
 }
 __name(busyWith, "busyWith");
 var MAX_RESTARTS = 3;
-var SidecarUpgrader = class {
+var SwitchboardUpgrader = class {
   static {
-    __name(this, "SidecarUpgrader");
+    __name(this, "SwitchboardUpgrader");
   }
   #options;
   #timer;
   #deferredSince;
-  /** Restarts in a row that still left an older sidecar running. */
+  /** Restarts in a row that still left an older switchboard running. */
   #restarts = 0;
   constructor(options) {
     this.#options = options;
   }
-  /** The reason the sidecar is given: "updating to 0.1.59 (464250dfac18)". */
+  /** The reason the switchboard is given: "updating to 0.1.59 (464250dfac18)". */
   get reason() {
     return `updating to ${buildLabel(this.#options.own)}`;
   }
-  /** Checks a freshly connected sidecar. A failed status check counts as current. */
+  /** Checks a freshly connected switchboard. A failed status check counts as current. */
   async check() {
     let status;
     try {
       status = await this.#options.status();
     } catch (error) {
-      this.#options.log?.(`could not check the sidecar's build: ${error.message}`);
+      this.#options.log?.(`could not check the switchboard's build: ${error.message}`);
       return "current";
     }
     if (!shouldUpgrade(this.#options.own, status, this.#options.ownInstalledAt)) {
@@ -13758,7 +13880,7 @@ var SidecarUpgrader = class {
     this.#deferredSince ??= now;
     if (busy !== void 0 && now - this.#deferredSince < maxDefer) {
       this.#options.log?.(
-        `sidecar runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`
+        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`
       );
       this.#schedule();
       return "deferred";
@@ -13768,14 +13890,14 @@ var SidecarUpgrader = class {
       if (this.#restarts === MAX_RESTARTS) {
         this.#restarts++;
         this.#options.log?.(
-          `sidecar still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`
+          `switchboard still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`
         );
       }
       return "current";
     }
     this.#restarts++;
     this.#options.log?.(
-      `sidecar runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`
+      `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`
     );
     await this.#options.restart(this.reason);
     return "restarted";
@@ -13791,7 +13913,7 @@ var SidecarUpgrader = class {
     this.#timer = setTimeout(() => {
       this.#timer = void 0;
       this.check().catch((error) => {
-        this.#options.log?.(`upgrading the sidecar failed: ${error.message}`);
+        this.#options.log?.(`upgrading the switchboard failed: ${error.message}`);
       });
     }, this.#options.recheckMs ?? 3e4);
     this.#timer.unref?.();
@@ -13839,7 +13961,7 @@ async function runBridge(options) {
         connection.close();
         return;
       }
-      emit2({ type: "sidecar-lost" });
+      emit2({ type: "switchboard-lost" });
     } catch (error) {
       connection?.close();
       if (failures === 0) {
@@ -13868,9 +13990,9 @@ function sleep(ms, signal) {
 __name(sleep, "sleep");
 
 // src/bridge/budget.ts
-import { execFile as execFile2, spawn as spawn2 } from "node:child_process";
+import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { open as open3, readFile as readFile3, rename, stat as stat3, unlink, writeFile } from "node:fs/promises";
+import { open as open3, readFile as readFile4, rename as rename2, stat as stat3, unlink, writeFile } from "node:fs/promises";
 import path7 from "node:path";
 import { createInterface } from "node:readline";
 var BUDGET_RUN_TIMEOUT_MS = 6e4;
@@ -13932,8 +14054,8 @@ var BudgetPoller = class {
   }
   async #poll() {
     if (this.#options.source === "claude") {
-      const run2 = this.#options.runClaude ?? runClaude;
-      const output = await run2(
+      const run3 = this.#options.runClaude ?? runClaude;
+      const output = await run3(
         [
           "-p",
           "--safe-mode",
@@ -13956,7 +14078,7 @@ var BudgetPoller = class {
   async #readCache() {
     let text3;
     try {
-      text3 = await readFile3(this.#cache, "utf8");
+      text3 = await readFile4(this.#cache, "utf8");
     } catch {
       return void 0;
     }
@@ -13977,7 +14099,7 @@ var BudgetPoller = class {
     const temporary = `${this.#cache}.${process.pid}.tmp`;
     try {
       await writeFile(temporary, JSON.stringify(entry), { mode: 384 });
-      await rename(temporary, this.#cache);
+      await rename2(temporary, this.#cache);
     } catch (error) {
       this.#options.log(`keeping the budget reading failed: ${error.message}`);
       await unlink(temporary).catch(() => void 0);
@@ -14006,7 +14128,7 @@ var BudgetPoller = class {
   }
 };
 var runClaude = /* @__PURE__ */ __name((args, timeoutMs) => new Promise((resolve, reject) => {
-  execFile2(
+  execFile3(
     "claude",
     args,
     { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
@@ -14215,8 +14337,8 @@ var FactsReporter = class {
     await this.#report();
     await this.#readBudget();
   }
-  #every(ms, run2) {
-    const timer = setInterval(() => void run2(), ms);
+  #every(ms, run3) {
+    const timer = setInterval(() => void run3(), ms);
     timer.unref?.();
     this.#timers.push(timer);
   }
@@ -14339,15 +14461,15 @@ async function main() {
       controller.abort();
     }
   }, 2e3).unref();
-  const upgrader = new SidecarUpgrader({
+  const upgrader = new SwitchboardUpgrader({
     own: readBuild(),
-    ...installedAt(sidecarScript()),
+    ...installedAt(switchboardScript()),
     status: /* @__PURE__ */ __name(async () => {
-      const connection = await SidecarConnection.connect(target.paths.socket);
+      const connection = await SwitchboardConnection.connect(target.paths.socket);
       try {
         const reply = await connection.request({ type: "status", sessionId });
         if (reply.status === void 0) {
-          throw new Error("the sidecar sent no status");
+          throw new Error("the switchboard sent no status");
         }
         return reply.status;
       } finally {
@@ -14355,7 +14477,7 @@ async function main() {
       }
     }, "status"),
     restart: /* @__PURE__ */ __name(async (reason) => {
-      await restartSidecar(target.paths, { sessionId, reason });
+      await restartSwitchboard(target.paths, { sessionId, reason });
     }, "restart"),
     log: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
 `), "log")
@@ -14401,7 +14523,7 @@ async function main() {
       });
     }, "onRegistered"),
     connect: /* @__PURE__ */ __name(async () => {
-      const connection = await connectOrStartSidecar(target);
+      const connection = await connectOrStartSwitchboard(target);
       if (target.bot.remote !== void 0) {
         return connection;
       }
@@ -14413,7 +14535,7 @@ async function main() {
         return connection;
       }
       connection.close();
-      return connectOrStartSidecar(target);
+      return connectOrStartSwitchboard(target);
     }, "connect"),
     emit: /* @__PURE__ */ __name((output) => {
       emit(output);

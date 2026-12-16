@@ -350,7 +350,7 @@ bots keep the config's. `--bot` naming a bot the config doesn't list makes that 
 own, with `--role`'s roles only, and the listed ones are attached too.
 
 Only the runner's own bot is the session's terminal: your private chat with it is where the
-session's turns, drafts, questions and permission requests go, and the bot config's `wrapper:`
+session's turns, drafts, questions and permission requests go, and the bot config's `runner:`
 settings are that bot's. On the other bots the session is attached like any other session: your
 private chat with them reaches it as ordinary Telegram messages, which it answers with its tools.
 (Planned: a terminal in every attached bot's private chat, [#287](https://github.com/zmij/teleclaude/issues/287).)
@@ -411,7 +411,7 @@ grouped by provider, for the spawn form.
 #### Runner extensions
 
 Some extensions have a part that runs in the runner, on its machine and as its OS user
-([design](design/wrapper-extensions.md)). A runner runs a part only when its runner config has
+([design](design/runner-extensions.md)). A runner runs a part only when its runner config has
 the extension's section under `extensions:`; a mistake in a section turns only that extension off,
 said in the runner's log at start.
 
@@ -471,7 +471,7 @@ Under the runner, your private chat with the bot is the session's terminal:
   ```yaml
   telegram:
     my_bot:
-      wrapper:
+      runner:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
         updates: true # restart on a newly installed plugin version between turns
@@ -521,7 +521,7 @@ Under the runner, your private chat with the bot is the session's terminal:
   which stops the turn and tells the session to go on where it left off); ⏳ Keep waiting. A
   background command still running after 30 minutes gets the same message, with Kill. The
   message says so when the stall ends by itself. `--stall-model`, `--stall-tool` and
-  `--no-stall-checks` set it for one run, `wrapper: stall:` for the bot.
+  `--no-stall-checks` set it for one run, `runner: stall:` for the bot.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
   press one, or just type your own answer (a voice note works too); your next message while a
   question waits is its answer. The message then shows what you answered. `/stop` cancels it.
@@ -676,7 +676,7 @@ Tested on macOS 26 (Apple Silicon) with Homebrew's node:
   resuming the same session.
 - **Graceful stops:** `bootout` and `kickstart -k` send SIGTERM, so the current turn finishes and
   the session is resumed on the next start.
-- **A switchboard restart** doesn't restart `claude`: the runner logs "the link to the sidecar
+- **A switchboard restart** doesn't restart `claude`: the runner logs "the link to the switchboard
   dropped; linking again", then "linked", and the session is attached again within seconds.
 - **Logs:** the runner writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
   `tail -f ~/Library/Logs/claude-myproject.err.log`.
@@ -748,7 +748,7 @@ teleclaude service restart myproject                            # either, if it 
 - **No `/teleclaude` command:** check that the plugin is installed (`claude plugin list`) and
   that the service was restarted afterwards.
 - **"cannot start the bridge", or "the bridge for <bot> did not come up; check the toast or the
-  sidecar log":** `node` is not on the service's `PATH`. Under the runner the session still runs,
+  switchboard log":** `node` is not on the service's `PATH`. Under the runner the session still runs,
   unattached; the runner's log and a notice in the session's topic say so.
 - **Wrong bot, or "several bots are configured":** set `TELECLAUDE_BOT` in the service, or map
   the project under `projects` in `config.yaml`.

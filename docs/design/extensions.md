@@ -123,10 +123,10 @@ An extension may take part in **spawning** new sessions
   repository, on a branch for an issue or a pull request.
 
 See [Spawning sessions](spawning.md). The worktree itself is made on the runner's host, by one of
-the extension's **runner parts** (`extensions/<name>/wrapper.ts`, bundled into the runner). The
+the extension's **runner parts** (`extensions/<name>/runner.ts`, bundled into the runner). The
 module described here is then the extension's **switchboard part**: its runner parts ask it for what only the
 switchboard has (issue and pull request lists), and it can call or notify them, over a two-way channel
-on the runners' links: see [Runner extensions](wrapper-extensions.md).
+on the runners' links: see [Runner extensions](runner-extensions.md).
 
 ### Buttons
 
@@ -182,7 +182,7 @@ Later steps add:
   exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
   instead of carrying GitHub code of its own. The extension's runner parts are the first callers,
   through a two-way channel with the switchboard part
-  ([Runner extensions](wrapper-extensions.md#the-switchboard-part-and-its-runner-parts)).
+  ([Runner extensions](runner-extensions.md#the-switchboard-part-and-its-runner-parts)).
 - **Following an extension's event sources.** An app's live events can follow an extension's event
   sources, so a page updates when, say, a pull request changes.
 
@@ -218,16 +218,16 @@ where they are today, with no migration: see [its README](../../extensions/githu
 
 ## How today's code maps onto it
 
-| Today                                                     | Becomes                                                            |
-| --------------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/sidecar/watch-github.ts` (polling)                   | the extension's `github` event source                              |
-| `src/sidecar/watch.ts` (queue, routes, posts, topics)     | the core's generic watch routing, fed by event sources             |
-| `src/sidecar/webhook-server.ts`, `src/shared/webhooks.ts` | the core listener and endpoints; signature checks in the extension |
-| `src/sidecar/github-proxy.ts` (`github` route)            | the extension, behind the `github` app route type                  |
-| `src/sidecar/github-users.ts`, `github-user-store.ts`     | the extension, behind the `github-user` app route type             |
-| `src/sidecar/approve-buttons.ts`, `send`'s `approve`      | the extension's buttons and an extension tool                      |
-| `src/shared/github-access.ts`, the GitHub parts of config | the extension's config section                                     |
-| GitHub lines in `status`                                  | the extension's health and status                                  |
+| Today                                                         | Becomes                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `src/switchboard/watch-github.ts` (polling)                   | the extension's `github` event source                              |
+| `src/switchboard/watch.ts` (queue, routes, posts, topics)     | the core's generic watch routing, fed by event sources             |
+| `src/switchboard/webhook-server.ts`, `src/shared/webhooks.ts` | the core listener and endpoints; signature checks in the extension |
+| `src/switchboard/github-proxy.ts` (`github` route)            | the extension, behind the `github` app route type                  |
+| `src/switchboard/github-users.ts`, `github-user-store.ts`     | the extension, behind the `github-user` app route type             |
+| `src/switchboard/approve-buttons.ts`, `send`'s `approve`      | the extension's buttons and an extension tool                      |
+| `src/shared/github-access.ts`, the GitHub parts of config     | the extension's config section                                     |
+| GitHub lines in `status`                                      | the extension's health and status                                  |
 
 ## GitHub: Apps and identity
 

@@ -3,7 +3,7 @@
 Status: second pass, with the owner's answers under [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
 **runner** (was the wrapper). Builds on [roles](roles.md), [multi-session](multi-session.md),
-[spawning](spawning.md), [the runner](headless-wrapper.md), [apps](apps-sdk.md),
+[spawning](spawning.md), [the runner](headless-runner.md), [apps](apps-sdk.md),
 [credential custody](credential-custody.md) and [GitHub tokens](../github-tokens.md).
 
 Today a bot has three levels of trust:

@@ -164,7 +164,7 @@ export function withRoleStanding(event: ModelEvent, standing: RoleStanding): Mod
 }
 
 /**
- * Marks an event as a role's work (#255): `as_role`, set by the sidecar on
+ * Marks an event as a role's work (#255): `as_role`, set by the switchboard on
  * what a role's route, or the front desk's catch-all, dispatched. A role that
  * is not a role's name (lowercase letters, digits and dashes) is ignored.
  */
@@ -475,7 +475,7 @@ export function messageEvent(
     guidance.push(
       "This reached every holder of its role at once (the fan_out payload names who got it), " +
         "and the role collects its holders' answers. Answer for yourself, not for the others, " +
-        `with ${tools.send} and fan_out set to the fan_out attribute: the sidecar keeps your ` +
+        `with ${tools.send} and fan_out set to the fan_out attribute: the switchboard keeps your ` +
         "answer and posts it with the others' as one reply where the message came from. With " +
         "nothing to add, send an empty text with fan_out (a pass), so the others' answers aren't " +
         "kept waiting on you. What you post elsewhere is not collected. Answers never go to the " +
@@ -988,14 +988,14 @@ export function widgetQueryEvent(
       "A request from one of the bot's widgets.",
       DATA_ONLY,
       WHO_DECIDES,
-      `Answer within ${seconds} s, or the sidecar answers empty.`,
+      `Answer within ${seconds} s, or the switchboard answers empty.`,
     ],
     answer: `Answer with ${tools.widgetAnswer} (query_id); change what it shows with ${tools.widgetUpdate}.`,
     payload: { viewer: personPayload(query.user), data: query.data },
   };
 }
 
-/** How someone joined, as the sidecar reports it (names are people's). */
+/** How someone joined, as the switchboard reports it (names are people's). */
 interface EventJoinSource {
   kind: string;
   by?: unknown;
@@ -1340,7 +1340,7 @@ export interface EventPeerSession {
   project?: string;
   host?: string;
   user?: string;
-  /** A session of another OS user than the sidecar's (proven on the shared socket). */
+  /** A session of another OS user than the switchboard's (proven on the shared socket). */
   otherUser?: boolean;
   /** A session on another host, through `teleclaude relay` over SSH (step 13). */
   viaSsh?: boolean;

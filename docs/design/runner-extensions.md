@@ -3,7 +3,7 @@
 Status: step 1 built ([Step 1, as built](#step-1-as-built)), the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 marked as the owner's are binding. Builds on [Spawning sessions](spawning.md),
-[Extensions](extensions.md), [the runner](headless-wrapper.md) and
+[Extensions](extensions.md), [the runner](headless-runner.md) and
 [Dialogues](dialogs.md). The **runner**, **runner config**, **bot config** and the other words are
 used as defined in the [glossary](../glossary.md).
 
@@ -32,7 +32,7 @@ bot and any number of runner parts, and they talk over the runners' links
 ## What a runner is, for the switchboard
 
 **A runner is a capability on the link, not a kind of process** (the owner's decision). A link
-whose `wrap` declares it can spawn (`spawnProtocol: 2`, with the extensions it runs) is a spawn
+whose `runner` declares it can spawn (`spawnProtocol: 2`, with the extensions it runs) is a spawn
 target, and the switchboard treats any such link as a runner. The rules that say "only a runner
 spawns" ([Spawning sessions](spawning.md#who-spawns)) stay true, with "runner" meaning a link
 with the capability.
@@ -54,10 +54,10 @@ with the capability.
 ## What a runner extension is
 
 - **A runner part of an extension.** An extension that has something to do on the runner's host
-  ships a second module beside its switchboard part: `extensions/<name>/wrapper.ts` next to
-  `extensions/<name>/index.ts`. The GitHub extension's is `extensions/github/wrapper.ts`. There
+  ships a second module beside its switchboard part: `extensions/<name>/runner.ts` next to
+  `extensions/<name>/index.ts`. The GitHub extension's is `extensions/github/runner.ts`. There
   is no runner-only extension: the name is the extension's, one name on both sides.
-- **Bundled into the runner.** The build bundles every `extensions/*/wrapper.ts` into
+- **Bundled into the runner.** The build bundles every `extensions/*/runner.ts` into
   `dist/teleclaude.mjs`, the runner's bundle. A runner part imports only the runner SDK and pure
   shared helpers, never its switchboard part's modules, so the runner stays small and the two sides meet only
   over the link. Loading from other paths comes later, as for switchboard parts.
@@ -88,24 +88,24 @@ with the capability.
 Kept minimal: what the folder step needs, and nothing for later.
 
 ```ts
-interface WrapperExtensionDefinition<C = unknown> {
+interface RunnerExtensionDefinition<C = unknown> {
   name: string; // the extension's, as its switchboard part names it
   version: number; // its runner protocol, for the switchboard part (below)
   parseConfig?: (section: unknown, at: ConfigPlace) => C;
-  activate: (sdk: WrapperExtensionSdk<C>) => void | Promise<void>;
+  activate: (sdk: RunnerExtensionSdk<C>) => void | Promise<void>;
   deactivate?: () => void | Promise<void>;
 }
 
-interface WrapperExtensionSdk<C> {
+interface RunnerExtensionSdk<C> {
   readonly name: string;
   readonly config: C;
   readonly log: ExtensionLog; // the runner's log, prefixed with the extension's name
-  readonly wrapper: { name: string; folder: string; root: string; host: string; user: string };
+  readonly runner: { name: string; folder: string; root: string; host: string; user: string };
   /**
    * The folders sessions run in now: this runner's own and its spawns', and those of the other
-   * runners of the same OS user on the same machine (`wrapper` names them; below).
+   * runners of the same OS user on the same machine (`runner` names them; below).
    */
-  busy: () => { name: string; folder: string; wrapper?: string }[];
+  busy: () => { name: string; folder: string; runner?: string }[];
   /** The extension's switchboard part on its bot (below). */
   head: {
     call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
@@ -227,7 +227,7 @@ an opaque JSON payload.
 
 ### Switchboard part to runner parts
 
-The switchboard part's SDK gains `wrappers`, and the same two registrations:
+The switchboard part's SDK gains `runners`, and the same two registrations:
 
 ```ts
 interface ExtensionSdk {
@@ -235,16 +235,16 @@ interface ExtensionSdk {
   methods: {
     register: (
       name: string,
-      handler: (input: unknown, from: WrapperPeer) => Promise<unknown>,
+      handler: (input: unknown, from: RunnerPeer) => Promise<unknown>,
     ) => void;
   };
-  on: (event: string, handler: (data: unknown, from: WrapperPeer) => void) => void;
-  wrappers: {
+  on: (event: string, handler: (data: unknown, from: RunnerPeer) => void) => void;
+  runners: {
     /** The attached runners that run this extension's part. */
-    list: () => WrapperPeer[];
+    list: () => RunnerPeer[];
     /** A call to one runner part, with its result. */
     call: (
-      wrapper: string,
+      runner: string,
       method: string,
       input: unknown,
       options?: { timeoutMs?: number },
@@ -254,8 +254,8 @@ interface ExtensionSdk {
   };
 }
 
-interface WrapperPeer {
-  wrapper: string; // the runner's identity
+interface RunnerPeer {
+  runner: string; // the runner's identity
   name: string; // its session's name
   host: string;
   user: string; // the proven OS user
@@ -273,7 +273,7 @@ interface HeadPeer {
 host, proven user, owner or not, versions), a runner part's handlers get the bot. An extension
 talks only to its own parts: the SDK fills in the extension's name, and the core routes by it,
 never to another extension's switchboard part or parts. A runner reports the parts it runs, with their
-versions, in `wrap` (`extensions: [{name, version}]`); the core refuses traffic for an extension
+versions, in `runner` (`extensions: [{name, version}]`); the core refuses traffic for an extension
 the runner did not report, or that is off on the bot.
 
 **On the link** it is three messages, opaque to the core:
@@ -295,7 +295,7 @@ both ways          {type: "extension-event", extension, event, data}  (a request
 - **Missing or old peers:** a call rejects with a reason the caller can act on: `no-head` (the
   extension is off on the bot, or the switchboard is older and refuses the request type), `no-part`
   (that runner does not run the part, or has gone), `unknown-method`. A switchboard part that needs a newer
-  part checks `version` in `wrappers.list()` and skips or adapts to older ones; a runner part
+  part checks `version` in `runners.list()` and skips or adapts to older ones; a runner part
   does the same with what its switchboard part answers. An event to a missing peer is dropped.
 - **Relays and other users.** The channel is link traffic, so a runner on another host uses it
   through `teleclaude relay`, and another OS user's runner through the shared socket, with the
@@ -435,7 +435,7 @@ switchboard (the owner's decision), so a worktree in use by another runner's ses
 in both lists.
 
 - **Reported:** each runner reports the folders its running sessions are in (absolute, resolved
-  through symbolic links), with the sessions' names: in `wrap`, and again with a `busy-folders`
+  through symbolic links), with the sessions' names: in `runner`, and again with a `busy-folders`
   request whenever the set changes (a spawn starts or ends, a session exits).
 - **Shared:** the switchboard groups runners by proven OS user and host, and sends each a
   `busy-folders` event with the others' folders in its group when they change. It passes them on
@@ -481,7 +481,7 @@ watches, and a hit limit is treated as an outage.
 ### The branch's slug
 
 A good slug is short and says what the issue is about; titles can be long, non-English or noisy
-("feat(wrapper): ..."). So the slug is a model's suggestion (the owner's decision), cheap and
+("feat(runner): ..."). So the slug is a model's suggestion (the owner's decision), cheap and
 optional:
 
 - **Who:** the GitHub switchboard part's `issue-branch` method, called once by the runner part's
@@ -522,7 +522,7 @@ model?: string                                                  // claude's --mo
   120 s for its answer instead of 30. The form says "preparing the worktree…" meanwhile.
 - **The answer** gains `label` (the provider's), shown to the owner and in `/spawns`.
 
-**Telling old from new.** `wrap` gains `spawnProtocol: 2`, sent by a runner that takes the extended
+**Telling old from new.** `runner` gains `spawnProtocol: 2`, sent by a runner that takes the extended
 request and the choices exchange. The switchboard sends neither `model` nor an extension folder to a
 runner without it (an older runner's parser drops the one and refuses the other), and the form
 shows only the plain kinds for it.
@@ -567,7 +567,7 @@ Git:
 ## Failure modes
 
 - **The extension is off on the runner:** no worktree kind in `options`; a request naming it is
-  refused ("this wrapper has no github extension"). A spawn record whose provider is gone is
+  refused ("this runner has no github extension"). A spawn record whose provider is gone is
   revived from its `cwd` as any other; its folder is never removed (the core can't tell it clean),
   and `/spawns` says why.
 - **An old runner** (no `spawnProtocol: 2`): the form offers same, root and path, no model field, and
@@ -625,12 +625,12 @@ Git:
 1. **The runner SDK and the GitHub runner part, with the extended request.** The SDK and the
    `extensions:` key in the runner config; the GitHub part's provider with ongoing work, a new
    branch, existing worktrees, and issues and PRs by number; `prepare`, `state` and `remove`; the
-   spec and `model` in `SpawnSpec`, `spawnProtocol: 2` in `wrap`; the core's `git status` moved
+   spec and `model` in `SpawnSpec`, `spawnProtocol: 2` in `runner`; the core's `git status` moved
    into the part (`claims`, `state`); busy folders shared between the runners of one user on one
    machine (`busy-folders`). Usable at once through the `spawn` tool ("a session for
    issue 292").
 2. **The channel, the choices exchange and the form.** The channel between a switchboard part and its runner
-   parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `wrappers`,
+   parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `runners`,
    `methods`, `on` in the two SDKs); the GitHub switchboard part's `open-items` with its cache, `helpers.ask`
    and `issue-branch`; `spawn-query` on the link; the form in the switchboard,
    with the prototype's UX, paged lists merged across runners and dialogues for typed values,
@@ -641,21 +641,21 @@ Git:
 
 ### Step 1, as built
 
-- **The SDK** is `src/wrapper-sdk/index.ts`: `WrapperExtensionDefinition` (`name`, `version`,
-  `parseConfig`, `activate`, `deactivate`), and `WrapperExtensionSdk` with `name`, `config`, `log`,
-  `wrapper` (name, folder, root, host, user), `busy()` and `folders.provide`, and the provider types
+- **The SDK** is `src/runner-sdk/index.ts`: `RunnerExtensionDefinition` (`name`, `version`,
+  `parseConfig`, `activate`, `deactivate`), and `RunnerExtensionSdk` with `name`, `config`, `log`,
+  `runner` (name, folder, root, host, user), `busy()` and `folders.provide`, and the provider types
   above. `ConfigPlace` and `ExtensionLog` are the switchboard part's SDK. `head`, `methods` and `on` are not
   there yet: a comment in the interface marks where step 2 adds them.
-- **Loading** (`src/wrapper/extensions.ts`): a part starts only for a section under the runner
+- **Loading** (`src/runner/extensions.ts`): a part starts only for a section under the runner
   config's `extensions:`; a bad section, an unknown name or a throw in `activate` turns only that
   part off, logged at start. `/spawns` does not exist yet, so the log is the only place it shows.
   One folder provider per extension: a spawn's folder names the extension, not the kind.
-- **Bundling, deviation:** the parts are listed in `src/wrapper/parts.ts`, which imports each
-  `extensions/<name>/wrapper.ts`, so esbuild bundles them into `dist/teleclaude.mjs` and the type
+- **Bundling, deviation:** the parts are listed in `src/runner/parts.ts`, which imports each
+  `extensions/<name>/runner.ts`, so esbuild bundles them into `dist/teleclaude.mjs` and the type
   check and tests see them as ordinary imports. A test checks the list against the
-  `extensions/*/wrapper.ts` files, so a new part can't be left out silently. A generated entry
+  `extensions/*/runner.ts` files, so a new part can't be left out silently. A generated entry
   would need a build step the tests and the type check don't run.
-- **The GitHub part** (`extensions/github/wrapper.ts`, `worktrees.ts`, `git.ts`): `repo`,
+- **The GitHub part** (`extensions/github/runner.ts`, `worktrees.ts`, `git.ts`): `repo`,
   `checkout`, `branch` and `bot` (read and checked; `bot` is for the channel in step 2). Its offer
   needs a checkout that is a Git work tree and a known `repo`.
   - **Ongoing work, a new branch, an existing worktree** as designed. A branch that is checked out
@@ -684,7 +684,7 @@ Git:
 - **The extended request:** `SpawnFolder` gains `{kind: "extension", extension, spec}` (a spec up
   to 4 KB of JSON) and `SpawnSpec` gains `model`, checked in `parseSpawnSpec` on both sides; the
   runner parses the event's spec again. The record keeps `extension: {name, kept}`, `label` and
-  `model` (revived with it); the answer carries `label`. `wrap` gains `spawnProtocol: 2` and
+  `model` (revived with it); the answer carries `label`. `runner` gains `spawnProtocol: 2` and
   `extensions: [{name, version}]`.
   - **Deviation:** the switchboard refuses, with the reason, a spawn with a model or an extension's
     folder for a runner without `spawnProtocol: 2`, and one naming an extension the runner did not
@@ -694,7 +694,7 @@ Git:
     the form's (step 2).
   - Only the `spawn` tool (`ctl spawn --folder=extension --extension=… --folder-spec=<json>
     --model=…`) asks for them; the owner's `/spawn <name> [folder]` is unchanged until the form.
-- **Models, discovered** (`src/wrapper/models.ts`), replacing the stored `spawn.models` list the
+- **Models, discovered** (`src/runner/models.ts`), replacing the stored `spawn.models` list the
   sections above describe. Each provider is a `ModelSource` (`name`, `available()` with a reason
   when it isn't, `models()`, and a built-in `fallback`); the `ModelCatalog` asks them at start and
   about daily, one refresh at a time.
@@ -716,20 +716,20 @@ Git:
     there: a Codex one gets the proxy's environment (its model as the main one) and no custody
     plans; an Anthropic one in a Codex runner gets none of the proxy's. The record keeps
     `provider` when it is not the runner's own.
-  - **Told to the switchboard** for the form: `wrap` gains `models`, and `spawn-models` (from the
+  - **Told to the switchboard** for the form: `runner` gains `models`, and `spawn-models` (from the
     runner's own link only) replaces it when it changes, as
     `[{provider, available, reason?, models, fallback?: true}]`: up to 8 providers, 64 models each,
-    a reason of up to 200 characters. The switchboard keeps it per runner (`spawnWrapperFor` returns
+    a reason of up to 200 characters. The switchboard keeps it per runner (`spawnRunnerFor` returns
     it); the `options` query's `models` will be this, grouped, rather than `[string]`.
 - **Cleanup:** the core's Git check is gone (`folderState` is `missing`, `empty` or `bare`). An
   extension's folder goes to its provider's `state` and `remove`, and is kept when the extension
   is off; a root folder with files goes to a provider that `claims` it, else is kept. A root folder
   a provider judged clean is removed by the core, which made it.
 - **Busy folders, deviation in the shape:** a runner has one link per session, so its report is
-  `{instance, wrapper, seq, folders}`: `instance` tells one runner process's links from
-  another's, and `seq` orders its reports. It goes in every `wrap`, and in `busy-folders` (on one
+  `{instance, runner, seq, folders}`: `instance` tells one runner process's links from
+  another's, and `seq` orders its reports. It goes in every `runner`, and in `busy-folders` (on one
   link) when a session starts or ends. The switchboard groups runners' links by proven OS user and
-  host (`src/sidecar/busy-folders.ts`), keeps each instance's latest report, and sends each link
+  host (`src/switchboard/busy-folders.ts`), keeps each instance's latest report, and sends each link
   that reports a `busy-folders` event with the other instances' folders when that changes. Only
   runners on the same bot's switchboard share: the links go to the runner's own bot. The core
   refuses a spawn into a folder (an explicit path, or an existing folder a provider picked) that

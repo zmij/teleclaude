@@ -27,7 +27,7 @@ dispatches by default.
 **Built.** The attach request's identity claim has a `facts` object. The plugin's ctl (a Node
 process on the session's host, which inherits the harness's environment) fills what it can see;
 the runner and `teleclaude service` add what only they know through the environment
-(`TELECLAUDE_WRAPPED`, `TELECLAUDE_SERVICE`). Nobody types them.
+(`TELECLAUDE_RUNNER`, `TELECLAUDE_SERVICE`). Nobody types them.
 
 | Fact         | Example                                     | Reported by                                                                                           |
 | ------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
