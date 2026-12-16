@@ -1821,6 +1821,11 @@ export interface HistoryMessage {
    * kept while the bot was offline): stored, never delivered as an instruction.
    */
   stale?: true;
+  /**
+   * Taken by a code command's open conversation (docs/design/conversations.md):
+   * the command's name. It went to the command, not to a session.
+   */
+  command?: string;
   /** A forwarded message no history request had returned before this one (it is now read). */
   unread?: true;
   media?: MediaSummary;

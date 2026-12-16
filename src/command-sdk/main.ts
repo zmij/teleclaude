@@ -29,6 +29,20 @@
  *     },
  *   });
  *
+ * A run may open a conversation (docs/design/conversations.md), so that the
+ * person's next plain-text messages in that chat come to the command:
+ *
+ *   await run({
+ *     command: async (tc) => {
+ *       await tc.conversation.start({ state: { step: "name" } });
+ *       await tc.send("What should it be called?", { forceReply: { placeholder: "a name" } });
+ *     },
+ *     message: async (tc) => {                     // what they typed: tc.invocation.text
+ *       await tc.conversation.end();
+ *     },
+ *     conversationEnd: async (tc) => { ... },      // cancelled, timed out, replaced, refused
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -37,6 +51,8 @@ import { createInterface } from "node:readline";
 import type { ChatAction } from "../shared/chat-actions.js";
 import type {
   CommandAnswer,
+  ConversationEndReason,
+  ConversationInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -49,6 +65,8 @@ import type {
 export type {
   ChatAction,
   CommandAnswer,
+  ConversationEndReason,
+  ConversationInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -132,6 +150,14 @@ export interface SendOptions {
    * a `note`. Not with `ephemeral`.
    */
   topic?: string;
+  /**
+   * A prompt: Telegram's ForceReply, so the person's client opens a reply to
+   * it, with `placeholder` (up to 64 characters) in the input field. A hint
+   * only: a plain message is taken the same. In groups it replies to the
+   * person's message and is `selective`, so it opens only for them. Its id is
+   * kept as the conversation's `prompt`. Not with `buttons` or `ephemeral`.
+   */
+  forceReply?: boolean | { placeholder?: string };
 }
 
 /** Options for `owner.send`: text only. */
@@ -146,6 +172,14 @@ export interface Sent {
 }
 
 export type StorageScope = "command" | "user";
+
+/** Options for `conversation.start`. */
+export interface ConversationStartOptions {
+  /** Any JSON value up to 16 KB, kept with the conversation (`invocation.conversation.state`). */
+  state?: unknown;
+  /** Seconds it may stay idle before it ends (reason timeout): 10 to 86400, default 600. */
+  timeout?: number;
+}
 
 export class CallFailed extends Error {
   override name = "CallFailed";
@@ -234,6 +268,19 @@ export interface Client {
    * name no chat: only storage, log and owner.send work besides.
    */
   pick(holder: string): Promise<void>;
+  /**
+   * The command's conversation with the run's person in its chat and topic
+   * (docs/design/conversations.md). While it is open, their plain-text
+   * messages there come to the command as runs of kind `message`.
+   * `start` opens it (ending one open there, which gets its end run with
+   * reason `replaced`); `set` replaces its state; `end` ends it, with no end
+   * run. Not for inline or pick runs; an end run cannot start one.
+   */
+  conversation: {
+    start(options?: ConversationStartOptions): Promise<{ started: string; expires: string }>;
+    set(state: unknown): Promise<void>;
+    end(): Promise<{ ended: boolean }>;
+  };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /** Stops listening to the sidecar, so the process can end. */
@@ -354,6 +401,17 @@ export function connect(
       pick: async (holder) => {
         await call("pick", { holder });
       },
+      conversation: {
+        start: (options = {}) =>
+          call("conversation", { op: "start", ...options }) as Promise<{
+            started: string;
+            expires: string;
+          }>,
+        set: async (state) => {
+          await call("conversation", { op: "set", state });
+        },
+        end: () => call("conversation", { op: "end" }) as Promise<{ ended: boolean }>,
+      },
       call,
       close: () => {
         closed = true;
@@ -380,6 +438,10 @@ export interface Handlers {
   inlineChosen?: Handler;
   /** A `pick` role's work to route: name its holder with `tc.pick`. */
   pick?: Handler;
+  /** A plain-text message the command's open conversation took (`invocation.text`). */
+  message?: Handler;
+  /** A conversation ended without the command asking (`invocation.conversation.reason`). */
+  conversationEnd?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -388,6 +450,8 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   inline: "inline",
   "inline-chosen": "inlineChosen",
   pick: "pick",
+  message: "message",
+  "conversation-end": "conversationEnd",
 };
 
 /**

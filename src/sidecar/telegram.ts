@@ -59,6 +59,12 @@ export interface SendOptions extends SendFormatting {
   ephemeral?: EphemeralSend | undefined;
   /** Buttons, under the last part. */
   replyMarkup?: InlineKeyboard | undefined;
+  /**
+   * Telegram's ForceReply on the last part instead of buttons (Telegram takes
+   * one reply_markup): the client opens a reply to it. `selective`: only for
+   * the sender of the message it replies to.
+   */
+  forceReply?: ForceReply | undefined;
   /** Without a notification sound (Telegram's disable_notification), on every part. */
   silent?: boolean | undefined;
   /**
@@ -89,6 +95,12 @@ export class MissingThreadError extends Error {
     super(`thread ${threadId} in chat ${chatId} not found`);
     this.name = "MissingThreadError";
   }
+}
+
+/** A prompt's ForceReply, before it becomes Telegram's (`input_field_placeholder`, `selective`). */
+export interface ForceReply {
+  placeholder?: string | undefined;
+  selective?: boolean | undefined;
 }
 
 /** Buttons under a message, as Telegram takes them (`InlineKeyboardMarkup`). */
@@ -926,7 +938,18 @@ export class Telegram implements TelegramPort {
   }
 
   async send(chatId: number, text: string, options: SendOptions = {}): Promise<number[]> {
-    const { ephemeral, replyMarkup } = options;
+    const { ephemeral } = options;
+    const replyMarkup =
+      options.replyMarkup ??
+      (options.forceReply === undefined
+        ? undefined
+        : {
+            force_reply: true as const,
+            ...(options.forceReply.placeholder !== undefined && {
+              input_field_placeholder: options.forceReply.placeholder,
+            }),
+            ...(options.forceReply.selective === true && { selective: true }),
+          });
     let thread = options.threadId;
     const ids: number[] = [];
     let first = true;

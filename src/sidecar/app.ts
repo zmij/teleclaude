@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionButton } from "../extension-sdk/index.js";
 import type { AppsAction } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
-import { type Invocation, parseCodeButtonLabel } from "../shared/code-commands.js";
+import {
+  type ConversationEndReason,
+  type Invocation,
+  parseCodeButtonLabel,
+} from "../shared/code-commands.js";
 import {
   type BotConfig,
   botFileKey,
@@ -98,6 +102,12 @@ import {
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
+import {
+  type Conversation,
+  type ConversationKey,
+  Conversations,
+  conversationView,
+} from "./conversations.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
 import {
@@ -130,6 +140,7 @@ import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
 import { PermissionRelay } from "./permission-relay.js";
 import { PollManager } from "./polls.js";
 import {
+  addressedCommand,
   BOT_COMMANDS,
   type IgnoreReason,
   isEphemeral,
@@ -3061,6 +3072,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
+    // An open conversation takes its person's plain text (and /cancel) before
+    // anything else routes it: tags, the front desk, delegation, watches, sessions.
+    const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1000 <= bot.staleAfterMs;
+    if (fresh && takeByConversation(withMovedReply(received))) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (
       message.forward_origin !== undefined &&
@@ -3628,6 +3645,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         log(`a press on a button of /${codeButton.command}, which is no longer a code command`);
         return;
       }
+      // A press restarts the idle clock of the command's conversation with the presser here.
+      const open = conversations.touch(codeButton.command, {
+        chatId: message.chat.id,
+        threadId,
+        userId: press.from.id,
+      });
       const running = codeCommands.run(
         codeButton.command,
         spec,
@@ -3647,6 +3670,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             access: accessOf(press.from.id),
           },
           button: { label: codeButton.label, text: button.text },
+          ...(open !== undefined && { conversation: conversationView(open) }),
         },
         {
           chatId: message.chat.id,
@@ -4604,7 +4628,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     remember: (chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()),
     log,
   });
+  // Code commands' conversations (docs/design/conversations.md): an ending the
+  // command did not ask for runs it once more (kind conversation-end).
+  const conversations = new Conversations({
+    store: store.conversations,
+    now,
+    onEnd: (conversation, reason) => runConversationEnd(conversation, reason),
+  });
   const codeCommands = new CodeCommands({
+    conversations,
     storage: store.apps,
     ownerId: bot.ownerId,
     stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
@@ -4633,6 +4665,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               telegram.send(target.chatId, styled.formatted.text, {
                 threadId,
                 replyMarkup: keyboard,
+                // A prompt (docs/design/conversations.md): never with buttons, refused earlier.
+                forceReply: options.forceReply,
                 entities,
                 silent: options.silent,
                 replyTo: options.replyTo,
@@ -4740,6 +4774,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const threadId = threadOf(message);
     const reply = message.reply_to_message?.message_id;
+    // The command itself restarts the idle clock of its conversation with the person here.
+    const open = conversations.touch(name, {
+      chatId: message.chat.id,
+      threadId,
+      userId: message.from.id,
+    });
     const outcome = await codeCommands.run(
       name,
       spec,
@@ -4763,6 +4803,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           access: accessOf(message.from.id),
         },
         ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
+        ...(open !== undefined && { conversation: conversationView(open) }),
       },
       {
         chatId: message.chat.id,
@@ -4776,6 +4817,165 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     } else if (outcome.error !== undefined && outcome.calls === 0) {
       await answerIn(message, `/${name} failed. The bot's owner can find why in the logs.`);
     }
+  };
+
+  /**
+   * A conversation's runs (its messages and its end run) go one at a time, in
+   * order, per chat, topic and person: a quick double answer is handled in turn.
+   */
+  const conversationTurns = new Map<string, Promise<void>>();
+  const inTurn = (key: ConversationKey, work: () => Promise<void>): void => {
+    const id = `${key.chatId} ${key.threadId ?? 0} ${key.userId}`;
+    const turn = (conversationTurns.get(id) ?? Promise.resolve())
+      .then(work)
+      .catch((error: unknown) => log(`a conversation's run failed: ${(error as Error).message}`))
+      .finally(() => {
+        if (conversationTurns.get(id) === turn) {
+          conversationTurns.delete(id);
+        }
+      });
+    conversationTurns.set(id, turn);
+  };
+
+  /** A conversation ended without the command asking: its end run, to tidy up. */
+  const runConversationEnd = (conversation: Conversation, reason: ConversationEndReason): void => {
+    events.info("commands.conversation_ended", `a conversation of /${conversation.command} ended`, {
+      command: conversation.command,
+      chat_id: conversation.chatId,
+      reason,
+    });
+    const spec = commands().get(conversation.command)?.code;
+    if (spec === undefined) {
+      log(
+        `a conversation of /${conversation.command}, no longer a code command, ended (${reason})`,
+      );
+      return;
+    }
+    inTurn(conversation, async () => {
+      const outcome = await codeCommands.run(
+        conversation.command,
+        spec,
+        {
+          kind: "conversation-end",
+          args: "",
+          chat: { id: conversation.chatId, type: conversation.chatType },
+          ...(conversation.threadId !== undefined && { thread: conversation.threadId }),
+          user: {
+            id: conversation.userId,
+            ...conversation.user,
+            access: accessOf(conversation.userId),
+          },
+          conversation: conversationView(conversation, reason),
+        },
+        {
+          chatId: conversation.chatId,
+          threadId: conversation.threadId,
+          userId: conversation.userId,
+          replyToEphemeral: undefined,
+        },
+        { system: true },
+      );
+      if (!outcome.ok) {
+        log(
+          `the end run of a /${conversation.command} conversation was refused: ${outcome.refused}`,
+        );
+      }
+    });
+  };
+
+  /**
+   * A message an open conversation takes (docs/design/conversations.md): the
+   * person's plain text, or their `/cancel`, in the chat and topic of their
+   * conversation. True when it took the message: stored and handed to the
+   * command, never routed. A person no longer allowed to run the command ends
+   * it (reason refused), and the message goes where it would have gone.
+   */
+  const takeByConversation = (message: TgMessage): boolean => {
+    const from = message.from;
+    if (
+      from === undefined ||
+      from.is_bot === true ||
+      message.chat.type === "channel" ||
+      message.text === undefined ||
+      message.forward_origin !== undefined ||
+      message.message_id <= 0
+    ) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    const key: ConversationKey = { chatId: message.chat.id, threadId, userId: from.id };
+    const open = conversations.get(key);
+    if (open === undefined) {
+      return false;
+    }
+    const command = addressedCommand(message, identity);
+    const startsWithCommand = message.entities?.some(
+      (entity) => entity.offset === 0 && entity.type === "bot_command",
+    );
+    if (startsWithCommand === true && command?.name !== "cancel") {
+      // Commands go where they go today.
+      return false;
+    }
+    const spec = commands().get(open.command)?.code;
+    if (
+      spec === undefined ||
+      !allowedIn(message.chat.type, from.id) ||
+      !codeCommands.allows(spec, from.id)
+    ) {
+      conversations.close(key, "refused");
+      return false;
+    }
+    store.record(
+      message,
+      { action: "conversation", command: open.command },
+      undefined,
+      hashtagsOf(message),
+    );
+    telemetry.routed("conversation");
+    if (command?.name === "cancel") {
+      conversations.close(key, "cancelled");
+      return true;
+    }
+    const touched = conversations.touch(open.command, key) ?? open;
+    const reply = message.reply_to_message?.message_id;
+    inTurn(key, async () => {
+      // The conversation may have ended while an earlier message ran.
+      const current = conversations.of(open.command, key) ?? touched;
+      const outcome = await codeCommands.run(
+        open.command,
+        spec,
+        {
+          kind: "message",
+          args: "",
+          chat: {
+            id: message.chat.id,
+            type: message.chat.type,
+            ...(message.chat.title !== undefined && { title: message.chat.title }),
+          },
+          ...(threadId !== undefined && { thread: threadId }),
+          message: message.message_id,
+          user: {
+            id: from.id,
+            ...nameOf(from),
+            ...(from.username !== undefined && { username: from.username }),
+            access: accessOf(from.id),
+          },
+          ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
+          text: message.text ?? "",
+          conversation: conversationView(current),
+        },
+        { chatId: message.chat.id, threadId, userId: from.id, replyToEphemeral: undefined },
+      );
+      if (!outcome.ok) {
+        await answerIn(message, outcome.refused);
+      } else if (outcome.error !== undefined && outcome.calls === 0) {
+        await answerIn(
+          message,
+          `/${open.command} failed. The bot's owner can find why in the logs.`,
+        );
+      }
+    });
+    return true;
   };
 
   // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
@@ -5715,6 +5915,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   updateMenus();
   await menus;
   polls.restore();
+  // Conversations that expired while the sidecar was down get their end runs now.
+  conversations.sweep();
   startPolling();
   // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
   // the owner is told once, until something changes.
@@ -5789,6 +5991,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       guard.stop();
       await extensions.stop();
       apps?.stop();
+      conversations.stop();
       codeCommands.stop();
       await webhooks?.close();
       await statusBoard?.close();

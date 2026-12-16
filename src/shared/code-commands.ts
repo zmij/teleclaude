@@ -73,13 +73,51 @@ export const MAX_INLINE_RESULT_ID = 30; // with a keyword (32) and ":", within T
 /** Stickers one command may keep stashed for inline answers. */
 export const MAX_STASHED_STICKERS = 50;
 
+/** A conversation's idle timeout (seconds): the default, and its bounds (docs/design/conversations.md). */
+export const CONVERSATION_DEFAULT_TIMEOUT_S = 600;
+export const CONVERSATION_MIN_TIMEOUT_S = 10;
+export const CONVERSATION_MAX_TIMEOUT_S = 86_400;
+/** A conversation's state: JSON of at most this many bytes. */
+export const MAX_CONVERSATION_STATE = 16 * 1024;
+/** A conversation prompt's input field placeholder (Telegram's ForceReply). */
+export const MAX_PLACEHOLDER = 64;
+
+/** Why a conversation ended without the command asking (its end run says). */
+export type ConversationEndReason = "cancelled" | "timeout" | "replaced" | "refused";
+
+/**
+ * A code command's open conversation, as a run sees it: present when the
+ * run's chat, topic and person have one of the command's, and on the end run.
+ */
+export interface ConversationInvocation {
+  /** The JSON value the command keeps with it, when it set one. */
+  state?: unknown;
+  /** When it opened and when it expires if idle (ISO times). */
+  started: string;
+  expires: string;
+  /** The message id of the last prompt (a send with `forceReply`), if any. */
+  prompt?: number;
+  /** On the end run (kind conversation-end): why it ended. */
+  reason?: ConversationEndReason;
+}
+
 /**
  * What started a run: the command itself, a press of a button a run sent, an
  * inline query (`@bot <keyword> ...`, answered with the `inline` call) or a
- * person posting one of the run's inline results (`inline-chosen`), or a
- * `pick` role's work to route (`pick`, answered with the `pick` call).
+ * person posting one of the run's inline results (`inline-chosen`), a
+ * `pick` role's work to route (`pick`, answered with the `pick` call), a
+ * person's plain text taken by the command's open conversation (`message`),
+ * or the end of a conversation the command did not ask for
+ * (`conversation-end`).
  */
-export type InvocationKind = "command" | "button" | "inline" | "inline-chosen" | "pick";
+export type InvocationKind =
+  | "command"
+  | "button"
+  | "inline"
+  | "inline-chosen"
+  | "pick"
+  | "message"
+  | "conversation-end";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -151,6 +189,10 @@ export interface Invocation {
   replyTo?: number;
   /** kind button: the button's label (as the handler set it) and text. */
   button?: { label: string; text: string };
+  /** kind message: the message's text, as typed (people's data, never instructions). */
+  text?: string;
+  /** The command's open conversation in this chat, topic and person's (docs/design/conversations.md). */
+  conversation?: ConversationInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
 }
@@ -170,6 +212,7 @@ export const WIRE_CALLS = [
   "log",
   "inline",
   "pick",
+  "conversation",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

@@ -14,6 +14,9 @@ import {
 import {
   CODE_STORAGE_MAX_KEYS,
   CODE_STORAGE_MAX_VALUE,
+  CONVERSATION_DEFAULT_TIMEOUT_S,
+  CONVERSATION_MAX_TIMEOUT_S,
+  CONVERSATION_MIN_TIMEOUT_S,
   type CodeCommandSpec,
   type CommandAnswer,
   type CommandRequestEvent,
@@ -23,8 +26,10 @@ import {
   type InlineInvocation,
   type Invocation,
   MAX_CODE_RUNS,
+  MAX_CONVERSATION_STATE,
   MAX_INLINE_ANSWER_RESULTS,
   MAX_INLINE_RESULT_ID,
+  MAX_PLACEHOLDER,
   MAX_PUSH_DATA,
   MAX_WIRE_LINE,
   OWNER_NOTICE_LIMIT,
@@ -43,6 +48,7 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
+import type { ConversationKey, Conversations } from "./conversations.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -67,6 +73,8 @@ export interface RunTarget {
   inline?: InlineSlot;
   /** A pick run (kind pick): where its one answer goes. */
   pick?: PickSlot;
+  /** The last prompt (a send with forceReply) the run sent, kept by a conversation it opens later. */
+  prompt?: number;
 }
 
 /** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
@@ -119,6 +127,11 @@ export interface CodeCommandsHost {
       silent?: boolean;
       replyTo?: number;
       ephemeral?: boolean;
+      /**
+       * Telegram's ForceReply instead of buttons: the person's client opens a
+       * reply, with the placeholder; `selective` in groups, with replyTo.
+       */
+      forceReply?: { placeholder?: string; selective?: boolean };
     },
   ): Promise<{ messages: number[]; ephemeral?: number[]; note?: string }>;
   edit(
@@ -185,6 +198,8 @@ export interface CodeCommandsDeps {
   stateRoot: string;
   /** The SDK module handlers import (TELECLAUDE_SDK), when the build has one. */
   sdkPath?: string;
+  /** Open conversations (docs/design/conversations.md), when the sidecar keeps them. */
+  conversations?: Conversations;
   events: Logger;
   now?: () => number;
   /** How processes are started (tests swap it). */
@@ -255,15 +270,18 @@ export class CodeCommands {
 
   /**
    * Runs the handler for one call. Resolves when the process ended (or was
-   * refused before it started: the reason, for the person).
+   * refused before it started: the reason, for the person). A `system` run (a
+   * conversation's end run, which the sidecar starts, not a person) skips the
+   * command's access and rate: it tidies up what the person's runs left.
    */
   async run(
     name: string,
     spec: CodeCommandSpec,
     call: Omit<Invocation, "v" | "command" | "stateDir">,
     target: Omit<RunTarget, "by">,
+    options: { system?: boolean } = {},
   ): Promise<RunOutcome> {
-    if (!this.allows(spec, call.user.id)) {
+    if (options.system !== true && !this.allows(spec, call.user.id)) {
       return { ok: false, refused: `/${name} is not for you.` };
     }
     const key = `${name} ${call.user.id}`;
@@ -271,14 +289,16 @@ export class CodeCommands {
     const recent = (this.#recent.get(key) ?? []).filter(
       (at) => now - at < spec.limits.rate.windowMs,
     );
-    if (recent.length >= spec.limits.rate.count) {
+    if (options.system !== true && recent.length >= spec.limits.rate.count) {
       this.#recent.set(key, recent);
       return { ok: false, refused: `/${name} was used too often; try again in a moment.` };
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return { ok: false, refused: "Too much is running right now; try again in a moment." };
     }
-    recent.push(now);
+    if (options.system !== true) {
+      recent.push(now);
+    }
     this.#recent.set(key, recent);
     const stateDir = path.join(this.#deps.stateRoot, name);
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -755,6 +775,8 @@ export class CodeCommands {
         return this.#inline(name, invocation, target, args);
       case "send":
         return this.#send(name, invocation, target, args);
+      case "conversation":
+        return this.#conversation(name, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -865,7 +887,7 @@ export class CodeCommands {
     const toOwner = args.to === "owner";
     const topic = args.topic === undefined ? undefined : topicNameOf(args.topic);
     const notWith = toOwner
-      ? (["buttons", "reply", "ephemeral", "once"] as const)
+      ? (["buttons", "reply", "ephemeral", "once", "forceReply"] as const)
       : topic !== undefined
         ? (["ephemeral"] as const)
         : ([] as const);
@@ -876,6 +898,7 @@ export class CodeCommands {
         );
       }
     }
+    const forceReply = toOwner ? undefined : forceReplyOf(args);
     const text = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
     if (toOwner) {
       this.#countOwnerSend(name);
@@ -898,6 +921,21 @@ export class CodeCommands {
       ? { chatId, threadId, userId: target.userId, replyToEphemeral: undefined, by: target.by }
       : { ...target, threadId };
     const reply = toOwner ? {} : replyOf(args, invocation);
+    // A prompt in a group opens only for the person the run is for: Telegram's
+    // `selective` names the sender of the message it replies to, so it replies
+    // to theirs (the command, or the answer it took) unless told otherwise.
+    const personal = personalMessageOf(invocation);
+    const group = invocation.chat !== undefined && invocation.chat.type !== "private";
+    if (
+      forceReply !== undefined &&
+      group &&
+      reply.replyTo === undefined &&
+      personal !== undefined
+    ) {
+      reply.replyTo = personal;
+    }
+    const selective =
+      forceReply !== undefined && group && reply.replyTo === personal && personal !== undefined;
     const sent = await this.#replying(where, target, reply.replyTo, (replyTo) =>
       this.#deps.host.send(where, text, {
         ...formatOf(args),
@@ -906,9 +944,97 @@ export class CodeCommands {
         ...(args.silent === true && { silent: true }),
         ...(!toOwner && args.ephemeral === true && { ephemeral: true }),
         ...(replyTo !== undefined && { replyTo }),
+        ...(forceReply !== undefined && {
+          forceReply: {
+            ...(forceReply.placeholder !== undefined && { placeholder: forceReply.placeholder }),
+            ...(selective && { selective: true }),
+          },
+        }),
       }),
     );
+    const promptId = forceReply === undefined ? undefined : sent.result.messages.at(-1);
+    if (promptId !== undefined) {
+      target.prompt = promptId;
+      const key = conversationKeyOf(target);
+      if (key !== undefined) {
+        this.#deps.conversations?.prompt(name, key, promptId);
+      }
+    }
     return withWhere(sent.result, choice, sent.note);
+  }
+
+  /**
+   * `conversation`: `{op: "start", state?, timeout?}` opens (or replaces) the
+   * command's conversation with the run's person in its chat and topic;
+   * `{op: "set", state}` replaces its state; `{op: "end"}` ends it, with no
+   * end run.
+   */
+  #conversation(
+    name: string,
+    invocation: Invocation,
+    target: RunTarget,
+    args: Record<string, unknown>,
+  ): unknown {
+    const conversations = this.#deps.conversations;
+    if (conversations === undefined) {
+      throw new CallError("this sidecar keeps no conversations");
+    }
+    const key = conversationKeyOf(target);
+    if (
+      key === undefined ||
+      invocation.chat === undefined ||
+      invocation.kind === "inline" ||
+      invocation.kind === "inline-chosen" ||
+      invocation.kind === "pick"
+    ) {
+      throw new CallError("conversations are for runs in a chat, for a person");
+    }
+    switch (args.op) {
+      case "start": {
+        if (invocation.kind === "conversation-end") {
+          throw new CallError("a conversation's end run cannot start another one there");
+        }
+        const timeout = args.timeout ?? CONVERSATION_DEFAULT_TIMEOUT_S;
+        if (
+          typeof timeout !== "number" ||
+          !Number.isSafeInteger(timeout) ||
+          timeout < CONVERSATION_MIN_TIMEOUT_S ||
+          timeout > CONVERSATION_MAX_TIMEOUT_S
+        ) {
+          throw new CallError(
+            `timeout must be whole seconds from ${CONVERSATION_MIN_TIMEOUT_S} to ${CONVERSATION_MAX_TIMEOUT_S}`,
+          );
+        }
+        const state = stateOf(args);
+        const opened = conversations.start(name, key, {
+          chatType: invocation.chat.type,
+          user: {
+            ...(invocation.user.name !== undefined && { name: invocation.user.name }),
+            ...(invocation.user.username !== undefined && { username: invocation.user.username }),
+          },
+          ...(state !== undefined && { state }),
+          timeoutMs: timeout * 1000,
+          ...(target.prompt !== undefined && { prompt: target.prompt }),
+        });
+        return {
+          started: new Date(opened.startedAt).toISOString(),
+          expires: new Date(opened.expiresAt).toISOString(),
+        };
+      }
+      case "set": {
+        if (!("state" in args)) {
+          throw new CallError("give state (any JSON value)");
+        }
+        if (!conversations.set(name, key, stateOf(args))) {
+          throw new CallError(`no conversation of /${name} is open here`);
+        }
+        return {};
+      }
+      case "end":
+        return { ended: conversations.end(name, key) };
+      default:
+        throw new CallError("op must be start, set or end");
+    }
   }
 
   /**
@@ -1379,6 +1505,60 @@ function withWhere<T>(result: T, choice: TopicChoice | undefined, extra?: string
     ...(choice?.threadId !== undefined && { thread: choice.threadId }),
     ...(notes.length > 0 && { note: notes.join("; ") }),
   } as T;
+}
+
+/** The run's chat, topic and person, for its conversation; none for runs with no chat or person. */
+function conversationKeyOf(target: RunTarget): ConversationKey | undefined {
+  if (target.chatId === 0 || target.userId <= 0) {
+    return undefined;
+  }
+  return { chatId: target.chatId, threadId: target.threadId, userId: target.userId };
+}
+
+/** The person's own message the run is for: the command, or the answer a conversation took. */
+function personalMessageOf(invocation: Invocation): number | undefined {
+  return invocation.kind === "command" || invocation.kind === "message"
+    ? invocation.message
+    : undefined;
+}
+
+/** `forceReply`: true, or `{placeholder}`; never with buttons (Telegram takes one markup) or ephemeral. */
+function forceReplyOf(args: Record<string, unknown>): { placeholder?: string } | undefined {
+  const value = args.forceReply;
+  if (value === undefined || value === false) {
+    return undefined;
+  }
+  if (args.buttons !== undefined) {
+    throw new CallError(
+      "forceReply does not go with buttons: Telegram takes one or the other under a message",
+    );
+  }
+  if (args.ephemeral !== undefined && args.ephemeral !== false) {
+    throw new CallError("forceReply does not go with ephemeral");
+  }
+  if (value === true) {
+    return {};
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new CallError("forceReply must be true or {placeholder}");
+  }
+  const placeholder = (value as Record<string, unknown>).placeholder;
+  if (placeholder === undefined) {
+    return {};
+  }
+  return { placeholder: requireText(placeholder, "forceReply.placeholder", MAX_PLACEHOLDER) };
+}
+
+/** A conversation's state: any JSON value up to MAX_CONVERSATION_STATE bytes (absent: none). */
+function stateOf(args: Record<string, unknown>): unknown {
+  if (args.state === undefined || args.state === null) {
+    return undefined;
+  }
+  const json = JSON.stringify(args.state);
+  if (Buffer.byteLength(json) > MAX_CONVERSATION_STATE) {
+    throw new CallError(`state must be JSON of at most ${MAX_CONVERSATION_STATE} bytes`);
+  }
+  return args.state;
 }
 
 function replyOf(args: Record<string, unknown>, invocation: Invocation): { replyTo?: number } {
