@@ -181,7 +181,7 @@ confirm: destructive # optional: admin actions that wait for your OK in Telegram
 ```yaml
 telegram:
   my_bot:
-    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status board's home); default true; see docs/messages.md#topics
+    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status board's home); default true; `false` turns it off, and `{ status: false }` keeps General but no Status topic (the board and notices go to General); see docs/messages.md#topics
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board

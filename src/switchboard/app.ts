@@ -625,6 +625,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const dmTopics = new DmTopics({
     ownerId: bot.ownerId,
     disabled: bot.dmTopics === false,
+    noStatus: bot.dmTopics !== false && bot.dmTopics?.status === false,
     topicsEnabled: async () => (await deps.telegram.describeBot()).topicsEnabled,
     hasDmAccess: (userId) => {
       const access = store.accessOf(userId, bot.ownerId);
