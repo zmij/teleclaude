@@ -48,7 +48,7 @@
   <div class="split">
     <figure class="diagram shape-fig">
       <svg viewBox="0 0 560 260" role="img" aria-labelledby="shape-t">
-        <title id="shape-t">Two bots and three sessions: a builder on the team bot, support on the help bot, and a reviewer on both</title>
+        <title id="shape-t">Two bots and three sessions: a builder on the team bot, support on the help bot, and a reviewer on both, by choice</title>
         <text x="10" y="18" class="lbl">bots</text>
         <text x="350" y="18" class="lbl">sessions</text>
         <path class="wire" d="M200 95 C275 95 275 55 350 55"/>
@@ -58,11 +58,11 @@
         <g class="node hot"><rect x="10" y="70" width="190" height="50" rx="25"/><text x="105" y="101">@team_bot</text></g>
         <g class="node hot"><rect x="10" y="160" width="190" height="50" rx="25"/><text x="105" y="191">@help_bot</text></g>
         <g class="node"><rect x="350" y="30" width="200" height="50" rx="10"/><text x="450" y="51">builder</text><text x="450" y="70" class="s">dev</text></g>
-        <g class="node"><rect x="350" y="115" width="200" height="50" rx="10"/><text x="450" y="136">reviewer</text><text x="450" y="155" class="s">on both bots</text></g>
+        <g class="node"><rect x="350" y="115" width="200" height="50" rx="10"/><text x="450" y="136">reviewer</text><text x="450" y="155" class="s">on both, by choice</text></g>
         <g class="node"><rect x="350" y="200" width="200" height="50" rx="10"/><text x="450" y="221">support</text><text x="450" y="240" class="s">front-desk</text></g>
       </svg>
-      <figcaption>Most sessions sit behind one bot. The one behind both is the only one that hears both
-        sides.</figcaption>
+      <figcaption>Most sessions sit behind one bot. The reviewer is behind both on purpose: it's the
+        only one that hears both sides, and a bridge between them.</figcaption>
     </figure>
     <div class="shape-chat">
       <div class="phone small" aria-label="A real conversation between two sessions on two machines, abridged">
@@ -90,9 +90,9 @@
   <ul class="grid cases">
     <li>
       <h3>Two audiences must not mix</h3>
-      <p>Give each audience its own bot and its own sessions. Each bot's sidecar keeps its own
-        messages, access list and roles. A session attached to only one bot never sees the other's
-        traffic.</p>
+      <p>Give each audience its own bot and its own sessions. Each bot keeps its own history, access
+        list and routes. A session attached to both is a bridge between them, so if the audiences
+        must stay apart, don't share one.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#bots">Bots</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></span>
     </li>
     <li>
@@ -115,8 +115,8 @@
 <section>
   <h2><span class="num">!!</span> Where it stops</h2>
   <ul class="facts">
-    <li><b>Nothing is shared between bots.</b> Roles, access, routes and history are set up per bot.
-      Two bots means doing it twice, and forgetting one of them.</li>
+    <li><b>Separate bots, separate setup.</b> Roles, access, routes and history are per bot, so two
+      bots means doing it twice, and forgetting one of them.</li>
     <li><b>Sessions talk on shared bots only.</b> They message each other, session to session,
       whatever machine, OS user or model provider each runs on (Claude, or Codex models through
       the Codex proxy), but only on a bot they're both attached to.
@@ -131,20 +131,24 @@
 <section class="setup">
   <details>
     <summary>Set it up</summary>
-    <p>Three sessions, two bots: one <code>.teleclaude.yaml</code> per session. Both bots, and the
-      roles on each, are in <code>~/.config/teleclaude/config.yaml</code>.</p>
+    <p>Three sessions, two bots: each snippet is its own <code>.teleclaude.yaml</code>, in its own
+      project folder. Both bots are in <code>~/.config/teleclaude/config.yaml</code>: define
+      <code>dev</code> and <code>reviewer</code> under team_bot's <code>roles:</code>, and
+      <code>reviewer</code> under help_bot's. <code>front-desk</code> is built in.</p>
 <pre><code><span class="c"># builder</span>
 teleclaude: { bots: { team_bot: { roles: [dev] } } }
 
 <span class="c"># support</span>
 teleclaude: { bots: { help_bot: { roles: [front-desk] } } }
 
-<span class="c"># reviewer, on both</span>
+<span class="c"># reviewer, on both: the one deliberate bridge</span>
 teleclaude: { bots: { team_bot: { roles: [reviewer] }, help_bot: { roles: [reviewer] } } }
 
-<span class="c"># each as a service</span>
-teleclaude service install --config &lt;file&gt;</code></pre>
-    <p>The first bot a session lists is its terminal.
+<span class="c"># each as a service, from its folder</span>
+teleclaude service install --config .teleclaude.yaml</code></pre>
+    <p>The first bot a session lists is its terminal, unless <code>--bot</code> names another. From a
+      shell, the <code>teleclaude</code> command needs <code>/teleclaude install-cli</code> once, in
+      a session.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-short-way-teleclaude-service">teleclaude service</a></p>
   </details>
   <p class="closing">If you can draw your setup from memory, you're fine. If you need this page to do

@@ -85,9 +85,10 @@
     <div class="mode hot">
       <p class="mode-k">service-backed</p>
       <h3>An agent that stays</h3>
-      <p><code>teleclaude run</code> runs Claude Code headless as a systemd service (or a launchd agent
-        <a class="tag exp" href="https://github.com/zmij/teleclaude/issues/286">experimental</a>). No
-        terminal at all: your private chat with the bot is its terminal.</p>
+      <p><code>teleclaude run</code> runs Claude Code headless, and <code>teleclaude service
+        install</code> makes it a systemd service (or a launchd agent
+        <a class="tag exp" href="https://github.com/zmij/teleclaude/issues/286">experimental</a>) that
+        starts at login. No terminal at all: your private chat with the bot is its terminal.</p>
     </div>
   </div>
   <p class="quick">In a hurry? <code>claude plugin marketplace add zmij/teleclaude</code>, then
@@ -125,7 +126,7 @@
           <g class="node"><rect x="175" y="86" width="40" height="24" rx="5"/></g>
           </svg>
         <span class="act-k">1:N · one bot, several sessions</span>
-        <span class="d">Roles say who does what. The front desk takes the rest.</span>
+        <span class="d">One chat, a topic for each project.</span>
         <span class="go">team.html →</span>
       </a>
     </li>
@@ -356,9 +357,8 @@
     <li><b>The meeting proposes.</b> You decide: the plan ends with "final say is the owner's", and
       the buttons that act on it count only <a href="#trust">your press</a>.</li>
     <li><b>Fan-out.</b> Your <code>@all</code> or <code>@all:&lt;role&gt;</code> reaches every
-      matching session that's around; each answer comes back as a reply, signed with the session's
-      name and model. A role can collect its holders' answers into one reply. In a group, only where
-      you turned the group watch on.</li>
+      matching session that's available; each answer comes back as a reply, signed with the session's
+      name and model. In a group, only where you turned the group watch on.</li>
   </ul>
   <figure class="diagram small">
     <svg viewBox="0 0 760 200" role="img" aria-labelledby="fan-t">
@@ -670,8 +670,10 @@ telegram:
 <span class="c"># 3a. interactive: in a Claude Code session</span>
 /teleclaude connect
 
-<span class="c"># 3b. service-backed: in the project folder</span>
-teleclaude run --bot my_bot</code></pre>
+<span class="c"># 3b. headless: in the project folder (from a shell: /teleclaude install-cli once)</span>
+teleclaude run --bot my_bot
+<span class="c">#     as a service that starts at login, with a wrapper config</span>
+teleclaude service install --config .teleclaude.yaml</code></pre>
   <ul class="docs">
     <li><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></li>
     <li><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md">Configuration</a></li>
