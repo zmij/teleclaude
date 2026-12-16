@@ -168,10 +168,10 @@ rather than falling back to the maintainer's own credentials.
 - Add or update tests alongside behavior changes. Tests must not hit the real Telegram API.
 - Don't add dependencies casually — prefer the standard library; justify new deps in the PR.
 - Spelling: American in code (identifiers, config keys, wire values, file names, code
-  comments: `dialog`, `color`, `serialize`); British in prose people read (docs, Telegram
-  messages, error and log texts: dialogue, colour, behaviour), except where the prose names
-  something in code (`tc.dialog`, `dialog-end`). Existing text is respelled only when it is
-  touched anyway.
+  comments: `dialog`, `color`, `serialize`); British in the project's prose (docs, error and
+  log texts: dialogue, colour, behaviour), except where the prose names something in code
+  (`tc.dialog`, `dialog-end`). The rule doesn't cover what is written in Telegram: that is the
+  user's own choice. Existing text is respelled only when it is touched anyway.
 
 ## Security — read this
 
