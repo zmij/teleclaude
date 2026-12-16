@@ -288,7 +288,7 @@ sends on attach to each bot as roles given at launch ([roles](roles.md)).
 **The wrapper config** (`src/wrapper/wrapper-config.ts`): `--config <path>`, or `.teleclaude.yaml`
 in the launch folder when there is one, holds the session's folder, extra folders, the harness and
 its settings (plugins, settings as a file or inline, allowed and denied tools), the model and its
-effort, and the bots with the session's roles on each ([roles: wrapper config](roles.md#wrapper-config); the
+effort, the `/h_` entries the owner's menu offers (`commands`, [below](#harness-commands)), and the bots with the session's roles on each ([roles: wrapper config](roles.md#wrapper-config); the
 user's guide is in [running as a service](../running-as-a-service.md#the-wrapper-config)). It is
 read and checked once at start, with no side effects, and merged with `teleclaude run`'s options,
 which win key by key. What it sets for claude becomes arguments (`--add-dir`, `--plugin-dir`,
@@ -461,6 +461,14 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   is `/plugin list`; arguments the wrapper's command doesn't take get its usage), whether or not
   claude lists it: never a pass-through. `/plans` (custody) is the wrapper's own and no Claude
   Code command, so it has no twin; Claude Code's `/plan` is `/h_plan`, and goes to claude.
+- **A curated menu** (`commands` in the wrapper config; the owner's decision): most of Claude
+  Code's own commands aren't of use from a chat, and the session's commands and skills are the
+  owner's to pick, so the menu offers only the ones `commands.menu` names (a session's own
+  `commands.sessions.<name>` replaces it; lists don't merge), in the list's order, by Claude Code's
+  names. Without a list it offers none. The table still resolves every command and skill typed,
+  listed or not. A listed name the session doesn't have, one that collides, one too long, or a
+  wrapper's twin is left out, and the wrapper logs it once per name (`CommandTable.leftOut`); the
+  config is checked at start for names that could never be entries (a `/`, a space, too long).
 - **The `h_` menu:** the wrapper sends the list (`wrap-commands`: one-line descriptions, cut at
   100 characters) once linked, again after a reconnect and whenever it changes. The sidecar takes
   it only from the session's own wrapper on its own connection, one that takes the harness commands
@@ -468,7 +476,7 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   line, 1 to 256 characters), at most 100, and lists them in the owner's private chat's menu after
   the wrapper's harness commands, never in place of a command of the same name; with several
   wrappers, each name once, in the order they linked. Telegram's menu holds 100 commands: what
-  doesn't fit is cut from the end, so the last `h_` commands go first (`wrapperMenu` in
+  doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`wrapperMenu` in
   `src/sidecar/app.ts`). They leave the menu with their wrapper.
 
 ## Phases

@@ -18751,6 +18751,10 @@ Now: ${current}`}`,
 var HARNESS_PREFIX = "h_";
 var MAX_MENU_NAME = 32;
 var MENU_DESCRIPTION = 100;
+function menuFor(choice, name) {
+  return choice === void 0 ? [] : [...choice.sessions.get(name) ?? choice.menu];
+}
+__name(menuFor, "menuFor");
 var WRAPPER_TWINS = {
   "reload-plugins": "reload_plugins",
   "reload-skills": "reload_skills",
@@ -18768,9 +18772,10 @@ var CommandTable = class {
   }
   #names = /* @__PURE__ */ new Map();
   #menu = [];
+  #leftOut = [];
   /** The session's command names, to tell whether a later list differs. */
   known;
-  constructor(commands) {
+  constructor(commands, listed = []) {
     const own = /* @__PURE__ */ new Map();
     const add = /* @__PURE__ */ __name((map, key, name) => {
       const list3 = map.get(key) ?? [];
@@ -18797,19 +18802,40 @@ var CommandTable = class {
     for (const [key, names] of [...own, ...aliases]) {
       this.#names.set(key, names);
     }
-    const twins = new Set(Object.keys(WRAPPER_TWINS).map((name) => menuName(name)));
-    for (const command of commands) {
-      const key = menuName(command.name);
-      if (key === void 0 || twins.has(key) || own.get(key)?.length !== 1) {
-        continue;
+    const twins = new Map(
+      Object.entries(WRAPPER_TWINS).map(([name, wrapper]) => [menuName(name), wrapper])
+    );
+    const byName = new Map(commands.map((command) => [command.name, command]));
+    const offered = /* @__PURE__ */ new Set();
+    for (const name of listed) {
+      const command = byName.get(name);
+      const key = menuName(name);
+      const same = key === void 0 ? [] : own.get(key) ?? [];
+      if (command === void 0) {
+        this.#leftOut.push({ name, why: "the session has no such command or skill" });
+      } else if (key === void 0) {
+        this.#leftOut.push({ name, why: "its name is too long for Telegram" });
+      } else if (twins.has(key)) {
+        this.#leftOut.push({ name, why: `the wrapper's own /${twins.get(key)} stands for it` });
+      } else if (same.length > 1) {
+        this.#leftOut.push({
+          name,
+          why: `/${key} could be ${same.map((other) => `/${other}`).join(" or ")}`
+        });
+      } else if (!offered.has(key)) {
+        offered.add(key);
+        this.#menu.push({ command: key, description: menuDescription(command) });
       }
-      this.#menu.push({ command: key, description: menuDescription(command) });
     }
     this.known = new Set(commands.map((command) => command.name));
   }
-  /** The `h_` commands for the menu, in the session's order. */
+  /** The `h_` commands for the menu, in the order the list names them. */
   get menu() {
     return this.#menu;
+  }
+  /** The listed names the menu doesn't offer, and why. */
+  get leftOut() {
+    return this.#leftOut;
   }
   /** What a typed command (`h_…`) is, by the session's list (the wrapper's twins aside). */
   lookup(command) {
@@ -19582,6 +19608,10 @@ var Conversation = class {
   #commandsRequest;
   /** The menu last reported, as JSON. */
   #reportedMenu;
+  /** `commands.menu`: what the menu offers, by Claude Code's names. */
+  #menuList;
+  /** The listed names the menu left out, already logged (once each). */
+  #leftOutLogged = /* @__PURE__ */ new Set();
   /** The custody plan the running claude was started on. */
   #onPlan;
   /** A switch to another plan the owner asked for: claude starts again on it between turns. */
@@ -19592,6 +19622,7 @@ var Conversation = class {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
     this.#onMenu = options.onMenu;
+    this.#menuList = options.menu ?? [];
     const cli = deps.plugins;
     if (cli !== void 0) {
       this.#pluginMenu = new PluginMenu({
@@ -20132,7 +20163,13 @@ The session sees the change once its plugins are reloaded.` : text3,
       );
       return;
     }
-    this.#commands = new CommandTable(commands);
+    this.#commands = new CommandTable(commands, this.#menuList);
+    for (const { name, why } of this.#commands.leftOut) {
+      if (!this.#leftOutLogged.has(name)) {
+        this.#leftOutLogged.add(name);
+        this.#deps.log(`commands.menu: /${name} is not in the menu: ${why}`);
+      }
+    }
     const menu = this.#commands.menu;
     const json = JSON.stringify(menu);
     if (json !== this.#reportedMenu) {
@@ -23032,7 +23069,8 @@ var TOP_KEYS = [
   "spawn",
   "teleclaude",
   "capabilities",
-  "custody"
+  "custody",
+  "commands"
 ];
 function parseWrapperConfig(text3, file, home) {
   let raw;
@@ -23194,6 +23232,41 @@ function parseWrapperConfig(text3, file, home) {
     }
     config.custody = choice;
   }
+  if (top.commands !== void 0) {
+    const commands = top.commands === null ? {} : mapping2(top.commands, "commands", fail);
+    known(commands, ["menu", "sessions"], "commands.", fail);
+    const names = /* @__PURE__ */ __name((value, where) => {
+      const listed = [];
+      for (const [index, item] of (value === null ? [] : list2(value, where, fail)).entries()) {
+        const name = text_(item, `${where}[${index}]`, fail);
+        if (name.startsWith("/")) {
+          fail(`${where}: "${name}": name it without the /, as Claude Code does`);
+        }
+        if (/\s/.test(name)) {
+          fail(`${where}: "${name}" is not a command name`);
+        }
+        if (menuName(name) === void 0) {
+          fail(`${where}: "${name}" is too long for Telegram's menu (h_ and 30 characters)`);
+        }
+        if (!listed.includes(name)) {
+          listed.push(name);
+        }
+      }
+      return listed;
+    }, "names");
+    const choice = {
+      menu: commands.menu === void 0 ? [] : names(commands.menu, "commands.menu"),
+      sessions: /* @__PURE__ */ new Map()
+    };
+    if (commands.sessions !== void 0 && commands.sessions !== null) {
+      for (const [session, value] of Object.entries(
+        mapping2(commands.sessions, "commands.sessions", fail)
+      )) {
+        choice.sessions.set(session, names(value, `commands.sessions.${session}`));
+      }
+    }
+    config.menu = choice;
+  }
   if (top.teleclaude !== void 0) {
     const teleclaude = mapping2(top.teleclaude, "teleclaude", fail);
     known(teleclaude, ["bots"], "teleclaude.", fail);
@@ -23295,7 +23368,8 @@ function effectiveRun(run3, config, launchDir) {
     ...config?.model !== void 0 && { model: config.model },
     ...config?.tiers !== void 0 && { tiers: config.tiers },
     ...config?.capabilities !== void 0 && { capabilities: config.capabilities },
-    ...config?.custody !== void 0 && { custody: config.custody }
+    ...config?.custody !== void 0 && { custody: config.custody },
+    ...config?.menu !== void 0 && { menu: config.menu }
   };
 }
 __name(effectiveRun, "effectiveRun");
@@ -23761,6 +23835,7 @@ async function runWrapper(run3) {
       ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true
     ).map(([session]) => session), "ranOut"),
     spawnDefault: effective.spawn.lifetime,
+    menu: /* @__PURE__ */ __name((session) => menuFor(effective.menu, session), "menu"),
     ...(codexEnvironment !== void 0 || effective.capabilities !== void 0) && {
       env: {
         ...codexEnvironment,
@@ -23961,7 +24036,8 @@ function startSession(common, spec) {
       ...common.stall !== void 0 && { stall: common.stall },
       onWaiting: /* @__PURE__ */ __name((waiting) => link.setWaiting(waiting), "onWaiting"),
       onLimits: /* @__PURE__ */ __name((reading) => link.reportLimits(reading), "onLimits"),
-      onMenu: /* @__PURE__ */ __name((menu) => link.reportMenu(menu), "onMenu")
+      onMenu: /* @__PURE__ */ __name((menu) => link.reportMenu(menu), "onMenu"),
+      menu: common.menu(spec.name)
     }
   );
   conversation = talk;
