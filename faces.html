@@ -82,16 +82,17 @@
   <ul class="grid cases">
     <li>
       <h3>People ask the agent that does the work</h3>
-      <p>Your own bot is where you give orders. A second bot is where other people ask questions.
-        Both reach the session that knows the code. Each bot has its own access list, and strangers
-        get nowhere by default.</p>
+      <p>Your own bot is where you give orders. A second bot is where people you trust ask
+        questions. Both reach the session that knows the code. The second bot gives them another
+        way in, not fewer permissions.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/messages.md#granting-access">Granting access</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></span>
     </li>
     <li>
       <h3>It needs different manners in different rooms</h3>
-      <p>Instructions belong to a bot and its roles, so the same session can be terse with you and
-        patient with everyone else. Work that arrives through a role says which one, so the session
-        knows which instructions apply.</p>
+      <p>Each bot and role has its own instructions, and the session gets all of them together.
+        Every message says which bot and role it came through, so the session can be terse with you
+        and patient with everyone else. That's manners, not walls: it still knows what it heard in
+        the other room.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Roles in the config</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles in routing</a></span>
     </li>
     <li>
@@ -123,19 +124,7 @@
 <section class="setup">
   <details>
     <summary>Set it up</summary>
-<pre><code><span class="c"># .teleclaude.yaml in the project folder; the first bot is the terminal</span>
-teleclaude:
-  bots:
-    my_dev_bot: { roles: [dev] }
-    acme_help_bot: { roles: [support] }
-
-<span class="c"># then</span>
-teleclaude run</code></pre>
-    <p>Both bots must be in <code>~/.config/teleclaude/config.yaml</code>, and each role defined on
-      its own bot. In an interactive session, <code>/teleclaude connect my_dev_bot</code>, then
-      <code>/teleclaude connect acme_help_bot</code>.
-      <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-wrapper-config">The wrapper config</a></p>
-<pre><code><span class="c"># ~/.config/teleclaude/config.yaml</span>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml: both bots, each with its own roles</span>
 telegram:
   my_dev_bot:
     api-key: "123456789:AA…"
@@ -145,9 +134,32 @@ telegram:
   acme_help_bot:
     api-key: "987654321:AA…"
     owner-id: 123456789
-    instructions: Be patient. Answer questions about the product; change nothing.
+    instructions: When answering through acme_help_bot, explain the product. Don't change it.
     roles:
-      support: { dispatch: one-active }</code></pre>
+      support: { dispatch: one-active }
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml</code></pre>
+    <p>The instructions are guidance, not a lock. A session on both bots is told both bots'
+      instructions together, and anyone who can message acme_help_bot can still get it to act,
+      with its real permissions. The people asking need DM access on acme_help_bot first: forward
+      a message of theirs to it and reply <code>/allow dm</code>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/messages.md#granting-access">Granting access</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></p>
+<pre><code><span class="c"># .teleclaude.yaml in the project folder; the first bot is the terminal</span>
+teleclaude:
+  bots:
+    my_dev_bot: { roles: [dev] }
+    acme_help_bot: { roles: [support] }
+
+<span class="c"># then, in the project folder: headless</span>
+teleclaude run
+<span class="c"># or as a service that starts at login</span>
+teleclaude service install --config .teleclaude.yaml</code></pre>
+    <p>From a shell, the <code>teleclaude</code> command needs <code>/teleclaude install-cli</code>
+      once, in a session. In an interactive session instead, <code>/teleclaude connect my_dev_bot</code>,
+      then <code>/teleclaude connect acme_help_bot</code>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-wrapper-config">The wrapper config</a></p>
   </details>
 </section>
 
