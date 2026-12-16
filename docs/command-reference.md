@@ -55,7 +55,7 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude custodian status\|stop\|run`                       | The custodian of your plans for runner sessions ([credential custody](configuration.md#credential-custody))                                                          |
 | `teleclaude share <bot>` / `teleclaude join <bot>`             | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                                                    |
 | `teleclaude git-credential` / `teleclaude github-token`        | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                                                     |
-| `teleclaude github-app create\|status`                         | Create a GitHub App for the bot (`--for`, `--repos`), or ask how a flow went ([GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                    |
+| `teleclaude github-app create\|status`                         | Create a GitHub App for the bot (`--for`, `--repos`), or ask how a flow went ([GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                     |
 | `teleclaude settings [save] --bot=<bot> [--yes]`               | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                     |
 | `teleclaude migrate [--dry-run] [--no-stop] [<runner config>]` | Rewrite configs from before the switchboard and runner names, stop an old sidecar ([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)) |
 
@@ -65,24 +65,24 @@ The switchboard answers these itself, without involving a session. This is the c
 config and a project file (the commands a session brings when it attaches) refuse these names (a
 project file that names one has none of its commands loaded).
 
-| Command                            | Who            | What it does                                                                                                                        |
-| ---------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                 |
-| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                |
-| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                                   |
-| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                          |
-| `/users`                           | you            | Who has access                                                                                                                      |
-| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                     |
-| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                 |
-| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                    |
-| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))          |
-| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                         |
-| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                     |
-| `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                               |
-| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))       |
+| Command                            | Who            | What it does                                                                                                                                         |
+| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/help`                            | anyone allowed | What the bot does and how to use it                                                                                                                  |
+| `/status`                          | anyone allowed | Whether a Claude session is connected, and which; in an away session's own topic, that it is offline                                                 |
+| `/allow dm\|group\|both`           | you            | On a forwarded message (or with a user id): grant access; `/allow bot` for a [peer bot](peers.md)                                                    |
+| `/revoke [dm\|group]`              | you            | Remove access the same way                                                                                                                           |
+| `/users`                           | you            | Who has access                                                                                                                                       |
+| `/info`                            | you            | The bot's settings and its rights in groups; in a session's own topic, that session's facts too                                                      |
+| `/usage [range] [by]`              | you            | Tokens the sessions spent through the bot ([Metering](metering.md))                                                                                  |
+| `/inline [on\|off]`                | you            | Inline mode on or off ([Inline mode](inline.md))                                                                                                     |
+| `/frontdesk`                       | you            | In a session's own topic: make that session the front desk; `/role lead front-desk` ([Routing](routing.md#the-front-desk))                           |
+| `/role [add\|remove\|lead <role>]` | you            | In a session's own topic: show or change that session's roles ([Routing](routing.md#roles))                                                          |
+| `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                                      |
+| `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                                                |
+| `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))                        |
 | `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app)) |
-| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))               |
-| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings)) |
+| `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))                                |
+| `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                  |
 
 The owner-only commands work in your private chat with the bot. `/handoff <to>` is for an away
 session's own topic; elsewhere in your private chat it takes both names, `/handoff <from> <to>`

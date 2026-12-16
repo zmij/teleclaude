@@ -173,16 +173,16 @@ the App's permissions allow them. The App is private (`public: false`).
 - Telegram, in the owner's private chat: `/github_app`, a pre-filled form on the switchboard's form
   engine (as `/spawn` is; an extension's form, through `sdk.forms`):
 
-  | Field        | Default                                                          |
-  | ------------ | ---------------------------------------------------------------- |
-  | Name         | `<bot>-sessions`, or `<bot>-<profile>[-<creator>]`; checked      |
-  | Owner        | the owner's account (their login from their GitHub sign-in)     |
-  | Purpose      | `sessions` (the presets as toggles, at least one)                |
-  | For          | the bot (or a sandbox profile, or one of its creators)           |
-  | Repositories | For's: the bot's `repos`, or the profile's (and the creator's)   |
-  | Webhook      | on with a public URL, else off and locked                        |
-  | Sign-in apps | none; shown with the `sign-in` purpose                           |
-  | Mode         | the best that can work; the others locked, with why              |
+  | Field        | Default                                                        |
+  | ------------ | -------------------------------------------------------------- |
+  | Name         | `<bot>-sessions`, or `<bot>-<profile>[-<creator>]`; checked    |
+  | Owner        | the owner's account (their login from their GitHub sign-in)    |
+  | Purpose      | `sessions` (the presets as toggles, at least one)              |
+  | For          | the bot (or a sandbox profile, or one of its creators)         |
+  | Repositories | For's: the bot's `repos`, or the profile's (and the creator's) |
+  | Webhook      | on with a public URL, else off and locked                      |
+  | Sign-in apps | none; shown with the `sign-in` purpose                         |
+  | Mode         | the best that can work; the others locked, with why            |
 
   `/github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]
   [for:<profile>[/<creator>]] [repo:<owner/name> ...]` fills the fields and goes straight to GitHub
