@@ -86,11 +86,17 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   reads it (`src/wrapper/conversion.ts`): `status` (`allowed`, `allowed_warning`, `rejected`),
   `rateLimitType`, `utilization`, `resetsAt`, `isUsingOverage`, and `unifiedWindows` with each
   window's utilisation, reset and status.
-- **So the custodian reads a Claude plan's usage** with `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p
-  "/usage"` (stream-json, its `usage_report`) if that works with a real token, which only a real
-  `setup-token` can show (build step 1). If it doesn't: a minimal model request with the token
-  (`claude -p` with a one-word prompt, stream-json) and its `rate_limit_event`, which costs a sliver
-  of the plan's usage; and between polls, its sessions' `rate_limit_event`s.
+- **Tried with a real `setup-token` (2026-12-16):**
+  - `claude -p "/usage"` answers in milliseconds with only the cost summary: it doesn't ask the
+    service. Asked directly, `GET https://api.anthropic.com/api/oauth/usage` (where `/usage` reads
+    from) refuses the token: 403, `OAuth token does not meet scope requirement user:profile`
+    (`oauth_scope_insufficient`). A `setup-token` can't read usage that way.
+  - A one-word `claude -p --model haiku` request works and reports a `rate_limit_event`:
+    `status`, `rateLimitType`, `resetsAt`, `overageStatus`, `isUsingOverage` and `unifiedWindows`
+    (that run: `seven_day` at 0.06, resetting 2026-12-22 05:00 UTC, the same as the account's own
+    `/usage`). Its cost was about $0.0013 of the plan.
+- **So the custodian reads a Claude plan's usage** with a minimal model request on the plan's
+  token and its `rate_limit_event`; between polls, its sessions' `rate_limit_event`s.
 
 ### Codex (ChatGPT)
 
@@ -227,8 +233,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 - **Polls for the rest:** a plan no turn has read within the interval is polled, on one
   configurable interval for all plans, whether or not a session of this user is on it: the account
   may be in use elsewhere.
-- **Claude plans:** `claude -p "/usage"` with the plan's token, if a real `setup-token` gets the
-  windows that way; otherwise a minimal model request and its `rate_limit_event`.
+- **Claude plans:** a minimal model request with the plan's token and its `rate_limit_event`
+  (`/usage` can't read a `setup-token`'s usage; [above](#claude-code-usage-with-a-setup-token)).
 - **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does today,
   run with a throwaway `CODEX_HOME` whose `auth.json` the custodian writes from the proxy's current
   sign-in **without the refresh token** (and `last_refresh` now), so it can't refresh and become a
@@ -249,10 +255,11 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 ## Steps
 
-1. **Check the mechanics,** first of all whether `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p
-   "/usage"` returns the plan's windows with a real `setup-token`; then `claude setup-token`
-   completed through a pseudo-terminal with a pasted code, and the token parsed; a minimal request's
-   `rate_limit_event`; `codex app-server` on an `auth.json` without a refresh token; a converted
+1. **Check the mechanics.** Done for Claude (2026-12-16): `claude setup-token` completes through a
+   pseudo-terminal with a pasted code (the code typed, then Enter on its own: typed together they
+   arrive as a paste and nothing is submitted), and the token is parsed from its output; `/usage`
+   can't read a `setup-token`'s usage (`user:profile` scope), a minimal request's
+   `rate_limit_event` can. Still to check: `codex app-server` on an `auth.json` without a refresh token; a converted
    `~/.codex/auth.json` loaded by the pinned CLIProxyAPI (8.1.27).
 2. **The custodian:** opt-in service, `custody.yaml`, the wrapper's launch with a plan's token,
    plans in the wrapper config.
