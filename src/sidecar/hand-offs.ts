@@ -94,6 +94,8 @@ export class HandOffs {
   readonly #locate: () => HandOffFolder;
   readonly #now: () => number;
   readonly #uid: number | undefined;
+  /** Each hand-off's record updates, one after another (recipients fetch and let go at once). */
+  readonly #updating = new Map<string, Promise<void>>();
 
   /** `locate` says where hand-offs go now (it changes when the bot's sharing does). */
   constructor(locate: () => HandOffFolder, options: { now?: () => number; uid?: number } = {}) {
@@ -188,42 +190,92 @@ export class HandOffs {
     }
     const eof = offset + length >= file.size;
     if (eof) {
-      await this.#fetched(dir, record, index, by);
+      await this.#fetched(id, [index], by);
     }
     return { data: buffer.toString("base64"), eof };
   }
 
   /**
-   * Records that `by` fetched a file to its end; removes the hand-off once
-   * every recipient has every file.
+   * Records that `by` fetched files to their end; removes the hand-off once
+   * every recipient has every file. One update at a time per hand-off, from
+   * its record as it is then, so recipients fetching at once all count.
    */
-  async #fetched(dir: string, record: HandOffRecord, index: number, by: string): Promise<void> {
-    const recipients = record.recipients ?? 1;
-    let done: boolean;
-    if (recipients <= 1) {
-      if (record.fetched.includes(index)) {
-        return;
+  async #fetched(id: string, indexes: readonly number[], by: string): Promise<void> {
+    const before = this.#updating.get(id) ?? Promise.resolve();
+    const update = before.then(() => this.#record(id, indexes, by));
+    const settled = update.catch(() => undefined);
+    this.#updating.set(id, settled);
+    try {
+      await update;
+    } finally {
+      if (this.#updating.get(id) === settled) {
+        this.#updating.delete(id);
       }
-      record.fetched.push(index);
-      done = record.fetched.length >= record.files.length;
+    }
+  }
+
+  async #record(id: string, indexes: readonly number[], by: string): Promise<void> {
+    let read: { dir: string; record: HandOffRecord };
+    try {
+      read = await this.#read(id);
+    } catch {
+      // Gone already: every recipient had it, or it expired.
+      return;
+    }
+    const { dir, record } = read;
+    const recipients = record.recipients ?? 1;
+    let changed = false;
+    if (recipients <= 1) {
+      for (const index of indexes) {
+        if (!record.fetched.includes(index)) {
+          record.fetched.push(index);
+          changed = true;
+        }
+      }
     } else {
       const fetchedBy = record.fetchedBy ?? {};
       const mine = fetchedBy[by] ?? [];
-      if (mine.includes(index)) {
-        return;
+      const added = indexes.filter((index) => !mine.includes(index));
+      if (added.length > 0) {
+        fetchedBy[by] = [...mine, ...added];
+        record.fetchedBy = fetchedBy;
+        changed = true;
       }
-      fetchedBy[by] = [...mine, index];
-      record.fetchedBy = fetchedBy;
-      const complete = Object.values(fetchedBy).filter(
-        (indexes) => indexes.length >= record.files.length,
-      ).length;
-      done = complete >= recipients;
     }
+    if (!changed) {
+      return;
+    }
+    const done =
+      recipients <= 1
+        ? record.fetched.length >= record.files.length
+        : Object.values(record.fetchedBy ?? {}).filter(
+            (fetched) => fetched.length >= record.files.length,
+          ).length >= recipients;
     if (done) {
       await rm(dir, { recursive: true, force: true });
     } else {
       await writeFile(path.join(dir, RECORD), JSON.stringify(record), { mode: 0o600 });
     }
+  }
+
+  /**
+   * Lets one recipient's share of a hand-off go without its fetching the
+   * files (its plugin can't receive them): counted as if `by` had fetched
+   * every file, so the hand-off goes once the others have. One already gone
+   * is fine.
+   */
+  async release(id: string, by = ""): Promise<void> {
+    let files: number;
+    try {
+      files = (await this.#read(id)).record.files.length;
+    } catch {
+      return;
+    }
+    await this.#fetched(
+      id,
+      Array.from({ length: files }, (_, index) => index),
+      by,
+    );
   }
 
   /** Removes a hand-off now (its files were handed on in another); one already gone is fine. */

@@ -661,10 +661,20 @@ describe("a shared socket", () => {
     const ownerEvents: SessionEvent[] = [];
     owner.onEvent((event) => ownerEvents.push(event));
     await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
-    await owner.request({ type: "attach", sessionId: "own", identity: { name: "main" } });
+    await owner.request({
+      type: "attach",
+      sessionId: "own",
+      identity: { name: "main" },
+      features: ["hand-offs"],
+    });
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
-    await alice.request({ type: "attach", sessionId: "a1", identity: { name: "helper" } });
+    await alice.request({
+      type: "attach",
+      sessionId: "a1",
+      identity: { name: "helper" },
+      features: ["hand-offs"],
+    });
 
     // A path she can't read herself is refused, whatever the sidecar could read.
     expect(

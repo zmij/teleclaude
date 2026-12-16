@@ -195,6 +195,7 @@ import {
   parseSendTarget,
   type RequestBody,
   type ResumableBot,
+  SESSION_FEATURES,
   type SessionSendTarget,
   type StatusResult,
   USAGE_BYS,
@@ -547,6 +548,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.leads !== undefined &&
           values.leads !== "" && { leads: parseRoleList(values.leads) }),
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
+        // What this build's plugin does with the sidecar's events (it receives hand-offs).
+        features: [...SESSION_FEATURES],
       };
     case "session-model":
       if (values.model === undefined || values.model === "") {

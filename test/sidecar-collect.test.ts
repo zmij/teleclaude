@@ -144,6 +144,8 @@ describe("sidecar: the collect response policy (fan-out step 4)", () => {
       identity: { ...(options.identity !== undefined && { id: options.identity }), name },
       ...(roles !== undefined && { roles }),
       ...(options.model !== undefined && { model: options.model }),
+      // This build's plugin: it receives hand-offs.
+      features: ["hand-offs"],
     });
     return { id, bridge, events, identity: reply.identity?.id ?? "" };
   }

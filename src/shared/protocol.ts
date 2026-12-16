@@ -56,6 +56,7 @@ import {
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { GENERIC_ROLE, ROLE_NAME, type SessionGuidance } from "./roles.js";
 import {
+  CAPABILITY_NAME,
   type PeriodicFacts,
   parsePeriodicFacts,
   parseReportedFacts,
@@ -305,7 +306,23 @@ export interface SessionSendResult {
   replyTo?: string;
   /** `collected`: the collection's count so far ("2 of 3 answered; waiting for qa."). */
   collected?: string;
+  /**
+   * The message went with files, and the session it went to can't receive
+   * them: it got the text, with a note that files were sent, and not the
+   * files (one session; a multicast's are in its `filesNotReceived`).
+   */
+  filesNotReceived?: FilesNotReceived;
 }
+
+/** A session that got a message's text but not its files, and why. */
+export interface FilesNotReceived {
+  to: { identity?: string; name: string };
+  /** Why, as the sender reads it ("its teleclaude plugin is too old to receive files; update it"). */
+  reason: string;
+}
+
+/** Why a session gets no files: its plugin reports no `hand-offs` feature. */
+export const FILES_TOO_OLD_REASON = "its teleclaude plugin is too old to receive files; update it";
 
 /** What a multicast did (docs/design/fan-out.md, Multicast between sessions). */
 export interface MulticastResult {
@@ -325,6 +342,12 @@ export interface MulticastResult {
   line: string;
   /** When its answers are due (ms since epoch), if it has a deadline. */
   deadline?: number;
+  /**
+   * The recipients that got the text but not the files, and why ("qa (its
+   * teleclaude plugin is too old ...)"); the line says so too. Those it is
+   * held for are checked when it reaches them (a session-files-not-received event).
+   */
+  filesNotReceived?: string[];
 }
 
 /**
@@ -524,6 +547,20 @@ export type SessionEvent =
       excerpt: string;
       resetsAt?: number;
       until: string;
+    }
+  /**
+   * teleclaude's notice to a session that sent another one files with a
+   * held message: the session got the text when it came back, but not the
+   * files, as `reason` says (its plugin is too old to receive them).
+   * `files` are their names; `sentAt` and `excerpt` the message.
+   */
+  | {
+      type: "session-files-not-received";
+      to: { identity?: string; name: string };
+      reason: string;
+      files: string[];
+      sentAt: number;
+      excerpt: string;
     }
   /** Polling stopped; sent to the attached session only. */
   | { type: "polling-stopped"; reason: PollingStopReason; message?: string }
@@ -1034,6 +1071,13 @@ type RequestKind =
        * posts (docs/design/fan-out.md); `session-model` reports a change.
        */
       model?: string;
+      /**
+       * What the session's plugin can do with the sidecar's events
+       * ({@link SESSION_FEATURES}): `hand-offs`, it receives the files a
+       * session-message hands over. A plugin from before features reports none,
+       * and is taken to have none of them.
+       */
+      features?: string[];
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
@@ -3199,11 +3243,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       const identity =
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
+      const features = record.features === undefined ? undefined : parseFeatures(record.features);
       return {
         id,
         type,
         sessionId,
         ...(model !== undefined && { model }),
+        ...(features !== undefined && features.length > 0 && { features }),
         ...(ifUnattached === true && { ifUnattached }),
         ...(resume === true && { resume }),
         ...(takeover === true && { takeover }),
@@ -4479,6 +4525,39 @@ function optionalInteger(record: Record<string, unknown>, name: string): number 
     throw new ProtocolError(`${name} must be an integer`);
   }
   return value;
+}
+
+/**
+ * What this build's plugin can do with the sidecar's events, reported on
+ * attach (`features`): `hand-offs`, it receives the files a session-message
+ * hands over (docs/routing.md). A sidecar takes a session that reports none
+ * to be a plugin from before features.
+ */
+export const SESSION_FEATURES = ["hand-offs"] as const;
+export type SessionFeature = (typeof SESSION_FEATURES)[number];
+
+/** At most this many features on an attach. */
+const MAX_FEATURES = 32;
+
+/**
+ * An attach's features: names as capabilities are (lower-case letters,
+ * digits, `.`, `_`, `-`). Ones this sidecar does not know are kept: they
+ * are a newer plugin's, and harmless.
+ */
+function parseFeatures(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_FEATURES) {
+    throw new ProtocolError(`features must be a list of at most ${MAX_FEATURES} names`);
+  }
+  const names: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !CAPABILITY_NAME.test(item)) {
+      throw new ProtocolError("features must be names (lower-case letters, digits, ., _ and -)");
+    }
+    if (!names.includes(item)) {
+      names.push(item);
+    }
+  }
+  return names;
 }
 
 /** What a session says about itself when it attaches (#225); metadata, never authentication. */

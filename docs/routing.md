@@ -34,6 +34,19 @@ into its project's `.teleclaude/inbox/<id>/` (the inbox has a `.gitignore` of it
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
 
+**A session on an older plugin gets the text, not the files.** A session's plugin says on attach
+whether it receives files (the `hand-offs` feature; plugins from before this report nothing and
+count as unable, even ones that already had hand-offs). A message with files to a session that
+can't receive them still delivers its text, with teleclaude's note at its end that files came
+(their names) and its plugin needs an update; the files are not handed to it. The sender is told
+right away: the `session_send` answer says which session got the text but not the files and why
+(`its teleclaude plugin is too old to receive files; update it`), and for a multicast the
+recipients line names them (`filesNotReceived` in the result). A message held for an away session
+is checked when it is delivered, by what the session's plugin reports then: if it can't receive
+the files, the sender, when attached, gets teleclaude's notice (a `session-files-not-received`
+event: which session, the message's time and first words, and the files). Nothing is refused or
+retried: send the files again once that session's plugin is updated.
+
 **A session out of usage limits can't answer.** A `session_send` to one session that the sidecar
 knows is out of its usage limits (it reported them) fails with `session-send-failed`, naming the
 session and when its limits reset (`tcld-dev-mac is out of usage limits until Fri 02:00; it can't

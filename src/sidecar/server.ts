@@ -49,6 +49,8 @@ import {
   type ExtensionAnswer,
   type ExtensionsResult,
   type FanOutDelivery,
+  FILES_TOO_OLD_REASON,
+  type FilesNotReceived,
   type FormattingOption,
   type HandOffFile,
   type HealthReport,
@@ -1113,6 +1115,12 @@ export class SidecarServer {
    * (docs/design/session-metadata.md), by harness session id.
    */
   readonly #reportedFacts = new Map<string, SessionFacts>();
+  /**
+   * What each attached session's plugin reported it can do on its last
+   * attach (`features`; `hand-offs`), by harness session id. None: a plugin
+   * from before features.
+   */
+  readonly #features = new Map<string, ReadonlySet<string>>();
   /**
    * The role `require:` conditions each session was last found not to meet, by its identity
    * (else its harness session id), when no store keeps them (tests, or a session without an
@@ -3681,7 +3689,16 @@ export class SidecarServer {
         continue;
       }
       if ("heldEvent" in parsed) {
-        const event = parsed.heldEvent;
+        let event = parsed.heldEvent;
+        if (event.type === "session-message") {
+          // Its files, if any, only for a session that can receive them; the sender is told.
+          const original = event;
+          const given = this.#filesFor(session.sessionId, original);
+          event = given.event;
+          if (given.withheld !== undefined) {
+            this.#tellFilesNotReceived(original, session, given.withheld);
+          }
+        }
         this.#write(session.connection, {
           type: "event",
           event:
@@ -4741,6 +4758,7 @@ export class SidecarServer {
       ) {
         this.#periodicFacts.delete(sessionId);
         this.#reportedFacts.delete(sessionId);
+        this.#features.delete(sessionId);
       }
       void this.#apply(this.#attachments.unregister(connection));
       for (const pending of [...this.#spawnRequests.values()]) {
@@ -5509,6 +5527,8 @@ export class SidecarServer {
           ...(request.identity?.facts ?? {}),
           reportedAt: Date.now(),
         });
+        // What its plugin can do (hand-offs): this report replaces the last.
+        this.#features.set(sessionId, new Set(request.features ?? []));
         // What it believes about the front desk and the roles it leads, as its plugin
         // last recorded them; a session already attached keeps what this sidecar last told it.
         if (!already) {
@@ -7772,6 +7792,81 @@ export class SidecarServer {
     );
   }
 
+  /** Whether a session's plugin receives the files a session-message hands over. */
+  #takesFiles(sessionId: string): boolean {
+    return this.#features.get(sessionId)?.has("hand-offs") === true;
+  }
+
+  /**
+   * A session-message as a session gets it: as it is, or, when it hands over
+   * files and the session's plugin can't receive them (it reports no
+   * `hand-offs`), without them, with a note in its text that files were sent
+   * (the only part such a plugin shows). Its share of the hand-off is let go.
+   * `withheld`: the files' names, when they were left out.
+   */
+  #filesFor(
+    sessionId: string,
+    event: Extract<SessionEvent, { type: "session-message" }>,
+  ): { event: Extract<SessionEvent, { type: "session-message" }>; withheld?: string[] } {
+    if (event.handOff === undefined || this.#takesFiles(sessionId)) {
+      return { event };
+    }
+    const { handOff, files, ...rest } = event;
+    const names = (files ?? []).map((file) => file.name);
+    const by = this.#identities.get(sessionId)?.id ?? sessionId;
+    this.#handOffs.release(handOff, by).catch((error: unknown) => {
+      this.#log(`letting go of hand-off ${handOff} failed: ${(error as Error).message}`);
+    });
+    this.#log(
+      `session ${sessionId} got a message without its ${names.length} file(s): its plugin reports no hand-offs`,
+    );
+    return {
+      event: { ...rest, text: `${event.text}${filesNote(names)}` },
+      withheld: names,
+    };
+  }
+
+  /**
+   * A held session-message reached a session that can't receive its files
+   * (#filesFor): its sender, when attached, is told so
+   * (`session-files-not-received`).
+   */
+  #tellFilesNotReceived(
+    event: Extract<SessionEvent, { type: "session-message" }>,
+    session: Registration,
+    files: string[],
+  ): void {
+    const identity = this.#identities.get(session.sessionId)?.id;
+    const to = {
+      ...(identity !== undefined && { identity }),
+      name: this.#sessionName(session.sessionId, session),
+    };
+    const senderIdentity = event.from.identity;
+    const sender =
+      senderIdentity === undefined
+        ? undefined
+        : this.#attachments
+            .attachedAll()
+            .find((attached) => this.#identities.get(attached.sessionId)?.id === senderIdentity);
+    if (sender === undefined) {
+      this.#log(
+        `${to.name} got a held message without its files; its sender is not attached to be told`,
+      );
+      return;
+    }
+    this.#write(sender.connection, {
+      type: "event",
+      event: {
+        type: "session-files-not-received",
+        to,
+        reason: FILES_TOO_OLD_REASON,
+        files,
+        sentAt: event.sentAt,
+        excerpt: excerptOf(event.text),
+      },
+    });
+  }
+
   /**
    * Copies a session-send's files into a hand-off for `recipients` sessions:
    * the hand-off's id and files to put on the event, nothing without files,
@@ -7831,12 +7926,20 @@ export class SidecarServer {
             .attachedAll()
             .find((session) => this.#identities.get(session.sessionId)?.id === target.identity));
     if (live !== undefined) {
-      this.#write(live.connection, { type: "event", event });
+      const given = this.#filesFor(live.sessionId, event);
+      this.#write(live.connection, { type: "event", event: given.event });
+      const filesNotReceived: FilesNotReceived | undefined =
+        given.withheld === undefined ? undefined : { to, reason: FILES_TOO_OLD_REASON };
       this.#write(connection, {
         type: "response",
         id,
         ok: true,
-        sessionSend: { status: "delivered", to, ...(replyTo !== undefined && { replyTo }) },
+        sessionSend: {
+          status: "delivered",
+          to,
+          ...(replyTo !== undefined && { replyTo }),
+          ...(filesNotReceived !== undefined && { filesNotReceived }),
+        },
       });
       return { delivered: live.sessionId };
     }
@@ -7989,17 +8092,26 @@ export class SidecarServer {
     });
     const multicastId = newMulticastId();
     const sent = chosen.recipients.map((recipient) => recipient.name);
+    // Recipients whose plugin can't receive files get the text only (#filesFor).
+    const noFiles =
+      request.files === undefined
+        ? []
+        : chosen.recipients
+            .filter((recipient) => !this.#takesFiles(recipient.sessionId))
+            .map((recipient) => `${recipient.name} (${FILES_TOO_OLD_REASON})`);
     const result = {
       id: multicastId,
       target,
       recipients: sent,
       ...(heldFor.length > 0 && { held: heldFor.map((held) => skipText(held.skip)) }),
       skipped: skipped.map(skipText),
-      line: multicastLine(
-        sent,
-        heldFor.map((held) => held.skip),
-        skipped,
-      ),
+      line:
+        multicastLine(
+          sent,
+          heldFor.map((held) => held.skip),
+          skipped,
+        ) + (noFiles.length === 0 ? "" : ` Got the text without the files: ${noFiles.join("; ")}.`),
+      ...(noFiles.length > 0 && { filesNotReceived: noFiles }),
     };
     const reached = chosen.recipients.length + heldFor.length;
     if (reached === 0) {
@@ -8107,7 +8219,10 @@ export class SidecarServer {
       if (session === undefined) {
         continue;
       }
-      this.#write(session.connection, { type: "event", event: eventFor(recipient) });
+      this.#write(session.connection, {
+        type: "event",
+        event: this.#filesFor(recipient.sessionId, eventFor(recipient)).event,
+      });
       // Reaching a session answers what it had sent this one.
       const answerer = this.#identities.get(recipient.sessionId)?.id;
       this.#unanswered.answered(sessionId, {
@@ -8530,7 +8645,10 @@ export class SidecarServer {
             .attachedAll()
             .find((session) => this.#identities.get(session.sessionId)?.id === to.identity));
     if (live !== undefined) {
-      this.#write(live.connection, { type: "event", event });
+      this.#write(live.connection, {
+        type: "event",
+        event: this.#filesFor(live.sessionId, event).event,
+      });
       return true;
     }
     if (to.identity !== undefined) {
@@ -9495,6 +9613,19 @@ function parseHeldMessage(text: string): IncomingMessage | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The note added to a session-message's text for a session whose plugin
+ * can't receive the files it hands over: that plugin shows the text only.
+ */
+export function filesNote(names: readonly string[]): string {
+  const listed = names.length === 0 ? "" : ` (${names.join(", ")})`;
+  return (
+    `\n\n[teleclaude: ${names.length} file(s) came with this message${listed}, but this ` +
+    "session's teleclaude plugin is too old to receive files, so they were not handed over. " +
+    "Ask the owner to update the plugin, then ask the sender to send them again.]"
+  );
 }
 
 /** The reply to the owner when a message for a role is held: no holder is attached. */
