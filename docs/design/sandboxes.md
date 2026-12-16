@@ -16,12 +16,11 @@ Today a bot has three levels of trust:
 
 So the only person who can ask a session for something open-ended is the owner, and every session
 runs with the owner's permissions on the owner's machine. That rules out the use case behind this
-design: a bot in a family chat (or a class, or a club) where some people other than the owner
-can ask an agent anything: questions, small apps, games, pages, stories, code. They should be
+design: a bot in a group chat where some people other than the owner can ask an agent anything: questions, small apps, games, pages, stories, code. They should be
 able to do that without being able to reach the owner's own sessions, files, accounts or chats.
 
 This design adds a fourth level, the **creator**, and the place where a creator's word counts, a
-**sandbox**. It isn't specific to families: nothing below names kids, ages or one chat.
+**sandbox**. Nothing below is specific to one group or one kind of people.
 
 ## Goals and non-goals
 
@@ -207,8 +206,7 @@ The built-in part says:
 ### The bot's settings repository
 
 A bot with sandboxes usually gets its own settings repository, separate from the sandboxes' work
-repositories and from the owner's other bots' settings. It is the same idea as `tlcd-settings` for
-tcldbot. It holds the bot's settings file, the profile and creator instructions, and the owner's
+repositories and from the owner's other bots' settings. It is private, and it holds the bot's settings file, the profile and creator instructions, and the owner's
 skills for reviewing the sandboxes. The bot config points at it, as `settings:` and
 `instructions-file:` do today.
 
@@ -269,10 +267,10 @@ telegram:
         per: creator # or profile: one shared session
         chats: [-1001234567890] # where its sessions may read, post and be reached
         instructions-file: ~/.config/teleclaude/sandboxes/playground.md
-        repos: [me/family-projects] # shared; per-creator ones are on the creator
+        repos: [me/shared-projects] # shared; per-creator ones are on the creator
         github-app: playground-bot # default App for the profile's sessions
         talks-to: [playground] # default: its own profile
-        plan: family # a custody plan this profile may use
+        plan: playground # a custody plan this profile may use
         model: sonnet # the runner may also let the creator pick, within spawn.models filters
         digest: { at: "20:00", to: dm }
         apps: { max: 50, max-size: 20MiB }
