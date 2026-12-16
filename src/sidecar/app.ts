@@ -5402,6 +5402,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return queryLogs(logFiles(file, telemetry.logFiles), query, { bot: bot.name });
     },
     contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
+    newerMessage: (chatId, threadId, messageId) =>
+      store.hasNewerMessage(chatId, threadId, messageId),
     history: readHistory,
     historyCount: (query) => store.historyCount(query),
     retention: {

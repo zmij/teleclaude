@@ -3519,26 +3519,73 @@ lines.on("line", async (line) => {
       expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
     });
 
-    it("never replies by default in a private chat, its topics included, but does when asked", async () => {
-      const question = { ...dm(OWNER, "in a topic"), message_thread_id: 7, is_topic_message: true };
+    const dmSend = (extra: Record<string, unknown> = {}) =>
+      request({
+        type: "send",
+        sessionId: "a",
+        text: "answer",
+        chatId: OWNER,
+        threadId: 7,
+        ...extra,
+      } as Parameters<SidecarConnection["request"]>[0]);
+    const inDmTopic = (text: string): TgMessage => ({
+      ...dm(OWNER, text),
+      message_thread_id: 7,
+      is_topic_message: true,
+    });
+
+    it("answers back to back in a private chat (its topics too) as plain messages", async () => {
+      const question = inDmTopic("in a topic");
       await delivered(question);
-      const dmSend = (extra: Record<string, unknown> = {}) =>
-        request({
-          type: "send",
-          sessionId: "a",
-          text: "answer",
-          chatId: OWNER,
-          threadId: 7,
-          ...extra,
-        } as Parameters<SidecarConnection["request"]>[0]);
       const plain = await dmSend();
       expect(telegram.sent.at(-1)).toEqual({ chatId: OWNER, text: "answer", threadId: 7 });
       expect(plain.sent).not.toHaveProperty("repliedTo");
-      // An explicit reply works there too, after posts that used nothing up.
+      // An explicit reply works there too.
       await dmSend({ reply: "latest" });
       expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: question.message_id });
       await dmSend({ reply: 5 });
       expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: 5 });
+    });
+
+    it("replies in a private chat when the conversation went on after the message", async () => {
+      const question = inDmTopic("which build failed?");
+      await delivered(question);
+      // Another session (or the wrapper) posted in the same topic since.
+      store.recordSent({
+        chatId: OWNER,
+        threadId: 7,
+        messageIds: [question.message_id + 1],
+        text: "deploy finished",
+        by: "session b",
+      });
+      // Elsewhere does not count: another topic of the chat.
+      const other = await dmSend({ threadId: 8 });
+      expect(other.sent).not.toHaveProperty("repliedTo");
+      const reply = await dmSend();
+      expect(telegram.sent.at(-1)).toEqual({
+        chatId: OWNER,
+        text: "answer",
+        threadId: 7,
+        replyTo: question.message_id,
+      });
+      expect(reply.sent?.repliedTo).toBe(question.message_id);
+      // Used up by that post, as in groups; false sends plain even when interleaved.
+      await dmSend();
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    it("lets reply_to false keep an interleaved private-chat answer plain", async () => {
+      const question = inDmTopic("status?");
+      await delivered(question);
+      store.recordSent({
+        chatId: OWNER,
+        threadId: 7,
+        messageIds: [question.message_id + 1],
+        text: "a notice",
+        by: "sidecar",
+      });
+      await dmSend({ reply: "none" });
+      expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
     });
 
     it("replies as asked: a message id (a peer bot's too), the latest one, or none", async () => {

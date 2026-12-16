@@ -165,13 +165,15 @@ who has no access status.
 
 - `send` answers the chat (and thread) of the latest message by default; pass `chat_id` and
   `thread_id` for another permitted chat. Plain text by default; long texts are split.
-- **Answers in groups reply by default.** In a group (forum topics too), a `send`, `send_media`,
+- **Answers reply by default.** In a group (forum topics too), a `send`, `send_media`,
   `poll` or `widget_create` that goes to the chat and thread of the latest message delivered to
   you is sent as a Telegram reply to that message, while it is the one you are answering:
   delivered within the last 10 minutes, and you have not posted there since. So only your first
   post after a message replies to it; a send to another chat or thread, or to a chat where nothing
   was delivered to you, is a plain message. In private chats (the owner's, its session topics,
-  anyone else's) nothing replies by default. This matters in busy groups and topics, and for peer
+  anyone else's) the same holds, but only when the conversation interleaved: other messages (the
+  person's, the bot's, another session's) came after the one you answer. An answer right after
+  its message stays plain. This matters in busy groups and topics, and for peer
   bots, which often react only when mentioned or replied to: the reply link alone is enough for
   them. `reply_to` changes it, in any chat:
   - `reply_to: false` for a post that answers nothing: a new topic, a status or progress post, an

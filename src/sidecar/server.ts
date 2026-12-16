@@ -655,6 +655,12 @@ export interface SidecarServerOptions {
     results(id: string): PollState;
     list(openOnly: boolean): PollSummary[];
   };
+  /**
+   * Whether the store holds a message of the chat and thread newer than
+   * `messageId`, from anyone: in a private chat the default reply goes only
+   * then (docs/messages.md#replies). Without it, private chats get none.
+   */
+  newerMessage?: (chatId: number, threadId: number | undefined, messageId: number) => boolean;
   /** Answers history requests from the message store. */
   history?: (query: HistoryLookup) => Promise<{ messages: HistoryMessage[]; truncated: boolean }>;
   /** Counts what a history request would return, unread forwards apart; marks nothing read. */
@@ -3999,8 +4005,9 @@ export class SidecarServer {
   /**
    * The message a session's post in a place replies to (docs/messages.md#replies):
    * the one it names, the latest handed to the session there (`latest`, or by
-   * default in a group while that one is being answered: within
-   * REPLY_WINDOW_MS and no post of the session's there since), or none. An error when `latest` has
+   * default while that one is being answered: within REPLY_WINDOW_MS and no
+   * post of the session's there since; in a private chat only when the
+   * conversation went on after it), or none. An error when `latest` has
    * nothing to reply to.
    */
   #replyFor(
@@ -4030,10 +4037,7 @@ export class SidecarServer {
       }
       return { replyTo: latest.messageId };
     }
-    // The default is for groups (forum topics too), where several people and
-    // bots talk: a private chat (and a session's topic there) needs no reply.
     if (
-      chatId > 0 ||
       latest === undefined ||
       latest.messageId === undefined ||
       latest.posted ||
@@ -4041,17 +4045,17 @@ export class SidecarServer {
     ) {
       return {};
     }
+    // In a private chat (a session's topic there too) an answer that follows
+    // its message needs no reply; one after other messages (the person's, the
+    // bot's, another session's) does, or it reads as answering the wrong one.
+    if (chatId > 0 && this.#options.newerMessage?.(chatId, threadId, latest.messageId) !== true) {
+      return {};
+    }
     return { replyTo: latest.messageId };
   }
 
-  /**
-   * Notes a public post of a session's in a group: the default reply there is
-   * used up. Posts in private chats leave it (there is none there).
-   */
+  /** Notes a public post of a session's in a place: the default reply there is used up. */
   #notePosted(sessionId: string, chatId: number, threadId: number | undefined): void {
-    if (chatId > 0) {
-      return;
-    }
     const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
     if (latest !== undefined) {
       latest.posted = true;
