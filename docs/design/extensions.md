@@ -122,7 +122,11 @@ An extension may take part in **spawning** new sessions
 - shape the spawn: for example, the GitHub extension asks for a new session in a new worktree of the
   repository, on a branch for an issue or a pull request.
 
-See [Spawning sessions](spawning.md).
+See [Spawning sessions](spawning.md). The worktree itself is made on the wrapper's host, by one of
+the extension's **wrapper parts** (`extensions/<name>/wrapper.ts`, bundled into the wrapper). The
+module described here is then the extension's **head**: its wrapper parts ask it for what only the
+sidecar has (issue and pull request lists), and it can call or notify them, over a two-way channel
+on the wrappers' links: see [Wrapper extensions](wrapper-extensions.md).
 
 ### Buttons
 
@@ -176,7 +180,9 @@ Later steps add:
 
 - **Calling an extension's methods.** An app's server-side handlers call methods an extension
   exposes. The board, for example, asks the GitHub extension for a token or a list of pull requests
-  instead of carrying GitHub code of its own.
+  instead of carrying GitHub code of its own. The extension's wrapper parts are the first callers,
+  through a two-way channel with the head
+  ([Wrapper extensions](wrapper-extensions.md#the-head-and-its-wrapper-parts)).
 - **Following an extension's event sources.** An app's live events can follow an extension's event
   sources, so a page updates when, say, a pull request changes.
 
