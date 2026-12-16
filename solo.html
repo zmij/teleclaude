@@ -88,17 +88,18 @@
     </li>
     <li>
       <h3>An agent that's always there</h3>
-      <p><code>teleclaude run</code> keeps Claude Code running headless as a service. Your private chat
-        with the bot is its terminal: its answers stream as drafts with a Stop button, and a restart
+      <p><code>teleclaude run</code> keeps Claude Code running headless. Install it as a service and
+        it starts at login. Your private chat with the bot is its terminal: its answers stream as drafts with a Stop button, and a restart
         picks the conversation up where it was.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md">Running as a service</a></span>
     </li>
     <li>
       <h3>Your own little ops desk</h3>
-      <p>The same bot answers bot commands with your own programs and publishes Mini Apps: a board of
-        open PRs, a form, a dashboard. GitHub events land in the chat. Voice notes can be transcribed
-        on your machine, if you turn it on.</p>
-      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md">Mini Apps</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/transcription.md">Transcription</a></span>
+      <p>The same bot answers bot commands with your own programs. Turn on a GitHub watch and PR
+        updates land in the chat. With a public HTTPS address, the bot serves Mini Apps too: a board
+        of open PRs, a form, a dashboard. Voice notes can be transcribed on your machine, if you turn
+        it on.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/watch.md">Watches</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md">Mini Apps</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/transcription.md">Transcription</a></span>
     </li>
   </ul>
 </section>
@@ -106,7 +107,7 @@
 <section>
   <h2><span class="num">!!</span> Where it stops</h2>
   <ul class="facts">
-    <li>An interactive session ends with its terminal. Only the service-backed one stays.</li>
+    <li>An interactive session lasts as long as its Claude Code does.</li>
     <li>One session means one context: unrelated projects in one session will mix.</li>
     <li>It's your bot. Other people get a fixed answer unless you let them in.</li>
     <li>Your machine has to be on. A chat app doesn't change that.</li>
@@ -125,10 +126,17 @@ telegram:
     api-key: "123456789:AA…"   <span class="c"># from @BotFather</span>
     owner-id: 123456789
 
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
 <span class="c"># in the session</span>
 /teleclaude connect</code></pre>
-    <p>Or run it as a service with <code>teleclaude run --bot my_bot</code> in the project folder.
-      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md">Configuration</a></p>
+    <p>Or run it headless with <code>teleclaude run --bot my_bot</code> in the project folder. To
+      start it at login, give it a wrapper config and make it a service with
+      <code>teleclaude service install --config &lt;file&gt;</code>. From a shell, the
+      <code>teleclaude</code> command needs <code>/teleclaude install-cli</code> once, in a session.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md">Configuration</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-short-way-teleclaude-service">teleclaude service</a></p>
   </details>
 </section>
 

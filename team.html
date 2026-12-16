@@ -90,23 +90,24 @@
       <h3>Each project gets its own session, and its own topic</h3>
       <p>The API, the app and the docs each run in their own session, and each session has its own
         topic in your private chat, once two or more sessions are attached (unless
-        <code>dm-topics</code> is off). Write in a topic and that session answers. Reply to a message
-        and its sender does. Nothing has to be addressed by hand.</p>
+        <code>dm-topics</code> is off). Write in a session's topic and that session answers. In General,
+        reply to a session's message to reach it. Nothing has to be addressed by hand.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#topics-in-your-private-chat">Topics in your private chat</a></span>
     </li>
     <li>
       <h3>Work goes to whoever holds the role</h3>
       <p>Give sessions roles from the chat with <code>/role</code>: a dev, a reviewer, a designer.
-        Routes, commands and other people's messages name a role, and one of its holders takes them.
-        The front desk takes what nothing else claims. When a holder runs out of usage or goes away,
-        the work moves to another holder, or waits in a pile with Hand over and Discard buttons, and
-        goes by itself to the first holder that's back.</p>
+        Routes, commands and other people's messages can name a role, and one of its holders takes
+        them, or every holder, if the role says so. The front desk takes what nothing else claims.
+        When a holder runs out of usage or goes away, the work moves to another holder. When none is
+        available, messages wait by default, in a pile with Hand over and Discard buttons, and go by
+        themselves to the first holder that's back.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles</a></span>
     </li>
     <li>
       <h3>Ask everyone at once</h3>
       <p><code>@all</code>, or <code>@all:&lt;role&gt;</code>, sends one message to every session
-        that's around, or to a role's holders. You get a line saying who got it and who was skipped,
+        that's available, or to a role's holders. You get a line saying who got it and who was skipped,
         and the answers come as replies. A role can collect its answers into one message, so you
         don't read five.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#fan-out-all">Fan-out: @all</a></span>
@@ -126,8 +127,11 @@
   <ul class="facts">
     <li>Sessions don't share a conversation. When a role moves to another holder, the work moves,
       not the context.</li>
-    <li><code>@all</code> is yours alone, and in groups only where the group watch is on.</li>
-    <li><code>@all</code> is about now: whoever is away misses it.</li>
+    <li><code>@all</code> is yours alone, and in groups only where the group watch is on. There the
+      bot must be able to read it: make the bot an admin or turn privacy mode off, or only an
+      <code>@all</code> that replies to the bot's message gets through.</li>
+    <li><code>@all</code> is about now: sessions that are away or out of usage are skipped, not
+      kept for later.</li>
     <li>The more sessions, the more someone has to decide who does what. That someone is you, with
       <code>/role</code>.</li>
   </ul>
@@ -136,10 +140,7 @@
 <section class="setup">
   <details>
     <summary>Set it up</summary>
-<pre><code><span class="c"># in each session (or teleclaude run in each project folder)</span>
-/teleclaude connect
-
-<span class="c"># ~/.config/teleclaude/config.yaml: the roles the bot knows</span>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml: the bot and the roles it knows</span>
 telegram:
   my_bot:
     api-key: "123456789:AA…"
@@ -148,10 +149,20 @@ telegram:
       dev: { dispatch: first-available }
       reviewer: { dispatch: one-active }
 
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># in each session</span>
+/teleclaude connect
+<span class="c"># or headless, in each project folder</span>
+teleclaude run --bot my_bot
+
 <span class="c"># in a session's topic in your private chat with the bot</span>
 /role add dev</code></pre>
     <p>Attach more sessions to the same bot, then hand out roles with <code>/role</code>. Roles a bot
-      knows are defined in its config.
+      knows are defined in its config. A headless session becomes a service, started at login, with
+      <code>teleclaude service install --config &lt;file&gt;</code>; from a shell, the
+      <code>teleclaude</code> command needs <code>/teleclaude install-cli</code> once, in a session.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md">Routing</a>
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Configuration</a></p>
   </details>
