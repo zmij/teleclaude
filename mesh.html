@@ -31,6 +31,7 @@
   <nav>
     <a href="./#act1">story</a>
     <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
     <a href="./#start">start</a>
     <a href="https://github.com/zmij/teleclaude">github ↗</a>
   </nav>
@@ -116,8 +117,10 @@
   <ul class="facts">
     <li><b>Separate bots, separate setup.</b> Roles, access, routes and history are per bot, so two
       bots means doing it twice, and forgetting one of them.</li>
-    <li>Sessions message each other only on a bot they're both
-      attached to.</li>
+    <li><b>Sessions talk on shared bots only.</b> They message each other, session to session,
+      whatever machine or OS user each runs on, on Claude or Codex models (through the Codex
+      proxy), but only on a bot they're both attached to.
+      <a href="comms.html">How sessions talk</a></li>
     <li>A session on two bots joins their audiences: one memory, as on
       <a href="faces.html">N:1</a>. Count those sessions, and keep the number small.</li>
     <li><b>It's a messenger, not a scheduler.</b> teleclaude carries the conversation; nobody is

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini Apps — teleclaude</title>
+<meta name="description" content="A teleclaude session writes a small web app and publishes it in one tool call; the bot serves it from your machine, and people open it inside Telegram or in a browser. Storage, routes, live events and sandboxing included.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/apps.html">
+<meta property="og:title" content="Ask for a dashboard. Get a dashboard. — teleclaude">
+<meta property="og:description" content="A session publishes a web app in one tool call; people open it inside Telegram.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">feature · Mini Apps</p>
+  <h1 class="act-h">Ask for a dashboard.<br><em>Get a dashboard.</em></h1>
+  <p class="act-lede">A session writes a few files and publishes them in one tool call. The bot
+    serves them from your machine, and people open them inside Telegram or in a browser.</p>
+  <p class="shape-q">How does a page my agent wrote end up behind a button in my group?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 300" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">Telegram opens an app through your tunnel to the sidecar's web listener, which serves its files, storage and routes, and hands model routes to a session</title>
+        <path class="wire" d="M150 55 H200"/>
+        <path class="wire" d="M340 55 H370"/>
+        <path class="wire" d="M460 80 C460 120 95 110 95 150"/>
+        <path class="wire" d="M460 80 C460 120 280 110 280 150"/>
+        <path class="wire" d="M460 80 V150"/>
+        <path class="wire" d="M465 200 V240"/>
+        <g class="node"><rect x="10" y="30" width="140" height="50" rx="10"/><text x="80" y="51">Telegram</text><text x="80" y="70" class="s">or a browser</text></g>
+        <g class="node"><rect x="200" y="30" width="140" height="50" rx="10"/><text x="270" y="51">tunnel</text><text x="270" y="70" class="s">public HTTPS</text></g>
+        <g class="node hot"><rect x="370" y="30" width="180" height="50" rx="10"/><text x="460" y="51">sidecar</text><text x="460" y="70" class="s">web listener</text></g>
+        <g class="node"><rect x="10" y="150" width="170" height="50" rx="10"/><text x="95" y="171">files</text><text x="95" y="190" class="s">one snapshot</text></g>
+        <g class="node"><rect x="195" y="150" width="170" height="50" rx="10"/><text x="280" y="171">storage</text><text x="280" y="190" class="s">no model</text></g>
+        <g class="node"><rect x="380" y="150" width="170" height="50" rx="10"/><text x="465" y="171">model routes</text><text x="465" y="190" class="s">to a session</text></g>
+        <g class="node"><rect x="380" y="240" width="170" height="50" rx="10"/><text x="465" y="261">session</text><text x="465" y="280" class="s">or its helpers</text></g>
+      </svg>
+      <figcaption>Files and storage are the sidecar's to answer, with no model and no session. Only a
+        model route reaches a session, or its triage model or delegate.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: a session publishes an app and then a new version of it">
+        <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· illustration</span></div>
+        <ol class="chat" data-chat="apps-chat"></ol>
+        <script type="application/json" id="apps-chat">
+[
+  { "from": "me", "text": "A board of open PRs, for the team group?" },
+  { "from": "bot", "who": "api", "kind": "draft", "text": "Writing index.html and app.js, then publishing" },
+  { "from": "bot", "who": "api", "text": "Published `board`, for the group's members.", "buttons": ["Open", "Open in browser"] },
+  { "from": "me", "text": "Show who's reviewing each one." },
+  { "from": "bot", "who": "api", "text": "Published again. Your open page reloads by itself: it has auto-reload on." }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration. Publish, reload, ask for the next change: that's the
+        whole loop.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="callout">
+    <p><b>Where an app's requests go</b> is routing: a model route goes to the session that published
+      the app, or the session or role it names. Presses and requests for an away publisher are held.</p>
+    <a class="btn ghost" href="routing.html">How routing works →</a>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> Making one</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Publish a folder</h3>
+      <p><code>app_publish</code> copies a folder into a new version at the app's mount, by default
+        <code>/apps/&lt;id&gt;/</code>. The same id again replaces it, and an unchanged folder is a
+        no-op. The files are a snapshot: editing them changes nothing until the next publish.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#publishing">Publishing</a></span>
+    </li>
+    <li>
+      <h3>The manifest</h3>
+      <p>An optional <code>app.json</code> gives the title, the entry page, the files, when the app
+        expires, extra CSP origins, who may open it, its storage and its routes. A publish with a
+        mistake in it is refused with every reason listed.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#the-manifest">The manifest</a></span>
+    </li>
+    <li>
+      <h3>Permanent apps</h3>
+      <p>Apps under <code>apps: permanent:</code> in the config are served from folders, snapshotted
+        at start and on reload. Sessions can't publish over them. A clone of an example can be served
+        as it is, with the config patching its manifest and supplying its JSON files.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#permanent-apps">Permanent apps</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#using-an-example-folder-as-it-is">An example as it is</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">⇄</span> Serving it</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>The bot's web listener</h3>
+      <p>Apps are served by one bot's web listener, the same one that takes GitHub's webhooks. It
+        listens on <code>127.0.0.1:8470</code>. Leave it there and point your HTTPS tunnel at it;
+        you don't need <code>public: true</code> or an open port. One bot per machine hosts it.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#setting-it-up">Setting it up</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/watch.md#webhooks">The listener</a></span>
+    </li>
+    <li>
+      <h3>A tunnel in front</h3>
+      <p>A tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, …) gives the listener a public
+        address, and makes what it forwards reachable from the internet. <code>public-url</code> is
+        what the tunnel serves the listener's base path as, and must be HTTPS. Restart the sidecar
+        after changing either.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#mini-apps-and-github-routes">Configuration</a></span>
+    </li>
+    <li>
+      <h3>From other users and hosts</h3>
+      <p>Another OS user's session publishes a folder only if the OS lets that user read every file.
+        A session on another host can't publish a folder: the sidecar's machine can't read its
+        files.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#how-it-works">Other users</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#other-hosts">Other hosts</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">↗</span> Opening it</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Entry links</h3>
+      <p>A private app's URL alone opens nothing. <code>app_link</code> sends a person a link that works
+        once, for 10 minutes, for them and that app only, and never reaches the session. Opening it
+        signs that browser in for a day of use, a week at most.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#opening-an-app-entry-links">Entry links</a></span>
+    </li>
+    <li>
+      <h3>Inside Telegram</h3>
+      <p>In a private chat the link also opens the app as a Mini App, signed in with Telegram's launch
+        data. Any message can carry an app button, and the chat's menu button can open an app, for
+        one chat or as the bot's default.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#opening-an-app-inside-telegram">Inside Telegram</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#app-buttons-and-the-menu-button">Buttons and the menu</a></span>
+    </li>
+    <li>
+      <h3>In groups: direct links</h3>
+      <p>Telegram allows Mini App buttons only in private chats. In groups an app opens through a
+        direct link, <code>t.me/&lt;bot&gt;?startapp=&lt;app&gt;</code>, which needs one setting in
+        BotFather. Each person who taps it is checked against the app's access.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#direct-links-apps-in-groups">Direct links</a></span>
+    </li>
+    <li>
+      <h3>A command</h3>
+      <p><code>/board</code> can hand out entry links: in the config with <code>app: board</code>,
+        or from the session when it publishes. The sidecar answers it, with no session involved.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#bot-commands-that-open-an-app">Commands that open an app</a><a href="commands.html">commands.html</a></span>
+    </li>
+    <li>
+      <h3>Who may open it</h3>
+      <p>Private by default: only you. An app can let in listed people, everyone with access, or a
+        group's members. A permanent app can be made public: then anyone with the URL can read its
+        files. Publish only what you mean to share, and don't pass on a sandboxed app's page
+        address. Access is checked on every request.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#who-may-open-an-app">Who may open an app</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">⚙</span> Inside the app</h2>
+  <ul class="grid cases two">
+    <li>
+      <h3>Storage</h3>
+      <p>Namespaces the app declares, shared by everyone or kept per person, with read and write
+        rights per namespace, in the bot's store. The sidecar answers them alone, and the session
+        can read and write them too.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#storage">Storage</a></span>
+    </li>
+    <li>
+      <h3>Routes</h3>
+      <p>Named endpoints: a JSON file, a storage operation, a read of a GitHub repository through the
+        bot's token, or a model route that triage, a delegate or a session answers. The token never
+        reaches the page or the model.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#routes">Routes</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#model-routes">Model routes</a></span>
+    </li>
+    <li>
+      <h3>Live events</h3>
+      <p>Open pages get a stream of events: what the session pushes with <code>app_push</code>,
+        storage changes, async answers, and a new version. A page reloads into it by itself only
+        with auto-reload on (<code>reload: "auto"</code>).</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#live-events">Live events</a></span>
+    </li>
+    <li>
+      <h3>Sandboxed apps</h3>
+      <p>All apps share one origin. <code>"isolation": "sandbox"</code> runs an app in an opaque
+        origin, with a short-lived token in memory instead of cookies, so other apps can't script it.
+        It costs relative URLs only, no <code>localStorage</code>, and a manual reload in a browser
+        signs it out.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#sandboxed-apps">Sandboxed apps</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">✎</span> The BotFather steps</h2>
+  <p class="intro-p">Done by hand in @BotFather, once. Mini App buttons in private chats need
+    none of this; direct links in groups need the first three steps, or the fourth.</p>
+  <ol class="made-steps">
+    <li><span class="k">Main Mini App</span><span class="d">In @BotFather: <code>/mybots</code>, pick
+      the bot, then Bot Settings → Configure Mini App → Enable Mini App.</span></li>
+    <li><span class="k">Its URL</span><span class="d">Send the launcher as its URL:
+      <code>&lt;public-url&gt;/_tc/launch</code>, such as
+      <code>https://example.com/tlc/_tc/launch</code>.</span></li>
+    <li><span class="k">The config</span><span class="d"><code>direct-link: main-app</code> under
+      <code>apps:</code>, then restart the sidecar.</span></li>
+    <li><span class="k">Or /newapp</span><span class="d">Instead: <code>/newapp</code>, pick the bot,
+      give a title, a short description and a 640×360 photo, send the launcher as the Web App URL,
+      choose a short name, and set <code>direct-link: &lt;short name&gt;</code>. Restart the sidecar
+      after this one too.</span></li>
+    <li><span class="k">An app's own link</span><span class="d">Optional: a <code>/newapp</code> Mini
+      App whose URL is <code>&lt;public-url&gt;/_tc/launch/&lt;app&gt;</code> opens that one app. The
+      session gives you the steps and records the short name you send back.</span></li>
+    <li><span class="k">Removing one</span><span class="d">The session can forget a recorded link, but
+      it stays in Telegram until you delete it in BotFather with <code>/myapps</code>.</span></li>
+  </ol>
+  <p class="aside"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#direct-links-apps-in-groups">Direct links, step by step</a> · <a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#an-apps-own-direct-link">An app's own direct link</a></p>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li><b>Your machine serves it.</b> When the machine or the tunnel is down, so are the apps.</li>
+    <li><b>One origin.</b> Without the sandbox, apps are kept apart by accident, not against a hostile
+      script in another app.</li>
+    <li>Model routes answer 503 while no session is attached; files and storage keep working.</li>
+    <li><b>Without a manifest, every allowed file is published,</b> <code>.json</code>,
+      <code>.txt</code> and <code>.map</code> included. Keep what you don't mean to serve out of the
+      folder, or list the files.</li>
+    <li>Scratch apps nobody opens or publishes again are discarded after 7 days by default, and
+      you're told a day before.</li>
+    <li><b>The code is yours.</b> An app's pages and the packages they load are yours to keep up to
+      date and secure. teleclaude serves the files and enforces the manifest.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    webhooks:
+      listen: 127.0.0.1:8470
+      base-path: /tlc
+    apps:
+      public-url: https://example.com/tlc   <span class="c"># what your tunnel serves /tlc as</span>
+      direct-link: main-app                 <span class="c"># after the BotFather steps</span>
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># then restart the sidecar, from a session</span>
+/teleclaude restart</code></pre>
+    <p>Then ask a session to publish <code>board</code> for the group's members, and to send the group
+      an Open button. It writes the files and calls <code>app_publish</code>; two tested examples,
+      <code>hello</code> and <code>dice</code>, are in the examples repository.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#quick-start-from-a-folder-to-a-button-in-a-group">Quick start</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#security">Security</a></p>
+  </details>
+  <p class="closing">Your agent can ship a web app in one tool call. It still can't make the tunnel
+    come up.</p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Features">
+    <a href="commands.html">← commands · Telegram /commands</a>
+    <a class="back" href="./#features">back to the story</a>
+    <a href="routing.html">routing · where things go →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

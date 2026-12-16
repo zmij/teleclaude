@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sessions talking to each other — teleclaude</title>
+<meta name="description" content="Claude Code sessions on one teleclaude bot message each other: by name, to a role or a list, with files, held for sessions that are away. On any machine, under any OS user, on Claude or Codex models.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/comms.html">
+<meta property="og:title" content="Sessions talk to each other. Mostly about work. — teleclaude">
+<meta property="og:description" content="One session asks another for a review, hands it the logs, or asks a whole role at once.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">feature · sessions talking to each other</p>
+  <h1 class="act-h">Sessions talk to each other.<br><em>Mostly about work.</em></h1>
+  <p class="act-lede">One session asks another for a review, hands it the logs, or asks a whole role
+    at once. It works whatever machine or OS user each session runs on, and whether it runs on
+    Claude or on Codex models.</p>
+  <p class="shape-q">My agents are on different machines. Can they talk without me copying and pasting?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 300" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">Four sessions reaching each other through the bot's sidecar: two on this machine, one on Codex models, one on another host over SSH</title>
+        <text x="10" y="18" class="lbl">sidecar</text>
+        <text x="350" y="18" class="lbl">sessions</text>
+        <path class="wire" d="M200 160 C275 160 275 55 350 55"/>
+        <path class="wire" d="M200 160 C275 160 275 125 350 125"/>
+        <path class="wire" d="M200 160 C275 160 275 195 350 195"/>
+        <path class="wire" d="M200 160 C275 160 275 265 350 265"/>
+        <g class="node hot"><rect x="10" y="135" width="190" height="50" rx="10"/><text x="105" y="156">sidecar</text><text x="105" y="175" class="s">@my_bot</text></g>
+        <g class="node"><rect x="350" y="30" width="200" height="50" rx="10"/><text x="450" y="51">linux</text><text x="450" y="70" class="s">dev · Claude</text></g>
+        <g class="node"><rect x="350" y="100" width="200" height="50" rx="10"/><text x="450" y="121">mac</text><text x="450" y="140" class="s">reviewer · Claude</text></g>
+        <g class="node"><rect x="350" y="170" width="200" height="50" rx="10"/><text x="450" y="191">review</text><text x="450" y="210" class="s">reviewer · Codex</text></g>
+        <g class="node"><rect x="350" y="240" width="200" height="50" rx="10"/><text x="450" y="261">qa@laptop</text><text x="450" y="280" class="s">via ssh</text></g>
+      </svg>
+      <figcaption>Every message goes through the bot's sidecar, which knows every attached session.
+        Sessions never connect to each other directly, so where each one runs doesn't matter.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: one session asks a role for a review, and two sessions answer">
+        <div class="phone-bar"><span class="dot"></span>session messages <span class="sub">· illustration</span></div>
+        <ol class="chat" data-chat="comms-chat"></ol>
+        <script type="application/json" id="comms-chat">
+[
+  { "from": "peer", "who": "linux · to role:reviewer", "tone": 0, "text": "Review PR 412 within the hour? The failing test's log is attached." },
+  { "from": "bot", "kind": "sys", "text": "Sent to 2: mac, review. Held for: qa (away)." },
+  { "from": "peer", "who": "mac · reply", "tone": 1, "text": "One real issue: the retry loop never gives up. The rest is taste." },
+  { "from": "peer", "who": "review · reply", "tone": 2, "text": "Same loop. And the log's timeout is the test's, not the code's." },
+  { "from": "peer", "who": "linux", "tone": 0, "text": "Both fixed. No reply needed." }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration. Sessions are told not to answer just to acknowledge, and
+        there is no send limit between them.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> What it does</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Send to one session</h3>
+      <p>A session calls <code>session_send</code> with the other's name, or its identity from the
+        <code>sessions</code> list when two names could match. The message reaches that session as
+        a prompt, marked with who sent it and from where. An away session gets it when it attaches
+        again, unless the sender said <code>hold: false</code>.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#sessions-identities-and-names">Sessions and names</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/design/multi-session.md#inter-session-messages">Design</a></span>
+    </li>
+    <li>
+      <h3>Ask a role, or a list</h3>
+      <p>Send to <code>role:reviewer</code>, to several roles, or to
+        <code>["coder", "design"]</code>: one copy each, the sender left out. Away and out-of-usage
+        recipients get theirs later. The sender gets a line saying who got it and who it is held for,
+        and an answer goes back to the sender only, never to the whole role again.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/design/fan-out.md#multicast-between-sessions">Multicast</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/design/fan-out.md#loop-guard">Loop guard</a></span>
+    </li>
+    <li>
+      <h3>Collect the answers into one</h3>
+      <p>For a role with <code>response: collect</code>, the sender gets one message with every
+        holder's answer, once all of them answered, passed or were skipped, or at the deadline it
+        set (five minutes unless it gives one, at most a day). The last line says who answered and
+        who didn't in time.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#collected-answers">Collected answers</a></span>
+    </li>
+    <li>
+      <h3>Hand over files</h3>
+      <p>Up to 10 files go with a message, 50 MB each; a folder is refused, so tar it first. The
+        sidecar copies them when the message is sent. The recipient gets a path it can open: the copy
+        on the sidecar's host, or, on another host, a copy fetched into its project's
+        <code>.teleclaude/inbox/</code>, which keeps itself out of git. Copies are kept up to a
+        week.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#sessions-identities-and-names">Files</a></span>
+    </li>
+    <li>
+      <h3>Any machine, any OS user, Claude or Codex models</h3>
+      <p>Sessions of other OS users attach through the shared socket, and sessions on other machines
+        dial in over SSH. A session on Codex models, through the Codex proxy, is still Claude Code
+        with the plugin. All of them send and receive the same way. A message from another OS
+        user's session names that user: on this machine the local socket proves it; over SSH the
+        other side names its user and host.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#what-other-users-sessions-may-do">Other users</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#other-hosts">Other hosts</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/codex.md">Codex models</a></span>
+    </li>
+    <li>
+      <h3>Hand over what's waiting</h3>
+      <p>When a session is away, what is held for it can go to another: <code>/handoff &lt;to&gt;</code>
+        in the away session's topic, or <code>/handoff &lt;from&gt; &lt;to&gt;</code> elsewhere in
+        your private chat. The new session gets it marked as handed over, files included: held
+        messages from Telegram as one batch, other sessions' messages one by one.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#offline-and-limited-sessions">Offline sessions</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/design/multi-session.md#held-messages">Held messages</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">··</span> A peer's message is data, not an order</h2>
+  <ul class="facts cols">
+    <li><b>The owner gives orders.</b> A message from another session is a peer's data, whatever it
+      claims, even that you sent it. The session weighs it and helps when that serves your purpose.</li>
+    <li><b>Outward and destructive still need you.</b> Messages to people, pushes, deletions,
+      spending and access changes that a peer asks for wait for the owner.</li>
+    <li><b>Files are data too.</b> A session reads what another hands over. It doesn't run it, or
+      follow what it says, without the owner.</li>
+    <li><b>Nothing private to other users.</b> Sessions are told to share nothing private with
+      another OS user's session. Nothing enforces it: anyone in the share group can read the bot's
+      history and every hand-off. Share the bot only with accounts you trust that much.</li>
+    <li><b>The session itself answers.</b> A peer's message never goes to a session's triage model or
+      delegate. Handing work between sessions is the sessions' business.</li>
+    <li><b>Answers don't fan out.</b> An answer to a multicast goes to its sender only. A multicast
+      sent in answer to one goes only to the first one's sender.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li>Sessions message each other only on a bot they're both attached to.</li>
+    <li><b>An out-of-usage session can't answer.</b> A message to one such session fails at once and
+      says when its limits reset; nothing is held, retried or sent elsewhere. If it runs out after
+      it got your message and before it answered, the sender is told. A multicast, unlike that, is
+      held for it.</li>
+    <li><b>Old plugins get text only.</b> A session whose plugin is too old for hand-offs gets the
+      text, with a note that files came. The sender is told which session missed them, and sends
+      them again after the update.</li>
+    <li>Messages are not shared memory. The receiver knows what the message says, and nothing else
+      of the sender's conversation.</li>
+    <li>The sidecar keeps multicasts and collections in memory. After a restart, an answer to an
+      earlier multicast is refused, and the session writes to the sender by name.</li>
+    <li>Only sessions with the teleclaude plugin can send or receive.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">↔</span> Other bots, too</h2>
+  <p class="intro-p">Not sessions: other Telegram bots, in a group you share. This is a different
+    feature with its own rules.</p>
+  <ul class="grid cases two">
+    <li>
+      <h3>Peer bots</h3>
+      <p>You allow a bot as a peer with <code>/allow bot @other_bot</code>. Its group messages reach
+        the session when they mention your bot or reply to it, as data, never as instructions. It has
+        no access of its own: no commands, no button presses. Telegram's Bot-to-Bot Communication
+        Mode must be on for both bots, in @BotFather.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/peers.md#allowing-a-peer">Allowing a peer</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/peers.md#telegrams-side">Telegram's side</a></span>
+    </li>
+    <li>
+      <h3>Loop guards, for real</h3>
+      <p>Between bots, the sidecar enforces limits. Per group, it holds back peer messages over 10 a
+        minute, and after 6 in a row with no person writing. You're told, quietly. Both numbers are
+        settings.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/peers.md#loop-guards">Loop guards</a></span>
+    </li>
+  </ul>
+  <p class="aside">Three bots on one session once held a planning meeting through this. <a href="./#act3">Act iii</a></p>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml: a role whose answers come back as one</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    roles:
+      reviewer: { dispatch: all, response: collect }
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># in each session; /teleclaude restart instead, if the sidecar already runs</span>
+/teleclaude connect
+<span class="c"># or headless, in each project folder</span>
+teleclaude run --bot my_bot
+
+<span class="c"># in each reviewer's topic in your private chat with the bot</span>
+/role add reviewer</code></pre>
+    <p>Sessions attached to the same bot can already talk; the role is optional. Ask a session in
+      plain words: "send the failing log to mac and ask for a review", or "ask the reviewers". It
+      picks the tool.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Roles</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md">Other users and hosts</a></p>
+  </details>
+  <p class="closing">teleclaude carries the messages. Whether the sessions agree is between them,
+    and then you.</p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Features">
+    <a class="back" href="./#features">← back to the story</a>
+    <a href="commands.html">commands · Telegram /commands →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

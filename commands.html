@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram /commands — teleclaude</title>
+<meta name="description" content="How a teleclaude bot answers its Telegram commands: fixed answers and your own programs, run by the sidecar, or routed to a session, a role's holder or its helpers.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/commands.html">
+<meta property="og:title" content="Type a slash. Something answers. — teleclaude">
+<meta property="og:description" content="Fixed answers and programs with no model, or a session that reads the command like any message. You choose, per command.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">feature · Telegram /commands</p>
+  <h1 class="act-h">Type a slash.<br><em>Something answers.</em></h1>
+  <p class="act-lede">A command is answered by the sidecar, the same way every time, or handed to a
+    session that reads it like any other message. You choose, per command.</p>
+  <p class="shape-q">Someone types /deploy. Who answers, and does it cost a model call?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 300" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">A command goes to the sidecar, which answers it with a fixed text, an app link or your program, or routes it to a session</title>
+        <text x="10" y="18" class="lbl">command</text>
+        <text x="330" y="18" class="lbl">answered by</text>
+        <path class="wire" d="M170 160 C250 160 250 55 330 55"/>
+        <path class="wire" d="M170 160 C250 160 250 125 330 125"/>
+        <path class="wire" d="M170 160 C250 160 250 195 330 195"/>
+        <path class="wire" d="M170 160 C250 160 250 265 330 265"/>
+        <g class="node hot"><rect x="10" y="135" width="160" height="50" rx="25"/><text x="90" y="166">/command</text></g>
+        <g class="node"><rect x="330" y="30" width="220" height="50" rx="10"/><text x="440" y="51">the sidecar</text><text x="440" y="70" class="s">response · photo</text></g>
+        <g class="node"><rect x="330" y="100" width="220" height="50" rx="10"/><text x="440" y="121">the sidecar</text><text x="440" y="140" class="s">app: an entry link</text></g>
+        <g class="node"><rect x="330" y="170" width="220" height="50" rx="10"/><text x="440" y="191">your program</text><text x="440" y="210" class="s">handler:</text></g>
+        <g class="node hot"><rect x="330" y="240" width="220" height="50" rx="10"/><text x="440" y="261">a session</text><text x="440" y="280" class="s">routed</text></g>
+      </svg>
+      <figcaption>Fixed answers and app links use no model. A program uses one only if it asks.
+        Only the last one goes through routing to a session, or to a role's holder.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: three commands, answered three ways">
+        <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· illustration</span></div>
+        <ol class="chat" data-chat="commands-chat"></ol>
+        <script type="application/json" id="commands-chat">
+[
+  { "from": "me", "text": "/dice" },
+  { "from": "bot", "text": "🎲 4 (roll 12)", "buttons": ["Again"] },
+  { "from": "me", "text": "/hours" },
+  { "from": "bot", "text": "Usually 10 to 18 CET." },
+  { "kind": "topic", "text": "api" },
+  { "from": "me", "text": "/deploy" },
+  { "from": "bot", "who": "api", "text": "Staging build 1432 is going out. I'll post the URL when it's up." }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration. <code>/dice</code> is a program, <code>/hours</code> a
+        fixed answer; neither reached a session. <code>/deploy</code>, typed in the api session's
+        topic, went to that session. A wrapped session's own topic is its terminal: there, a slash
+        command runs in the session as Claude Code's own.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="callout">
+    <p><b>Where a routed command goes</b> is one case of routing: the topic it's typed in, the
+      message it replies to, a <code>session:</code> or <code>role:</code>, else the front desk.</p>
+    <a class="btn ghost" href="routing.html">How routing works →</a>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> Answered by the sidecar</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Fixed answers</h3>
+      <p>A command with a <code>response</code> gets that text, a <code>photo</code> adds a picture,
+        and <code>app:</code> hands the person an entry link to a Mini App. The sidecar sends them,
+        with no session and no model, so they work while no session is attached.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#telegram-commands">Telegram commands</a><a href="apps.html">Mini Apps</a></span>
+    </li>
+    <li>
+      <h3>A program of yours</h3>
+      <p>With <code>handler:</code> the sidecar runs your program for each use. <code>.mjs</code>,
+        <code>.js</code> and <code>.cjs</code> files run with the sidecar's Node.js; anything else
+        must be executable. No shell is involved. The program gets an SDK to reply, edit, react, send
+        media, keep data per command or per person, and write to you.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#declaring-one">Declaring one</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#the-sdk">The SDK</a></span>
+    </li>
+    <li>
+      <h3>Its own buttons, its own limits</h3>
+      <p>A callback button the program sends runs it again when pressed, and the press never reaches a
+        session. Each command has a rate per person (10 a minute by default), a timeout (60 s) and a
+        storage cap (5 MiB), and <code>access</code> can narrow it to you or a list of people. At most
+        8 runs go at once.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#declaring-one">Limits</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#security">Security</a></span>
+    </li>
+    <li>
+      <h3>A model when it's needed</h3>
+      <p>The program can <code>push</code> a task to a small triage model, a helper agent whose only
+        tool is the answer, or the front desk session, and wait for the answer or let it go to the
+        chat. What people wrote goes as data, never as instructions.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#handing-tasks-to-a-model">Handing tasks to a model</a></span>
+    </li>
+    <li>
+      <h3>Any language</h3>
+      <p>The SDK is a thin layer over JSON lines on the program's standard input and output, so a
+        handler can be written in anything that reads and writes lines. The same kind of program can
+        also choose which holder of a role gets a message.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#the-wire-protocol">The wire protocol</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#choosing-a-roles-holder">Choosing a holder</a></span>
+    </li>
+    <li>
+      <h3>A worked example</h3>
+      <p><code>/cat</code> finds an openly licensed cat picture, adds it to a sticker pack and sends
+        it, with settings, a lock, a rate limit of its own and errors the person sees as jokes. It's
+        in the public examples repository, to read and copy.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md#a-worked-example-cat">A worked example: /cat</a></span>
+    </li>
+  </ul>
+  <p class="aside">Someone asked for cats once. <a href="./#cat">The interlude</a></p>
+</section>
+
+<section>
+  <h2><span class="num">⇢</span> Answered by a session</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Routed like a message</h3>
+      <p>A command with none of those answers goes to a session: the one whose topic it's typed in,
+        else the one whose message it replies to, else the session its <code>session:</code> names
+        or a holder of its <code>role:</code>, else the front desk. It arrives marked as a command of
+        the Telegram bot, not as a Claude Code command. The exception is a wrapped session's own
+        topic, its terminal: what you type there runs in the session, slash commands included.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#commands">Routing: commands</a><a href="routing.html">routing.html</a></span>
+    </li>
+    <li>
+      <h3>The session knows what it means</h3>
+      <p>The session gets the command's name and what followed it, not its description. What
+        <code>/deploy</code> means comes from the project's <code>CLAUDE.md</code>. Like any message
+        it gets, the session's delegation may let its triage model or delegate answer, when their
+        instructions say how.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#what-a-session-knows-about-a-command">What a session knows</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md#the-project-file">The project file</a></span>
+    </li>
+    <li>
+      <h3>Projects bring their own</h3>
+      <p>A project's <code>.claude/teleclaude.md</code> declares commands that join the bot's menu
+        while its session is attached, and leave it when the session detaches. A project command
+        replaces a configured one of the same name. teleclaude's own commands can't be redefined.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md#the-project-file">The project file</a></span>
+    </li>
+    <li>
+      <h3>Two sessions, one name</h3>
+      <p>When two attached sessions declare the same command, the front desk's wins; when neither is
+        the front desk, the one that attached first. <code>/teleclaude status</code> says whose
+        answers and whose is shadowed.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#commands">Routing: commands</a></span>
+    </li>
+    <li>
+      <h3>The / menu</h3>
+      <p>Telegram's command menu lists the config's commands and the attached sessions' project
+        commands, with <code>/start</code> always there. While a wrapper runs, your private chat's
+        menu also lists <code>/plugin</code>, <code>/reload_plugins</code> and
+        <code>/reload_skills</code>, which only the wrapped session's topic takes.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/command-reference.md#your-own-telegram-commands">Your own commands</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/command-reference.md#in-telegram-the-bots-own-commands">The bot's own</a></span>
+    </li>
+    <li>
+      <h3>The bot's own commands</h3>
+      <p><code>/help</code> and <code>/status</code> are for everyone with access. <code>/role</code>,
+        <code>/frontdesk</code>, <code>/rename</code>, <code>/handoff</code> and the rest are yours,
+        in your private chat with the bot. The sidecar answers all of them itself.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/command-reference.md#in-telegram-the-bots-own-commands">Command reference</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li><b>A project command goes to the front desk</b> unless it's typed in its session's topic or
+      names its session with <code>session:</code>. Declaring it in a project doesn't send it there.</li>
+    <li><b>A routed command has no lock.</b> Anyone with access to the bot can send it.
+      <code>access: owner</code> works only on commands with a handler; for a session, put the rule
+      in <code>CLAUDE.md</code>, or don't offer the command. A <code>CLAUDE.md</code> rule is
+      guidance, not a lock.</li>
+    <li>A session that hasn't been told what a command means says it's not supported.</li>
+    <li>Config changes need a sidecar restart; project file changes, a new
+      <code>/teleclaude connect</code>.</li>
+    <li><b>A program runs as you,</b> with your rights. Its arguments are what people typed: never
+      build shell commands, paths or code from them. Its dependencies are yours to install and keep
+      up to date.</li>
+    <li>A <code>push</code> to a model fails at once when no session is attached: the helpers run in
+      one.</li>
+    <li>Command names are Telegram's: 1 to 32 lowercase letters, digits or <code>_</code>.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    commands:
+      hours: { description: "Office hours", response: "Usually 10 to 18 CET." }
+      dice:
+        description: "Roll a die"
+        handler: { type: code, dir: ~/bots/dice, run: main.mjs }
+        limits: { rate: 6/min }
+      review: { description: "Review a change", role: reviewer }
+    roles:
+      reviewer: { dispatch: first-available }
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># then restart the sidecar, from a session</span>
+/teleclaude restart</code></pre>
+<pre><code><span class="c">// ~/bots/dice/main.mjs</span>
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run(async (tc) => {
+  const rolls = await tc.storage.incr("rolls");
+  await tc.reply(`🎲 ${1 + Math.floor(Math.random() * 6)} (roll ${rolls.value})`, {
+    buttons: [[{ text: "Again", label: "again" }]],
+  });
+});</code></pre>
+    <p>Then check the bot's menu and <code>/teleclaude status</code>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands handled by code</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#telegram-commands">Configuration</a></p>
+<pre><code><span class="c"># .claude/teleclaude.md in a project: a separate file, read when the session attaches</span>
+---
+commands:
+  deploy: { description: "Deploy the staging build", session: api }
+---
+
+<span class="c"># after changing it, in that project's session</span>
+/teleclaude connect</code></pre>
+    <p>Anyone with access to the bot can send <code>/deploy</code>. <code>access: owner</code> works
+      only on commands with a handler; for a session, put the rule in <code>CLAUDE.md</code>, or
+      don't offer the command.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md#the-project-file">The project file</a></p>
+  </details>
+  <p class="closing">A command that needs no model costs no tokens. It also never has an opinion.</p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Features">
+    <a href="comms.html">← comms · sessions talking</a>
+    <a class="back" href="./#features">back to the story</a>
+    <a href="apps.html">apps · Mini Apps →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

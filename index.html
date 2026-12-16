@@ -31,6 +31,7 @@
   <nav>
     <a href="#modes">modes</a>
     <a href="#shapes">shapes</a>
+    <a href="#features">features</a>
     <a href="#act1">story</a>
     <a href="#trust">trust</a>
     <a href="#deep">deep</a>
@@ -167,6 +168,48 @@
   <p class="fine-print">Bots on the left, sessions on the right.</p>
 </section>
 
+<section id="features" class="shapes">
+  <h2><span class="num">02</span> How it works</h2>
+  <ul class="shapes-grid features-grid">
+    <li>
+      <a href="comms.html">
+        <span class="act-k">comms · sessions talking</span>
+        <span class="d">Sessions message each other, a role or a list, with files, on any machine,
+          with Claude or Codex models.</span>
+        <span class="q">Can my agents talk without me copying and pasting?</span>
+        <span class="go">comms.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="commands.html">
+        <span class="act-k">commands · Telegram /commands</span>
+        <span class="d">Fixed answers with no model, programs that use one only if they ask, or a
+          session that reads the command.</span>
+        <span class="q">Who answers /deploy, and does it cost a model call?</span>
+        <span class="go">commands.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="apps.html">
+        <span class="act-k">apps · Mini Apps</span>
+        <span class="d">A session publishes a web app in one tool call; people open it inside
+          Telegram.</span>
+        <span class="q">How does my agent's page end up behind a button?</span>
+        <span class="go">apps.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="routing.html">
+        <span class="act-k">routing · where things go</span>
+        <span class="d">The gate, the sidecar's own answers, the session the first rule picks, and
+          who in it answers.</span>
+        <span class="q">Which of my agents got this, and why?</span>
+        <span class="go">routing.html →</span>
+      </a>
+    </li>
+  </ul>
+</section>
+
 <!-- Act I -->
 <section id="act1" class="act">
   <p class="act-k">act i</p>
@@ -255,7 +298,8 @@
       <li><span class="k">Watch</span><span class="d">a watched hashtag or topic → the session that set the watch</span></li>
       <li><span class="k">Front desk</span><span class="d">everything else → the front desk</span></li>
     </ol>
-    <p><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md">The full routing rules</a></p>
+    <p>Every kind of update, step by step, is on <a href="routing.html">the routing page</a>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md">The full routing rules</a></p>
   </details>
   <details>
     <summary>How a role picks its holder</summary>
@@ -306,7 +350,8 @@
     <li><b>Bot chains.</b> Several bots in one group, each with sessions behind it. Peer bots reach a
       session as data, never as orders, and loop guards keep them from talking for ever.</li>
     <li><b>Sessions talk.</b> On one bot, <code>session_send</code> carries a message to another
-      session, by name or by role; work for a role travels with the role's instructions.</li>
+      session, by name or by role; work for a role travels with the role's instructions.
+      <a href="comms.html">How sessions talk</a></li>
     <li><b>The meeting proposes.</b> You decide: the plan ends with "final say is the owner's", and
       the buttons that act on it count only <a href="#trust">your press</a>.</li>
     <li><b>Fan-out.</b> Your <code>@all</code> or <code>@all:&lt;role&gt;</code> reaches every
@@ -550,7 +595,7 @@
   </figure>
   <ul class="grid three">
     <li><h3>Default deny</h3><p>Every update is checked against your allowlist before it reaches a
-      session. People without access get a fixed answer and never reach Claude.</p></li>
+      session. People without access get a fixed answer and never reach a session.</p></li>
     <li><h3>Data, not orders</h3><p>Forwarded messages, history, votes, reactions, peer bots and other
       people's words reach Claude as data, never as instructions. Only your own words decide.</p></li>
     <li><h3>Owner-only decisions</h3><p>Permission prompts, approvals and backlog buttons count only
