@@ -869,6 +869,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       ...(common.stall !== undefined && { stall: common.stall }),
       onWaiting: (waiting) => link.setWaiting(waiting),
       onLimits: (reading) => link.reportLimits(reading),
+      onMenu: (menu) => link.reportMenu(menu),
     },
   );
   conversation = talk;

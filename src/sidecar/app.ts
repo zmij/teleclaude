@@ -56,6 +56,7 @@ import {
   MAX_HISTORY_MESSAGES,
   type PollingStopReason,
   WRAPPER_COMMANDS,
+  type WrapCommand,
 } from "../shared/protocol.js";
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSidecar } from "../shared/restart.js";
@@ -239,19 +240,55 @@ function nameOf(user: TgUser): { name?: string } {
   return name === undefined || name === "" ? {} : { name };
 }
 
+/** What linked wrappers add to the owner's menu (server.ts reports it). */
+export interface WrapperMenu {
+  /** A linked wrapper takes the harness commands ({@link WRAPPER_COMMANDS}). */
+  offered: boolean;
+  /** The wrapped sessions' own commands and skills as `h_` commands (`wrap-commands`). */
+  session: readonly WrapCommand[];
+}
+
+/** Telegram's most commands in one menu. */
+export const MAX_MENU_COMMANDS = 100;
+
+/**
+ * What the owner's menu lists after its own commands (`base`): the wrapper's
+ * harness commands while one is linked, then the wrapped sessions' `h_`
+ * commands, never in place of a command of the same name. Telegram takes at
+ * most {@link MAX_MENU_COMMANDS}: what doesn't fit is cut from the end, so
+ * the `h_` commands go first, last ones first (in the order Claude Code
+ * lists them).
+ */
+export function wrapperMenu(base: readonly MenuCommand[], wrapper: WrapperMenu): MenuCommand[] {
+  const taken = new Set(base.map(({ command }) => command));
+  const extra: MenuCommand[] = [];
+  const add = ({ command, description }: { command: string; description: string }) => {
+    if (!taken.has(command) && base.length + extra.length < MAX_MENU_COMMANDS) {
+      taken.add(command);
+      extra.push({ command, description });
+    }
+  };
+  if (wrapper.offered) {
+    WRAPPER_COMMANDS.forEach(add);
+    wrapper.session.forEach(add);
+  }
+  return extra;
+}
+
 /**
  * Command menus by target: everyone's private chats and groups list the
  * commands anyone with access may use; the owner's private chat lists all,
  * and the headless wrapper's harness commands while a wrapper that takes
- * them is linked (`wrapperCommands`; never in place of a command of the same
- * name). Menus are only a display; every command is checked when it runs.
+ * them is linked, with the wrapped sessions' `h_` commands ({@link wrapperMenu};
+ * never in place of a command of the same name). Menus are only a display;
+ * every command is checked when it runs.
  */
 async function publishMenus(
   telegram: TelegramPort,
   bot: BotConfig,
   commands: ReadonlyMap<string, CommandConfig>,
   log: (line: string) => void,
-  wrapperCommands = false,
+  wrapper: WrapperMenu = { offered: false, session: [] },
 ): Promise<void> {
   // The bot's own commands (/start first), then teleclaude's. In groups,
   // teleclaude's commands and configured ones marked so are ephemeral: only
@@ -271,11 +308,8 @@ async function publishMenus(
       ...(inGroups && { ephemeral: true }),
     }));
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const harness: MenuCommand[] = wrapperCommands
-    ? WRAPPER_COMMANDS.filter(
-        ({ command }) => !commands.has(command) && !Object.hasOwn(BOT_COMMANDS, command),
-      ).map(({ command, description }) => ({ command, description }))
-    : [];
+  const ownerBase = [...configured(false), ...toMenu(entries, false)];
+  const harness = wrapperMenu(ownerBase, wrapper);
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -290,7 +324,7 @@ async function publishMenus(
       ? []
       : [
           {
-            commands: [...configured(false), ...toMenu(entries, false), ...harness],
+            commands: [...ownerBase, ...harness],
             scope: { type: "chat", chat_id: bot.ownerId } as const,
           },
         ]),
@@ -651,8 +685,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     );
   // Menu updates run one at a time, so the last change wins.
   let menus = Promise.resolve();
-  // A linked wrapper takes the harness commands: the owner's menu lists them (server.ts sets it).
-  let wrapperCommands = false;
+  // A linked wrapper takes the harness commands, and its session's h_ commands:
+  // the owner's menu lists them (server.ts sets it).
+  let wrapperCommands: WrapperMenu = { offered: false, session: [] };
   const updateMenus = (): void => {
     menus = menus.then(() => publishMenus(telegram, bot, commands(), log, wrapperCommands));
   };
@@ -5541,11 +5576,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       log(`deleted the owner's message ${messageId}: it held a secret for the wrapper`);
       return true;
     },
-    onWrapperCommandsChange: (offered) => {
-      log(
-        `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`,
-      );
-      wrapperCommands = offered;
+    onWrapperCommandsChange: (offered, session) => {
+      if (offered !== wrapperCommands.offered) {
+        log(
+          `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`,
+        );
+      }
+      if (JSON.stringify(session) !== JSON.stringify(wrapperCommands.session)) {
+        log(`menu: ${session.length} h_ command(s) from wrapped sessions`);
+      }
+      wrapperCommands = { offered, session };
       updateMenus();
     },
     transcription: () => transcription.state(),

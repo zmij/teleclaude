@@ -115,6 +115,7 @@ owner's private chat becomes the session's terminal:
 | turn `result`                        | the draft finalised; errors and cost summary if configured                                               |
 | owner's `/stop`                      | interrupt the turn                                                                                       |
 | owner's harness commands             | `/reload-plugins`, `/reload-skills` to claude; `/plugin` run by the wrapper ([below](#harness-commands)) |
+| owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                          |
 
 **How it is built** (phase 2, first part). The wrapper links to the bot's sidecar as a client of
 its own and sends `wrap` with the session's id once claude reports it. From then on, while that
@@ -332,7 +333,8 @@ Security:
 ## Harness commands
 
 The owner's harness commands, in the session's own chat or topic ([#220](https://github.com/zmij/teleclaude/issues/220);
-`src/wrapper/harness-commands.ts`, `src/wrapper/plugin-menu.ts`). None of them reaches the model.
+`src/wrapper/harness-commands.ts`, `src/wrapper/plugin-menu.ts`). None of them reaches the model,
+but the `/h_` commands below, which are Claude Code's own commands and the session's skills.
 
 - **`/reload-plugins` and `/reload-skills`** are Claude Code's own, and they work in a headless
   session: written to its stdin as a user message, they reload and answer with a synthetic
@@ -434,7 +436,39 @@ The owner's harness commands, in the session's own chat or topic ([#220](https:/
   only the session's wrapper, only the owner's messages in its chat or topic), and the value goes
   only to the CLI's stdin: never logged, shown or kept. A plugin's page has Options (when `claude
   plugin list --json` says `hasUserConfig`) to see and change them.
-- Not yet: other harness commands, and the session's skills as commands.
+- **Claude Code's commands and skills as `/h_<name>`** (`src/wrapper/session-commands.ts`). One
+  flat command namespace would hold the bot's commands, the wrapper's and Claude Code's, so Claude
+  Code's take the `h_` prefix: `/h_<name> [args]` from the owner, in the session's own chat or
+  topic, is written to claude as `/<name> [args]`. A menu name is `h_` and the name lowercased,
+  with every character Telegram doesn't take (`-`, `:`, ...) as `_`, at most 32 characters in all.
+  It is resolved back through a table built from the session's own list, never by reversing the
+  mapping (which loses `-` and `:`): two commands that map to one name (`my-skill`, `my_skill`)
+  collide and are left out of the menu, and typed, the answer names both so the owner sends the
+  one meant as it is; a name over 32 characters is left out; an alias (`/h_review` for
+  `code-review`) resolves unless a command's own name or another command's alias takes it, and is
+  not listed. A name the session doesn't have gets a short answer and never reaches claude. A
+  bare `/x` still reaches claude as before.
+- **Where the list comes from:** the wrapper sends claude the `initialize` control request first
+  thing on each new process (before anything else, as the Agent SDK does). Its answer lists every
+  command and skill with its description and aliases, with no model call (checked with Claude
+  Code 2.1.341, which also answers a second `initialize`). Each turn's `system`/`init` record lists
+  the names only (`slash_commands`): when they differ from the table's, and after a
+  `/reload-plugins` or `/reload-skills`, the wrapper asks again. The `/plugin` command isn't in a
+  headless session's list (it is interactive), which is why the wrapper has its own.
+- **The wrapper's twins:** where the wrapper handles a Claude Code command itself
+  (`reload-plugins`, `reload-skills`, `plugin`, `plugins`; `WRAPPER_TWINS`), its `h_` twin is
+  never listed, and typed, it is the wrapper's command with the same arguments (`/h_plugin list`
+  is `/plugin list`; arguments the wrapper's command doesn't take get its usage), whether or not
+  claude lists it: never a pass-through.
+- **The `h_` menu:** the wrapper sends the list (`wrap-commands`: one-line descriptions, cut at
+  100 characters) once linked, again after a reconnect and whenever it changes. The sidecar takes
+  it only from the session's own wrapper on its own connection, one that takes the harness commands
+  (`wrap` with `harness`), checks each name (`h_` and up to 30 of `a-z0-9_`) and description (one
+  line, 1 to 256 characters), at most 100, and lists them in the owner's private chat's menu after
+  the wrapper's harness commands, never in place of a command of the same name; with several
+  wrappers, each name once, in the order they linked. Telegram's menu holds 100 commands: what
+  doesn't fit is cut from the end, so the last `h_` commands go first (`wrapperMenu` in
+  `src/sidecar/app.ts`). They leave the menu with their wrapper.
 
 ## Phases
 

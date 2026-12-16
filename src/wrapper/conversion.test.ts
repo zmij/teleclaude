@@ -44,6 +44,7 @@ import {
 } from "./conversion.js";
 import type { PluginCli } from "./harness-commands.js";
 import type { KillOutcome } from "./processes.js";
+import type { MenuEntry } from "./session-commands.js";
 import { STALL_CHECK_MS } from "./stall.js";
 
 /** Telegram, recorded. */
@@ -395,6 +396,148 @@ describe("Conversation: harness commands", () => {
       "Plugin commands aren't available in this session.",
       expect.stringMatching(/^Harness commands:/),
     ]);
+    expect(stdin).toEqual([]);
+  });
+});
+
+describe("Conversation: the session's commands as /h_", () => {
+  function withMenu(plugins?: PluginCli) {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const menus: (readonly MenuEntry[])[] = [];
+    const conversation = new Conversation(
+      {
+        out,
+        now: () => clock.now,
+        setTimer: clock.setTimer,
+        log: () => {},
+        debug: () => {},
+        ...(plugins !== undefined && { plugins }),
+      },
+      { progress: "line", drafts: false, onMenu: (menu) => menus.push(menu) },
+    );
+    conversation.attach((line) => stdin.push(line), { connecting: false });
+    /** claude's answer to the latest request for its commands. */
+    const answer = (commands: unknown[]) => {
+      const asked = stdin
+        .map((line) => JSON.parse(line) as { type: string; request_id?: string })
+        .filter((line) => line.type === "control_request")
+        .at(-1);
+      conversation.onOutput({
+        type: "control_response",
+        response: { subtype: "success", request_id: asked?.request_id, response: { commands } },
+      });
+    };
+    const asks = () => stdin.filter((line) => line.includes('"initialize"')).length;
+    const h = (name: string, args = "") =>
+      conversation.onOwnerMessage(
+        owner(`/${name}${args === "" ? "" : ` ${args}`}`, { command: { name, args } }),
+      );
+    return { out, stdin, menus, conversation, answer, asks, h };
+  }
+  const COMMANDS = [
+    { name: "compact", description: "Free up context", builtin: true },
+    { name: "teleclaude:telegram", description: "Telegram", aliases: ["telegram"] },
+    { name: "reload-plugins", description: "Reload plugins", builtin: true },
+    { name: "my-skill", description: "One" },
+    { name: "my_skill", description: "Two" },
+  ];
+
+  it("asks claude for its commands first, and reports the menu without the wrapper's twins", () => {
+    const { stdin, menus, answer } = withMenu();
+    expect(JSON.parse(stdin[0] ?? "{}")).toMatchObject({
+      type: "control_request",
+      request: { subtype: "initialize" },
+    });
+    answer(COMMANDS);
+    expect(menus).toEqual([
+      [
+        { command: "h_compact", description: "Free up context" },
+        { command: "h_teleclaude_telegram", description: "Telegram" },
+      ],
+    ]);
+    // The same list again changes nothing.
+    answer(COMMANDS);
+    expect(menus).toHaveLength(1);
+  });
+
+  it("writes /h_<name> to claude as Claude Code's own name, with its arguments", async () => {
+    const { stdin, answer, h } = withMenu();
+    answer(COMMANDS);
+    stdin.length = 0;
+    await h("h_compact", "keep the plan");
+    expect(stdin).toEqual([userLine("/compact keep the plan")]);
+  });
+
+  it("does what the wrapper's command does for a twin, never passing it through", async () => {
+    const cli = new FakeCli(PLUGINS);
+    const { out, stdin, answer, h, conversation } = withMenu(cli);
+    answer(COMMANDS);
+    stdin.length = 0;
+    await h("h_reload_plugins");
+    expect(stdin).toEqual([userLine("/reload-plugins")]);
+    conversation.onOutput(result({ num_turns: 0 }));
+    stdin.length = 0;
+    await h("h_plugin", "list");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toMatch(/^Installed plugins:/);
+    // Arguments the wrapper's command doesn't take get its usage.
+    await h("h_reload_skills", "--now");
+    await conversation.settled();
+    expect(out.sent.at(-1)?.text).toMatch(/^Harness commands:/);
+    expect(stdin.filter((line) => line.startsWith('{"type":"user"'))).toEqual([]);
+  });
+
+  it("answers a name that doesn't resolve, and leaves a bare command alone", async () => {
+    const { out, stdin, answer, h, conversation } = withMenu();
+    await h("h_compact");
+    answer(COMMANDS);
+    await h("h_nothing");
+    await h("h_my_skill");
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual([
+      "The session's commands aren't known yet: try /h_compact again in a moment.",
+      "The session has no command /h_nothing.",
+      "/h_my_skill could be /my-skill or /my_skill: send the one you mean as it is.",
+    ]);
+    expect(stdin.filter((line) => line.startsWith('{"type":"user"'))).toEqual([]);
+    // A bare /x still reaches the session as before.
+    await conversation.onOwnerMessage(
+      owner("/compact", { command: { name: "compact", args: "" } }),
+    );
+    expect(stdin.at(-1)).toBe(userLine("/compact"));
+  });
+
+  it("asks again after a reload, and when a turn's init lists other commands", async () => {
+    const { asks, answer, h, conversation, menus } = withMenu();
+    answer(COMMANDS);
+    expect(asks()).toBe(1);
+    conversation.onOutput({
+      type: "system",
+      subtype: "init",
+      slash_commands: COMMANDS.map((c) => c.name),
+    });
+    expect(asks()).toBe(1);
+    conversation.onOutput({ type: "system", subtype: "init", slash_commands: ["compact"] });
+    expect(asks()).toBe(2);
+    answer(COMMANDS.slice(0, 1));
+    expect(menus.at(-1)).toEqual([{ command: "h_compact", description: "Free up context" }]);
+    conversation.onOutput(result());
+    await h("h_reload_skills");
+    conversation.onOutput(result({ num_turns: 0 }));
+    expect(asks()).toBe(3);
+  });
+
+  it("ignores answers to other requests, and asks nothing without a menu to report", () => {
+    const { menus, conversation } = withMenu();
+    conversation.onOutput({
+      type: "control_response",
+      response: { subtype: "success", request_id: "other", response: { commands: COMMANDS } },
+    });
+    expect(menus).toEqual([]);
+    const { stdin } = setup();
     expect(stdin).toEqual([]);
   });
 });

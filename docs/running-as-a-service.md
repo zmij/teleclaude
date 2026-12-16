@@ -382,7 +382,9 @@ Under the wrapper, your private chat with the bot is the session's terminal:
 - **What you write there goes to the session** as your own input, one turn at a time: messages sent
   while it works wait their turn (up to 20). Voice messages go in as their transcript (when
   [transcription](transcription.md) is set up); photos and files as a note the session can
-  download. A slash command, such as `/compact`, runs in the session.
+  download. A slash command, such as `/compact`, runs in the session; so does its `/h_` spelling
+  (`/h_compact`), which the `/` menu lists with the session's skills (see
+  [Commands](command-reference.md#claude-codes-commands-and-skills-h_)).
 - **Its answers come back** live: what it writes shows as a draft while it writes, then as
   messages, Markdown kept (list items as "• "), split at Telegram's 4096 characters. While it isn't
   writing (thinking, running tools) the chat shows "typing…"; where drafts don't work it always

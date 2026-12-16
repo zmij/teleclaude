@@ -31,6 +31,18 @@ import {
 } from "./harness-commands.js";
 import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome, ToolMatch } from "./processes.js";
+import {
+  COMMANDS_REQUEST,
+  CommandTable,
+  commandsOf,
+  commandsRequestLine,
+  differs,
+  HARNESS_PREFIX,
+  initCommandsOf,
+  type MenuEntry,
+  resolveCommand,
+  unresolvedText,
+} from "./session-commands.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
 /** Where the wrapper's output goes: the owner's chat (or the session's topic in it). */
@@ -785,6 +797,14 @@ export class Conversation {
    */
   #liftedEarly = false;
   readonly #onLimits: ((reading: LimitsReading) => void) | undefined;
+  /** The session's commands as `h_` menu entries changed (session-commands.ts). */
+  readonly #onMenu: ((menu: readonly MenuEntry[]) => void) | undefined;
+  /** The session's commands and skills, by menu name, once claude has listed them. */
+  #commands: CommandTable | undefined;
+  /** An `initialize` request for the commands is out, by its id. */
+  #commandsRequest: string | undefined;
+  /** The menu last reported, as JSON. */
+  #reportedMenu: string | undefined;
 
   constructor(
     deps: ConversionDeps,
@@ -797,10 +817,17 @@ export class Conversation {
       onWaiting?: (waiting: boolean) => void;
       /** claude reported a usage reading (a `rate_limit_event`). */
       onLimits?: (reading: LimitsReading) => void;
+      /**
+       * The session's commands and skills as the `h_` menu (session-commands.ts):
+       * with it, the wrapper asks each claude process for its commands, and
+       * reports the menu whenever it changes.
+       */
+      onMenu?: (menu: readonly MenuEntry[]) => void;
     },
   ) {
     this.#deps = deps;
     this.#onLimits = options.onLimits;
+    this.#onMenu = options.onMenu;
     const cli = deps.plugins;
     if (cli !== undefined) {
       this.#pluginMenu = new PluginMenu({
@@ -911,6 +938,9 @@ export class Conversation {
   attach(write: (line: string) => void, options: { connecting: boolean; pid?: number }): void {
     this.#write = write;
     this.#pid = options.pid;
+    // Before anything else, as the Agent SDK does: the new process's commands.
+    this.#commandsRequest = undefined;
+    this.#askCommands();
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
@@ -972,6 +1002,19 @@ export class Conversation {
       // A question or permission request (--permission-prompt-tool stdio).
       this.#asks.onControlRequest(record);
       return;
+    }
+    if (type === "control_response") {
+      this.#onControlResponse(record);
+      return;
+    }
+    if (type === "system" && record.subtype === "init") {
+      // Each turn's init lists the commands by name: a change (a plugin
+      // installed from the session, say) asks for the list again.
+      const names = initCommandsOf(record);
+      const known = this.#commands?.known;
+      if (names !== undefined && known !== undefined && differs(known, names)) {
+        this.#askCommands();
+      }
     }
     if (type === "control_cancel_request") {
       if (typeof record.request_id === "string") {
@@ -1152,6 +1195,10 @@ export class Conversation {
       if (taken !== undefined) {
         return;
       }
+    }
+    if (message.command?.name.startsWith(HARNESS_PREFIX) === true) {
+      this.#sessionCommand(message.command);
+      return;
     }
     const harness = harnessCommand(message);
     if (harness !== undefined) {
@@ -1334,6 +1381,74 @@ export class Conversation {
           { silent: true, ...(buttons !== undefined && { buttons }) },
         );
       });
+    });
+  }
+
+  /**
+   * Asks claude for its commands and skills (the `initialize` control
+   * request: no model call), when the menu is wanted. The latest request's
+   * answer counts.
+   */
+  #askCommands(): void {
+    if (this.#onMenu === undefined || this.#write === undefined) {
+      return;
+    }
+    const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
+    this.#commandsRequest = requestId;
+    this.#write(commandsRequestLine(requestId));
+  }
+
+  /** claude's answer to a control request of the wrapper's: the commands, when asked. */
+  #onControlResponse(record: Record<string, unknown>): void {
+    const response = record.response as { request_id?: unknown; error?: unknown } | undefined;
+    const requestId = response?.request_id;
+    if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
+      return;
+    }
+    this.#commandsRequest = undefined;
+    const commands = commandsOf(record);
+    if (commands === undefined) {
+      this.#deps.log(
+        `claude did not list its commands${typeof response?.error === "string" ? `: ${response.error.slice(0, 200)}` : ""}`,
+      );
+      return;
+    }
+    this.#commands = new CommandTable(commands);
+    const menu = this.#commands.menu;
+    const json = JSON.stringify(menu);
+    if (json !== this.#reportedMenu) {
+      this.#reportedMenu = json;
+      this.#deps.debug(
+        `the session lists ${commands.length} command(s): ${menu.length} for the menu`,
+      );
+      this.#onMenu?.(menu);
+    }
+  }
+
+  /**
+   * `/h_<name> [args]`: Claude Code's command or skill `<name>`, written to
+   * claude as `/<name> [args]`; the twin of a command the wrapper handles is
+   * that command; anything else gets a short answer and never reaches claude.
+   */
+  #sessionCommand(command: { name: string; args: string }): void {
+    const resolved = resolveCommand(this.#commands, command.name);
+    const args = command.args.trim();
+    if (resolved.kind === "wrapper") {
+      const text = `/${resolved.command}${args === "" ? "" : ` ${args}`}`;
+      this.#harness(
+        harnessCommand({ text, command: { name: resolved.command, args } }) ?? {
+          kind: "usage",
+        },
+      );
+      return;
+    }
+    if (resolved.kind === "session") {
+      this.#take(`/${resolved.name}${args === "" ? "" : ` ${args}`}`);
+      return;
+    }
+    const text = unresolvedText(command.name, resolved);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text, { silent: true });
     });
   }
 
@@ -1580,6 +1695,10 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    if (/^\/reload-(plugins|skills)\b/.test(this.#inflight?.prompt ?? "")) {
+      // A reload changes the commands and skills: the menu follows.
+      this.#askCommands();
+    }
     this.#inflight = undefined;
     this.#stall?.turnEnded();
     this.#checkStalls();

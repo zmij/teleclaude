@@ -88,6 +88,7 @@ import {
   type UsageBy,
   type UsageRange,
   type UsageReport,
+  type WrapCommand,
   type WrapStatus,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
@@ -684,9 +685,11 @@ export interface SidecarServerOptions {
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
   /**
    * Called when whether a linked wrapper takes the harness commands changes
-   * (the owner's chat's menu lists them only then).
+   * (the owner's chat's menu lists them only then), or the wrapped sessions'
+   * own `h_` commands do (`wrap-commands`: every such wrapper's, in the order
+   * they linked, each name once).
    */
-  onWrapperCommandsChange?: (offered: boolean) => void;
+  onWrapperCommandsChange?: (offered: boolean, session: readonly WrapCommand[]) => void;
   /**
    * Deletes the owner's message in their private chat (in a topic, when
    * `threadId`) from Telegram and blanks its text in the store: it held a
@@ -1164,10 +1167,12 @@ export class SidecarServer {
       spawnDefault?: SpawnLifetime;
       /** It takes the harness commands (`wrap` with `harness`). */
       harness?: boolean;
+      /** The session's own `h_` commands for the menu (`wrap-commands`). */
+      commands?: readonly WrapCommand[];
     }
   >();
-  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported. */
-  #reportedWrapperCommands = false;
+  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
+  #reportedWrapperCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
@@ -4669,12 +4674,36 @@ export class SidecarServer {
     return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
   }
 
-  /** Reports a change of {@link wrapperCommandsOffered}. */
+  /**
+   * The wrapped sessions' own `h_` commands for the owner's menu: those of
+   * every linked wrapper that takes the harness commands, in the order they
+   * linked, each name once (the first wrapper's description).
+   */
+  get wrapperSessionCommands(): readonly WrapCommand[] {
+    const seen = new Set<string>();
+    const list: WrapCommand[] = [];
+    for (const wrapper of this.#wrappers.values()) {
+      if (wrapper.harness !== true) {
+        continue;
+      }
+      for (const entry of wrapper.commands ?? []) {
+        if (!seen.has(entry.command)) {
+          seen.add(entry.command);
+          list.push(entry);
+        }
+      }
+    }
+    return list;
+  }
+
+  /** Reports a change of {@link wrapperCommandsOffered} or {@link wrapperSessionCommands}. */
   #checkWrapperCommands(): void {
     const offered = this.wrapperCommandsOffered;
-    if (offered !== this.#reportedWrapperCommands) {
-      this.#reportedWrapperCommands = offered;
-      this.#options.onWrapperCommandsChange?.(offered);
+    const session = this.wrapperSessionCommands;
+    const key = JSON.stringify([offered, session]);
+    if (key !== this.#reportedWrapperCommands) {
+      this.#reportedWrapperCommands = key;
+      this.#options.onWrapperCommandsChange?.(offered, session);
     }
   }
 
@@ -5705,6 +5734,26 @@ export class SidecarServer {
           this.#respond(connection, id, "send-failed", (error as Error).message);
           return;
         }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "wrap-commands": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper sets these");
+          return;
+        }
+        if (wrapper.harness !== true) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only a wrapper that takes the harness commands sets these",
+          );
+          return;
+        }
+        wrapper.commands = request.commands;
+        this.#checkWrapperCommands();
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }

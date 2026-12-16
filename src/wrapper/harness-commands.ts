@@ -210,6 +210,7 @@ export const HARNESS_USAGE = [
   "/plugin marketplace add <owner/repo|url|path>",
   "/plugin marketplace remove <name>",
   "/plugin marketplace update [name|all]",
+  "/h_<name> [args]: Claude Code's command or the session's skill <name> (/h_compact is /compact)",
 ].join("\n");
 
 /** The installed plugins, from the CLI. */

@@ -929,6 +929,13 @@ type RequestKind =
    * only the owner's messages in its own chat or topic.
    */
   | { id: number; type: "wrap-redact"; sessionId: string; messageId: number }
+  /**
+   * The wrapped session's own commands and skills as `h_` commands
+   * (src/wrapper/session-commands.ts), for the owner's chat's command menu
+   * while it is wrapped; replaces what it sent before. Only the session's
+   * wrapper, one that takes the harness commands (`wrap` with `harness`).
+   */
+  | { id: number; type: "wrap-commands"; sessionId: string; commands: WrapCommand[] }
   /** What a turn spent since its last metered request, with no message (the turn's end). */
   | { id: number; type: "meter"; sessionId: string }
   /**
@@ -1909,6 +1916,19 @@ export const WRAPPER_COMMANDS: readonly { command: string; description: string }
   { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
   { command: "reload_skills", description: "Reload the session's skills (wrapped session)" },
 ];
+
+/** A wrapped session's own command for the owner's menu (`wrap-commands`). */
+export interface WrapCommand {
+  command: string;
+  description: string;
+}
+
+/** Telegram's most commands in one menu: a wrapper sends no more than this. */
+export const MAX_WRAP_COMMANDS = 100;
+/** How a wrapped session's command looks in the menu: `h_`, then Telegram's characters, 32 at most. */
+export const WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
+/** Telegram's longest command description. */
+export const MAX_WRAP_COMMAND_DESCRIPTION = 256;
 /** The longest message a session may send another (#225, step 11), in characters. */
 export const MAX_SESSION_MESSAGE = 16_000;
 /** The shortest deadline a multicast takes: one second. */
@@ -3051,6 +3071,35 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("messageId must be a positive whole number");
       }
       return { id, type, sessionId, messageId };
+    }
+    case "wrap-commands": {
+      const { commands } = record;
+      if (!Array.isArray(commands) || commands.length > MAX_WRAP_COMMANDS) {
+        throw new ProtocolError(`commands must be a list of at most ${MAX_WRAP_COMMANDS}`);
+      }
+      const list: WrapCommand[] = [];
+      for (const entry of commands) {
+        const value = entry as Record<string, unknown> | null;
+        if (value === null || typeof value !== "object") {
+          throw new ProtocolError("each command must be an object");
+        }
+        const { command, description } = value;
+        if (typeof command !== "string" || !WRAP_COMMAND_NAME.test(command)) {
+          throw new ProtocolError("a command must be h_ and up to 30 of a-z, 0-9 and _");
+        }
+        if (
+          typeof description !== "string" ||
+          description.trim() === "" ||
+          description.length > MAX_WRAP_COMMAND_DESCRIPTION ||
+          /[\n\r]/.test(description)
+        ) {
+          throw new ProtocolError(
+            `a command's description must be one line of 1 to ${MAX_WRAP_COMMAND_DESCRIPTION} characters`,
+          );
+        }
+        list.push({ command, description });
+      }
+      return { id, type, sessionId, commands: list };
     }
     case "wrap-check": {
       const { notify } = record;

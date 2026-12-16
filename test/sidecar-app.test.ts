@@ -28,7 +28,14 @@ import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
 import type { TopicWatch } from "../src/shared/topic-watch.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
-import { type Sidecar, STALE_SETTLE_MS, staleNotice, startSidecar } from "../src/sidecar/app.js";
+import {
+  MAX_MENU_COMMANDS,
+  type Sidecar,
+  STALE_SETTLE_MS,
+  staleNotice,
+  startSidecar,
+  wrapperMenu,
+} from "../src/sidecar/app.js";
 import { REFUSAL, type TgMessage } from "../src/sidecar/routing.js";
 import { NO_SESSION_REPLY } from "../src/sidecar/server.js";
 import { MessageStore } from "../src/sidecar/store.js";
@@ -517,6 +524,25 @@ function inGroup(from: number, text: string, mention = true): TgMessage {
     entities: mention ? [{ type: "mention", offset: 0, length: 9 }] : [],
   };
 }
+
+describe("wrapperMenu", () => {
+  const entry = (command: string) => ({ command, description: command });
+  const session = Array.from({ length: 60 }, (_, i) => entry(`h_c${i}`));
+
+  it("adds nothing while no wrapper takes the harness commands", () => {
+    expect(wrapperMenu([entry("help")], { offered: false, session })).toEqual([]);
+  });
+
+  it("never lists a name twice, and cuts the h_ commands from the end at Telegram's 100", () => {
+    const base = Array.from({ length: 50 }, (_, i) => entry(`b${i}`));
+    base.push(entry("reload_skills"), entry("h_c1"));
+    const menu = wrapperMenu(base, { offered: true, session });
+    expect(base.length + menu.length).toBe(MAX_MENU_COMMANDS);
+    expect(menu.slice(0, 3).map((c) => c.command)).toEqual(["plugin", "reload_plugins", "h_c0"]);
+    expect(menu.map((c) => c.command)).not.toContain("h_c1");
+    expect(menu.at(-1)?.command).toBe("h_c46");
+  });
+});
 
 describe("sidecar with Telegram, store and sessions", () => {
   let dir: string;
@@ -1654,6 +1680,51 @@ describe("sidecar with Telegram, store and sessions", () => {
     wrapper.close();
     await vi.waitFor(() => expect(telegram.menus.length).toBeGreaterThan(0));
     await vi.waitFor(() => expect(ownerMenu()).not.toContain("reload_plugins"));
+  });
+
+  it("lists a wrapped session's h_ commands in the owner's menu, only from its harness wrapper", async () => {
+    await attachedSession("a");
+    const ownerMenu = () =>
+      telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands ?? [];
+    const commands = [
+      { command: "h_compact", description: "Free up context" },
+      { command: "h_teleclaude_telegram", description: "How to work with Telegram" },
+    ];
+    // Only the session's own wrapper, and one that takes the harness commands.
+    await expect(request({ type: "wrap-commands", sessionId: "a", commands })).rejects.toThrow(
+      /only the session's wrapper/,
+    );
+    const plain = await SidecarConnection.connect(socketPath);
+    connections.push(plain);
+    await plain.request({ type: "wrap", sessionId: "a", name: "a" });
+    await expect(
+      plain.request({ type: "wrap-commands", sessionId: "a", commands }),
+    ).rejects.toThrow(/harness commands/);
+    plain.close();
+
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    await wrapper.request({ type: "wrap-commands", sessionId: "a", commands });
+    await vi.waitFor(() => expect(ownerMenu()).toContain("h_compact"));
+    expect(ownerMenu().slice(-5)).toEqual([
+      "plugin",
+      "reload_plugins",
+      "reload_skills",
+      "h_compact",
+      "h_teleclaude_telegram",
+    ]);
+    for (const menu of telegram.menus.filter((entry) => entry.scope !== `chat:${OWNER}`)) {
+      expect(menu.commands).not.toContain("h_compact");
+    }
+    // A new list replaces the old one.
+    await wrapper.request({ type: "wrap-commands", sessionId: "a", commands: commands.slice(1) });
+    await vi.waitFor(() => expect(ownerMenu()).not.toContain("h_compact"));
+    expect(ownerMenu()).toContain("h_teleclaude_telegram");
+
+    // They leave with the wrapper.
+    wrapper.close();
+    await vi.waitFor(() => expect(ownerMenu()).not.toContain("h_teleclaude_telegram"));
   });
 
   it("deletes the owner's message with a secret for the session's wrapper, and blanks it in the store", async () => {
