@@ -55,6 +55,7 @@ The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 | `teleclaude custodian status\|stop\|run`                       | The custodian of your plans for runner sessions ([credential custody](configuration.md#credential-custody))                                                          |
 | `teleclaude share <bot>` / `teleclaude join <bot>`             | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                                                    |
 | `teleclaude git-credential` / `teleclaude github-token`        | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                                                     |
+| `teleclaude github-app create\|status`                         | Create a GitHub App for the bot (`--for`, `--repos`), or ask how a flow went ([GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app))                    |
 | `teleclaude settings [save] --bot=<bot> [--yes]`               | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                     |
 | `teleclaude migrate [--dry-run] [--no-stop] [<runner config>]` | Rewrite configs from before the switchboard and runner names, stop an old sidecar ([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)) |
 
@@ -79,6 +80,7 @@ project file that names one has none of its commands loaded).
 | `/rename [name]`                   | you            | In a session's own topic: rename that session (and its topic); no name: show it                                                     |
 | `/handoff <to>`                    | you            | Hand an away session's queue to another session  ([Routing](routing.md#offline-and-limited-sessions))                               |
 | `/spawn [<name> [folder]]`         | you            | Start a new session in a runner, through a pre-filled form ([Running as a service](running-as-a-service.md#spawned-sessions))       |
+| `/github_app [<name> ...]`         | you            | Create a GitHub App for the bot, through a pre-filled form (the GitHub extension; [GitHub tokens](github-tokens.md#setting-it-up-with-a-github-app)) |
 | `/budget_alert [on\|off]`          | you            | Tell you when a session's usage window reaches warning and critical; alone: the setting ([Routing](routing.md#facts))               |
 | `/settings [save]`                 | you            | The runtime settings that override the config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings)) |
 
@@ -90,6 +92,14 @@ change it; in a runner session's own topic that session's runner is chosen. `/sp
 [folder]` with a clear request (the folder a new one when left out, `.` for the runner's own, or an
 absolute path) only asks how long it lives; otherwise it opens the form with a note on what needs
 you. Lines after the first are the new session's first message.
+
+`/github_app` (the GitHub extension's) opens a form with every field of the new GitHub App filled
+in: its name (checked before you leave Telegram), its owner, its purpose, whom it is for (the bot,
+a sandbox profile or a creator), the repositories, the webhook, the sign-in apps and the mode. Its
+action takes you to GitHub, then shows the App created, a button to install it with the
+repositories ticked, Done to see where it was installed, and a restart to load it.
+`/github_app <name> [preset ...] [org:<org>] [mode:<mode>] [apps:<id>,...] [for:<profile>[/<creator>]]
+[repo:<owner/name> ...]` fills the fields, and goes straight to GitHub when all of them are clear.
 
 `/budget_alert on` tells you in your private chat when an account's usage window (five hours,
 week, a model's week) reaches warning, and again at critical: the level Claude's `/usage` gives,

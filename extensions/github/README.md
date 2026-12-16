@@ -101,8 +101,10 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
 
 The extension creates an App through GitHub's
 [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
-(built: `app-manifest.ts`, `app-create.ts`, `config-edit.ts`, `app-commands.ts`). The whole flow
-runs in the extension, in the switchboard, with no session and no model in the loop:
+(built: `app-manifest.ts`, `app-create.ts`, `config-edit.ts`, `app-commands.ts`, and the
+`/github_app` form in `app-form.ts`, with the name check in `app-name.ts` and the install step in
+`app-install.ts`; the design is [docs/design/github-app-form.md](../../docs/design/github-app-form.md)).
+The whole flow runs in the extension, in the switchboard, with no session and no model in the loop:
 
 1. The extension builds the App's manifest: its name, the permissions of the presets asked for,
    the webhook (URL and events) when the bot's listener has a public URL, the redirect back to
@@ -119,11 +121,21 @@ runs in the extension, in the switchboard, with no session and no model in the l
 5. It adds `{name, app-id, key}` (with `client-id` and `client-secret-file` for the `sign-in`
    preset) to the bot's `extensions.github.apps` in `config.yaml`: see
    [Editing config.yaml](#editing-configyaml). When the bot has `webhooks:` without a GitHub secret,
-   the App's webhook secret becomes `webhooks.github.secret-file`.
-6. It tells the owner in Telegram: the App's name, id and key path, the install button
-   (`https://github.com/apps/<slug>/installations/new`), the bot's `repos` to install it on, and
-   those a private App can't be installed on (another account's). The switchboard must restart to load
-   the new App.
+   the App's webhook secret becomes `webhooks.github.secret-file`. With "For" a sandbox profile or
+   a creator, the App becomes its `github-app`; the repositories picked are added to the bot's
+   `extensions.github.repos` and to the profile's or creator's `repos` (a creator's leave out what
+   its profile has).
+6. It tells the owner: the App's name, id, owner and key path; that GitHub made it for another
+   account than the one chosen, when it did (the App is kept); the install button, with the
+   owner's account and the repositories picked pre-selected where their ids are known
+   (`.../installations/new/permissions?suggested_target_id=<id>&repository_ids[]=<id>`; the
+   others are named, to tick by hand), and those a private App can't be installed on (another
+   account's). The switchboard must restart to load the new App. Started from the form, all of this
+   is the form's progress message rather than a message of its own.
+7. Where it was installed: the App's `installation` and `installation_repositories` webhook
+   deliveries, when they reach the bot (a delivery signed with the bot's webhook secret), or, on
+   the form's Done, `GET /app/installations` with the App's JWT and each selected installation's
+   repositories. The repositories picked that it isn't on are named.
 
 The secrets never reach a log, a reply, the store or a session: the tool, the command and the CLI
 say only the App's name, id, key path and install link.
@@ -158,13 +170,42 @@ the App's permissions allow them. The App is private (`public: false`).
 
 **Starting it** (the owner only):
 
-- Telegram, in the owner's private chat: `/github_app <name> [preset ...] [org:<org>]
-  [mode:exposed|local|manual] [apps:<id>,...]`.
+- Telegram, in the owner's private chat: `/github_app`, a pre-filled form on the switchboard's form
+  engine (as `/spawn` is; an extension's form, through `sdk.forms`):
+
+  | Field        | Default                                                          |
+  | ------------ | ---------------------------------------------------------------- |
+  | Name         | `<bot>-sessions`, or `<bot>-<profile>[-<creator>]`; checked      |
+  | Owner        | the owner's account (their login from their GitHub sign-in)     |
+  | Purpose      | `sessions` (the presets as toggles, at least one)                |
+  | For          | the bot (or a sandbox profile, or one of its creators)           |
+  | Repositories | For's: the bot's `repos`, or the profile's (and the creator's)   |
+  | Webhook      | on with a public URL, else off and locked                        |
+  | Sign-in apps | none; shown with the `sign-in` purpose                           |
+  | Mode         | the best that can work; the others locked, with why              |
+
+  `/github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]
+  [for:<profile>[/<creator>]] [repo:<owner/name> ...]` fills the fields and goes straight to GitHub
+  when every field is clear (a name that passed the check, nothing else to look at); otherwise it
+  opens the form with a note. In the exposed mode, Open GitHub is a Mini App button to the bot's
+  `/github/app/open` page, which opens the manifest's page in the system browser
+  (`Telegram.WebApp.openLink`); Copy the link gives it for another browser.
 - A session: the `github_app_create` tool, only for the owner's own sessions (the switchboard's own
-  OS user, or one in `share.trusted`); with `flow`, it tells where a started flow is.
+  OS user, or one in `share.trusted`); it takes `for` (`<profile>` or `<profile>/<creator>`) and
+  `repos`, and runs the same name check; with `flow`, it tells where a started flow is.
 - The CLI: `teleclaude github-app create --name=<name> [--bot=<bot>] [--preset=a,b] [--org=<org>]
-  [--mode=<mode>] [--sign-in-apps=<ids>]`, run in the owner's session; it follows the flow until
-  it ends (`--no-wait` doesn't). `teleclaude github-app status --flow=<id>` asks later.
+  [--mode=<mode>] [--sign-in-apps=<ids>] [--for=<profile>[/<creator>]] [--repos=<owner/name,...>]`,
+  run in the owner's session; it follows the flow until it ends (`--no-wait` doesn't).
+  `teleclaude github-app status --flow=<id>` asks later.
+
+**The name check** (`app-name.ts`), when the name is typed and again before GitHub: at most 34
+characters and a slug GitHub keeps as it is (lower-case letters and digits, single dashes between);
+no App of that name in the bot's config and no key file `<slug>.pem`; then GitHub, with the bot's
+configured token when it has one, else unauthenticated: `GET /apps/<slug>` (a public App: taken)
+and `GET /users/<slug>` (an account of that name other than the owner's: GitHub refuses it). A
+failing call is "couldn't check", which doesn't block. Another account's private App can't be seen:
+when GitHub's page refuses the name, the owner presses "GitHub said the name is taken" (or the
+flow times out), and the form comes back with the name marked and the suggestions offered.
 
 **Gaps.** With several Apps, status names, for each App, the bot's `repos` it isn't installed on,
 besides the repositories none of them is on.
@@ -184,8 +225,13 @@ writes only `managed-bots.yaml`). It goes carefully:
 - the file is read and checked again, and if it doesn't load the backup goes back.
 
 The App goes where the bot's GitHub access is: `extensions.github`, or the older bot-level
-`github:` when the section still has it. A bot from `managed-bots.yaml` is refused: add the App by
-hand there. There is no reload: restart the switchboard.
+`github:` when the section still has it. "For"'s binding and repositories go where `sandboxes:`
+and `creators:` are: the bot's section, or its settings file (`settings:`), which then gets its
+own backup and the same checks; if it can't be written, `config.yaml` is put back too. Unticking a
+configured repository asks first; removing takes it out of the target's own list (the bot's
+`extensions.github.repos` for the bot, else the profile's or creator's `repos`). A bot from
+`managed-bots.yaml` is refused: add the App by hand there. There is no reload: restart the
+switchboard (the form's Restart button).
 
 ### Whom sessions act as
 

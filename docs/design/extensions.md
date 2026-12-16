@@ -253,6 +253,9 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    (`Caller.owner`), an app's public URL (`AppInfo.url`), a file to the owner
    (`telegram.ownerFile`), and a document taken from the owner (`telegram.takeOwnerDocument`: the
    switchboard deletes the owner's message at once, never stores it and never routes it to a session).
+   The [`/github_app` form](github-app-form.md) added forms on the switchboard's form engine
+   (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`) and the owner's restart
+   (`bot.restart`, for a button the owner pressed).
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and
