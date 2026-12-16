@@ -645,8 +645,8 @@ comes back under the same session id reattaches to its bot by itself: with remot
 you next message it from the app; headless, as soon as `--continue` brings it back. A new session
 needs `/teleclaude connect`. The bot's sidecar exits on its own 15 minutes after the last session
 disconnects and starts again when a session needs it. The [custodian](configuration.md#credential-custody),
-when you use custody, keeps running the version that started it across plugin updates;
-`teleclaude custodian stop` lets the next wrapper that needs it start the installed one.
+when you use custody, is restarted on the new version by the first wrapper of that version
+that needs it.
 
 To update the plugin:
 

@@ -305,7 +305,11 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    record. A session runs on the first plan of its list; the wrapper asks at every launch of
    `claude` (so a resume takes a replaced token) and sets `CLAUDE_CODE_OAUTH_TOKEN` in that
    process's environment only; without the token it doesn't start `claude` and retries after
-   the back-off. Seams for later: the request names a plan (switching picks another), the
+   the back-off. The wrapper asks the custodian's plugin version first and restarts one of another
+   version (once per wrapper; the custodian stops once no request is in flight). A session on a
+   plan whose launch would carry `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (which win over the
+   plan's token) gets the owner a setup warning in the session's chat, once per plan and set of
+   keys; the keys are left as they are. Seams for later: the request names a plan (switching picks another), the
    protocol has room for Codex credentials, and the wrapper knows each session's plan to report.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
 4. **Plan facts** in the sidecar, from the sessions' readings; sessions report their plan.

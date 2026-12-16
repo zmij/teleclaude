@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import { parseArgs } from "./args.js";
 import {
+  CustodianClient,
   type CustodyChoice,
   claudeCredentials,
   currentPlan,
   custodian,
+  keyWarning,
   OAUTH_TOKEN_ENV,
   plansFor,
 } from "./custody.js";
@@ -79,6 +81,125 @@ describe("claudeCredentials", () => {
         token: "fake-token",
       })),
     ).rejects.toThrow(/something else/);
+  });
+});
+
+describe("keyWarning", () => {
+  it("warns about a key that overrides the plan's token, once per condition, never its value", () => {
+    const env = { ANTHROPIC_API_KEY: "sk-ant-api-FAKE" };
+    const first = keyWarning("sfp", env, undefined);
+    expect(first.condition).toBe("sfp:ANTHROPIC_API_KEY");
+    expect(first.text).toMatch(
+      /plan sfp, but ANTHROPIC_API_KEY is set in the wrapper's environment/,
+    );
+    expect(first.text).not.toContain("sk-ant-api-FAKE");
+    // Told already: kept, not told again.
+    expect(keyWarning("sfp", env, first.condition)).toEqual({ condition: "sfp:ANTHROPIC_API_KEY" });
+    // Another key, or another plan: a new condition.
+    const both = keyWarning("sfp", { ...env, ANTHROPIC_AUTH_TOKEN: "x" }, first.condition);
+    expect(both.condition).toBe("sfp:ANTHROPIC_AUTH_TOKEN,ANTHROPIC_API_KEY");
+    expect(both.text).toMatch(/ANTHROPIC_AUTH_TOKEN and ANTHROPIC_API_KEY are set/);
+    expect(keyWarning("work", env, first.condition).text).toBeDefined();
+  });
+
+  it("says nothing without a plan or a key; an empty value is no key", () => {
+    expect(keyWarning(undefined, { ANTHROPIC_API_KEY: "k" }, undefined)).toEqual({});
+    expect(keyWarning("sfp", { ANTHROPIC_API_KEY: "" }, "sfp:ANTHROPIC_API_KEY")).toEqual({});
+  });
+});
+
+describe("CustodianClient", () => {
+  function fake(options: {
+    version?: string;
+    /** The version question fails (a custodian too old to know it closes the connection). */
+    closesOnVersion?: boolean;
+    running?: boolean[];
+  }) {
+    const calls: string[] = [];
+    const running = [...(options.running ?? [])];
+    const logs: string[] = [];
+    const client = new CustodianClient({
+      ask: async (request, start) => {
+        calls.push(`${request.type}${start ? "" : " (no start)"}`);
+        if (request.type === "version") {
+          if (options.closesOnVersion === true) {
+            throw new Error("the custodian closed the connection");
+          }
+          return { id: request.id, ok: true, type: "version", version: options.version ?? "2.0.0" };
+        }
+        if (request.type === "stop") {
+          return { id: request.id, ok: true, type: "stop" };
+        }
+        return { id: request.id, ok: true, type: "plans", plans: [], warnings: [] };
+      },
+      running: async () => {
+        calls.push("running?");
+        return running.shift() ?? false;
+      },
+      version: "2.0.0",
+      sleep: async () => {},
+      log: (line) => logs.push(line),
+    });
+    return { client, calls, logs };
+  }
+
+  it("asks the version once, and leaves a custodian of its own version alone", async () => {
+    const t = fake({ version: "2.0.0" });
+    await t.client.ask({ id: 1, type: "plans" });
+    await t.client.ask({ id: 2, type: "plans" });
+    expect(t.calls).toEqual(["version", "plans", "plans"]);
+  });
+
+  it("stops a custodian of another version, waits until it's gone, then starts its own", async () => {
+    const t = fake({ version: "1.0.0", running: [true, true, false] });
+    await t.client.ask({ id: 1, type: "plans" });
+    expect(t.calls).toEqual([
+      "version",
+      "stop (no start)",
+      "running?",
+      "running?",
+      "running?",
+      "plans",
+    ]);
+    expect(t.logs[0]).toMatch(/runs 1.0.0, this wrapper 2.0.0: restarting it/);
+    // Once per wrapper: no ping-pong with a wrapper of another version.
+    await t.client.ask({ id: 2, type: "plans" });
+    expect(t.calls.filter((call) => call === "version")).toHaveLength(1);
+  });
+
+  it("restarts one that runs but doesn't know the question", async () => {
+    const t = fake({ closesOnVersion: true, running: [true, false] });
+    await t.client.ask({ id: 1, type: "plans" });
+    expect(t.calls).toEqual(["version", "running?", "stop (no start)", "running?", "plans"]);
+  });
+
+  it("fails as the start failed when none runs", async () => {
+    const t = fake({ closesOnVersion: true, running: [false] });
+    await expect(t.client.ask({ id: 1, type: "plans" })).rejects.toThrow(/closed the connection/);
+  });
+
+  it("sends one request at a time: the check is never beside another request", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const client = new CustodianClient({
+      ask: async (request) => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return request.type === "version"
+          ? { id: request.id, ok: true, type: "version", version: "1.0.0" }
+          : request.type === "stop"
+            ? { id: request.id, ok: true, type: "stop" }
+            : { id: request.id, ok: true, type: "plans", plans: [], warnings: [] };
+      },
+      running: async () => false,
+      version: "2.0.0",
+      sleep: async () => {},
+      log: () => {},
+    });
+    await Promise.all([1, 2, 3].map((id) => client.ask({ id, type: "plans" })));
+    expect(most).toBe(1);
   });
 });
 

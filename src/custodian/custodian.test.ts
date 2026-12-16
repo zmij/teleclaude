@@ -54,7 +54,13 @@ function fakeFiles(
 }
 
 function custodian(files: CustodyFiles, logs: string[] = []): Custodian {
-  return new Custodian({ paths: PATHS, files, uid: UID, log: (line) => logs.push(line) });
+  return new Custodian({
+    paths: PATHS,
+    files,
+    uid: UID,
+    version: "1.2.3",
+    log: (line) => logs.push(line),
+  });
 }
 
 describe("Custodian", () => {
@@ -200,7 +206,13 @@ describe("the custodian's socket", () => {
     let stopped = false;
     serveCustodian(
       server,
-      new Custodian({ paths, files: diskCustodyFiles, uid, log: (line) => logs.push(line) }),
+      new Custodian({
+        paths,
+        files: diskCustodyFiles,
+        uid,
+        version: "1.2.3",
+        log: (line) => logs.push(line),
+      }),
       { log: (line) => logs.push(line), onStop: () => (stopped = true) },
     );
     const socket = path.join(dir, "c.sock");
@@ -218,9 +230,74 @@ describe("the custodian's socket", () => {
       expect(JSON.stringify(env)).not.toContain(TOKEN);
       await expect(claudeCredentials("nope", ask)).rejects.toThrow(/there is no plan nope/);
       expect(logs.join("\n")).not.toContain(TOKEN);
+      expect(await ask({ id: 8, type: "version" })).toEqual({
+        id: 8,
+        ok: true,
+        type: "version",
+        version: "1.2.3",
+      });
       expect(await ask({ id: 9, type: "stop" })).toEqual({ id: 9, ok: true, type: "stop" });
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(stopped).toBe(true);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("stops only once no request is in flight, and refuses the ones after", async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "tc-custody-"));
+    // The token's read waits until the test lets it go.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const files = fakeFiles();
+    const slow: CustodyFiles = {
+      facts: files.facts,
+      read: async (file) => {
+        if (file.endsWith("setup-token")) {
+          await gate;
+        }
+        return files.read(file);
+      },
+    };
+    const server = custodianServer();
+    const events: string[] = [];
+    const served = custodian(slow);
+    const handle = served.handle.bind(served);
+    served.handle = async (request) => {
+      const reply = await handle(request);
+      events.push(`handled ${request.type}`);
+      return reply;
+    };
+    serveCustodian(server, served, {
+      log: () => {},
+      onStop: () => events.push("stopped"),
+    });
+    const socket = path.join(dir, "c.sock");
+    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    const ask = async (request: Parameters<typeof askOver>[1]): Promise<CustodianReply> => {
+      const client = connect(socket);
+      await new Promise((resolve) => client.once("connect", resolve));
+      return askOver(client, request);
+    };
+    try {
+      const credentials = ask({ id: 1, type: "credentials", plan: "sfp" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const stop = ask({ id: 2, type: "stop" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await ask({ id: 3, type: "plans" })).toEqual({
+        id: 3,
+        ok: false,
+        error: "the custodian is stopping",
+      });
+      expect(events).toEqual([]);
+      release();
+      expect((await credentials).ok).toBe(true);
+      expect(await stop).toEqual({ id: 2, ok: true, type: "stop" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The stop waited for the credentials in flight.
+      expect(events).toEqual(["handled credentials", "stopped"]);
     } finally {
       server.close();
     }

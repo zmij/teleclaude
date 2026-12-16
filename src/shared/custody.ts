@@ -167,7 +167,9 @@ export type CustodianRequest =
   | { id: number; type: "credentials"; plan: string }
   /** The plans and whether each is ready, without a secret. */
   | { id: number; type: "plans" }
-  /** Stop the custodian. */
+  /** The plugin version the custodian runs from (a wrapper of another version restarts it). */
+  | { id: number; type: "version" }
+  /** Stop the custodian, once no request is in flight. */
   | { id: number; type: "stop" };
 
 /** A plan as the custodian lists it: never its secret. */
@@ -184,6 +186,7 @@ export interface PlanInfo {
 export type CustodianReply =
   | { id: number; ok: true; type: "credentials"; plan: string; provider: "claude"; token: string }
   | { id: number; ok: true; type: "plans"; plans: PlanInfo[]; warnings: string[] }
+  | { id: number; ok: true; type: "version"; version: string }
   | { id: number; ok: true; type: "stop" }
   | { id: number; ok: false; error: string };
 
@@ -203,6 +206,7 @@ export function parseCustodianRequest(value: unknown): CustodianRequest | undefi
         ? { id, type: "credentials", plan: raw.plan }
         : undefined;
     case "plans":
+    case "version":
     case "stop":
       return { id, type: raw.type };
     default:
@@ -251,6 +255,10 @@ export function parseCustodianReply(value: unknown): CustodianReply | undefined 
               ? raw.warnings.filter((line): line is string => typeof line === "string")
               : [],
           }
+        : undefined;
+    case "version":
+      return typeof raw.version === "string" && raw.version !== ""
+        ? { id: raw.id, ok: true, type: "version", version: raw.version }
         : undefined;
     case "stop":
       return { id: raw.id, ok: true, type: "stop" };

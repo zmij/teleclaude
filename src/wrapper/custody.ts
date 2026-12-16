@@ -64,6 +64,50 @@ export function currentPlan(plans: readonly string[] | undefined): string | unde
   return plans?.[0];
 }
 
+/**
+ * Variables claude takes over `CLAUDE_CODE_OAUTH_TOKEN` (its authentication precedence): set
+ * in the wrapper's environment, they would run a session on a plan on something else.
+ */
+export const OVERRIDING_KEYS = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
+
+/** What to do about keys that override a plan's token: what to keep in state, and what to say. */
+export interface KeyWarning {
+  /** The condition warned about (the plan and the keys), kept so it is told once; undefined: none. */
+  condition?: string;
+  /** The warning for the owner, when the condition is new. */
+  text?: string;
+}
+
+/**
+ * The setup warning for a session on a plan whose launch would carry a key that overrides the
+ * plan's token: told once per condition (`warned` is the one told before, from the session's
+ * state), again only when the plan or the keys change. Never names a key's value.
+ */
+export function keyWarning(
+  plan: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  warned: unknown,
+): KeyWarning {
+  const keys = plan === undefined ? [] : OVERRIDING_KEYS.filter((name) => (env[name] ?? "") !== "");
+  if (plan === undefined || keys.length === 0) {
+    return {};
+  }
+  const condition = `${plan}:${keys.join(",")}`;
+  if (condition === warned) {
+    return { condition };
+  }
+  const names = keys.join(" and ");
+  return {
+    condition,
+    text:
+      `⚠ Setup: this session runs on the custody plan ${plan}, but ${names} ` +
+      `${keys.length === 1 ? "is" : "are"} set in the wrapper's environment (its service or the ` +
+      `shell that started it), and claude takes ${keys.length === 1 ? "it" : "them"} over the ` +
+      `plan's token: the session doesn't run on ${plan}. Remove ${keys.length === 1 ? "it" : "them"} ` +
+      "from the wrapper's environment to use the plan.",
+  };
+}
+
 /** A connection that sends one request and gets its reply. */
 export type CustodianAsk = (request: CustodianRequest) => Promise<CustodianReply>;
 
@@ -149,7 +193,98 @@ export async function askCustodian(
   return askOver(socket, request);
 }
 
+/** Whether a custodian answers on its socket now (never starting one). */
+export async function custodianRunning(): Promise<boolean> {
+  const paths = custodianPaths(await ensureRuntimeDir());
+  try {
+    (await connectSocket(paths.socket)).destroy();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 let nextId = 1;
+
+/** How long a stopped custodian may take to let go of its socket. */
+const GONE_TIMEOUT_MS = 5_000;
+
+export interface CustodianClientDeps {
+  /** Asks the custodian; with `start`, starting one when none runs. */
+  ask(request: CustodianRequest, start: boolean): Promise<CustodianReply>;
+  /** Whether a custodian answers on the socket now. */
+  running(): Promise<boolean>;
+  /** The plugin version this wrapper runs from. */
+  version: string;
+  sleep(ms: number): Promise<void>;
+  log(line: string): void;
+}
+
+/**
+ * The wrapper's way to the custodian: one request at a time. Before its first, it asks the
+ * custodian's version; a custodian of another plugin version is stopped (it answers the stop
+ * once no request of any wrapper is in flight) and this wrapper's version is started in its
+ * place. That happens once per wrapper: two wrappers of different versions don't take turns
+ * restarting it.
+ */
+export class CustodianClient {
+  readonly #deps: CustodianClientDeps;
+  #queue: Promise<unknown> = Promise.resolve();
+  #checked = false;
+
+  constructor(deps: CustodianClientDeps) {
+    this.#deps = deps;
+  }
+
+  /** Asks the custodian (starting it if need be), after the version check. */
+  ask(request: CustodianRequest): Promise<CustodianReply> {
+    const next = this.#queue.then(async () => {
+      if (!this.#checked) {
+        await this.#check();
+      }
+      return this.#deps.ask(request, true);
+    });
+    this.#queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async #check(): Promise<void> {
+    const deps = this.#deps;
+    let theirs: string;
+    try {
+      const reply = await deps.ask({ id: nextId++, type: "version" }, true);
+      theirs = reply.ok && reply.type === "version" ? reply.version : "an older version";
+    } catch (error) {
+      // One that runs but closes on the question is too old to know it; else it can't start.
+      if (!(await deps.running())) {
+        throw error;
+      }
+      theirs = "an older version";
+    }
+    this.#checked = true;
+    if (theirs === deps.version) {
+      return;
+    }
+    deps.log(`the custodian runs ${theirs}, this wrapper ${deps.version}: restarting it`);
+    try {
+      const stopped = await deps.ask({ id: nextId++, type: "stop" }, false);
+      if (!stopped.ok) {
+        deps.log(`the custodian didn't stop: ${stopped.error}`);
+        return;
+      }
+    } catch (error) {
+      // Gone already: the next request starts this version.
+      deps.log(`stopping the custodian: ${(error as Error).message}`);
+    }
+    for (let waited = 0; await deps.running(); waited += 50) {
+      if (waited >= GONE_TIMEOUT_MS) {
+        deps.log("the old custodian is still there; going on with it");
+        return;
+      }
+      await deps.sleep(50);
+    }
+  }
+}
 
 /**
  * A Claude plan's credentials for claude's environment, as secrets: the custodian's reply

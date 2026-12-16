@@ -769,6 +769,12 @@ started on another login: the wrapper logs why and tries again after the usual b
 the session to resume. On a plan a session goes without claude.ai connectors, Remote Control and
 the account's details in `/status` (a `setup-token` can only run models).
 
+`ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` win over `CLAUDE_CODE_OAUTH_TOKEN` in Claude Code.
+The wrapper leaves them alone, but when a session on a plan would start with either set in the
+wrapper's environment (its service's, or the shell that started it), it tells you in your private
+chat with the bot, once: a setup warning naming the plan and the variables, never their values.
+It warns again only when the plan or the variables change.
+
 **The custodian** is one process per OS user, started by the first wrapper that needs it, in the
 background (in a systemd scope of its own on Linux, `teleclaude-custodian.scope`, so a wrapper's
 service restarting doesn't take it along). It listens on `custodian.sock` in the user's runtime
@@ -776,4 +782,8 @@ folder (`$XDG_RUNTIME_DIR/teleclaude`, else `$TMPDIR/teleclaude-<uid>`), mode 60
 you can enter, and logs to `custodian.log` there (plan names, never a token).
 `teleclaude custodian status` shows whether it runs and each plan, ready or what is wrong with it;
 `teleclaude custodian stop` stops it (the next wrapper that needs it starts it again);
-`teleclaude custodian run` runs it in the foreground.
+`teleclaude custodian run` runs it in the foreground. A wrapper asks the custodian's plugin
+version before its first request; a custodian of another version (after a plugin update) is
+stopped and the wrapper's own started in its place. The old one answers the stop once no
+request of any wrapper is in flight, and refuses new ones meanwhile. Each wrapper does this once,
+so two wrappers of different versions don't take turns restarting it.

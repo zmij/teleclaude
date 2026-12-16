@@ -51,7 +51,17 @@ import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.j
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
-import { askCustodian, claudeCredentials, currentPlan, custodian, plansFor } from "./custody.js";
+import {
+  askCustodian,
+  CustodianClient,
+  claudeCredentials,
+  currentPlan,
+  custodian as custodianCommand,
+  custodianRunning,
+  keyWarning,
+  OVERRIDING_KEYS,
+  plansFor,
+} from "./custody.js";
 import { githubApp } from "./github-app.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { pluginCli } from "./plugin-cli.js";
@@ -436,6 +446,18 @@ async function runWrapper(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  // One way to the custodian for all the wrapper's sessions: its version checked first.
+  const custodian =
+    effective.custody === undefined
+      ? undefined
+      : new CustodianClient({
+          ask: (request, start) =>
+            askCustodian(request, { script: fileURLToPath(import.meta.url), start }),
+          running: custodianRunning,
+          version: readBuild().version,
+          sleep: (ms) => delay(ms),
+          log,
+        });
   // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
   const custody = effective.custody;
   if (
@@ -558,11 +580,8 @@ async function runWrapper(run: RunArgs): Promise<number> {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
-    ...(custody !== undefined && {
-      credentials: (plan: string) =>
-        claudeCredentials(plan, (request) =>
-          askCustodian(request, { script: fileURLToPath(import.meta.url), start: true }),
-        ),
+    ...(custodian !== undefined && {
+      credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
     }),
     spawnDefault: effective.spawn.lifetime,
     ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
@@ -855,6 +874,24 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   if (plan !== undefined && credentials !== undefined) {
     log(`on custody plan ${plan}`);
   }
+  // A key in the wrapper's environment would win over the plan's token: told once per condition.
+  const warning = keyWarning(
+    credentials === undefined ? undefined : plan,
+    { ...process.env, ...common.env },
+    spec.saved.custodyWarning,
+  );
+  if (warning.text !== undefined) {
+    log(`${OVERRIDING_KEYS.join(" or ")} overrides custody plan ${plan}: telling the owner`);
+    // The link sends once it is linked; kept as told only once it went out.
+    void link.send(warning.text, {}).then((sent) => {
+      if (sent !== undefined) {
+        void state.update({ custodyWarning: warning.condition });
+      }
+    });
+  } else if (warning.condition !== spec.saved.custodyWarning) {
+    // Gone: a later return of the condition is told again.
+    void state.update({ custodyWarning: warning.condition });
+  }
   running.done = (async () => {
     try {
       await supervise(
@@ -954,7 +991,7 @@ async function main(): Promise<number> {
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "custodian":
-      return custodian(parsed.action, {
+      return custodianCommand(parsed.action, {
         // Asks only a custodian that runs: status and stop never start one.
         ask: (request) =>
           askCustodian(request, { script: fileURLToPath(import.meta.url), start: false }),

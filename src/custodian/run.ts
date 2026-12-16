@@ -7,6 +7,7 @@ import { chmod, lstat, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
+import { readBuild } from "../shared/version.js";
 import { acquireLock, socketIsServing } from "../sidecar/lock.js";
 import { Custodian, type CustodyFiles, custodianServer, serveCustodian } from "./custodian.js";
 
@@ -66,7 +67,8 @@ export async function runCustodian(): Promise<number> {
     // We hold the lock, so whatever socket file is there is stale.
     await rm(paths.socket, { force: true });
     const custody = custodyPaths(homedir());
-    const custodian = new Custodian({ paths: custody, files: diskCustodyFiles, uid, log });
+    const version = readBuild().version;
+    const custodian = new Custodian({ paths: custody, files: diskCustodyFiles, uid, version, log });
     const server = custodianServer();
     let stop: () => void = () => {};
     const stopped = new Promise<void>((resolve) => {
@@ -81,7 +83,7 @@ export async function runCustodian(): Promise<number> {
       });
     });
     await chmod(paths.socket, 0o600);
-    log(`serving ${paths.socket} (plans in ${custody.file})`);
+    log(`${version}: serving ${paths.socket} (plans in ${custody.file})`);
     process.once("SIGTERM", () => stop());
     process.once("SIGINT", () => stop());
     await stopped;

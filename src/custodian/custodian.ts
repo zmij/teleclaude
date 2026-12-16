@@ -47,6 +47,8 @@ export interface CustodianDeps {
   files: CustodyFiles;
   /** The user it runs as: every custody file must be theirs. */
   uid: number;
+  /** The plugin version it runs from, told to a wrapper that asks. */
+  version: string;
   log(line: string): void;
 }
 
@@ -68,6 +70,8 @@ export class Custodian {
           return await this.#credentials(request.id, request.plan);
         case "plans":
           return await this.#plans(request.id);
+        case "version":
+          return { id: request.id, ok: true, type: "version", version: this.#deps.version };
         case "stop":
           return { id: request.id, ok: true, type: "stop" };
       }
@@ -188,13 +192,23 @@ export class Custodian {
 
 /**
  * Serves a custodian on a listening server: one reply per request line, in order. A `stop`
- * is answered, then `onStop` runs. A connection that sends what is not a request is closed.
+ * is answered, then `onStop` runs once no other request (of any connection) is in flight;
+ * requests after it are refused. A connection that sends what is not a request is closed.
  */
 export function serveCustodian(
   server: Server,
   custodian: Custodian,
   options: { log(line: string): void; onStop(): void },
 ): void {
+  let inFlight = 0;
+  let stopping = false;
+  let idle: (() => void) | undefined;
+  const settled = (): Promise<void> =>
+    inFlight === 0
+      ? Promise.resolve()
+      : new Promise((resolve) => {
+          idle = resolve;
+        });
   server.on("connection", (socket: Socket) => {
     const decoder = new NdjsonDecoder(64 * 1024);
     let queue: Promise<void> = Promise.resolve();
@@ -217,13 +231,36 @@ export function serveCustodian(
           return;
         }
         queue = queue.then(async () => {
-          const reply = await custodian.handle(request);
-          if (!socket.destroyed) {
-            socket.write(custodyLine(reply));
+          if (stopping) {
+            if (!socket.destroyed) {
+              socket.write(
+                custodyLine({ id: request.id, ok: false, error: "the custodian is stopping" }),
+              );
+            }
+            return;
           }
-          if (request.type === "stop" && reply.ok) {
-            options.log("asked to stop");
+          if (request.type === "stop") {
+            stopping = true;
+            options.log("asked to stop; stopping once no request is in flight");
+            await settled();
+            if (!socket.destroyed) {
+              socket.write(custodyLine({ id: request.id, ok: true, type: "stop" }));
+            }
             socket.end(() => options.onStop());
+            return;
+          }
+          inFlight += 1;
+          try {
+            const reply = await custodian.handle(request);
+            if (!socket.destroyed) {
+              socket.write(custodyLine(reply));
+            }
+          } finally {
+            inFlight -= 1;
+            if (inFlight === 0) {
+              idle?.();
+              idle = undefined;
+            }
           }
         });
       }
