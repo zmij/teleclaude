@@ -29039,6 +29039,9 @@ function parseLine(line) {
 }
 __name(parseLine, "parseLine");
 
+// src/shared/extension-channel.ts
+var MAX_CHANNEL_PAYLOAD = 64 * 1024;
+
 // src/shared/permission.ts
 var MAX_TOOL_LENGTH = 200;
 var MAX_PREVIEW_LENGTH = 4e3;
@@ -30394,6 +30397,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.partCall !== void 0 && { partCall: message.partCall },
         ...message.extensionAnswer !== void 0 && {
           extensionAnswer: message.extensionAnswer
         },

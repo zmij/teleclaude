@@ -7542,6 +7542,9 @@ var require_dist = __commonJS({
 // extensions/github/index.ts
 import { DatabaseSync } from "node:sqlite";
 
+// src/shared/extension-channel.ts
+var MAX_CHANNEL_PAYLOAD = 64 * 1024;
+
 // src/extension-sdk/index.ts
 function defineExtension(definition) {
   return definition;
@@ -7680,7 +7683,8 @@ var KEYS = [
   "token-command",
   "token-ttl-minutes",
   "repos",
-  "user-auth"
+  "user-auth",
+  "slug"
 ];
 var USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
 var APP_KEYS = ["name", "app-id", "key", "client-id", "client-secret-file"];
@@ -7765,7 +7769,8 @@ function parseGithubAccess(value2, where, resolvePath2) {
     ...token !== void 0 && { token },
     apps,
     repos: list,
-    ...userAuth !== void 0 && { userAuth }
+    ...userAuth !== void 0 && { userAuth },
+    ...map.slug !== void 0 && map.slug !== null && { slug: parseSlug(map.slug, `${where}.slug`) }
   };
 }
 __name(parseGithubAccess, "parseGithubAccess");
@@ -7895,6 +7900,31 @@ function parseUserAuth(value2, where, resolvePath2, apps) {
   return { apps: signIn, keyFile, actions };
 }
 __name(parseUserAuth, "parseUserAuth");
+function parseSlug(value2, where) {
+  if (value2 === void 0 || value2 === null || value2 === true) {
+    return {};
+  }
+  if (value2 === false) {
+    return { off: true };
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    throw new Error(`${where} must be false, or a map with model`);
+  }
+  const map = value2;
+  for (const key of Object.keys(map)) {
+    if (key !== "model") {
+      throw new Error(`${where}: unknown ${key} (model)`);
+    }
+  }
+  if (map.model === void 0 || map.model === null) {
+    return {};
+  }
+  if (typeof map.model !== "string" || !/^[\w.:-]{1,64}$/.test(map.model)) {
+    throw new Error(`${where}.model must be a model's name, such as haiku`);
+  }
+  return { model: map.model };
+}
+__name(parseSlug, "parseSlug");
 
 // extensions/github/app-create.ts
 import { createPrivateKey as createPrivateKey2, randomBytes as randomBytes2 } from "node:crypto";
@@ -15751,6 +15781,285 @@ function value(row, column) {
 }
 __name(value, "value");
 
+// src/shared/spawn.ts
+var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+function slugOf(text3) {
+  const words = text3.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
+  let slug = "";
+  for (const word of words.slice(0, 5)) {
+    const next = slug === "" ? word : `${slug}-${word}`;
+    if (next.length > 30) {
+      break;
+    }
+    slug = next;
+  }
+  slug = slug.slice(0, 30).replace(/-+$/, "");
+  return SPAWN_NAME.test(slug) ? slug : void 0;
+}
+__name(slugOf, "slugOf");
+
+// extensions/github/open-items.ts
+var OPEN_ITEMS_FRESH_MS = 6e4;
+var OPEN_ITEMS_MAX = 300;
+var PER_PAGE = 100;
+var MAX_TITLE3 = 200;
+var SLUG_ASK_MS = 8e3;
+var SLUG2 = /^[a-z0-9]+(-[a-z0-9]+){0,4}$/;
+var MAX_SLUG = 30;
+var MAX_PAGE = 20;
+var TYPES = ["feat", "fix", "docs", "refactor", "test", "chore", "ci", "build", "perf", "style"];
+function typeOf(title) {
+  const match = /^\s*([a-z]+)(?:\([^)]*\))?!?:/i.exec(title);
+  const type = match?.[1]?.toLowerCase();
+  return type !== void 0 && TYPES.includes(type) ? type : "feat";
+}
+__name(typeOf, "typeOf");
+function bareTitle(title) {
+  return title.replace(/^\s*[a-z]+(?:\([^)]*\))?!?:\s*/i, "");
+}
+__name(bareTitle, "bareTitle");
+function itemOf2(value2, kind) {
+  if (value2 === null || typeof value2 !== "object") {
+    return void 0;
+  }
+  const raw = value2;
+  const number = raw.number;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0) {
+    return void 0;
+  }
+  if (kind === "issue" && raw.pull_request !== void 0 && raw.pull_request !== null) {
+    return void 0;
+  }
+  const user = raw.user !== null && typeof raw.user === "object" ? raw.user : void 0;
+  const item = {
+    number,
+    title: typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE3) : "",
+    ...typeof user?.login === "string" && { author: user.login.slice(0, 64) }
+  };
+  if (kind === "pr") {
+    const head = raw.head !== null && typeof raw.head === "object" ? raw.head : void 0;
+    const base = raw.base !== null && typeof raw.base === "object" ? raw.base : void 0;
+    const repoName = /* @__PURE__ */ __name((side) => {
+      const repo = side?.repo;
+      return repo !== null && typeof repo === "object" ? repo.full_name : void 0;
+    }, "repoName");
+    if (typeof head?.ref === "string" && head.ref.length <= 255) {
+      item.branch = head.ref;
+    }
+    const headRepo = repoName(head);
+    if (headRepo === void 0 || headRepo.toLowerCase() !== repoName(base)?.toLowerCase()) {
+      item.fork = true;
+    }
+    if (raw.draft === true) {
+      item.draft = true;
+    }
+  }
+  return item;
+}
+__name(itemOf2, "itemOf");
+var OpenItems = class {
+  static {
+    __name(this, "OpenItems");
+  }
+  #deps;
+  #lists = /* @__PURE__ */ new Map();
+  #urls = /* @__PURE__ */ new Map();
+  /** One refresh per list at a time. */
+  #refreshing = /* @__PURE__ */ new Map();
+  /** Why the latest refresh of a list failed. */
+  #failed = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  #now() {
+    return (this.#deps.now ?? Date.now)();
+  }
+  async #get(url, token, etag) {
+    const headers = { ...HEADERS };
+    if (token !== void 0) {
+      headers.authorization = `Bearer ${token}`;
+    }
+    if (etag !== void 0) {
+      headers["if-none-match"] = etag;
+    }
+    return this.#deps.http(url, headers);
+  }
+  /** Fetches a list again, page by page, each conditional on its ETag; throws with why not. */
+  async #refresh(repo, kind) {
+    const api = this.#deps.api ?? GITHUB_API;
+    const token = await this.#deps.token(repo).catch(() => void 0);
+    const items = [];
+    for (let page2 = 1; page2 <= OPEN_ITEMS_MAX / PER_PAGE; page2++) {
+      const path6 = kind === "issue" ? "issues" : "pulls";
+      const url = `${api}/repos/${repo}/${path6}?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page2}`;
+      const cached = this.#urls.get(url);
+      const response = await this.#get(url, token, cached?.etag);
+      let body;
+      if (response.status === 304 && cached !== void 0) {
+        body = cached.body;
+      } else if (response.status === 200) {
+        const json = await response.json();
+        if (!Array.isArray(json)) {
+          throw new Error("GitHub sent something other than a list");
+        }
+        body = json;
+        const etag = response.header("etag");
+        this.#urls.set(url, { ...etag !== void 0 && { etag }, body });
+      } else if (response.status === 403 || response.status === 429) {
+        throw new Error("GitHub's rate limit is reached");
+      } else if (response.status === 404) {
+        throw new Error(`GitHub does not show ${repo} to the bot`);
+      } else {
+        throw new Error(`GitHub answered ${response.status}`);
+      }
+      for (const value2 of body) {
+        const item = itemOf2(value2, kind);
+        if (item !== void 0) {
+          items.push(item);
+        }
+      }
+      if (body.length < PER_PAGE) {
+        break;
+      }
+    }
+    this.#lists.set(`${repo}\0${kind}`, { okAt: this.#now(), items });
+  }
+  /** A list, fetched again when older than a minute; the old one with its age when that fails. */
+  async #list(repo, kind) {
+    const key = `${repo}\0${kind}`;
+    const held = this.#lists.get(key);
+    if (held === void 0 || this.#now() - held.okAt >= OPEN_ITEMS_FRESH_MS) {
+      let refresh = this.#refreshing.get(key);
+      if (refresh === void 0) {
+        refresh = this.#refresh(repo, kind).then(() => void this.#failed.delete(key)).catch((error) => {
+          const reason = error.message.slice(0, 160);
+          this.#failed.set(key, reason);
+          this.#deps.log.warn("open_items.failed", "listing a repository's open items failed", {
+            repo,
+            kind,
+            error: reason
+          });
+        }).finally(() => this.#refreshing.delete(key));
+        this.#refreshing.set(key, refresh);
+      }
+      await refresh;
+    }
+    const now = this.#lists.get(key);
+    const failed = this.#failed.get(key);
+    if (now === void 0) {
+      return {
+        items: [],
+        note: `GitHub is not answering (${failed ?? "no list"}): type the number`
+      };
+    }
+    return {
+      items: now.items,
+      ...failed !== void 0 && { asOf: new Date(now.okAt).toISOString() }
+    };
+  }
+  /** A page of a repository's open issues or pull requests. */
+  async page(repo, kind, offset, limit) {
+    const list = await this.#list(repo, kind);
+    return {
+      items: list.items.slice(offset, offset + limit),
+      total: list.items.length,
+      ...list.asOf !== void 0 && { asOf: list.asOf },
+      ...list.note !== void 0 && { note: list.note }
+    };
+  }
+  /** An issue's title: from the cache, else looked up on its own; undefined when there is none. */
+  async issueTitle(repo, number) {
+    const listed = this.#lists.get(`${repo}\0issue`)?.items.find((item) => item.number === number);
+    if (listed !== void 0) {
+      return listed.title;
+    }
+    const api = this.#deps.api ?? GITHUB_API;
+    const token = await this.#deps.token(repo).catch(() => void 0);
+    const response = await this.#get(`${api}/repos/${repo}/issues/${number}`, token);
+    if (response.status === 404 || response.status === 410) {
+      return void 0;
+    }
+    if (response.status !== 200) {
+      throw new Error(`GitHub answered ${response.status}`);
+    }
+    const raw = await response.json();
+    return raw !== null && typeof raw === "object" && typeof raw.title === "string" ? raw.title.slice(0, MAX_TITLE3) : void 0;
+  }
+};
+function slugAnswer(answer) {
+  const text3 = (typeof answer.text === "string" ? answer.text : "").trim().toLowerCase();
+  return text3.length <= MAX_SLUG && SLUG2.test(text3) ? text3 : void 0;
+}
+__name(slugAnswer, "slugAnswer");
+async function issueBranchOf(deps, repo, number) {
+  const title = await deps.items.issueTitle(repo, number);
+  if (title === void 0) {
+    throw new Error(`${repo} has no issue #${number}`);
+  }
+  const type = typeOf(title);
+  const fallback = slugOf(bareTitle(title));
+  const key = `slug:${repo}#${number}`;
+  const cached = deps.storage.get(key);
+  if (cached?.title === title && typeof cached.slug === "string" && SLUG2.test(cached.slug)) {
+    return { type, slug: cached.slug, title };
+  }
+  let slug = fallback;
+  if (!("off" in deps.slug)) {
+    try {
+      const answer = await deps.ask({
+        task: "Suggest a kebab-case slug of at most five words for this GitHub issue's title, for a git branch name: lowercase ASCII letters and digits joined by dashes, at most 30 characters. Answer with the slug alone, as text.",
+        data: { title },
+        ...deps.slug.model !== void 0 && { model: deps.slug.model },
+        timeoutMs: SLUG_ASK_MS
+      });
+      const suggested = slugAnswer(answer);
+      if (suggested !== void 0) {
+        slug = suggested;
+        deps.storage.set(key, { title, slug });
+      }
+    } catch (error) {
+      deps.log.debug("issue_branch.slug_fallback", "the slug's helper gave none", {
+        repo,
+        number,
+        error: error.message.slice(0, 160)
+      });
+    }
+  }
+  return { type, ...slug !== void 0 && { slug }, title };
+}
+__name(issueBranchOf, "issueBranchOf");
+function parseOpenItemsInput(input) {
+  const value2 = input ?? {};
+  if (typeof value2.repo !== "string" || !GITHUB_REPO.test(value2.repo)) {
+    throw new Error("repo must be owner/name");
+  }
+  if (value2.kind !== "issue" && value2.kind !== "pr") {
+    throw new Error("kind must be issue or pr");
+  }
+  const offset = value2.offset ?? 0;
+  const limit = value2.limit ?? 8;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("offset must be a whole number from 0");
+  }
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE) {
+    throw new Error(`limit must be 1 to ${MAX_PAGE}`);
+  }
+  return { repo: value2.repo.toLowerCase(), kind: value2.kind, offset, limit };
+}
+__name(parseOpenItemsInput, "parseOpenItemsInput");
+function parseIssueBranchInput(input) {
+  const value2 = input ?? {};
+  if (typeof value2.repo !== "string" || !GITHUB_REPO.test(value2.repo)) {
+    throw new Error("repo must be owner/name");
+  }
+  const number = value2.number;
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1 || number > 999999999) {
+    throw new Error("number must be an issue's number");
+  }
+  return { repo: value2.repo.toLowerCase(), number };
+}
+__name(parseIssueBranchInput, "parseIssueBranchInput");
+
 // extensions/github/user-store.ts
 var GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
@@ -16913,6 +17222,15 @@ function githubExtension(options = {}, handle = {}) {
         registerTokenTool(sdk, tokens);
         void tokens.checkCoverage();
       }
+      if (access !== void 0) {
+        registerSpawnMethods(
+          sdk,
+          access.repos,
+          access.slug ?? {},
+          options,
+          (repo) => tokens === void 0 ? Promise.resolve(void 0) : tokenFor(tokens, repo)
+        );
+      }
       let users;
       if (access?.userAuth !== void 0) {
         users = new GithubUsers({
@@ -17122,6 +17440,50 @@ function githubExtension(options = {}, handle = {}) {
   });
 }
 __name(githubExtension, "githubExtension");
+async function tokenFor(tokens, repo) {
+  try {
+    return (await tokens.token(repo)).token.reveal();
+  } catch {
+    return void 0;
+  }
+}
+__name(tokenFor, "tokenFor");
+function registerSpawnMethods(sdk, repos, slug, options, token) {
+  const items = new OpenItems({
+    http: options.http ?? fetchGet(),
+    token,
+    log: sdk.log,
+    ...options.now !== void 0 && { now: options.now },
+    ...options.api !== void 0 && { api: options.api }
+  });
+  const allowed = /* @__PURE__ */ __name((repo) => {
+    if (!repos.includes(repo)) {
+      throw new Error(`${repo} is not in the bot's extensions.github.repos`);
+    }
+  }, "allowed");
+  sdk.methods.register("open-items", async (input) => {
+    const asked = parseOpenItemsInput(input);
+    allowed(asked.repo);
+    return items.page(asked.repo, asked.kind, asked.offset, asked.limit);
+  });
+  sdk.methods.register("issue-branch", async (input) => {
+    const asked = parseIssueBranchInput(input);
+    allowed(asked.repo);
+    return issueBranchOf(
+      {
+        items,
+        storage: sdk.storage,
+        slug,
+        ask: /* @__PURE__ */ __name((request) => sdk.helpers.ask(request), "ask"),
+        log: sdk.log
+      },
+      asked.repo,
+      asked.number
+    );
+  });
+  return items;
+}
+__name(registerSpawnMethods, "registerSpawnMethods");
 var TOKEN_SKILL = [
   "`github_token` gives you a GitHub token, so you can push and open pull requests without keys of your own: an installation token of one of the bot's GitHub Apps (you then act as that App's bot), or, on a bot without Apps, the bot's configured token (token-env, token-file or token-command; whose it is depends on what the owner configured). With Apps, name the repository (`repo: owner/name`) and the App you act as (`app: <name>`, one of the bot's Apps): choosing the App is yours. Naming none, you get the first of the bot's Apps installed on the repository. `teleclaude git-credential` and `teleclaude github-token` take `--app=<name>` the same way. Use the token as `GH_TOKEN` for one command (`GH_TOKEN=<token> gh pr create ...`); never write it into files, commits, logs or messages.",
   "For git, let it ask teleclaude itself, once per clone (the session must stay attached to the bot):",

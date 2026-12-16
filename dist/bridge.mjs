@@ -12459,6 +12459,9 @@ __name(checkRouteRoles, "checkRouteRoles");
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 
+// src/shared/extension-channel.ts
+var MAX_CHANNEL_PAYLOAD = 64 * 1024;
+
 // src/shared/budget.ts
 var BUDGET_SOURCES = ["claude", "codex"];
 var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
@@ -12958,6 +12961,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.partCall !== void 0 && { partCall: message.partCall },
         ...message.extensionAnswer !== void 0 && {
           extensionAnswer: message.extensionAnswer
         },

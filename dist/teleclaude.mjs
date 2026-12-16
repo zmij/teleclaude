@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text3, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text4, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text3;
+        return text4;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent2.length);
-      if (text3.length <= endStep)
-        return text3;
+      if (text4.length <= endStep)
+        return text4;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent2.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text3, i, indent2.length);
+        i = consumeMoreIndentedLines(text4, i, indent2.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text3[i += 1]; ) {
+      for (let ch; ch = text4[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text3[i + 1]) {
+          switch (text4[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text3, i, indent2.length);
+            i = consumeMoreIndentedLines(text4, i, indent2.length);
           end = i + indent2.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text3[i + 1];
+            const next = text4[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text3[i += 1];
+                ch = text4[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text3;
+                return text4;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text3;
+        return text4;
       if (onFold)
         onFold();
-      let res = text3.slice(0, folds[0]);
+      let res = text4.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text3.length;
+        const end2 = folds[i2 + 1] || text4.length;
         if (fold === 0)
           res = `
-${indent2}${text3.slice(0, end2)}`;
+${indent2}${text4.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text3[fold]}\\`;
+            res += `${text4[fold]}\\`;
           res += `
-${indent2}${text3.slice(fold + 1, end2)}`;
+${indent2}${text4.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text3, i, indent2) {
+    function consumeMoreIndentedLines(text4, i, indent2) {
       let end = i;
       let start = i + 1;
-      let ch = text3[start];
+      let ch = text4[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent2) {
-          ch = text3[++i];
+          ch = text4[++i];
         } else {
           do {
-            ch = text3[++i];
+            ch = text4[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text3[start];
+          ch = text4[start];
         }
       }
       return end;
@@ -7601,73 +7601,73 @@ var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
 var MAX_WINDOWS = 16;
 var MAX_TEXT = 40;
 function parseBudgetFact(value, where = "budget") {
-  const record3 = objectOf(value, where);
-  const source = record3.source;
+  const record4 = objectOf(value, where);
+  const source = record4.source;
   if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
     throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
   }
-  if (!Array.isArray(record3.windows) || record3.windows.length > MAX_WINDOWS) {
+  if (!Array.isArray(record4.windows) || record4.windows.length > MAX_WINDOWS) {
     throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
   }
-  const windows = record3.windows.map(
+  const windows = record4.windows.map(
     (item, index) => parseWindow(item, `${where}.windows[${index}]`)
   );
-  if (typeof record3.limited !== "boolean") {
+  if (typeof record4.limited !== "boolean") {
     throw new Error(`${where}.limited must be true or false`);
   }
   const fact = {
     source,
     windows,
-    limited: record3.limited,
-    at: count(record3.at, `${where}.at`)
+    limited: record4.limited,
+    at: count(record4.at, `${where}.at`)
   };
-  if (record3.resetsAt !== void 0) {
-    fact.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
+  if (record4.resetsAt !== void 0) {
+    fact.resetsAt = count(record4.resetsAt, `${where}.resetsAt`);
   }
-  if (record3.credits !== void 0) {
-    fact.credits = parseCredits(record3.credits, `${where}.credits`);
+  if (record4.credits !== void 0) {
+    fact.credits = parseCredits(record4.credits, `${where}.credits`);
   }
   return fact;
 }
 __name(parseBudgetFact, "parseBudgetFact");
 function parseWindow(value, where) {
-  const record3 = objectOf(value, where);
+  const record4 = objectOf(value, where);
   const window = {
-    kind: text(record3.kind, `${where}.kind`),
-    percent: percent(record3.percent, `${where}.percent`)
+    kind: text(record4.kind, `${where}.kind`),
+    percent: percent(record4.percent, `${where}.percent`)
   };
-  if (record3.label !== void 0) {
-    window.label = text(record3.label, `${where}.label`);
+  if (record4.label !== void 0) {
+    window.label = text(record4.label, `${where}.label`);
   }
-  if (record3.resetsAt !== void 0) {
-    window.resetsAt = count(record3.resetsAt, `${where}.resetsAt`);
+  if (record4.resetsAt !== void 0) {
+    window.resetsAt = count(record4.resetsAt, `${where}.resetsAt`);
   }
-  if (record3.severity !== void 0) {
-    if (!BUDGET_SEVERITIES.includes(record3.severity)) {
+  if (record4.severity !== void 0) {
+    if (!BUDGET_SEVERITIES.includes(record4.severity)) {
       throw new Error(`${where}.severity must be one of ${BUDGET_SEVERITIES.join(", ")}`);
     }
-    window.severity = record3.severity;
+    window.severity = record4.severity;
   }
   return window;
 }
 __name(parseWindow, "parseWindow");
 function parseCredits(value, where) {
-  const record3 = objectOf(value, where);
+  const record4 = objectOf(value, where);
   const credits = {};
-  if (record3.usedMinor !== void 0) {
-    credits.usedMinor = count(record3.usedMinor, `${where}.usedMinor`);
+  if (record4.usedMinor !== void 0) {
+    credits.usedMinor = count(record4.usedMinor, `${where}.usedMinor`);
   }
-  if (record3.limitMinor !== void 0) {
-    credits.limitMinor = count(record3.limitMinor, `${where}.limitMinor`);
+  if (record4.limitMinor !== void 0) {
+    credits.limitMinor = count(record4.limitMinor, `${where}.limitMinor`);
   }
-  if (record3.currency !== void 0) {
-    credits.currency = text(record3.currency, `${where}.currency`);
+  if (record4.currency !== void 0) {
+    credits.currency = text(record4.currency, `${where}.currency`);
   }
-  if (record3.balance !== void 0) {
-    credits.balance = text(record3.balance, `${where}.balance`);
+  if (record4.balance !== void 0) {
+    credits.balance = text(record4.balance, `${where}.balance`);
   }
   for (const key of ["enabled", "unlimited"]) {
-    const flag2 = record3[key];
+    const flag2 = record4[key];
     if (flag2 !== void 0) {
       if (typeof flag2 !== "boolean") {
         throw new Error(`${where}.${key} must be true or false`);
@@ -7684,13 +7684,13 @@ function budgetFromUsageOutput(output, at) {
     if (!trimmed.startsWith("{")) {
       continue;
     }
-    let record3;
+    let record4;
     try {
-      record3 = JSON.parse(trimmed);
+      record4 = JSON.parse(trimmed);
     } catch {
       continue;
     }
-    const report = usageReportOf(record3);
+    const report = usageReportOf(record4);
     if (report !== void 0) {
       return budgetFromUsageReport(report, at);
     }
@@ -7698,15 +7698,15 @@ function budgetFromUsageOutput(output, at) {
   return void 0;
 }
 __name(budgetFromUsageOutput, "budgetFromUsageOutput");
-function usageReportOf(record3) {
-  if (!isObject(record3)) {
+function usageReportOf(record4) {
+  if (!isObject(record4)) {
     return void 0;
   }
-  if (isObject(record3.usage_report)) {
-    return record3.usage_report;
+  if (isObject(record4.usage_report)) {
+    return record4.usage_report;
   }
-  if (isObject(record3.message) && isObject(record3.message.usage_report)) {
-    return record3.message.usage_report;
+  if (isObject(record4.message) && isObject(record4.message.usage_report)) {
+    return record4.message.usage_report;
   }
   return void 0;
 }
@@ -7993,14 +7993,14 @@ var BudgetPoller = class {
     return budgetFromCodex(result, this.#clock());
   }
   async #readCache() {
-    let text3;
+    let text4;
     try {
-      text3 = await readFile(this.#cache, "utf8");
+      text4 = await readFile(this.#cache, "utf8");
     } catch {
       return void 0;
     }
     try {
-      const value = JSON.parse(text3);
+      const value = JSON.parse(text4);
       if (typeof value.at !== "number" || !Number.isFinite(value.at)) {
         return void 0;
       }
@@ -8290,10 +8290,10 @@ function custodianPaths(runtimeDir2) {
   };
 }
 __name(custodianPaths, "custodianPaths");
-function parseCustody(text3, file) {
+function parseCustody(text4, file) {
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text3);
+    raw = (0, import_yaml.parse)(text4);
   } catch (error) {
     throw new CustodyError(`${file}: not valid YAML: ${error.message}`);
   }
@@ -8647,8 +8647,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text3 = await readFile2(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
@@ -8737,11 +8737,11 @@ var Custodian = class {
     if (loose !== void 0) {
       throw new CustodyError(`${file} ${loose} (chmod 600 ${file})`);
     }
-    const text3 = await this.#deps.files.read(file);
-    if (text3 === void 0) {
+    const text4 = await this.#deps.files.read(file);
+    if (text4 === void 0) {
       throw new CustodyError(`there is no ${file}: custody has no plans here`);
     }
-    return parseCustody(text3, file);
+    return parseCustody(text4, file);
   }
   /** Why a Claude plan's token can't be given (its folders and file checked), or undefined. */
   async #problem(plan) {
@@ -9325,11 +9325,11 @@ function parseFlatDefinition(map, where, options) {
   }
   let instructions;
   if (map["instructions-file"] !== void 0) {
-    const text3 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text3.trim() === "") {
+    const text4 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text4.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text3.trim();
+    instructions = text4.trim();
   } else if (map.instructions !== void 0) {
     if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -10337,11 +10337,11 @@ var VALUE = /^[^\s=,|]{1,64}$/;
 var MAX_CONDITIONS = 16;
 function parseFilter(value, where) {
   const parts = [];
-  const add = /* @__PURE__ */ __name((text3, at) => {
-    if (typeof text3 !== "string") {
+  const add = /* @__PURE__ */ __name((text4, at) => {
+    if (typeof text4 !== "string") {
       throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
     }
-    parts.push(...text3.split(","));
+    parts.push(...text4.split(","));
   }, "add");
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -10655,17 +10655,17 @@ var OLD_HANDLERS = {
   agent: "delegate",
   triage: "triage"
 };
-function parseHandlerConfig(record3, where, fallback, readInstructions) {
-  if (record3.handler !== void 0) {
-    const route = typeof record3.handler === "string" ? OLD_HANDLERS[record3.handler] : void 0;
+function parseHandlerConfig(record4, where, fallback, readInstructions) {
+  if (record4.handler !== void 0) {
+    const route = typeof record4.handler === "string" ? OLD_HANDLERS[record4.handler] : void 0;
     throw new WidgetError(
-      route !== void 0 ? `${where}: handler: ${record3.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
+      route !== void 0 ? `${where}: handler: ${record4.handler} is now route: ${route}` : `${where}: handler: is now route: (${WIDGET_ROUTES.join(", ")})`
     );
   }
-  checkUnknownKeys(record3, HANDLER_KEYS, where, (message) => new WidgetError(message));
+  checkUnknownKeys(record4, HANDLER_KEYS, where, (message) => new WidgetError(message));
   let spec;
   try {
-    spec = parseLooseRouteSpec(record3, where, {
+    spec = parseLooseRouteSpec(record4, where, {
       allowed: WIDGET_ROUTES,
       default: fallback,
       refused: { deterministic: "a widget's requests need an answer made for them" },
@@ -11053,11 +11053,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text3 = await readPrivate(file, false);
+  const text4 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text3,
+    text4,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -11132,18 +11132,18 @@ function warningsFor(config, botName) {
   return all.filter((warning) => !others.has(warning));
 }
 __name(warningsFor, "warningsFor");
-function parseConfig(text3, source = "config", managed, options = {}) {
+function parseConfig(text4, source = "config", managed, options = {}) {
   const { value, warnings, scoped } = collectUnknownKeys(
-    () => parseConfigBody(text3, source, managed, options)
+    () => parseConfigBody(text4, source, managed, options)
   );
   return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
-function parseConfigBody(text3, source, managed, options) {
+function parseConfigBody(text4, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text3);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -12816,7 +12816,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text3;
+  let text4;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -12826,7 +12826,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known2 = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
     }
-    text3 = map.text.trim();
+    text4 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -12840,13 +12840,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text3 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text4 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text3 !== void 0 && { text: text3 },
+    ...text4 !== void 0 && { text: text4 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -13191,11 +13191,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text3 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text3 !== "string" || text3.trim() === "") {
+  const text4 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text4 !== "string" || text4.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text3, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text4, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known2 = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
@@ -13234,7 +13234,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text3.trim(),
+    text: text4.trim(),
     ...format !== void 0 && { format },
     ...approveButton !== void 0 && { approveButton },
     ...byEvent !== void 0 && { byEvent }
@@ -13747,9 +13747,9 @@ function parseRoles(value, where, baseDir) {
 }
 __name(parseRoles, "parseRoles");
 function parseInstructionsSource(map, where, baseDir) {
-  const text3 = map.instructions;
+  const text4 = map.instructions;
   const file = map["instructions-file"];
-  if (text3 !== void 0 && text3 !== null && file !== void 0 && file !== null) {
+  if (text4 !== void 0 && text4 !== null && file !== void 0 && file !== null) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
@@ -13757,15 +13757,15 @@ function parseInstructionsSource(map, where, baseDir) {
     readInstructionsFile(resolved2, `${where}.instructions-file`, void 0);
     return { file: resolved2 };
   }
-  if (text3 === void 0 || text3 === null) {
+  if (text4 === void 0 || text4 === null) {
     return void 0;
   }
-  if (typeof text3 !== "string" || text3.trim() === "") {
+  if (typeof text4 !== "string" || text4.trim() === "") {
     throw new ConfigError(
       `${where}.instructions must be text (or use instructions-file for a path)`
     );
   }
-  return { text: text3.trim() };
+  return { text: text4.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
 function parseRoleTools(value, where) {
@@ -13901,15 +13901,15 @@ function withSettings(entry, where, source, read) {
     at,
     path7.isAbsolute(source) ? path7.dirname(source) : void 0
   );
-  let text3;
+  let text4;
   try {
-    text3 = read(file);
+    text4 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text3);
+    raw = (0, import_yaml2.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -13964,11 +13964,11 @@ function configuredRoles(bot) {
       }
       return;
     }
-    const record3 = value;
-    if (typeof record3.role === "string" && !names.includes(record3.role)) {
-      names.push(record3.role);
+    const record4 = value;
+    if (typeof record4.role === "string" && !names.includes(record4.role)) {
+      names.push(record4.role);
     }
-    for (const [key, entry] of Object.entries(record3)) {
+    for (const [key, entry] of Object.entries(record4)) {
       if (key !== "roles") {
         visit(entry);
       }
@@ -13992,6 +13992,60 @@ __name(checkRouteRoles, "checkRouteRoles");
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
+
+// src/shared/extension-channel.ts
+var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+var MAX_CHANNEL_PAYLOAD = 64 * 1024;
+var MAX_CHANNEL_CALLS = 16;
+var CHANNEL_TIMEOUT_MS = 1e4;
+var MAX_CHANNEL_TIMEOUT_MS = 6e4;
+var MAX_CHANNEL_ERROR = 1e3;
+var ChannelError = class extends Error {
+  static {
+    __name(this, "ChannelError");
+  }
+  code;
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+};
+function jsonLength(value) {
+  try {
+    const text4 = JSON.stringify(value);
+    return text4 === void 0 ? void 0 : text4.length;
+  } catch {
+    return void 0;
+  }
+}
+__name(jsonLength, "jsonLength");
+function payloadFits(value) {
+  const size = jsonLength(value ?? null);
+  return size !== void 0 && size <= MAX_CHANNEL_PAYLOAD;
+}
+__name(payloadFits, "payloadFits");
+function channelTimeout(asked) {
+  if (asked === void 0 || !Number.isFinite(asked) || asked <= 0) {
+    return CHANNEL_TIMEOUT_MS;
+  }
+  return Math.min(Math.round(asked), MAX_CHANNEL_TIMEOUT_MS);
+}
+__name(channelTimeout, "channelTimeout");
+function settle(answer) {
+  if ("error" in answer) {
+    throw new ChannelError(answer.code, answer.error);
+  }
+  return answer.result;
+}
+__name(settle, "settle");
+function failure(error) {
+  if (error instanceof ChannelError) {
+    return { error: error.message.slice(0, MAX_CHANNEL_ERROR), code: error.code };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return { error: message.slice(0, MAX_CHANNEL_ERROR) || "the handler failed", code: "failed" };
+}
+__name(failure, "failure");
 
 // src/shared/session-facts.ts
 var MAX_CAPABILITIES = 32;
@@ -14065,12 +14119,12 @@ __name(formatSettingsReport, "formatSettingsReport");
 var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
 var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
-var SPAWN_PROTOCOL = 2;
+var SPAWN_PROTOCOL = 3;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var MAX_SPAWN_MESSAGE = 16e3;
-function slugOf(text3) {
-  const words = text3.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
+function slugOf(text4) {
+  const words = text4.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
   for (const word of words.slice(0, 5)) {
     const next = slug === "" ? word : `${slug}-${word}`;
@@ -14172,6 +14226,77 @@ __name(parseSpawnSpec, "parseSpawnSpec");
 var MAX_MODEL_PROVIDERS = 8;
 var MAX_PROVIDER_MODELS = 64;
 var MAX_MODELS_REASON = 200;
+
+// src/shared/spawn-query.ts
+var MAX_SPAWN_PAGE = 20;
+var MAX_CHOICE_LABEL = 64;
+var MAX_CHOICE_TEXT = 200;
+var MAX_FOLDER_KINDS = 8;
+var MAX_FOLDER_OPTIONS = 12;
+var OPTION_ID = /^[a-z][a-z0-9-]{0,31}$/;
+function record2(value, what) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${what} must be an object`);
+  }
+  return value;
+}
+__name(record2, "record");
+function text3(value, what, max, optional = false) {
+  if (value === void 0 && optional) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.length > max) {
+    throw new Error(`${what} must be a text of up to ${max} characters`);
+  }
+  return value;
+}
+__name(text3, "text");
+function parseSpawnQuery(value) {
+  const query = record2(value, "query");
+  if (query.what === "options") {
+    return { what: "options" };
+  }
+  if (query.what !== "list" && query.what !== "resolve") {
+    throw new Error("query.what must be options, list or resolve");
+  }
+  const { extension, kind, option } = query;
+  if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+    throw new Error("query.extension must be an extension's name");
+  }
+  if (typeof kind !== "string" || !OPTION_ID.test(kind)) {
+    throw new Error("query.kind must be a folder kind");
+  }
+  if (typeof option !== "string" || !OPTION_ID.test(option)) {
+    throw new Error("query.option must be an option's id");
+  }
+  if (query.what === "list") {
+    const { offset, limit } = query;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error("query.offset must be a whole number from 0");
+    }
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SPAWN_PAGE) {
+      throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
+    }
+    return { what: "list", extension, kind, option, offset, limit };
+  }
+  const id = text3(query.id, "query.id", 4096, true);
+  const typed = text3(query.text, "query.text", 4096, true);
+  const edit = text3(query.edit, "query.edit", 4096, true);
+  return {
+    what: "resolve",
+    extension,
+    kind,
+    option,
+    ...id !== void 0 && { id },
+    ...typed !== void 0 && { text: typed },
+    ...edit !== void 0 && { edit }
+  };
+}
+__name(parseSpawnQuery, "parseSpawnQuery");
+function clip(value, max) {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}\u2026`;
+}
+__name(clip, "clip");
 
 // src/shared/protocol.ts
 var LIMITS = {
@@ -14357,6 +14482,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.presses !== void 0 && { presses: message.presses },
         ...message.usage !== void 0 && { usage: message.usage },
         ...message.extensions !== void 0 && { extensions: message.extensions },
+        ...message.partCall !== void 0 && { partCall: message.partCall },
         ...message.extensionAnswer !== void 0 && {
           extensionAnswer: message.extensionAnswer
         },
@@ -14471,8 +14597,8 @@ async function restartSwitchboard(target, deps) {
 }
 __name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
-  const text3 = await readFile6(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
+  const text4 = await readFile6(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text4.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -14490,9 +14616,9 @@ __name(ownProcessAlive, "ownProcessAlive");
 import { existsSync as existsSync2 } from "node:fs";
 import path8 from "node:path";
 var SCOPE_PREFIX = "teleclaude-switchboard-";
-function escapeUnitName(text3) {
+function escapeUnitName(text4) {
   let out = "";
-  const bytes = Buffer.from(text3, "utf8");
+  const bytes = Buffer.from(text4, "utf8");
   for (let i = 0; i < bytes.length; i++) {
     const byte = bytes[i];
     const char = String.fromCharCode(byte);
@@ -14701,7 +14827,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note2 = /* @__PURE__ */ __name((text3) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text3}
+  const note2 = /* @__PURE__ */ __name((text4) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text4}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -14730,10 +14856,10 @@ async function connectOrStart(options) {
         continue;
       }
       if (scoped && exited.code !== null) {
-        const failure2 = classifyScopeFailure(await readFrom(options.logPath, logStart));
-        if (failure2 === "exists") {
+        const failure3 = classifyScopeFailure(await readFrom(options.logPath, logStart));
+        if (failure3 === "exists") {
           existing = true;
-        } else if (failure2 === "systemd-run") {
+        } else if (failure3 === "systemd-run") {
           await fallBack(`systemd-run exited with code ${exited.code}`);
           continue;
         }
@@ -15368,14 +15494,14 @@ function backupStamp(ms) {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
 }
 __name(backupStamp, "backupStamp");
-async function replaceFile(file, text3, mode) {
+async function replaceFile(file, text4, mode) {
   const temp = path10.join(
     path10.dirname(file),
     `.${path10.basename(file)}.${randomBytes(6).toString("hex")}.tmp`
   );
   const handle = await open5(temp, "wx", 384);
   try {
-    await handle.writeFile(text3, "utf8");
+    await handle.writeFile(text4, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
@@ -15389,10 +15515,10 @@ async function replaceFile(file, text3, mode) {
   }
 }
 __name(replaceFile, "replaceFile");
-async function writeExclusive(file, text3) {
+async function writeExclusive(file, text4) {
   const handle = await open5(file, "wx", 384);
   try {
-    await handle.writeFile(text3, "utf8");
+    await handle.writeFile(text4, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
@@ -15400,7 +15526,7 @@ async function writeExclusive(file, text3) {
 }
 __name(writeExclusive, "writeExclusive");
 async function writeConfigEdit(input) {
-  const { file, original, mode, text: text3 } = input;
+  const { file, original, mode, text: text4 } = input;
   const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
   try {
     await writeExclusive(backup, original);
@@ -15409,7 +15535,7 @@ async function writeConfigEdit(input) {
       `couldn't write the backup ${backup}: ${error.code ?? error.message}`
     );
   }
-  await replaceFile(file, text3, mode);
+  await replaceFile(file, text4, mode);
   try {
     input.check(await (input.readBack ?? ((f) => readFile8(f, "utf8")))(file));
   } catch (error) {
@@ -15484,8 +15610,8 @@ var SETTINGS_KEYS = [
   { at: [], from: "wrapper", to: "runner" }
 ];
 var RUNNER_CONFIG_KEYS = [];
-function renameKeys(text3, renames, file) {
-  const doc = (0, import_yaml5.parseDocument)(text3);
+function renameKeys(text4, renames, file) {
+  const doc = (0, import_yaml5.parseDocument)(text4);
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
@@ -15508,13 +15634,13 @@ function renameKeys(text3, renames, file) {
           start,
           end,
           to: rename6.to,
-          change: { path: where, from: rename6.from, line: lineOf(text3, start) }
+          change: { path: where, from: rename6.from, line: lineOf(text4, start) }
         });
       }
     }
   }
   edits.sort((a, b) => b.start - a.start);
-  let out = text3;
+  let out = text4;
   for (const edit of edits) {
     out = out.slice(0, edit.start) + edit.to + out.slice(edit.end);
   }
@@ -15540,10 +15666,10 @@ function mapsAt(node, at, where) {
   });
 }
 __name(mapsAt, "mapsAt");
-function lineOf(text3, offset) {
+function lineOf(text4, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) {
-    if (text3.charCodeAt(i) === 10) {
+    if (text4.charCodeAt(i) === 10) {
       line++;
     }
   }
@@ -15577,11 +15703,11 @@ async function migrate(args, deps) {
   if (managedText !== void 0) {
     targets.push({ file: managed, label: "managed bots", renames: MANAGED_KEYS2 });
   }
-  for (const [text3, source] of [
+  for (const [text4, source] of [
     [centralText, central],
     [managedText, managed]
   ]) {
-    const root = plainYaml(text3);
+    const root = plainYaml(text4);
     if (root === void 0) {
       continue;
     }
@@ -15637,9 +15763,9 @@ async function migrate(args, deps) {
   }
   const migrated = /* @__PURE__ */ new Map();
   for (const target of targets) {
-    let text3;
+    let text4;
     try {
-      text3 = await readFile9(target.file, "utf8");
+      text4 = await readFile9(target.file, "utf8");
     } catch (error) {
       fail(
         `${target.file} (${target.label}): ${error.code ?? error.message}`
@@ -15648,7 +15774,7 @@ async function migrate(args, deps) {
     }
     let result;
     try {
-      result = renameKeys(text3, target.renames, target.file);
+      result = renameKeys(text4, target.renames, target.file);
     } catch (error) {
       fail(error.message);
       continue;
@@ -15666,7 +15792,7 @@ async function migrate(args, deps) {
     try {
       const backup = await writeConfigEdit({
         file: target.file,
-        original: text3,
+        original: text4,
         mode: (await lstat5(target.file)).mode,
         text: result.text,
         check: /* @__PURE__ */ __name((written) => {
@@ -15809,12 +15935,12 @@ function socketServes(socket) {
   });
 }
 __name(socketServes, "socketServes");
-function plainYaml(text3) {
-  if (text3 === void 0) {
+function plainYaml(text4) {
+  if (text4 === void 0) {
     return void 0;
   }
   try {
-    const value = (0, import_yaml5.parseDocument)(text3).toJS();
+    const value = (0, import_yaml5.parseDocument)(text4).toJS();
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
   } catch {
     return void 0;
@@ -16060,12 +16186,12 @@ async function service(args, deps) {
     case "uninstall": {
       const name = args.name;
       const file = serviceFile(manager, deps.home, name);
-      const text3 = await deps.readFile(file);
-      if (text3 === void 0) {
+      const text4 = await deps.readFile(file);
+      if (text4 === void 0) {
         deps.err(`teleclaude service: there is no service ${name} (no ${file})`);
         return 1;
       }
-      if (!isOurs(manager, name, text3)) {
+      if (!isOurs(manager, name, text4)) {
         deps.err(`teleclaude service: ${notOurs(manager, name, file, deps.uid)}`);
         return 1;
       }
@@ -16084,8 +16210,8 @@ function unxml(value) {
   return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 __name(unxml, "unxml");
-function plistProgramArguments(text3) {
-  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text3)?.[1];
+function plistProgramArguments(text4) {
+  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text4)?.[1];
   if (array === void 0) {
     return [];
   }
@@ -16094,21 +16220,21 @@ function plistProgramArguments(text3) {
   );
 }
 __name(plistProgramArguments, "plistProgramArguments");
-function isOurs(manager, name, text3) {
-  if (text3.includes(SERVICE_MARKER)) {
+function isOurs(manager, name, text4) {
+  if (text4.includes(SERVICE_MARKER)) {
     return true;
   }
   if (manager === "systemd") {
-    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text3);
+    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text4);
   }
-  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text3)) {
+  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text4)) {
     return true;
   }
-  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text3)?.[1];
+  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text4)?.[1];
   if (label === void 0 || unxml(label).trim() !== launchdLabel(name)) {
     return false;
   }
-  const argv = plistProgramArguments(text3);
+  const argv = plistProgramArguments(text4);
   const program = path12.basename(argv[0] ?? "");
   return program === "teleclaude" && argv[1] === "run" || path12.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
 }
@@ -16284,14 +16410,14 @@ async function writeService(spec, manager, deps, dryRun) {
     );
     return false;
   }
-  const text3 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
+  const text4 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
   if (dryRun) {
     deps.out(`would write ${file}:
 
-${text3}
+${text4}
 `);
   } else {
-    await deps.writeFile(file, text3);
+    await deps.writeFile(file, text4);
     deps.out(`wrote ${file}
 `);
   }
@@ -16393,8 +16519,8 @@ async function list(manager, deps) {
     if (match === null) {
       continue;
     }
-    const text3 = await deps.readFile(path12.join(dir, entry));
-    if (text3 !== void 0 && isOurs(manager, match[1], text3)) {
+    const text4 = await deps.readFile(path12.join(dir, entry));
+    if (text4 !== void 0 && isOurs(manager, match[1], text4)) {
       names.push(match[1]);
     }
   }
@@ -16567,10 +16693,10 @@ function proxyPaths(home) {
   };
 }
 __name(proxyPaths, "proxyPaths");
-function parseProxySettings(text3) {
+function parseProxySettings(text4) {
   let value;
   try {
-    value = JSON.parse(text3);
+    value = JSON.parse(text4);
   } catch {
     return void 0;
   }
@@ -16680,8 +16806,8 @@ function isCodexSignIn(file) {
 }
 __name(isCodexSignIn, "isCodexSignIn");
 async function readProxySettings(deps, paths) {
-  const text3 = await deps.readFile(paths.settings);
-  return text3 === void 0 ? void 0 : parseProxySettings(text3);
+  const text4 = await deps.readFile(paths.settings);
+  return text4 === void 0 ? void 0 : parseProxySettings(text4);
 }
 __name(readProxySettings, "readProxySettings");
 async function proxyHealth(deps, paths) {
@@ -17847,9 +17973,9 @@ ${DEVICE_CODE_HINT}`,
     this.#deps.log(`the Codex sign-in failed: ${result.why}`);
     await this.#warn(`\u26A0 The Codex sign-in didn't complete: ${result.why}`);
   }
-  async #warn(text3) {
+  async #warn(text4) {
     this.#offer += 1;
-    await this.#deps.send(text3, {
+    await this.#deps.send(text4, {
       markdown: true,
       buttons: [[{ text: "Try again", label: `codex:${this.#offer}:retry` }]]
     });
@@ -17913,17 +18039,17 @@ function parseQuestions(input) {
 }
 __name(parseQuestions, "parseQuestions");
 var TYPE_HINT = "Or type your own answer.";
-function plain(text3) {
-  return text3.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+function plain(text4) {
+  return text4.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
 }
 __name(plain, "plain");
-function inCode(text3) {
-  const shown = text3.length > MAX_SHOWN_INPUT ? `${text3.slice(0, MAX_SHOWN_INPUT - 1)}\u2026` : text3;
+function inCode(text4) {
+  const shown = text4.length > MAX_SHOWN_INPUT ? `${text4.slice(0, MAX_SHOWN_INPUT - 1)}\u2026` : text4;
   return `<pre>${plain(shown)}</pre>`;
 }
 __name(inCode, "inCode");
-function buttonText(text3) {
-  const chars = Array.from(text3.replace(/\s+/g, " ").trim());
+function buttonText(text4) {
+  const chars = Array.from(text4.replace(/\s+/g, " ").trim());
   return chars.length <= BUTTON_TEXT_MAX ? chars.join("") : `${chars.slice(0, BUTTON_TEXT_MAX - 1).join("")}\u2026`;
 }
 __name(buttonText, "buttonText");
@@ -17976,9 +18102,9 @@ var Asks = class {
     return this.#pending.size > 0;
   }
   /** A control request from claude's stdout. */
-  onControlRequest(record3) {
-    const requestId = record3.request_id;
-    const request = record3.request;
+  onControlRequest(record4) {
+    const requestId = record4.request_id;
+    const request = record4.request;
     if (typeof requestId !== "string" || request === null || typeof request !== "object") {
       this.#deps.log("a malformed control request from claude; ignored");
       return;
@@ -18108,14 +18234,14 @@ var Asks = class {
    * the question shown (the oldest one asked). Permission requests never take
    * text. Returns whether it was taken as an answer.
    */
-  takeText(text3) {
+  takeText(text4) {
     const pending = [...this.#pending.values()].find(
       (p) => p.questions !== void 0 && p.messageId !== void 0
     );
-    if (pending === void 0 || text3.trim() === "") {
+    if (pending === void 0 || text4.trim() === "") {
       return false;
     }
-    this.#answer(pending, text3.trim());
+    this.#answer(pending, text4.trim());
     return true;
   }
   #answer(pending, answer) {
@@ -18142,17 +18268,17 @@ var Asks = class {
   }
   /** Sends the request's message, or edits it to its current state. */
   #show(pending) {
-    const { text: text3, buttons } = this.#render(pending);
-    pending.text = text3;
+    const { text: text4, buttons } = this.#render(pending);
+    pending.text = text4;
     this.#deps.enqueue(async () => {
       if (!this.#pending.has(pending.key)) {
         return;
       }
       if (pending.messageId !== void 0) {
-        await this.#deps.out.edit(pending.messageId, text3, { html: true, buttons });
+        await this.#deps.out.edit(pending.messageId, text4, { html: true, buttons });
         return;
       }
-      const ids = await this.#deps.out.send(text3, { html: true, buttons });
+      const ids = await this.#deps.out.send(text4, { html: true, buttons });
       const messageId = ids?.[ids.length - 1];
       if (messageId === void 0) {
         this.#deps.log("a question for the owner could not be sent; denied");
@@ -18223,7 +18349,7 @@ var Asks = class {
       return;
     }
     this.#changed();
-    let text3;
+    let text4;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
       const open8 = pending.questions[pending.index];
@@ -18233,15 +18359,15 @@ var Asks = class {
       if (outcome !== void 0) {
         lines.push(outcome);
       }
-      text3 = lines.join("\n");
+      text4 = lines.join("\n");
     } else {
-      text3 = `${pending.text}
+      text4 = `${pending.text}
 
 ${outcome ?? ""}`;
     }
     this.#deps.enqueue(async () => {
       if (pending.messageId !== void 0) {
-        await this.#deps.out.edit(pending.messageId, text3, { html: true, removeButtons: true });
+        await this.#deps.out.edit(pending.messageId, text4, { html: true, removeButtons: true });
       }
     });
   }
@@ -18371,7 +18497,7 @@ var HARNESS_USAGE = [
 async function listPlugins(cli) {
   const result = await cli.run(["plugin", "list", "--json"]);
   if (result.code !== 0) {
-    throw new Error(failure("claude plugin list", result));
+    throw new Error(failure2("claude plugin list", result));
   }
   let parsed;
   try {
@@ -18443,13 +18569,13 @@ async function updatePlugins(cli, name) {
   const lines = [];
   const marketplaces = await cli.run(["plugin", "marketplace", "update"]);
   if (marketplaces.code !== 0) {
-    lines.push(`\u26A0\uFE0F ${failure("Updating the marketplaces", marketplaces)}`);
+    lines.push(`\u26A0\uFE0F ${failure2("Updating the marketplaces", marketplaces)}`);
   }
   let updated = false;
   for (const plugin of targets) {
     const result = await cli.run(["plugin", "update", plugin.id]);
     if (result.code !== 0) {
-      lines.push(`\u26A0\uFE0F ${plugin.id}: ${failure("update", result)}`);
+      lines.push(`\u26A0\uFE0F ${plugin.id}: ${failure2("update", result)}`);
       continue;
     }
     updated = true;
@@ -18475,7 +18601,7 @@ async function updateMarketplaces(cli, name) {
     ...name === void 0 ? [] : [name]
   ]);
   const what = name === void 0 ? "Marketplaces" : `Marketplace ${name}`;
-  return result.code === 0 ? `\u2713 ${what} updated${firstLine(result.stdout) === "" ? "." : `: ${firstLine(result.stdout)}`}` : `\u26A0\uFE0F ${failure(`Updating ${name === void 0 ? "the marketplaces" : name}`, result)}`;
+  return result.code === 0 ? `\u2713 ${what} updated${firstLine(result.stdout) === "" ? "." : `: ${firstLine(result.stdout)}`}` : `\u26A0\uFE0F ${failure2(`Updating ${name === void 0 ? "the marketplaces" : name}`, result)}`;
 }
 __name(updateMarketplaces, "updateMarketplaces");
 async function uninstallPlugin(cli, name) {
@@ -18491,7 +18617,7 @@ async function uninstallPlugin(cli, name) {
   const scope2 = ["user", "project", "local"].includes(found.scope) ? found.scope : "user";
   const result = await cli.run(["plugin", "uninstall", found.id, "--scope", scope2]);
   if (result.code !== 0) {
-    return { text: `\u26A0\uFE0F ${found.id}: ${failure("uninstall", result)}`, changed: false };
+    return { text: `\u26A0\uFE0F ${found.id}: ${failure2("uninstall", result)}`, changed: false };
   }
   return { text: `\u2713 ${found.id} uninstalled.`, changed: true };
 }
@@ -18512,7 +18638,7 @@ async function setPluginEnabled(cli, name, enable) {
   const result = await cli.run(["plugin", enable ? "enable" : "disable", found.id]);
   if (result.code !== 0) {
     return {
-      text: `\u26A0\uFE0F ${found.id}: ${failure(enable ? "enable" : "disable", result)}`,
+      text: `\u26A0\uFE0F ${found.id}: ${failure2(enable ? "enable" : "disable", result)}`,
       changed: false
     };
   }
@@ -18522,7 +18648,7 @@ __name(setPluginEnabled, "setPluginEnabled");
 async function listMarketplaces(cli, available) {
   const result = await cli.run(["plugin", "marketplace", "list", "--json"]);
   if (result.code !== 0) {
-    throw new Error(failure("claude plugin marketplace list", result));
+    throw new Error(failure2("claude plugin marketplace list", result));
   }
   const parsed = parseJson(result.stdout, "claude plugin marketplace list");
   if (!Array.isArray(parsed)) {
@@ -18550,7 +18676,7 @@ __name(listMarketplaces, "listMarketplaces");
 async function listAvailable(cli) {
   const result = await cli.run(["plugin", "list", "--json", "--available"]);
   if (result.code !== 0) {
-    throw new Error(failure("claude plugin list --available", result));
+    throw new Error(failure2("claude plugin list --available", result));
   }
   const parsed = parseJson(result.stdout, "claude plugin list --available");
   if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.available)) {
@@ -18578,8 +18704,8 @@ __name(listAvailable, "listAvailable");
 function searchAvailable(plugins, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return plugins.filter((plugin) => {
-    const text3 = `${plugin.id} ${plugin.description ?? ""}`.toLowerCase();
-    return words.every((word) => text3.includes(word));
+    const text4 = `${plugin.id} ${plugin.description ?? ""}`.toLowerCase();
+    return words.every((word) => text4.includes(word));
   });
 }
 __name(searchAvailable, "searchAvailable");
@@ -18688,7 +18814,7 @@ async function installPlugin(cli, name, scope2 = "user", accept) {
       changed: false
     };
   }
-  return { text: `\u26A0\uFE0F ${plugin.id}: ${failure("install", result)}`, changed: false };
+  return { text: `\u26A0\uFE0F ${plugin.id}: ${failure2("install", result)}`, changed: false };
 }
 __name(installPlugin, "installPlugin");
 function marketplaceListText(markets) {
@@ -18707,7 +18833,7 @@ async function addMarketplace(cli, source) {
     return `${source} isn't a marketplace's source: a GitHub owner/repo, a URL or a path.`;
   }
   const result = await cli.run(["plugin", "marketplace", "add", source]);
-  return result.code === 0 ? `\u2713 ${firstLine(result.stdout) || `Marketplace ${source} added.`}` : `\u26A0\uFE0F ${failure(`Adding ${source}`, result)}`;
+  return result.code === 0 ? `\u2713 ${firstLine(result.stdout) || `Marketplace ${source} added.`}` : `\u26A0\uFE0F ${failure2(`Adding ${source}`, result)}`;
 }
 __name(addMarketplace, "addMarketplace");
 function marketplaceKept(market, installed) {
@@ -18731,28 +18857,28 @@ async function removeMarketplace(cli, name) {
   }
   const result = await cli.run(["plugin", "marketplace", "remove", market.name]);
   if (result.code !== 0) {
-    return { text: `\u26A0\uFE0F ${failure(`Removing ${market.name}`, result)}`, changed: false };
+    return { text: `\u26A0\uFE0F ${failure2(`Removing ${market.name}`, result)}`, changed: false };
   }
   return { text: `\u2713 Marketplace ${market.name} removed.`, changed: true };
 }
 __name(removeMarketplace, "removeMarketplace");
-function parseJson(text3, what) {
+function parseJson(text4, what) {
   try {
-    return JSON.parse(text3);
+    return JSON.parse(text4);
   } catch {
     throw new Error(`${what} gave no list`);
   }
 }
 __name(parseJson, "parseJson");
-function firstLine(text3) {
-  return (text3.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
+function firstLine(text4) {
+  return (text4.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
 }
 __name(firstLine, "firstLine");
-function failure(what, result) {
+function failure2(what, result) {
   const said = firstLine(result.stderr) || firstLine(result.stdout);
   return `${what} failed (exit ${result.code})${said === "" ? "" : `: ${said}`}`;
 }
-__name(failure, "failure");
+__name(failure2, "failure");
 
 // src/runner/models.ts
 var MAX_PROVIDERS = MAX_MODEL_PROVIDERS;
@@ -18788,8 +18914,8 @@ function cleanModels(names) {
   return [...seen];
 }
 __name(cleanModels, "cleanModels");
-function claudeModelsOf(record3) {
-  const response = record3.response;
+function claudeModelsOf(record4) {
+  const response = record4.response;
   if (response === null || typeof response !== "object" || response.subtype !== "success") {
     return void 0;
   }
@@ -19024,7 +19150,7 @@ var MAX_OPTION_VALUE = 4e3;
 async function readOptions(cli, id) {
   const result = await cli.run(["plugin", "configure", id, "--json"]);
   if (result.code !== 0) {
-    throw new Error(failure(`Reading ${id}'s options`, result));
+    throw new Error(failure2(`Reading ${id}'s options`, result));
   }
   let parsed;
   try {
@@ -19158,7 +19284,7 @@ async function saveOption(cli, id, key, value, sensitive = false) {
     saved: false,
     // The CLI's words for a refusal name the option, not what was sent. Its other
     // output is shown only for a value that isn't a secret.
-    refused: typeof refused === "string" ? firstLine(refused) : sensitive ? `Saving the option failed (exit ${result.code}).` : failure("Saving the option", result)
+    refused: typeof refused === "string" ? firstLine(refused) : sensitive ? `Saving the option failed (exit ${result.code}).` : failure2("Saving the option", result)
   };
 }
 __name(saveOption, "saveOption");
@@ -19220,7 +19346,7 @@ var PluginMenu = class {
    * the caller deletes the message from the chat at once. Undefined when no
    * option waits (or it waited too long).
    */
-  takeText(text3) {
+  takeText(text4) {
     const asking = this.#asking;
     const option = asking === void 0 ? void 0 : this.#current(asking);
     if (asking === void 0 || option === void 0 || this.#messageId === void 0) {
@@ -19231,7 +19357,7 @@ var PluginMenu = class {
       return void 0;
     }
     void this.#serial(
-      () => this.#answer(asking, option, text3, true).catch(async (error) => {
+      () => this.#answer(asking, option, text4, true).catch(async (error) => {
         await this.#show(this.#failed(error), true);
       })
     );
@@ -19779,9 +19905,9 @@ The options apply once the session's plugins are reloaded.`
       ...at < pages - 1 ? [this.#button("Next \u203A", "page", at + 1)] : []
     ];
     const back = browse.market === void 0 ? this.#button("Back", "top") : this.#backToMarket(browse.market);
-    const text3 = browse.items.length === 0 ? `${head}${browse.title}: no plugins to install.` : `${head}${browse.title}: ${browse.items.length} to install${pages > 1 ? ` (page ${at + 1} of ${pages})` : ""}. Pick one to see it and install it.`;
+    const text4 = browse.items.length === 0 ? `${head}${browse.title}: no plugins to install.` : `${head}${browse.title}: ${browse.items.length} to install${pages > 1 ? ` (page ${at + 1} of ${pages})` : ""}. Pick one to see it and install it.`;
     return {
-      text: text3,
+      text: text4,
       buttons: [...rows, ...nav.length === 0 ? [] : [nav], [back]]
     };
   }
@@ -19905,9 +20031,9 @@ Now: ${current}`}`,
       buttons: [[this.#button("Back", "top"), this.#button("Close", "close")]]
     };
   }
-  #button(text3, action, index) {
+  #button(text4, action, index) {
     return {
-      text: text3,
+      text: text4,
       label: `${PLUGIN_MENU_PREFIX}${this.#n}:${action}${index === void 0 ? "" : `:${index}`}`
     };
   }
@@ -20032,8 +20158,8 @@ function resolveCommand(table, command) {
 __name(resolveCommand, "resolveCommand");
 function menuDescription(command) {
   const line = command.description.replace(/\s+/g, " ").trim();
-  const text3 = line === "" ? `/${command.name}` : line;
-  return text3.length > MENU_DESCRIPTION ? `${text3.slice(0, MENU_DESCRIPTION - 1)}\u2026` : text3;
+  const text4 = line === "" ? `/${command.name}` : line;
+  return text4.length > MENU_DESCRIPTION ? `${text4.slice(0, MENU_DESCRIPTION - 1)}\u2026` : text4;
 }
 __name(menuDescription, "menuDescription");
 var COMMANDS_REQUEST = "teleclaude-commands-";
@@ -20045,8 +20171,8 @@ function commandsRequestLine(requestId) {
   });
 }
 __name(commandsRequestLine, "commandsRequestLine");
-function commandsOf(record3) {
-  const response = record3.response;
+function commandsOf(record4) {
+  const response = record4.response;
   if (response === null || typeof response !== "object" || response.subtype !== "success") {
     return void 0;
   }
@@ -20070,8 +20196,8 @@ function commandsOf(record3) {
   return commands;
 }
 __name(commandsOf, "commandsOf");
-function initCommandsOf(record3) {
-  const list3 = record3.slash_commands;
+function initCommandsOf(record4) {
+  const list3 = record4.slash_commands;
   return Array.isArray(list3) ? list3.filter((name) => typeof name === "string") : void 0;
 }
 __name(initCommandsOf, "initCommandsOf");
@@ -20402,9 +20528,9 @@ function killText(line, outcome) {
 }
 __name(killText, "killText");
 var TRANSIENT_API_ERRORS = /* @__PURE__ */ new Set(["overloaded", "server_error", "unknown", "rate_limit"]);
-function rateLimitOf(record3) {
-  const info = record3.rate_limit_info;
-  if (record3.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
+function rateLimitOf(record4) {
+  const info = record4.rate_limit_info;
+  if (record4.type !== "rate_limit_event" || typeof info !== "object" || info === null) {
     return void 0;
   }
   const { status: status2, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
@@ -20445,16 +20571,16 @@ function rateLimitOf(record3) {
   };
 }
 __name(rateLimitOf, "rateLimitOf");
-function usageLimitOf(record3) {
-  for (const block of contentBlocks(record3)) {
+function usageLimitOf(record4) {
+  for (const block of contentBlocks(record4)) {
     if (block.type !== "text" || typeof block.text !== "string") {
       continue;
     }
-    const text3 = block.text.trim();
-    if (!/usage limit reached|hit your (usage )?limit/i.test(text3)) {
+    const text4 = block.text.trim();
+    if (!/usage limit reached|hit your (usage )?limit/i.test(text4)) {
       continue;
     }
-    const epoch = /\|(\d{9,11})\b/.exec(text3);
+    const epoch = /\|(\d{9,11})\b/.exec(text4);
     return epoch === null ? {} : { resetsAt: Number(epoch[1]) * 1e3 };
   }
   return void 0;
@@ -20492,11 +20618,11 @@ var API_ERROR_HINTS = {
 };
 function restartPrompt(cut, background) {
   const why = cut === void 0 ? "The runner running this session restarted" : `The session's process ended (${cut})`;
-  let text3 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
+  let text4 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
   if (background.length > 0) {
-    text3 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
+    text4 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
   }
-  return text3;
+  return text4;
 }
 __name(restartPrompt, "restartPrompt");
 function conversationStateOf(value) {
@@ -20545,11 +20671,11 @@ function stopButtons(turnId) {
   return [[{ text: "\u23F9 Stop", label: `stop:${turnId}` }]];
 }
 __name(stopButtons, "stopButtons");
-function apiErrorOf(record3) {
-  if (typeof record3.error === "string" && record3.error !== "") {
-    return record3.error;
+function apiErrorOf(record4) {
+  if (typeof record4.error === "string" && record4.error !== "") {
+    return record4.error;
   }
-  for (const block of contentBlocks(record3)) {
+  for (const block of contentBlocks(record4)) {
     if (block.type === "text" && typeof block.text === "string") {
       if (/^API Error\b/.test(block.text.trim())) {
         return "unknown";
@@ -20559,8 +20685,8 @@ function apiErrorOf(record3) {
   return void 0;
 }
 __name(apiErrorOf, "apiErrorOf");
-function userLine(text3) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text3 } });
+function userLine(text4) {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text4 } });
 }
 __name(userLine, "userLine");
 function interruptLine(requestId) {
@@ -20577,8 +20703,8 @@ function describeTool(name, input) {
     const value = args[key];
     return typeof value === "string" && value.trim() !== "" ? value.trim() : void 0;
   }, "str");
-  const short = /* @__PURE__ */ __name((text3) => {
-    const line = text3.split("\n")[0] ?? "";
+  const short = /* @__PURE__ */ __name((text4) => {
+    const line = text4.split("\n")[0] ?? "";
     return line.length > MAX_ARG ? `${line.slice(0, MAX_ARG - 1)}\u2026` : line;
   }, "short");
   const base = /* @__PURE__ */ __name((file) => file.split("/").filter(Boolean).pop() ?? file, "base");
@@ -20629,8 +20755,8 @@ function describeTool(name, input) {
   }
 }
 __name(describeTool, "describeTool");
-function escapeHtml(text3) {
-  return text3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function escapeHtml(text4) {
+  return text4.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 __name(escapeHtml, "escapeHtml");
 function entryLine(entry) {
@@ -20682,9 +20808,9 @@ function ownerPrompt(message, transcript) {
   const media = message.media;
   if (media !== void 0) {
     if (media.kind === "voice" || media.kind === "video_note") {
-      const text3 = transcript ?? media.transcript;
+      const text4 = transcript ?? media.transcript;
       parts.push(
-        text3 !== void 0 && text3 !== "" ? `[${media.kind === "voice" ? "voice message" : "video note"}, transcribed by machine] ${text3}` : `${media.description} (not transcribed${message.messageId === void 0 ? "" : `; message ${message.messageId}`})`
+        text4 !== void 0 && text4 !== "" ? `[${media.kind === "voice" ? "voice message" : "video note"}, transcribed by machine] ${text4}` : `${media.description} (not transcribed${message.messageId === void 0 ? "" : `; message ${message.messageId}`})`
       );
     } else {
       parts.push(
@@ -20708,8 +20834,8 @@ function ownerPrompt(message, transcript) {
   return parts.join("\n");
 }
 __name(ownerPrompt, "ownerPrompt");
-function draftTail(text3) {
-  const trimmed = text3.replace(/\s+$/, "");
+function draftTail(text4) {
+  const trimmed = text4.replace(/\s+$/, "");
   return trimmed.length <= DRAFT_MAX ? trimmed : `\u2026${trimmed.slice(-(DRAFT_MAX - 1))}`;
 }
 __name(draftTail, "draftTail");
@@ -20801,10 +20927,10 @@ var Conversation = class {
     if (cli !== void 0) {
       this.#pluginMenu = new PluginMenu({
         cli,
-        send: /* @__PURE__ */ __name(async (text3, buttons) => (await deps.out.send(text3, { silent: true, buttons }))?.[0], "send"),
-        edit: /* @__PURE__ */ __name((messageId, text3, buttons) => deps.out.edit(
+        send: /* @__PURE__ */ __name(async (text4, buttons) => (await deps.out.send(text4, { silent: true, buttons }))?.[0], "send"),
+        edit: /* @__PURE__ */ __name((messageId, text4, buttons) => deps.out.edit(
           messageId,
-          text3,
+          text4,
           buttons === void 0 ? { removeButtons: true } : { buttons }
         ), "edit"),
         reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload"),
@@ -20942,35 +21068,35 @@ var Conversation = class {
     this.#save();
   }
   /** One record of claude's stdout. */
-  onOutput(record3) {
-    const type = record3.type;
+  onOutput(record4) {
+    const type = record4.type;
     if (type === "result") {
-      this.#onResult(record3);
+      this.#onResult(record4);
       return;
     }
     if (type === "control_request") {
-      this.#asks.onControlRequest(record3);
+      this.#asks.onControlRequest(record4);
       return;
     }
     if (type === "control_response") {
-      this.#onControlResponse(record3);
+      this.#onControlResponse(record4);
       return;
     }
-    if (type === "system" && record3.subtype === "init") {
-      const names = initCommandsOf(record3);
+    if (type === "system" && record4.subtype === "init") {
+      const names = initCommandsOf(record4);
       const known2 = this.#commands?.known;
       if (names !== void 0 && known2 !== void 0 && differs(known2, names)) {
         this.#askCommands();
       }
     }
     if (type === "control_cancel_request") {
-      if (typeof record3.request_id === "string") {
-        this.#asks.onCancel(record3.request_id);
+      if (typeof record4.request_id === "string") {
+        this.#asks.onCancel(record4.request_id);
       }
       return;
     }
     if (type === "rate_limit_event") {
-      const reading = rateLimitOf(record3);
+      const reading = rateLimitOf(record4);
       if (reading !== void 0) {
         this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
         this.#onLimits?.(reading);
@@ -20981,14 +21107,14 @@ var Conversation = class {
       }
       return;
     }
-    const topLevel = record3.parent_tool_use_id === null || record3.parent_tool_use_id === void 0;
+    const topLevel = record4.parent_tool_use_id === null || record4.parent_tool_use_id === void 0;
     this.#stall?.activity(
       this.#deps.now(),
-      topLevel ? void 0 : String(record3.parent_tool_use_id)
+      topLevel ? void 0 : String(record4.parent_tool_use_id)
     );
     if (type === "stream_event") {
       const turn = this.#startTurn();
-      const piece = textDelta(record3);
+      const piece = textDelta(record4);
       if (topLevel && piece !== void 0 && !turn.muted) {
         turn.streamText += piece;
         this.#scheduleDraft(turn);
@@ -20999,8 +21125,8 @@ var Conversation = class {
       const turn = this.#startTurn();
       if (topLevel) {
         turn.streamText = "";
-        let apiError = apiErrorOf(record3);
-        const usageLimit = usageLimitOf(record3);
+        let apiError = apiErrorOf(record4);
+        const usageLimit = usageLimitOf(record4);
         if (usageLimit !== void 0 && (apiError === "rate_limit" || apiError === "unknown")) {
           apiError = "rate_limit";
           this.#usageLimit = { ...this.#usageLimit, ...usageLimit };
@@ -21011,8 +21137,8 @@ var Conversation = class {
           return;
         }
       }
-      const parent = topLevel ? void 0 : String(record3.parent_tool_use_id);
-      for (const block of contentBlocks(record3)) {
+      const parent = topLevel ? void 0 : String(record4.parent_tool_use_id);
+      for (const block of contentBlocks(record4)) {
         if (block.type === "text" && topLevel && typeof block.text === "string") {
           if (!turn.muted && block.text.trim() !== "") {
             this.#sendText(block.text);
@@ -21023,10 +21149,10 @@ var Conversation = class {
       }
       return;
     }
-    if (type === "user" || type === "system" && record3.subtype === "init") {
+    if (type === "user" || type === "system" && record4.subtype === "init") {
       const turn = this.#startTurn();
       if (type === "user") {
-        for (const block of contentBlocks(record3)) {
+        for (const block of contentBlocks(record4)) {
           if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
             this.#stall?.toolDone(this.#deps.now(), block.tool_use_id);
             if (topLevel) {
@@ -21262,48 +21388,48 @@ var Conversation = class {
       return;
     }
     this.#pluginOps = this.#pluginOps.then(async () => {
-      let text3;
+      let text4;
       let offerReload = false;
       try {
         switch (command.kind) {
           case "list":
-            text3 = pluginListText(await listPlugins(cli));
+            text4 = pluginListText(await listPlugins(cli));
             break;
           case "update": {
             const result = await updatePlugins(cli, command.name);
-            text3 = result.text;
+            text4 = result.text;
             offerReload = result.updated;
             break;
           }
           case "marketplaces":
-            text3 = marketplaceListText(await listMarketplaces(cli));
+            text4 = marketplaceListText(await listMarketplaces(cli));
             break;
           case "marketplace-add":
-            text3 = await addMarketplace(cli, command.source);
+            text4 = await addMarketplace(cli, command.source);
             break;
           case "marketplace-remove": {
             const result = await removeMarketplace(cli, command.name);
-            text3 = result.text;
+            text4 = result.text;
             offerReload = result.changed;
             break;
           }
           case "marketplace-update":
-            text3 = await updateMarketplaces(cli, command.name);
+            text4 = await updateMarketplaces(cli, command.name);
             break;
           default: {
             const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
-            text3 = result.text;
+            text4 = result.text;
             offerReload = result.changed;
           }
         }
       } catch (error) {
-        text3 = `\u26A0\uFE0F ${error.message}`;
+        text4 = `\u26A0\uFE0F ${error.message}`;
       }
       const buttons = offerReload ? [[{ text: "Reload plugins", label: "harness:reload-plugins" }]] : void 0;
       this.#enqueue(async () => {
         await this.#deps.out.send(
-          offerReload ? `${text3}
-The session sees the change once its plugins are reloaded.` : text3,
+          offerReload ? `${text4}
+The session sees the change once its plugins are reloaded.` : text4,
           { silent: true, ...buttons !== void 0 && { buttons } }
         );
       });
@@ -21334,21 +21460,21 @@ The session sees the change once its plugins are reloaded.` : text3,
     return true;
   }
   /** claude's answer to a control request of the runner's: the commands, when asked. */
-  #onControlResponse(record3) {
-    const response = record3.response;
+  #onControlResponse(record4) {
+    const response = record4.response;
     const requestId = response?.request_id;
     if (typeof requestId !== "string" || requestId !== this.#commandsRequest) {
       return;
     }
     this.#commandsRequest = void 0;
-    const models = claudeModelsOf(record3);
+    const models = claudeModelsOf(record4);
     if (models !== void 0 && models.length > 0) {
       this.#onModels?.(models);
     }
     if (this.#onMenu === void 0) {
       return;
     }
-    const commands = commandsOf(record3);
+    const commands = commandsOf(record4);
     if (commands === void 0) {
       this.#deps.log(
         `claude did not list its commands${typeof response?.error === "string" ? `: ${response.error.slice(0, 200)}` : ""}`
@@ -21381,9 +21507,9 @@ The session sees the change once its plugins are reloaded.` : text3,
     const resolved2 = resolveCommand(this.#commands, command.name);
     const args = command.args.trim();
     if (resolved2.kind === "runner") {
-      const text4 = `/${resolved2.command}${args === "" ? "" : ` ${args}`}`;
+      const text5 = `/${resolved2.command}${args === "" ? "" : ` ${args}`}`;
       this.#harness(
-        harnessCommand({ text: text4, command: { name: resolved2.command, args } }) ?? {
+        harnessCommand({ text: text5, command: { name: resolved2.command, args } }) ?? {
           kind: "usage"
         }
       );
@@ -21393,9 +21519,9 @@ The session sees the change once its plugins are reloaded.` : text3,
       this.#take(`/${resolved2.name}${args === "" ? "" : ` ${args}`}`);
       return;
     }
-    const text3 = unresolvedText(command.name, resolved2);
+    const text4 = unresolvedText(command.name, resolved2);
     this.#enqueue(async () => {
-      await this.#deps.out.send(text3, { silent: true });
+      await this.#deps.out.send(text4, { silent: true });
     });
   }
   /** Plugin commands, one at a time. */
@@ -21473,7 +21599,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     const restart2 = cut.cut === void 0;
     const waiting = this.#queue.length;
     const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart2 ? "the runner restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart2 ? "A restart of the runner" : "Claude stopping"} cut off the last turn.`;
-    const text3 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
+    const text4 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
     this.#deps.log(
       `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`
     );
@@ -21492,7 +21618,7 @@ The session sees the change once its plugins are reloaded.` : text3,
           removeButtons: true
         });
       }
-      const ids = await this.#deps.out.send(text3, { buttons: recoverButtons(offer) });
+      const ids = await this.#deps.out.send(text4, { buttons: recoverButtons(offer) });
       delete cut.progressId;
       const id = ids?.[ids.length - 1];
       if (id !== void 0) {
@@ -21544,7 +21670,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     return this.#retryTimer !== void 0 && this.#turn === void 0 && !this.#submitted;
   }
   /** Doesn't go on after the API error after all; the status says why. */
-  #dropRetry(text3, why) {
+  #dropRetry(text4, why) {
     this.#retryTimer?.cancel();
     this.#retryTimer = void 0;
     this.#retries = 0;
@@ -21553,9 +21679,9 @@ The session sees the change once its plugins are reloaded.` : text3,
       const statusId = this.#retryStatusId;
       this.#retryStatusId = void 0;
       if (statusId !== void 0) {
-        await this.#deps.out.edit(statusId, text3);
+        await this.#deps.out.edit(statusId, text4);
       } else {
-        await this.#deps.out.send(text3, { silent: true });
+        await this.#deps.out.send(text4, { silent: true });
       }
     });
   }
@@ -21619,7 +21745,7 @@ The session sees the change once its plugins are reloaded.` : text3,
     }
     return turn;
   }
-  #onResult(record3) {
+  #onResult(record4) {
     const turn = this.#turn;
     this.#turn = void 0;
     this.#submitted = false;
@@ -21644,7 +21770,7 @@ The session sees the change once its plugins are reloaded.` : text3,
       });
     }
     if (turn !== void 0 && !turn.muted) {
-      const failed = turn.apiError !== void 0 || record3.is_error === true || record3.subtype !== "success";
+      const failed = turn.apiError !== void 0 || record4.is_error === true || record4.subtype !== "success";
       const status2 = turn.interrupted ? "\u23F9 stopped" : failed ? "\u26A0\uFE0F ended with an error" : "\u2713";
       this.#finish(turn, status2);
       if (turn.interrupted) {
@@ -21655,10 +21781,10 @@ The session sees the change once its plugins are reloaded.` : text3,
       } else {
         this.#recovered();
         if (failed) {
-          const text3 = turnErrorText(record3, turn.lastText);
-          if (text3 !== void 0) {
+          const text4 = turnErrorText(record4, turn.lastText);
+          if (text4 !== void 0) {
             this.#enqueue(async () => {
-              await this.#deps.out.send(text3, { silent: true });
+              await this.#deps.out.send(text4, { silent: true });
             });
           }
         }
@@ -21705,12 +21831,12 @@ The session sees the change once its plugins are reloaded.` : text3,
       this.#retries = 0;
       this.#retryStatusId = void 0;
       this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
-      const text4 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
+      const text5 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
       this.#enqueue(async () => {
         if (statusId !== void 0) {
-          await this.#deps.out.edit(statusId, text4);
+          await this.#deps.out.edit(statusId, text5);
         } else {
-          await this.#deps.out.send(text4, { silent: true });
+          await this.#deps.out.send(text5, { silent: true });
         }
       });
       return;
@@ -21718,13 +21844,13 @@ The session sees the change once its plugins are reloaded.` : text3,
     this.#retries += 1;
     const wait2 = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
     const what = kind === "rate_limit" ? "Claude's API is rate limiting (a short limit, not the usage limit)" : "The connection to Claude's API failed";
-    const text3 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait2)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    const text4 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait2)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
     this.#deps.log(`going on after the API error in ${Math.round(wait2 / 1e3)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== void 0) {
-        await this.#deps.out.edit(this.#retryStatusId, text3);
+        await this.#deps.out.edit(this.#retryStatusId, text4);
       } else {
-        const ids = await this.#deps.out.send(text3, { silent: true });
+        const ids = await this.#deps.out.send(text4, { silent: true });
         this.#retryStatusId = ids?.[ids.length - 1];
       }
     });
@@ -21833,13 +21959,13 @@ The session sees the change once its plugins are reloaded.` : text3,
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
     const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
-    const text3 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : how === "switch" ? `\u{1F500} Going on on plan ${this.#switching ?? "another plan"}.` : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    const text4 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : how === "switch" ? `\u{1F500} Going on on plan ${this.#switching ?? "another plan"}.` : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       const statusId = pause.statusId;
       if (statusId !== void 0) {
-        await this.#deps.out.edit(statusId, text3, { removeButtons: true });
+        await this.#deps.out.edit(statusId, text4, { removeButtons: true });
       } else {
-        await this.#deps.out.send(text3, { silent: true });
+        await this.#deps.out.send(text4, { silent: true });
       }
     });
     this.#pump();
@@ -21869,9 +21995,9 @@ The session sees the change once its plugins are reloaded.` : text3,
     const on = this.#onPlan ?? plans.chosen();
     const list3 = plans.list();
     const buttons = planButtons(list3, on);
-    const text3 = planText(list3, on, this.#switching);
+    const text4 = planText(list3, on, this.#switching);
     this.#enqueue(async () => {
-      await this.#deps.out.send(text3, {
+      await this.#deps.out.send(text4, {
         silent: true,
         ...buttons.length > 0 && { buttons }
       });
@@ -21962,9 +22088,9 @@ The session sees the change once its plugins are reloaded.` : text3,
     plans.relaunch();
   }
   /** A short silent note for the owner. */
-  #notify(text3) {
+  #notify(text4) {
     this.#enqueue(async () => {
-      await this.#deps.out.send(text3, { silent: true });
+      await this.#deps.out.send(text4, { silent: true });
     });
   }
   /** " until 14:05", or nothing when the time is unknown. */
@@ -21985,12 +22111,12 @@ The session sees the change once its plugins are reloaded.` : text3,
       });
     }
   }
-  #sendText(text3) {
+  #sendText(text4) {
     if (this.#turn !== void 0) {
-      this.#turn.lastText = text3;
+      this.#turn.lastText = text4;
     }
     this.#enqueue(async () => {
-      await this.#deps.out.send(text3, { markdown: true });
+      await this.#deps.out.send(text4, { markdown: true });
       const turn = this.#turn;
       if (turn !== void 0 && !turn.muted) {
         await this.#alive(turn, true);
@@ -22063,12 +22189,12 @@ The session sees the change once its plugins are reloaded.` : text3,
       if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
-      const text3 = draftTail(turn.streamText);
-      if (text3 === "") {
+      const text4 = draftTail(turn.streamText);
+      if (text4 === "") {
         return;
       }
       turn.draftAt = this.#deps.now();
-      const ok = await this.#deps.out.draft(turn.draftId, text3);
+      const ok = await this.#deps.out.draft(turn.draftId, text4);
       if (!ok) {
         this.#endDrafts(turn);
         this.#deps.debug("drafts refused: typing\u2026 for the rest of the turn");
@@ -22082,7 +22208,7 @@ The session sees the change once its plugins are reloaded.` : text3,
         turn.refreshTimer = void 0;
         this.#scheduleDraft(turn);
       });
-      if (draftTail(turn.streamText) !== text3) {
+      if (draftTail(turn.streamText) !== text4) {
         this.#scheduleDraft(turn);
       }
     });
@@ -22185,12 +22311,12 @@ The session sees the change once its plugins are reloaded.` : text3,
       const lines = turn.pending.splice(0);
       if (lines.length > 0) {
         const withStop = !final && turn.stopText === void 0;
-        const text4 = lines.join("\n");
+        const text5 = lines.join("\n");
         if (withStop) {
-          turn.stopText = text4;
+          turn.stopText = text5;
         }
         this.#enqueue(async () => {
-          const ids = await this.#deps.out.send(text4, {
+          const ids = await this.#deps.out.send(text5, {
             silent: true,
             ...withStop && { buttons: stopButtons(turn.draftId) }
           });
@@ -22204,11 +22330,11 @@ The session sees the change once its plugins are reloaded.` : text3,
       }
       return;
     }
-    const text3 = this.#progressText(turn);
+    const text4 = this.#progressText(turn);
     this.#save();
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, text3, {
+        await this.#deps.out.edit(turn.progressId, text4, {
           html: true,
           buttons: stopButtons(turn.draftId)
         });
@@ -22350,9 +22476,9 @@ The session sees the change once its plugins are reloaded.` : text3,
     const n = this.#nextStall++;
     const notice = { stall, acted: false };
     this.#stallNotices.set(n, notice);
-    const text3 = stallText(stall, now);
+    const text4 = stallText(stall, now);
     this.#enqueue(async () => {
-      const ids = await this.#deps.out.send(text3, {
+      const ids = await this.#deps.out.send(text4, {
         silent: true,
         buttons: stallButtons(n, stall)
       });
@@ -22360,12 +22486,12 @@ The session sees the change once its plugins are reloaded.` : text3,
     });
   }
   /** Edits a stall notice (in order with the rest), taking its buttons off. */
-  #editNotice(notice, text3, buttons) {
+  #editNotice(notice, text4, buttons) {
     this.#enqueue(async () => {
       if (notice.id !== void 0) {
         await this.#deps.out.edit(
           notice.id,
-          text3,
+          text4,
           buttons === void 0 ? { removeButtons: true } : { buttons }
         );
       }
@@ -22386,8 +22512,8 @@ The session sees the change once its plugins are reloaded.` : text3,
       }
       const now = this.#deps.now();
       const span = formatSpan(now - stall.since);
-      const text3 = ending !== void 0 ? stallTextWith(stall, now, ending) : stall.kind === "model" ? `\u2713 Claude went on after ${span}.` : stall.kind === "agent" ? `\u2713 ${stall.line} went on after ${span}.` : `\u2713 ${stall.line} finished after ${span}.`;
-      this.#editNotice(notice, text3);
+      const text4 = ending !== void 0 ? stallTextWith(stall, now, ending) : stall.kind === "model" ? `\u2713 Claude went on after ${span}.` : stall.kind === "agent" ? `\u2713 ${stall.line} went on after ${span}.` : `\u2713 ${stall.line} finished after ${span}.`;
+      this.#editNotice(notice, text4);
       return;
     }
   }
@@ -22489,8 +22615,8 @@ function agentEntry(turn, id) {
   return void 0;
 }
 __name(agentEntry, "agentEntry");
-function textDelta(record3) {
-  const event = record3.event;
+function textDelta(record4) {
+  const event = record4.event;
   if (event === null || typeof event !== "object") {
     return void 0;
   }
@@ -22501,8 +22627,8 @@ function textDelta(record3) {
   return typeof e.delta.text === "string" ? e.delta.text : void 0;
 }
 __name(textDelta, "textDelta");
-function contentBlocks(record3) {
-  const message = record3.message;
+function contentBlocks(record4) {
+  const message = record4.message;
   if (message === null || typeof message !== "object") {
     return [];
   }
@@ -22516,12 +22642,12 @@ function contentBlocks(record3) {
 }
 __name(contentBlocks, "contentBlocks");
 var MAX_TURN_ERROR = 500;
-function turnErrorText(record3, lastText) {
-  const subtype = typeof record3.subtype === "string" ? record3.subtype : "error";
+function turnErrorText(record4, lastText) {
+  const subtype = typeof record4.subtype === "string" ? record4.subtype : "error";
   if (subtype !== "success") {
     return `\u26A0\uFE0F The turn ended with an error (${subtype}).`;
   }
-  const result = typeof record3.result === "string" ? record3.result.trim() : "";
+  const result = typeof record4.result === "string" ? record4.result.trim() : "";
   if (result === "") {
     return "\u26A0\uFE0F The turn ended with an error.";
   }
@@ -22535,9 +22661,9 @@ __name(turnErrorText, "turnErrorText");
 
 // src/runner/credential.ts
 var TOKEN_TOOL = "github_token";
-function parseCredentialInput(text3) {
+function parseCredentialInput(text4) {
   const attributes = /* @__PURE__ */ new Map();
-  for (const line of text3.split("\n")) {
+  for (const line of text4.split("\n")) {
     const eq = line.indexOf("=");
     if (eq > 0) {
       attributes.set(line.slice(0, eq), line.slice(eq + 1).replace(/\r$/, ""));
@@ -22640,8 +22766,8 @@ function extensionLog(name, log2, debug) {
 __name(extensionLog, "extensionLog");
 function jsonSize(value) {
   try {
-    const text3 = JSON.stringify(value);
-    return text3 === void 0 ? void 0 : text3.length;
+    const text4 = JSON.stringify(value);
+    return text4 === void 0 ? void 0 : text4.length;
   } catch {
     return void 0;
   }
@@ -22680,7 +22806,9 @@ var RunnerExtensions = class _RunnerExtensions {
         baseDir: section.baseDir
       });
       const active = { definition };
+      const channel = this.#deps.channel?.sdkFor(name) ?? offChannel(name);
       await definition.activate({
+        ...channel,
         name,
         config,
         log: extensionLog(name, log2, debug),
@@ -22699,6 +22827,7 @@ var RunnerExtensions = class _RunnerExtensions {
       log2(`extension ${name} is on (runner part ${definition.version})`);
     } catch (error) {
       const message = error.message;
+      this.#deps.channel?.forget(name);
       this.#failed.set(name, message);
       log2(`extension ${name} is off: ${message}`);
     }
@@ -22713,6 +22842,12 @@ var RunnerExtensions = class _RunnerExtensions {
   /** The parts that could not start, with why. */
   get failed() {
     return this.#failed;
+  }
+  /** The folder providers of the parts that run, by extension. */
+  providers() {
+    return [...this.#active].flatMap(
+      ([name, active]) => active.provider === void 0 ? [] : [[name, active.provider]]
+    );
   }
   /** An extension's folder provider, when it runs and offers one. */
   provider(extension) {
@@ -22755,6 +22890,20 @@ var RunnerExtensions = class _RunnerExtensions {
     this.#active.clear();
   }
 };
+function offChannel(name) {
+  return {
+    head: {
+      call: /* @__PURE__ */ __name(() => Promise.reject(new ChannelError("no-head", `${name}: no channel to the switchboard`)), "call"),
+      emit: /* @__PURE__ */ __name(() => {
+      }, "emit")
+    },
+    methods: { register: /* @__PURE__ */ __name(() => {
+    }, "register") },
+    on: /* @__PURE__ */ __name(() => {
+    }, "on")
+  };
+}
+__name(offChannel, "offChannel");
 
 // src/runner/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
@@ -22844,6 +22993,9 @@ var SwitchboardLink = class {
   #busy;
   #onBusy;
   #models;
+  #onPartCall;
+  #onPartEvent;
+  #onSpawnQuery;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
@@ -22870,6 +23022,83 @@ var SwitchboardLink = class {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#onPartCall = options.onPartCall;
+    this.#onPartEvent = options.onPartEvent;
+    this.#onSpawnQuery = options.onSpawnQuery;
+  }
+  /**
+   * An extension part's call to its switchboard part, on this link. Never
+   * rejects: a link that is down, or a switchboard that refuses the request
+   * (an older one), is `no-head`.
+   */
+  async partCall(extension, method, input, timeoutMs) {
+    const hosted = this.#hosted;
+    if (hosted === void 0) {
+      return { error: "the runner is not linked to its switchboard now", code: "no-head" };
+    }
+    try {
+      const reply = await hosted.connection.request({
+        type: "part-call",
+        sessionId: hosted.sessionId,
+        extension,
+        method,
+        input,
+        timeoutMs
+      });
+      return reply.partCall ?? { error: "the switchboard sent no answer", code: "no-head" };
+    } catch (error) {
+      return {
+        error: `the switchboard refused the call: ${error.message}`.slice(0, 1e3),
+        code: "no-head"
+      };
+    }
+  }
+  /** An extension part's event for its switchboard part; dropped when the link is down. */
+  partEmit(extension, event, data) {
+    const hosted = this.#hosted;
+    if (hosted === void 0) {
+      return;
+    }
+    hosted.connection.request({ type: "part-event", sessionId: hosted.sessionId, extension, event, data }).catch(
+      (error) => this.#deps.debug(`an extension's event was refused: ${error.message}`)
+    );
+  }
+  /** Answers a switchboard part's call on the connection it came on. */
+  async #partCall(connection, sessionId, event) {
+    const answer = this.#onPartCall === void 0 ? { error: "this runner runs no extension parts", code: "no-part" } : await this.#onPartCall(event);
+    try {
+      await connection.request({
+        type: "part-call-answer",
+        sessionId,
+        call: event.call,
+        ..."error" in answer ? { error: answer.error, code: answer.code } : { result: answer.result }
+      });
+    } catch (error) {
+      this.#deps.debug(`answering call ${event.call} failed: ${error.message}`);
+    }
+  }
+  /** Answers the spawn form's query on the connection it came on. */
+  async #spawnQuery(connection, sessionId, event) {
+    let answer;
+    if (this.#onSpawnQuery === void 0) {
+      answer = { error: "this runner answers no spawn queries" };
+    } else {
+      try {
+        answer = { answer: await this.#onSpawnQuery(event) };
+      } catch (error) {
+        answer = { error: error.message.slice(0, 1e3) || "the query failed" };
+      }
+    }
+    try {
+      await connection.request({
+        type: "spawn-query-answer",
+        sessionId,
+        request: event.request,
+        ...answer
+      });
+    } catch (error) {
+      this.#deps.debug(`answering query ${event.request} failed: ${error.message}`);
+    }
   }
   /** The runner's models for spawns changed: told to the switchboard (when linked; else at the next `runner`). */
   reportModels() {
@@ -22985,6 +23214,12 @@ var SwitchboardLink = class {
             void this.#spawn(connection, sessionId, event);
           } else if (event.type === "busy-folders") {
             this.#onBusy?.(busyFoldersOf(event.folders));
+          } else if (event.type === "part-call" && connection !== void 0) {
+            void this.#partCall(connection, sessionId, event);
+          } else if (event.type === "part-event") {
+            this.#onPartEvent?.(event);
+          } else if (event.type === "spawn-query" && connection !== void 0) {
+            void this.#spawnQuery(connection, sessionId, event);
           }
         });
         const reply = await connection.request({
@@ -23046,7 +23281,7 @@ var SwitchboardLink = class {
       await this.#deps.sleep(wait2, signal);
     }
   }
-  async send(text3, options) {
+  async send(text4, options) {
     const format = formatOf(options);
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
@@ -23059,7 +23294,7 @@ var SwitchboardLink = class {
         const reply = await hosted.connection.request({
           type: "send",
           sessionId: hosted.sessionId,
-          text: text3,
+          text: text4,
           chatId: hosted.place.chatId,
           ...hosted.place.threadId !== void 0 && { threadId: hosted.place.threadId },
           ...format !== void 0 && { format },
@@ -23107,7 +23342,7 @@ var SwitchboardLink = class {
       return false;
     }
   }
-  async edit(messageId, text3, options = {}) {
+  async edit(messageId, text4, options = {}) {
     const hosted = await this.#ready();
     if (hosted === void 0) {
       return;
@@ -23119,7 +23354,7 @@ var SwitchboardLink = class {
         sessionId: hosted.sessionId,
         chatId: hosted.place.chatId,
         messageId,
-        text: text3,
+        text: text4,
         ...format !== void 0 && { format },
         ...options.buttons !== void 0 && { buttons: options.buttons, who: "owner" },
         ...options.removeButtons === true && { removeButtons: true }
@@ -23205,7 +23440,7 @@ var SwitchboardLink = class {
       this.#deps.debug(`setting the topic's status failed: ${error.message}`);
     }
   }
-  async draft(draftId, text3) {
+  async draft(draftId, text4) {
     const hosted = this.#hosted;
     if (hosted === void 0) {
       return true;
@@ -23215,7 +23450,7 @@ var SwitchboardLink = class {
         type: "draft",
         sessionId: hosted.sessionId,
         draftId,
-        text: text3,
+        text: text4,
         markdown: true,
         canStop: true
       });
@@ -23285,6 +23520,143 @@ function busyFoldersOf(value) {
 }
 __name(busyFoldersOf, "busyFoldersOf");
 
+// src/runner/part-channel.ts
+var RunnerPartChannel = class {
+  static {
+    __name(this, "RunnerPartChannel");
+  }
+  #sender;
+  #log;
+  #parts = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#sender = deps.sender;
+    this.#log = deps.log;
+  }
+  #part(extension) {
+    let part = this.#parts.get(extension);
+    if (part === void 0) {
+      part = { methods: /* @__PURE__ */ new Map(), listeners: /* @__PURE__ */ new Map(), calls: 0, serving: 0 };
+      this.#parts.set(extension, part);
+    }
+    return part;
+  }
+  /** The channel's part of an extension's runner SDK. */
+  sdkFor(extension) {
+    const part = this.#part(extension);
+    const name = /* @__PURE__ */ __name((what, value) => {
+      if (!CHANNEL_NAME.test(value)) {
+        throw new Error(`${extension}: ${value} is not ${what} name (a-z, 0-9 and -)`);
+      }
+    }, "name");
+    return {
+      head: {
+        call: /* @__PURE__ */ __name(async (method, input, options = {}) => {
+          if (!CHANNEL_NAME.test(method)) {
+            throw new ChannelError("unknown-method", `${method} is not a method name`);
+          }
+          if (!payloadFits(input)) {
+            throw new ChannelError("bad-payload", "the input is not JSON of up to 64 KB");
+          }
+          const sender = this.#sender();
+          if (sender === void 0) {
+            throw new ChannelError("no-head", "the runner is not linked to its switchboard now");
+          }
+          if (part.calls >= MAX_CHANNEL_CALLS) {
+            throw new ChannelError("busy", `more than ${MAX_CHANNEL_CALLS} calls in flight`);
+          }
+          part.calls += 1;
+          try {
+            return settle(
+              await sender.call(
+                extension,
+                method,
+                input ?? null,
+                channelTimeout(options.timeoutMs)
+              )
+            );
+          } finally {
+            part.calls -= 1;
+          }
+        }, "call"),
+        emit: /* @__PURE__ */ __name((event, data) => {
+          name("an event", event);
+          if (!payloadFits(data)) {
+            throw new ChannelError("bad-payload", "the data is not JSON of up to 64 KB");
+          }
+          this.#sender()?.emit(extension, event, data ?? null);
+        }, "emit")
+      },
+      methods: {
+        register: /* @__PURE__ */ __name((method, handler) => {
+          name("a method", method);
+          if (part.methods.has(method)) {
+            throw new Error(`${extension} registered the method ${method} twice`);
+          }
+          part.methods.set(method, handler);
+        }, "register")
+      },
+      on: /* @__PURE__ */ __name((event, handler) => {
+        name("an event", event);
+        part.listeners.set(event, [...part.listeners.get(event) ?? [], handler]);
+      }, "on")
+    };
+  }
+  /** Forgets what a part registered (it failed to start, or stopped). */
+  forget(extension) {
+    this.#parts.delete(extension);
+  }
+  /** A switchboard part's call: the registered method's result, or why not. Never rejects. */
+  async onCall(event, now = Date.now()) {
+    const part = this.#parts.get(event.extension);
+    const handler = part?.methods.get(event.method);
+    if (part === void 0) {
+      return { error: `this runner runs no ${event.extension} part`, code: "no-part" };
+    }
+    if (handler === void 0) {
+      return { error: `${event.extension} has no method ${event.method}`, code: "unknown-method" };
+    }
+    if (part.serving >= MAX_CHANNEL_CALLS) {
+      return { error: `more than ${MAX_CHANNEL_CALLS} calls in flight`, code: "busy" };
+    }
+    const left = Number.isFinite(event.deadline) ? Math.min(Math.max(1, event.deadline - now), MAX_CHANNEL_TIMEOUT_MS) : CHANNEL_TIMEOUT_MS;
+    part.serving += 1;
+    let timer;
+    try {
+      const result = await Promise.race([
+        handler(event.input, { bot: event.bot }),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new ChannelError("timeout", "the method ran past its deadline")),
+            left
+          );
+          timer.unref?.();
+        })
+      ]);
+      if (!payloadFits(result)) {
+        return { error: "the result is not JSON of up to 64 KB", code: "bad-payload" };
+      }
+      return { result: result ?? null };
+    } catch (error) {
+      return failure(error);
+    } finally {
+      clearTimeout(timer);
+      part.serving -= 1;
+    }
+  }
+  /** A switchboard part's event for its `on` handlers; dropped when none listens. */
+  onEvent(event) {
+    for (const handler of this.#parts.get(event.extension)?.listeners.get(event.event) ?? []) {
+      try {
+        handler(event.data, { bot: event.bot });
+      } catch (error) {
+        this.#log(
+          `extension ${event.extension}: its ${event.event} handler failed: ${error.message}`
+        );
+      }
+    }
+  }
+};
+
 // extensions/github/runner.ts
 import { homedir as homedir4 } from "node:os";
 import path15 from "node:path";
@@ -23303,8 +23675,8 @@ var GitError = class extends Error {
   }
 };
 var GIT_TIMEOUT_MS = 9e4;
-function scrubCredentials(text3) {
-  return text3.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@").replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g, "***");
+function scrubCredentials(text4) {
+  return text4.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@").replace(/\b(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g, "***");
 }
 __name(scrubCredentials, "scrubCredentials");
 var runGit = /* @__PURE__ */ __name((dir, args) => new Promise((resolve, reject) => {
@@ -23338,8 +23710,8 @@ function itemNumber(value) {
   if (typeof value !== "string") {
     return void 0;
   }
-  const text3 = value.trim().replace(/^#/, "");
-  return ITEM_NUMBER.test(text3) ? Number(text3) : void 0;
+  const text4 = value.trim().replace(/^#/, "");
+  return ITEM_NUMBER.test(text4) ? Number(text4) : void 0;
 }
 __name(itemNumber, "itemNumber");
 function plainBranch(name) {
@@ -23368,10 +23740,10 @@ function repoOfRemote(url) {
   return repo !== void 0 && REPO.test(repo) ? repo : void 0;
 }
 __name(repoOfRemote, "repoOfRemote");
-function parseWorktrees(text3) {
+function parseWorktrees(text4) {
   const entries = [];
   let current;
-  for (const line of text3.split("\n")) {
+  for (const line of text4.split("\n")) {
     if (line.startsWith("worktree ")) {
       current = {
         path: line.slice("worktree ".length),
@@ -23410,15 +23782,15 @@ import { mkdir as mkdir3, readdir as readdir2, realpath as realpath2, rm as rm7,
 import path14 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS = ["ongoing", "issue", "pr", "branch", "existing"];
-function record2(value, what) {
+function record3(value, what) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${what} must be an object`);
   }
   return value;
 }
-__name(record2, "record");
+__name(record3, "record");
 function parseWorktreeSpec(value) {
-  const spec = record2(value, "the worktree spec");
+  const spec = record3(value, "the worktree spec");
   const option = spec.option;
   switch (option) {
     case "ongoing":
@@ -23459,7 +23831,7 @@ function parseWorktreeSpec(value) {
 }
 __name(parseWorktreeSpec, "parseWorktreeSpec");
 function parseKept(value) {
-  const kept = record2(value, "kept");
+  const kept = record3(value, "kept");
   if (typeof kept.path !== "string" || !plainAbsolute(kept.path)) {
     throw new Error("kept.path must be an absolute path");
   }
@@ -23478,6 +23850,57 @@ function parseKept(value) {
   };
 }
 __name(parseKept, "parseKept");
+function headItems(value, limit) {
+  const page = record3(value, "the open items");
+  if (!Array.isArray(page.items) || page.items.length > limit) {
+    throw new Error("the open items are not a page");
+  }
+  const total = page.total;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+    throw new Error("the open items have no total");
+  }
+  const items = page.items.map((value2) => {
+    const item = record3(value2, "an open item");
+    const number = itemNumber(item.number);
+    if (number === void 0 || typeof item.title !== "string") {
+      throw new Error("an open item has no number or title");
+    }
+    return {
+      number,
+      title: item.title.slice(0, 200),
+      ...typeof item.branch === "string" && item.branch.length <= 255 && { branch: item.branch },
+      ...typeof item.author === "string" && { author: item.author.slice(0, 64) },
+      ...item.draft === true && { draft: true }
+    };
+  });
+  return {
+    items,
+    total,
+    ...typeof page.asOf === "string" && Number.isFinite(Date.parse(page.asOf)) && { asOf: page.asOf },
+    ...typeof page.note === "string" && { note: page.note.slice(0, 200) }
+  };
+}
+__name(headItems, "headItems");
+function headBranch(value) {
+  const answer = record3(value, "the issue's branch");
+  if (typeof answer.type !== "string" || !/^[a-z]{1,16}$/.test(answer.type)) {
+    throw new Error("the issue's branch has no type");
+  }
+  const slug = typeof answer.slug === "string" && answer.slug.length <= 30 && /^[a-z0-9]+(-[a-z0-9]+){0,4}$/.test(answer.slug) ? answer.slug : void 0;
+  return {
+    type: answer.type,
+    ...slug !== void 0 && { slug },
+    ...typeof answer.title === "string" && { title: answer.title.slice(0, 200) }
+  };
+}
+__name(headBranch, "headBranch");
+function listNote(error) {
+  if (error instanceof ChannelError && (error.code === "no-head" || error.code === "unknown-method")) {
+    return "The bot's GitHub extension does not list these here: type the number";
+  }
+  return `No list now (${error.message.slice(0, 120)}): type the number`;
+}
+__name(listNote, "listNote");
 async function resolved(dir) {
   try {
     return await realpath2(dir);
@@ -23590,15 +24013,15 @@ var GithubWorktrees = class {
         {
           id: "issue",
           label: "Issue",
-          about: "a new branch for an issue",
-          takes: "text",
+          about: "a new branch for an open issue",
+          takes: "list",
           typed: { ask: "Type the issue's number", placeholder: "292" }
         },
         {
           id: "pr",
           label: "Pull request",
           about: "the pull request's branch",
-          takes: "text",
+          takes: "list",
           typed: { ask: "Type the pull request's number", placeholder: "301" }
         },
         {
@@ -23622,7 +24045,7 @@ var GithubWorktrees = class {
     const offset = Number.isSafeInteger(page.offset) && page.offset > 0 ? page.offset : 0;
     const limit = Number.isSafeInteger(page.limit) ? Math.min(Math.max(page.limit, 1), 20) : 8;
     if (option === "issue" || option === "pr") {
-      return { items: [], more: false, total: 0, note: "No list here yet: type the number" };
+      return this.#openItems(option, offset, limit);
     }
     if (option !== "existing") {
       return { items: [], more: false, total: 0 };
@@ -23640,6 +24063,79 @@ var GithubWorktrees = class {
       });
     }
     return { items, more: offset + limit < linked.length, total: linked.length };
+  }
+  /** A page of the repository's open issues or pull requests, from the switchboard part. */
+  async #openItems(kind, offset, limit) {
+    const repo = await this.#repo();
+    const head = this.#deps.head;
+    if (repo === void 0 || head === void 0) {
+      return {
+        items: [],
+        more: false,
+        total: 0,
+        note: "No list from this runner's bot: type the number"
+      };
+    }
+    let page;
+    try {
+      page = headItems(await head.call("open-items", { repo, kind, offset, limit }), limit);
+    } catch (error) {
+      return { items: [], more: false, total: 0, note: listNote(error) };
+    }
+    const entries = kind === "pr" ? await this.#worktrees().catch(() => void 0) ?? [] : [];
+    const items = [];
+    for (const item of page.items) {
+      const there = item.branch === void 0 ? void 0 : entries.find((entry) => entry.branch === item.branch);
+      const who = there === void 0 ? void 0 : await this.#busyIn(there.path);
+      const detail = [
+        item.draft === true ? "draft" : void 0,
+        item.author === void 0 ? void 0 : `by ${item.author}`,
+        there === void 0 ? void 0 : `worktree here: ${path14.basename(there.path)}`
+      ].filter((part) => part !== void 0).join(", ");
+      items.push({
+        id: String(item.number),
+        label: `#${item.number} ${item.title}`.slice(0, 64),
+        ...detail !== "" && { detail: detail.slice(0, 200) },
+        ...who !== void 0 && { unavailable: `in use by ${who}` }
+      });
+    }
+    return {
+      items,
+      more: offset + items.length < page.total,
+      total: page.total,
+      ...page.asOf !== void 0 && { asOf: page.asOf },
+      ...page.note !== void 0 && { note: page.note }
+    };
+  }
+  /**
+   * An issue's branch from the template: the type and slug from the
+   * switchboard part (`issue-branch`), else `feat` and no slug.
+   */
+  async #issueBranch(number) {
+    const repo = await this.#repo();
+    let made = { type: "feat" };
+    if (repo !== void 0 && this.#deps.head !== void 0) {
+      try {
+        made = headBranch(
+          await this.#deps.head.call("issue-branch", { repo, number }, { timeoutMs: 15e3 })
+        );
+      } catch (error) {
+        this.#deps.log.debug(
+          "worktree.issue-branch",
+          "the issue's branch is made without its slug",
+          {
+            number,
+            error: error.message.slice(0, 160)
+          }
+        );
+      }
+    }
+    const branch = issueBranch(this.#deps.config.branch, {
+      type: made.type,
+      number,
+      ...made.slug !== void 0 && { slug: made.slug }
+    });
+    return { branch, ...made.title !== void 0 && { title: made.title } };
   }
   async resolve(option, input) {
     const value = (input.id ?? input.text ?? "").trim();
@@ -23667,15 +24163,13 @@ var GithubWorktrees = class {
           if (number === void 0) {
             return { error: "type the issue's number" };
           }
-          const branch = await checkBranch(
-            this.#deps.git,
-            this.#checkout,
-            issueBranch(this.#deps.config.branch, { type: "feat", number })
-          );
+          const made = input.edit === void 0 || input.edit.trim() === "" ? await this.#issueBranch(number) : { branch: input.edit.trim() };
+          const branch = await checkBranch(this.#deps.git, this.#checkout, made.branch);
           const there = await this.#branchWorktree(branch);
+          const about = "title" in made && made.title !== void 0 ? ` (${made.title})` : "";
           return {
             spec: { option: "issue", number, branch },
-            summary: there === void 0 ? `a new worktree for issue #${number}, on ${branch}` : `the worktree ${there.path}, where ${branch} for issue #${number} is checked out`,
+            summary: there === void 0 ? `a new worktree for issue #${number}${about}, on ${branch}` : `the worktree ${there.path}, where ${branch} for issue #${number} is checked out`,
             suggestName: `issue-${number}`,
             edit: {
               label: "Branch",
@@ -23784,7 +24278,7 @@ var GithubWorktrees = class {
           base
         );
       case "issue": {
-        const branch = wanted.branch ?? issueBranch(this.#deps.config.branch, { type: "feat", number: wanted.number });
+        const branch = wanted.branch ?? (await this.#issueBranch(wanted.number)).branch;
         return this.#onBranch(top, dir, await checkBranch(this.#deps.git, top, branch), base);
       }
       case "pr":
@@ -23960,14 +24454,14 @@ var GithubWorktrees = class {
     return { kind: "root", path: folder };
   }
 };
-function suggest(text3) {
-  const name = slugOf(text3);
+function suggest(text4) {
+  const name = slugOf(text4);
   return name === void 0 ? void 0 : { suggestName: name };
 }
 __name(suggest, "suggest");
 
 // extensions/github/runner.ts
-var GITHUB_RUNNER_VERSION = 1;
+var GITHUB_RUNNER_VERSION = 2;
 var KEYS2 = ["repo", "checkout", "branch", "bot"];
 function parseGithubRunnerSection(section, place, home = homedir4()) {
   const fail = /* @__PURE__ */ __name((message) => {
@@ -23985,20 +24479,20 @@ function parseGithubRunnerSection(section, place, home = homedir4()) {
       fail(`unknown key ${key} (known: ${KEYS2.join(", ")})`);
     }
   }
-  const text3 = /* @__PURE__ */ __name((key) => {
+  const text4 = /* @__PURE__ */ __name((key) => {
     const value = raw[key];
     if (value === void 0 || value === null) {
       return void 0;
     }
     return typeof value === "string" && value !== "" ? value : fail(`${key} must be a text`);
   }, "text");
-  const repo = text3("repo");
+  const repo = text4("repo");
   if (repo !== void 0 && !REPO.test(repo)) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
-  const checkoutText = text3("checkout");
+  const checkoutText = text4("checkout");
   const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path15.join(home, checkoutText.slice(1)) : path15.resolve(place.baseDir ?? process.cwd(), checkoutText);
-  const branch = text3("branch") ?? DEFAULT_BRANCH_TEMPLATE;
+  const branch = text4("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
   }
@@ -24010,7 +24504,7 @@ function parseGithubRunnerSection(section, place, home = homedir4()) {
       fail(`branch "${branch}" does not make a branch name (it makes "${sample}")`);
     }
   }
-  const bot = text3("bot");
+  const bot = text4("bot");
   if (bot !== void 0 && !/^[A-Za-z0-9_-]{1,64}$/.test(bot)) {
     fail(`bot must be a bot's name, not "${bot}"`);
   }
@@ -24027,13 +24521,22 @@ var runner_default = defineRunnerExtension({
   version: GITHUB_RUNNER_VERSION,
   parseConfig: /* @__PURE__ */ __name((section, place) => parseGithubRunnerSection(section, place), "parseConfig"),
   activate: /* @__PURE__ */ __name((sdk) => {
+    const bot = sdk.config.bot;
+    const reachable = bot === void 0 || bot === sdk.runner.bot;
+    if (!reachable) {
+      sdk.log.warn(
+        "github.bot",
+        `bot names ${bot}, but this runner's links go to ${sdk.runner.bot}: issues and pull requests are taken by number`
+      );
+    }
     sdk.folders.provide(
       new GithubWorktrees({
         config: sdk.config,
         runner: sdk.runner,
         busy: sdk.busy,
         git: runGit,
-        log: sdk.log
+        log: sdk.log,
+        ...reachable && { head: sdk.head }
       })
     );
   }, "activate")
@@ -24107,8 +24610,8 @@ __name(pluginCli, "pluginCli");
 import { execFile as execFile6 } from "node:child_process";
 import { readdir as readdir3, readFile as readFile10 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
-function shellQuote(text3) {
-  return `'${text3.replace(/'/g, `'"'"'`)}'`;
+function shellQuote(text4) {
+  return `'${text4.replace(/'/g, `'"'"'`)}'`;
 }
 __name(shellQuote, "shellQuote");
 function descendants(procs, root) {
@@ -24244,12 +24747,12 @@ async function killTool(deps, claudePid, command) {
   return { kind: "killed", processes: targets.size, forced: left.length > 0 };
 }
 __name(killTool, "killTool");
-function parseProcStat(text3) {
-  const end = text3.lastIndexOf(")");
+function parseProcStat(text4) {
+  const end = text4.lastIndexOf(")");
   if (end === -1) {
     return void 0;
   }
-  const fields = text3.slice(end + 1).trim().split(/\s+/);
+  const fields = text4.slice(end + 1).trim().split(/\s+/);
   const ppid = Number(fields[1]);
   const pgid = Number(fields[2]);
   if (!Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) {
@@ -24258,9 +24761,9 @@ function parseProcStat(text3) {
   return { ppid, pgid };
 }
 __name(parseProcStat, "parseProcStat");
-function parsePsList(text3) {
+function parsePsList(text4) {
   const out = [];
-  for (const line of text3.split("\n")) {
+  for (const line of text4.split("\n")) {
     const fields = line.trim().split(/\s+/);
     if (fields.length < 3) {
       continue;
@@ -24432,8 +24935,8 @@ function claudeArgs(options, resume) {
   ];
 }
 __name(claudeArgs, "claudeArgs");
-function userMessage(text3) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text3 } });
+function userMessage(text4) {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text4 } });
 }
 __name(userMessage, "userMessage");
 function rolesEnv(roles) {
@@ -24459,13 +24962,13 @@ function parseOutputLine(line) {
   if (typeof value !== "object" || value === null) {
     return { type: "unparsed" };
   }
-  const record3 = value;
-  const type = typeof record3.type === "string" ? record3.type : "unknown";
+  const record4 = value;
+  const type = typeof record4.type === "string" ? record4.type : "unknown";
   return {
     type,
-    ...typeof record3.subtype === "string" && { subtype: record3.subtype },
-    ...typeof record3.session_id === "string" && { sessionId: record3.session_id },
-    record: record3
+    ...typeof record4.subtype === "string" && { subtype: record4.subtype },
+    ...typeof record4.session_id === "string" && { sessionId: record4.session_id },
+    record: record4
   };
 }
 __name(parseOutputLine, "parseOutputLine");
@@ -24688,10 +25191,10 @@ var TOP_KEYS = [
   "commands",
   "extensions"
 ];
-function parseRunnerConfig(text3, file, home) {
+function parseRunnerConfig(text4, file, home) {
   let raw;
   try {
-    raw = (0, import_yaml6.parse)(text3);
+    raw = (0, import_yaml6.parse)(text4);
   } catch (error) {
     throw new RunnerConfigError(`${file}: not valid YAML: ${error.message}`);
   }
@@ -24958,15 +25461,15 @@ __name(parseRunnerConfig, "parseRunnerConfig");
 function findRunnerConfig(given, launchDir, home, read) {
   if (given !== void 0) {
     const file2 = resolvePlace(given, launchDir, home);
-    const text4 = read(file2);
-    if (text4 === void 0) {
+    const text5 = read(file2);
+    if (text5 === void 0) {
       throw new RunnerConfigError(`--config: there is no ${file2}`);
     }
-    return parseRunnerConfig(text4, file2, home);
+    return parseRunnerConfig(text5, file2, home);
   }
   const file = path16.join(launchDir, DEFAULT_RUNNER_CONFIG);
-  const text3 = read(file);
-  return text3 === void 0 ? void 0 : parseRunnerConfig(text3, file, home);
+  const text4 = read(file);
+  return text4 === void 0 ? void 0 : parseRunnerConfig(text4, file, home);
 }
 __name(findRunnerConfig, "findRunnerConfig");
 function effectiveRun(run4, config, launchDir) {
@@ -25392,23 +25895,152 @@ function relayCommandFor(bot, command) {
   return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
 }
 __name(relayCommandFor, "relayCommandFor");
-async function writeNewConfig(file, text3) {
+async function writeNewConfig(file, text4) {
   await mkdir4(path17.dirname(file), { recursive: true, mode: 448 });
   const handle = await open6(file, "wx", 384);
   try {
     await handle.writeFile(
       `# Written by teleclaude join: a bot whose switchboard another OS user runs.
-${text3}`
+${text4}`
     );
   } finally {
     await handle.close();
   }
 }
 __name(writeNewConfig, "writeNewConfig");
-function indent(text3) {
-  return text3.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
+function indent(text4) {
+  return text4.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
 }
 __name(indent, "indent");
+
+// src/runner/spawn-query.ts
+var OFFER_MS = 8e3;
+function withTimeout(promise, ms, what) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms);
+      timer.unref?.();
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+__name(withTimeout, "withTimeout");
+function offerOf(extension, kind, offer) {
+  return {
+    extension,
+    kind,
+    label: clip(offer.label, MAX_CHOICE_LABEL),
+    about: clip(offer.about, MAX_CHOICE_TEXT),
+    ...offer.default === true && { default: true },
+    ...offer.scope !== void 0 && { scope: clip(offer.scope, MAX_CHOICE_TEXT) },
+    options: offer.options.slice(0, MAX_FOLDER_OPTIONS).map((option) => ({
+      id: option.id,
+      label: clip(option.label, MAX_CHOICE_LABEL),
+      about: clip(option.about, MAX_CHOICE_TEXT),
+      takes: option.takes,
+      ...option.typed !== void 0 && {
+        typed: {
+          ask: clip(option.typed.ask, MAX_CHOICE_TEXT),
+          placeholder: clip(option.typed.placeholder, MAX_CHOICE_LABEL)
+        }
+      }
+    }))
+  };
+}
+__name(offerOf, "offerOf");
+function pageOf(page, limit) {
+  const items = page.items.slice(0, limit).map(
+    (item) => ({
+      id: item.id,
+      label: clip(item.label, MAX_CHOICE_LABEL),
+      ...item.detail !== void 0 && { detail: clip(item.detail, MAX_CHOICE_TEXT) },
+      ...item.unavailable !== void 0 && {
+        unavailable: clip(item.unavailable, MAX_CHOICE_TEXT)
+      },
+      ...item.path !== void 0 && { path: item.path }
+    })
+  );
+  return {
+    items,
+    more: page.more || page.items.length > limit,
+    ...page.total !== void 0 && { total: page.total },
+    ...page.asOf !== void 0 && { asOf: page.asOf },
+    ...page.note !== void 0 && { note: clip(page.note, MAX_CHOICE_TEXT) }
+  };
+}
+__name(pageOf, "pageOf");
+function resolvedOf(resolved2) {
+  if ("error" in resolved2) {
+    return { error: clip(resolved2.error || "that can't be picked", MAX_CHOICE_TEXT) };
+  }
+  const size = jsonSize(resolved2.spec ?? null);
+  if (resolved2.spec === void 0 || size === void 0 || size > MAX_FOLDER_SPEC) {
+    return { error: "the folder's spec is not JSON of up to 4 KB" };
+  }
+  return {
+    spec: resolved2.spec,
+    summary: clip(resolved2.summary, MAX_CHOICE_TEXT),
+    ...resolved2.suggestName !== void 0 && {
+      suggestName: clip(resolved2.suggestName, MAX_CHOICE_LABEL)
+    },
+    ...resolved2.edit !== void 0 && {
+      edit: {
+        label: clip(resolved2.edit.label, MAX_CHOICE_LABEL),
+        value: clip(resolved2.edit.value, MAX_CHOICE_TEXT),
+        ask: clip(resolved2.edit.ask, MAX_CHOICE_TEXT),
+        placeholder: clip(resolved2.edit.placeholder, MAX_CHOICE_LABEL)
+      }
+    }
+  };
+}
+__name(resolvedOf, "resolvedOf");
+async function answerSpawnQuery(deps, value) {
+  const query = parseSpawnQuery(value);
+  if (query.what === "options") {
+    const offers = await Promise.all(
+      deps.providers().map(async ([extension, provider2]) => {
+        try {
+          const offer = await withTimeout(provider2.offer(), OFFER_MS, `${extension}'s offer`);
+          return offer === void 0 ? void 0 : offerOf(extension, provider2.kind, offer);
+        } catch (error) {
+          deps.log(`extension ${extension}: its folder offer failed: ${error.message}`);
+          return void 0;
+        }
+      })
+    );
+    const options = {
+      folder: deps.folder,
+      root: deps.root,
+      lifetime: deps.lifetime,
+      roles: [...deps.roles],
+      model: deps.model,
+      models: deps.models(),
+      kinds: offers.filter((offer) => offer !== void 0).slice(0, MAX_FOLDER_KINDS)
+    };
+    return options;
+  }
+  const provider = deps.providers().find(
+    ([extension, candidate]) => extension === query.extension && candidate.kind === query.kind
+  )?.[1];
+  if (provider === void 0) {
+    throw new Error(`this runner has no ${query.extension} extension offering ${query.kind}`);
+  }
+  if (query.what === "list") {
+    return pageOf(
+      await provider.list(query.option, { offset: query.offset, limit: query.limit }),
+      query.limit
+    );
+  }
+  return resolvedOf(
+    await provider.resolve(query.option, {
+      ...query.id !== void 0 && { id: query.id },
+      ...query.text !== void 0 && { text: query.text },
+      ...query.edit !== void 0 && { edit: query.edit }
+    })
+  );
+}
+__name(answerSpawnQuery, "answerSpawnQuery");
 
 // src/runner/spawns.ts
 import path18 from "node:path";
@@ -25563,14 +26195,14 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
   };
 }
 __name(prepareSpawn, "prepareSpawn");
-async function revival(record3, files, folders = NO_SPAWN_FOLDERS) {
-  if (record3.lifetime === "persistent") {
+async function revival(record4, files, folders = NO_SPAWN_FOLDERS) {
+  if (record4.lifetime === "persistent") {
     return { kind: "revive" };
   }
-  if (!record3.created) {
+  if (!record4.created) {
     return { kind: "drop" };
   }
-  const extension = record3.extension;
+  const extension = record4.extension;
   if (extension !== void 0) {
     const provider = folders.provider(extension.name);
     if (provider === void 0) {
@@ -25581,15 +26213,15 @@ async function revival(record3, files, folders = NO_SPAWN_FOLDERS) {
     }
     return judged(await provider.state(extension.kept), () => provider.remove(extension.kept));
   }
-  const state = await files.folderState(record3.cwd);
+  const state = await files.folderState(record4.cwd);
   if (state !== "bare") {
-    return judged(state, () => files.remove(record3.cwd));
+    return judged(state, () => files.remove(record4.cwd));
   }
-  const claim = await folders.claim(record3.cwd);
+  const claim = await folders.claim(record4.cwd);
   if (claim === void 0) {
     return { kind: "keep", why: "nothing tells it clean (no extension claims it)" };
   }
-  return judged(await claim.provider.state(claim.kept), () => files.remove(record3.cwd));
+  return judged(await claim.provider.state(claim.kept), () => files.remove(record4.cwd));
 }
 __name(revival, "revival");
 function judged(state, remove) {
@@ -25786,7 +26418,7 @@ __name(stallSettings, "stallSettings");
 function stateFile(cwd, spawned) {
   const key = projectKey(
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
-    (text3) => createHash3("sha256").update(text3).digest("hex")
+    (text4) => createHash3("sha256").update(text4).digest("hex")
   );
   return path20.join(homedir5(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
@@ -25858,13 +26490,13 @@ var StateFile = class {
         this.#data[key] = value;
       }
     }
-    const text3 = `${JSON.stringify(
+    const text4 = `${JSON.stringify(
       { ...this.#data, project: this.#cwd, updatedAt: (/* @__PURE__ */ new Date()).toISOString() },
       null,
       2
     )}
 `;
-    this.#writing = this.#writing.then(() => this.#write(text3)).catch((error) => {
+    this.#writing = this.#writing.then(() => this.#write(text4)).catch((error) => {
       log(`writing ${this.#file} failed: ${error.message}`);
     });
     return this.#writing;
@@ -25873,10 +26505,10 @@ var StateFile = class {
   flushed() {
     return this.#writing;
   }
-  async #write(text3) {
+  async #write(text4) {
     await mkdir5(path20.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
-    await writeFile3(temp, text3, { mode: 384 });
+    await writeFile3(temp, text4, { mode: 384 });
     await rename5(temp, this.#file);
   }
 };
@@ -26061,6 +26693,17 @@ async function runRunner(run4) {
     busy.set(session, await resolvedFolder(folder));
     busyChanged();
   }, "markBusy");
+  const partChannel = new RunnerPartChannel({
+    sender: /* @__PURE__ */ __name(() => {
+      const linked = [sessions.get(name), ...sessions.values()].find((session) => session?.link.linked) ?? void 0;
+      const link = linked?.link;
+      return link === void 0 ? void 0 : {
+        call: /* @__PURE__ */ __name((extension, method, input, timeoutMs) => link.partCall(extension, method, input, timeoutMs), "call"),
+        emit: /* @__PURE__ */ __name((extension, event, data) => link.partEmit(extension, event, data), "emit")
+      };
+    }, "sender"),
+    log
+  });
   const extensions = await RunnerExtensions.start({
     parts: RUNNER_PARTS,
     sections: effective.extensions,
@@ -26069,9 +26712,11 @@ async function runRunner(run4) {
       folder: cwd,
       root: effective.spawn.root,
       host: hostname2(),
-      user: userInfo2().username
+      user: userInfo2().username,
+      bot: target.bot.name
     },
     busy: /* @__PURE__ */ __name(() => busy.entries(), "busy"),
+    channel: partChannel,
     log,
     debug
   });
@@ -26082,21 +26727,21 @@ async function runRunner(run4) {
   };
   let records = spawnRecordsOf(saved.spawns);
   const keepRecords = /* @__PURE__ */ __name(() => state.update({ spawns: records.length === 0 ? void 0 : records }), "keepRecords");
-  const startSpawn = /* @__PURE__ */ __name(async (record3, first) => {
-    await adoptLegacyStateFile(stateFile(record3.cwd, record3.name)).catch(() => false);
-    const spawnState = new StateFile(stateFile(record3.cwd, record3.name), record3.cwd);
-    const prefixed = /* @__PURE__ */ __name((line) => log(`[${record3.name}] ${line}`), "prefixed");
-    const provider = record3.provider ?? effective.provider ?? "anthropic";
-    const plans = provider === "codex" ? void 0 : plansFor(custody, record3.name, record3.plans);
-    const env = await spawnEnv(provider, record3.model);
-    await markBusy(record3.name, record3.cwd);
+  const startSpawn = /* @__PURE__ */ __name(async (record4, first) => {
+    await adoptLegacyStateFile(stateFile(record4.cwd, record4.name)).catch(() => false);
+    const spawnState = new StateFile(stateFile(record4.cwd, record4.name), record4.cwd);
+    const prefixed = /* @__PURE__ */ __name((line) => log(`[${record4.name}] ${line}`), "prefixed");
+    const provider = record4.provider ?? effective.provider ?? "anthropic";
+    const plans = provider === "codex" ? void 0 : plansFor(custody, record4.name, record4.plans);
+    const env = await spawnEnv(provider, record4.model);
+    await markBusy(record4.name, record4.cwd);
     const running = startSession(common, {
-      name: record3.name,
-      cwd: record3.cwd,
-      roles: record3.roles ?? roles,
+      name: record4.name,
+      cwd: record4.cwd,
+      roles: record4.roles ?? roles,
       provider,
       ...env !== void 0 && { env },
-      ...record3.model !== void 0 && { model: record3.model },
+      ...record4.model !== void 0 && { model: record4.model },
       ...plans !== void 0 && { plans },
       state: spawnState,
       saved: await spawnState.load(),
@@ -26105,7 +26750,7 @@ async function runRunner(run4) {
       },
       ...first !== void 0 && { first }
     });
-    sessions.set(record3.name, running);
+    sessions.set(record4.name, running);
   }, "startSpawn");
   let spawning = Promise.resolve();
   const takeSpawn = /* @__PURE__ */ __name((from) => (event) => {
@@ -26129,28 +26774,28 @@ async function runRunner(run4) {
       const prepared = await prepareSpawn(
         spec,
         { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
-        /* @__PURE__ */ new Set([...sessions.keys(), ...records.map((record4) => record4.name)]),
+        /* @__PURE__ */ new Set([...sessions.keys(), ...records.map((record5) => record5.name)]),
         spawnFiles,
         /* @__PURE__ */ new Date(),
         spawnFolders
       );
       const plans = provider === "codex" ? void 0 : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
-      const record3 = {
+      const record4 = {
         ...prepared.record,
         ...plans !== void 0 && { plans },
         ...provider !== own2 && { provider }
       };
-      records.push(record3);
+      records.push(record4);
       await keepRecords();
-      await startSpawn(record3, prepared.message);
+      await startSpawn(record4, prepared.message);
       log(
-        `the owner spawned ${record3.name} (${record3.lifetime}) in ${record3.cwd}${record3.label === void 0 ? "" : ` (${record3.label})`}`
+        `the owner spawned ${record4.name} (${record4.lifetime}) in ${record4.cwd}${record4.label === void 0 ? "" : ` (${record4.label})`}`
       );
       return {
-        name: record3.name,
-        folder: record3.cwd,
-        lifetime: record3.lifetime,
-        ...record3.label !== void 0 && { label: record3.label }
+        name: record4.name,
+        folder: record4.cwd,
+        lifetime: record4.lifetime,
+        ...record4.label !== void 0 && { label: record4.label }
       };
     });
     spawning = next.catch(() => void 0);
@@ -26192,6 +26837,24 @@ async function runRunner(run4) {
     }, "ended"),
     spawnProtocol: SPAWN_PROTOCOL,
     extensions: /* @__PURE__ */ __name(() => extensions.list(), "extensions"),
+    onPartCall: /* @__PURE__ */ __name((event) => partChannel.onCall(event), "onPartCall"),
+    onPartEvent: /* @__PURE__ */ __name((event) => partChannel.onEvent(event), "onPartEvent"),
+    onSpawnQuery: /* @__PURE__ */ __name((event) => answerSpawnQuery(
+      {
+        providers: /* @__PURE__ */ __name(() => extensions.providers(), "providers"),
+        folder: cwd,
+        root: effective.spawn.root,
+        lifetime: effective.spawn.lifetime,
+        roles,
+        model: {
+          ...effective.model !== void 0 && { name: effective.model },
+          provider: effective.provider ?? "anthropic"
+        },
+        models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
+        log
+      },
+      event.query
+    ), "onSpawnQuery"),
     busy: /* @__PURE__ */ __name(() => busy.report(), "busy"),
     onBusy: /* @__PURE__ */ __name((folders) => busy.setOthers(folders), "onBusy"),
     models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
@@ -26229,7 +26892,7 @@ async function runRunner(run4) {
     codex = new CodexSignIn({
       health: /* @__PURE__ */ __name(() => proxyHealth(deps, proxyPaths(deps.home)), "health"),
       signIn: /* @__PURE__ */ __name((onCode) => signInCodex(deps, { onCode }, controller.signal), "signIn"),
-      send: /* @__PURE__ */ __name((text3, options) => own.link.send(text3, options), "send"),
+      send: /* @__PURE__ */ __name((text4, options) => own.link.send(text4, options), "send"),
       log
     });
     void codex.check();
@@ -26241,27 +26904,27 @@ async function runRunner(run4) {
     });
   }
   const revived = [];
-  for (const record3 of records) {
-    const what = await revival(record3, spawnFiles, spawnFolders).catch(
+  for (const record4 of records) {
+    const what = await revival(record4, spawnFiles, spawnFolders).catch(
       (error) => ({ kind: "keep", why: error.message })
     );
     if (what.kind === "revive") {
-      log(`reviving spawn ${record3.name} in ${record3.cwd}`);
-      revived.push(record3);
-      await startSpawn(record3).catch(
-        (error) => log(`spawn ${record3.name} can't start now: ${error.message}`)
+      log(`reviving spawn ${record4.name} in ${record4.cwd}`);
+      revived.push(record4);
+      await startSpawn(record4).catch(
+        (error) => log(`spawn ${record4.name} can't start now: ${error.message}`)
       );
       continue;
     }
     if (what.kind === "remove") {
-      log(`transient spawn ${record3.name} ended; removing its folder ${record3.cwd}`);
+      log(`transient spawn ${record4.name} ended; removing its folder ${record4.cwd}`);
       await what.remove().catch(
-        (error) => log(`removing ${record3.cwd} failed: ${error.message}`)
+        (error) => log(`removing ${record4.cwd} failed: ${error.message}`)
       );
     } else if (what.kind === "keep") {
-      log(`transient spawn ${record3.name} ended; its folder ${record3.cwd} stays: ${what.why}`);
+      log(`transient spawn ${record4.name} ended; its folder ${record4.cwd} stays: ${what.why}`);
     }
-    await rm8(stateFile(record3.cwd, record3.name), { force: true }).catch(() => void 0);
+    await rm8(stateFile(record4.cwd, record4.name), { force: true }).catch(() => void 0);
   }
   if (revived.length !== records.length) {
     records = revived;
@@ -26354,6 +27017,9 @@ function startSession(common, spec) {
       harness: true,
       spawnProtocol: common.spawnProtocol,
       extensions: common.extensions,
+      onPartCall: common.onPartCall,
+      onPartEvent: common.onPartEvent,
+      onSpawnQuery: common.onSpawnQuery,
       busy: common.busy,
       onBusy: common.onBusy,
       models: common.models
@@ -26431,7 +27097,7 @@ function startSession(common, spec) {
     debug,
     hooks: {
       started: /* @__PURE__ */ __name((write, info) => talk.attach(write, info), "started"),
-      output: /* @__PURE__ */ __name((record3) => talk.onOutput(record3), "output"),
+      output: /* @__PURE__ */ __name((record4) => talk.onOutput(record4), "output"),
       session: /* @__PURE__ */ __name((sessionId) => link.setSession(sessionId), "session"),
       exited: /* @__PURE__ */ __name(() => talk.detach(), "exited"),
       stopping: /* @__PURE__ */ __name(() => talk.hold(), "stopping")
@@ -26652,9 +27318,9 @@ function serviceDeps() {
         return false;
       }
     }, "exists"),
-    writeFile: /* @__PURE__ */ __name(async (file, text3) => {
+    writeFile: /* @__PURE__ */ __name(async (file, text4) => {
       await mkdir5(path20.dirname(file), { recursive: true });
-      await writeFile3(file, text3, { mode: 420 });
+      await writeFile3(file, text4, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
       await mkdir5(dir, { recursive: true });
@@ -26697,7 +27363,7 @@ function serviceDeps() {
     }, "loadConfig"),
     ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
     setUpCodex: /* @__PURE__ */ __name((dryRun) => setUpCodex(proxyDeps(), dryRun), "setUpCodex"),
-    out: /* @__PURE__ */ __name((text3) => process.stdout.write(text3), "out"),
+    out: /* @__PURE__ */ __name((text4) => process.stdout.write(text4), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
   };
@@ -26758,9 +27424,9 @@ function proxyDeps() {
       await writeFile3(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
     }, "download"),
     sha256: /* @__PURE__ */ __name(async (file) => createHash3("sha256").update(await readFile11(file)).digest("hex"), "sha256"),
-    writePrivate: /* @__PURE__ */ __name(async (file, text3) => {
+    writePrivate: /* @__PURE__ */ __name(async (file, text4) => {
       await mkdir5(path20.dirname(file), { recursive: true, mode: 448 });
-      await writeFile3(file, text3, { mode: 384 });
+      await writeFile3(file, text4, { mode: 384 });
       await chmod6(file, 384);
     }, "writePrivate"),
     makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
@@ -26822,8 +27488,8 @@ async function tailLines(file, lines) {
     const length = Math.min(size, 64 * 1024);
     const buffer = Buffer.alloc(length);
     await handle.read(buffer, 0, length, size - length);
-    const text3 = buffer.toString("utf8").replace(/\n$/, "");
-    const all = text3.split("\n");
+    const text4 = buffer.toString("utf8").replace(/\n$/, "");
+    const all = text4.split("\n");
     return (length < size ? all.slice(1) : all).slice(-lines);
   } finally {
     await handle.close();
@@ -26843,7 +27509,7 @@ function credentialDeps() {
       }
       return Buffer.concat(chunks).toString("utf8");
     }, "readStdin"),
-    out: /* @__PURE__ */ __name((text3) => process.stdout.write(text3), "out"),
+    out: /* @__PURE__ */ __name((text4) => process.stdout.write(text4), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err"),
     ask: /* @__PURE__ */ __name((bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input), "ask")
