@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { PLAN_NAME } from "./custody.js";
 import { MAX_SOCKET_PATH, runtimeDir } from "./paths.js";
 import type { InstructionsSource } from "./roles.js";
 
@@ -10,9 +11,11 @@ import type { InstructionsSource } from "./roles.js";
  * says what its sessions may reach. The switchboard enforces the profile on
  * every request of a sandbox link (src/switchboard/sandbox-policy.ts).
  *
- * Every key the design names is parsed here; step 1 enforces the ones about
- * the link (chats, talks-to, repos, github-app, owner-terminal, front-desk),
- * and keeps the rest (plan, model, models, digest, apps) for later steps.
+ * Every key the design names is parsed here. The switchboard enforces the ones
+ * about the link (chats, talks-to, repos, github-app, owner-terminal,
+ * front-desk), and tells the profile's runner the ones about its sessions
+ * (per, repos, plan, model, models, container); digest and apps are for later
+ * steps.
  */
 
 /** One session per creator, or one shared by everyone the profile serves. */
@@ -55,11 +58,17 @@ export interface SandboxProfile {
   ownerTerminal: boolean;
   /** Hosts the bot's front desk (and has no creators). */
   frontDesk: boolean;
-  /** The owner's custody plan its sessions use (step 2). */
+  /**
+   * Its runner runs in a container (`container: true`), which is the boundary: its
+   * sessions run without permission prompts. Otherwise the harness's own sandbox is on,
+   * and prompts go to the owner.
+   */
+  container: boolean;
+  /** The owner's custody plan its sessions use. */
   plan?: string;
-  /** The model its sessions start on (step 2). */
+  /** The model its sessions start on. */
   model?: string;
-  /** The models its sessions may be spawned on or switched to (step 2). */
+  /** The models its sessions may be spawned on or switched to. */
   models?: SandboxModels;
   digest?: SandboxDigest;
   apps?: SandboxApps;
@@ -109,6 +118,7 @@ const PROFILE_KEYS = [
   "talks-to",
   "owner-terminal",
   "front-desk",
+  "container",
   "plan",
   "model",
   "models",
@@ -279,9 +289,17 @@ function parseProfile(
   });
   const instructions = help.instructions(profile, where);
   const githubApp = text(profile["github-app"], `${where}.github-app`, help, APP_NAME);
-  const plan = text(profile.plan, `${where}.plan`, help);
+  const plan = text(profile.plan, `${where}.plan`, help, PLAN_NAME);
   const model = text(profile.model, `${where}.model`, help, MODEL_PATTERN);
   const frontDesk = flag(profile["front-desk"], `${where}.front-desk`, help);
+  const models =
+    profile.models === undefined || profile.models === null
+      ? undefined
+      : parseModels(profile.models, `${where}.models`, help);
+  if (models !== undefined && model === undefined) {
+    // Its runner never picks a model for it: the harness's default may be outside the list.
+    help.fail(`${where}: models needs model, the one its sessions start on`);
+  }
   return {
     name,
     // The front desk is one session, whoever it serves.
@@ -293,10 +311,10 @@ function parseProfile(
     talksTo: profile["talks-to"] === undefined ? [name] : [...new Set(talksTo)],
     ownerTerminal: flag(profile["owner-terminal"], `${where}.owner-terminal`, help),
     frontDesk,
+    container: flag(profile.container, `${where}.container`, help),
     ...(plan !== undefined && { plan }),
     ...(model !== undefined && { model }),
-    ...(profile.models !== undefined &&
-      profile.models !== null && { models: parseModels(profile.models, `${where}.models`, help) }),
+    ...(models !== undefined && { models }),
     ...(profile.digest !== undefined &&
       profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) }),
     ...(profile.apps !== undefined &&

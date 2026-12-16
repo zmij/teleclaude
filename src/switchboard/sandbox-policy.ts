@@ -1,5 +1,6 @@
-import type { Request, SessionSendTarget } from "../shared/protocol.js";
+import type { Request, SandboxRunnerProfile, SessionSendTarget } from "../shared/protocol.js";
 import {
+  creatorsOf,
   type SandboxesConfig,
   type SandboxProfile,
   sandboxChats,
@@ -147,12 +148,15 @@ const RULES: { [K in Request["type"]]: Rule } = {
   commands: refuse("commands add to the bot's menu: the owner's"),
   "extension-command": refuse("extension commands are the owner's"),
   widget: refuse("widgets are not for sandbox sessions yet"),
-  // No spawns, and no runner on a sandbox link until its sandbox mode (step 2).
+  // No spawns. The profile's runner (teleclaude run --sandbox) runs its sessions through
+  // sandbox-runner alone, which the switchboard checks against the profile; it takes no
+  // terminal in the owner's chat, so none of the runner's owner-chat requests.
   spawn: refuse("a sandbox session spawns nothing"),
   "spawn-answer": refuse("a sandbox link hosts no spawns"),
   "spawn-models": refuse("a sandbox link hosts no spawns"),
   "busy-folders": refuse("a sandbox link hosts no spawns"),
-  runner: refuse("the runner's sandbox mode comes later; a sandbox link takes no runner topic"),
+  "sandbox-runner": allow,
+  runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),
   "runner-status": refuse("a sandbox link takes no runner topic"),
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),
@@ -381,6 +385,30 @@ function accessWithin(asked: unknown, allowed: { users: number[]; chats: number[
     users.every((user) => allowed.users.includes(user)) &&
     chats.every((chat) => allowed.chats.includes(chat))
   );
+}
+
+/** What a profile's runner is told when it claims the profile: nothing secret, no chats. */
+export function sandboxRunnerProfile(
+  bot: string,
+  config: SandboxesConfig,
+  profile: SandboxProfile,
+): SandboxRunnerProfile {
+  return {
+    bot,
+    profile: profile.name,
+    per: profile.per,
+    frontDesk: profile.frontDesk,
+    container: profile.container,
+    repos: [...profile.repos],
+    creators: creatorsOf(config, profile.name).map((creator) => ({
+      id: creator.id,
+      name: creator.name,
+      repos: [...creator.repos],
+    })),
+    ...(profile.model !== undefined && { model: profile.model }),
+    ...(profile.models !== undefined && { models: profile.models }),
+    ...(profile.plan !== undefined && { plan: profile.plan }),
+  };
 }
 
 /** Decides a sandbox link's request. */
