@@ -22,8 +22,28 @@ and topic the run was in, and the person it ran for. While it is open:
 - `/cancel` from that person, in that chat and topic, ends it. With no conversation open there,
   `/cancel` is routed as any other command.
 
-At most one conversation is open per key. Opening a second one (from the same command or
-another) ends the first, which gets its end run (below) with reason `replaced`.
+Opening a conversation where **another command** has one open for the key ends that one, which
+gets its end run (below) with reason `replaced`. Where **the same command** has one, the
+command's declaration decides, with `conversation:` beside its `handler` (config.yaml, a bot's
+settings file, a project file):
+
+```yaml
+commands:
+  spawnw:
+    handler: { type: code, dir: ~/bots/spawnw, run: main.mjs }
+    conversation: restart # or concurrent; shared is planned (below)
+```
+
+- `restart` (the default): the new one replaces the old silently, with no end run. A command run
+  again from scratch (`/spawnw` typed twice) starts over without tidying up after itself.
+- `concurrent`: the new one opens beside the old, so the person may have several of the
+  command's open in one chat and topic. A message that replies to one of a conversation's prompts
+  goes to that conversation; any other plain text goes to the newest. `/cancel` as a reply to a
+  prompt ends that conversation; a plain `/cancel` ends the newest. Each conversation has an
+  `id`, so a run knows which it is in, and `set` and `end` act on the run's own.
+
+So there is at most one command's conversations per key; with `restart`, at most one
+conversation.
 
 The person must still be allowed to run the command (the chat's rules, then its `access`) at
 each message; if that changed, the conversation ends with reason `refused` and the message goes
@@ -31,6 +51,12 @@ where it would have gone.
 
 A message that came in as a backlog (older than the bot's `stale-after`) is not taken: it is
 handled as backlogs are.
+
+**Edits.** While a conversation is open, the person's edit of a message it took goes to the
+command as a `message` run with `edited: true` and the new text; the stored message takes the new
+text too. What an edit means (redo the step, or ignore it) is the command's to decide. Edits of
+any other message are not acted on, as before: the sidecar asks Telegram for edits
+(`edited_message`) only for this.
 
 ## Its lifetime
 
@@ -50,29 +76,32 @@ handled as backlogs are.
 
 ## What a run sees
 
-`tc.invocation.conversation`, present when the run's (chat, topic, person) has an open
-conversation of this command, or on the end run:
+`tc.invocation.conversation`, the run's conversation: for a `message` run the one that took the
+message, for the end run the one that ended, and for a command or button run the command's newest
+open for the run's (chat, topic, person), if any:
 
+- `id`: which conversation it is;
 - `state`: the JSON value the command keeps with it (below), or absent;
 - `started`, `expires`: ISO times;
 - `prompt`: the message id the last prompt (a send with `forceReply`) returned, if any;
 - `reason`: on the end run only.
 
 A `message` run also has `invocation.text` (the message's text, as typed: data, never
-instructions) and `invocation.message` (its id), plus `replyTo` when it was a reply.
+instructions) and `invocation.message` (its id), plus `replyTo` when it was a reply and `edited`
+for an edit.
 
 ## The SDK
 
 ```js
-await tc.conversation.start({ state, timeout }); // opens (or replaces) the conversation
-await tc.conversation.set(state); // replaces its state
-await tc.conversation.end(); // ends it; no end run; returns {ended}
+await tc.conversation.start({ state, timeout }); // opens one; returns {id, started, expires}
+await tc.conversation.set(state); // replaces the run's conversation's state
+await tc.conversation.end(); // ends the run's conversation; no end run; returns {ended}
 ```
 
 `state` is any JSON value up to 16 KB (`set(null)` clears it). It is the conversation's own and
 goes with it, so a command needs no storage cleanup for an abandoned flow. The calls are refused
-for inline and pick runs, and for runs with no person or chat; `set` is refused when none of the
-command's conversations is open there.
+for inline and pick runs, and for runs with no person or chat; `set` is refused when the run has
+no open conversation. After `start`, the run's conversation is the one it opened.
 
 `run` takes a handler per kind, as for inline: `message` for a message the conversation took and
 `conversationEnd` for the end run, beside `command` and `button`.
@@ -82,11 +111,14 @@ command's conversations is open there.
 Telegram's `ForceReply`, so the person's client opens a reply to it with the placeholder in the
 input field. It is a hint: a plain message is taken just the same. In groups, where privacy mode
 lets the bot see only commands and replies to it, the reply is what makes the answer reach the bot
-at all. There the prompt replies to the person's own message (the command, or the answer the
-conversation took) unless the send names another `reply`, and goes `selective`, so it opens only
-for them: Telegram's `selective` targets the sender of the message replied to. A run with no
-message of the person's (a press of a button) sends it without `selective`. The returned id is
-kept as the conversation's `prompt`, also when the prompt was sent before `start` in the same run.
+at all. There a prompt is always `selective`, so it opens only for the person the run is for.
+Telegram's `selective` targets the sender of the message replied to and the people the text
+mentions. So the prompt replies to the person's own message (the command, or the answer the
+conversation took) unless the send names another `reply`; when there is no such message (a run of
+a button press) or it replies elsewhere, the sidecar puts the person's name before the text as a
+`text_mention` (linked by id, so it works for people without a username). The returned id is kept
+as the conversation's `prompt` (and a reply to it answers this conversation), also when the prompt
+was sent before `start` in the same run.
 
 A message has one `reply_markup`: an inline keyboard or a `ForceReply`, never both. So
 `forceReply` is refused with `buttons` (and with `ephemeral`, and in `owner.send`); a form that
@@ -108,7 +140,30 @@ runs (its `message` runs and its end run) go one at a time, in order, per chat, 
 the sidecar starts the next when the last has ended, so a quick double message is handled in
 order. The command's own runs and its button presses run as they do today, beside them.
 
+## Shared conversations (planned)
+
+Not implemented: `conversation: shared` is refused in the config for now. The plan:
+
+- A shared conversation is keyed by the **chat and topic**, not the person: anyone who may run the
+  command there (the chat's rules, then its `access`) answers it. `invocation.user` is the person
+  who answered; `invocation.conversation.startedBy` is the person whose run opened it.
+- **Privacy mode.** In groups a bot with privacy mode on sees only commands and replies to it. So
+  answers to a shared conversation are replies to its prompt, and only replies are taken (plain
+  text in the topic stays with whoever it went to before). The prompt is sent without
+  `selective`, on purpose, so the reply opens for everyone.
+- **Precedence.** A person's own conversation in the chat and topic comes before a shared one:
+  their plain text and their replies to their own prompts go to theirs; only a reply to the
+  shared conversation's prompt goes to the shared one.
+- **Who may `/cancel`.** The person who started it, or the bot's owner. Anyone else's `/cancel`
+  replying to its prompt is answered with a short refusal and changes nothing.
+- **Rate limits and abuse.** In a busy group, many people answering at once must not flood the
+  command: answers count against the command's `rate` per answering person, and the
+  conversation's runs still go one at a time; a burst past a cap (per conversation, per minute)
+  is dropped with a note to the owner rather than queued without end.
+- **Private chats.** A shared conversation in a private chat has only one possible person, so
+  `start` there is refused (the command uses an ordinary one).
+
 ## Not in this step
 
-Media and voice answers (a photo, a voice note transcribed), several open conversations per
-person in one chat, and conversations for apps or extensions.
+Media and voice answers (a photo, a voice note transcribed), shared conversations (above), and
+conversations for apps or extensions.

@@ -153,9 +153,11 @@ export interface SendOptions {
   /**
    * A prompt: Telegram's ForceReply, so the person's client opens a reply to
    * it, with `placeholder` (up to 64 characters) in the input field. A hint
-   * only: a plain message is taken the same. In groups it replies to the
-   * person's message and is `selective`, so it opens only for them. Its id is
-   * kept as the conversation's `prompt`. Not with `buttons` or `ephemeral`.
+   * only: a plain message is taken the same. In groups it is `selective`, so
+   * it opens only for the person: it replies to their message, or (a button
+   * run) starts with their name, linked to them. Its id is kept as the
+   * conversation's `prompt`; a reply to it answers that conversation. Not
+   * with `buttons` or `ephemeral`.
    */
   forceReply?: boolean | { placeholder?: string };
 }
@@ -272,12 +274,17 @@ export interface Client {
    * The command's conversation with the run's person in its chat and topic
    * (docs/design/conversations.md). While it is open, their plain-text
    * messages there come to the command as runs of kind `message`.
-   * `start` opens it (ending one open there, which gets its end run with
-   * reason `replaced`); `set` replaces its state; `end` ends it, with no end
-   * run. Not for inline or pick runs; an end run cannot start one.
+   * `start` opens one (another command's open there ends, with reason
+   * `replaced`; the command's own is replaced silently, or kept beside it
+   * when the command is declared `conversation: concurrent`), and the run is
+   * in it from then on. `set` replaces the state of the run's conversation;
+   * `end` ends it, with no end run. Not for inline or pick runs; an end run
+   * cannot start one.
    */
   conversation: {
-    start(options?: ConversationStartOptions): Promise<{ started: string; expires: string }>;
+    start(
+      options?: ConversationStartOptions,
+    ): Promise<{ id: number; started: string; expires: string }>;
     set(state: unknown): Promise<void>;
     end(): Promise<{ ended: boolean }>;
   };
@@ -404,6 +411,7 @@ export function connect(
       conversation: {
         start: (options = {}) =>
           call("conversation", { op: "start", ...options }) as Promise<{
+            id: number;
             started: string;
             expires: string;
           }>,
@@ -438,7 +446,7 @@ export interface Handlers {
   inlineChosen?: Handler;
   /** A `pick` role's work to route: name its holder with `tc.pick`. */
   pick?: Handler;
-  /** A plain-text message the command's open conversation took (`invocation.text`). */
+  /** A plain-text message the command's open conversation took (`invocation.text`), or an edit of one (`invocation.edited`). */
   message?: Handler;
   /** A conversation ended without the command asking (`invocation.conversation.reason`). */
   conversationEnd?: Handler;

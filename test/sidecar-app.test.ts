@@ -434,7 +434,10 @@ class FakeTelegram implements TelegramPort {
     onBoost?: (update: BoostUpdate) => Promise<void>,
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
     onInline?: (update: InlineUpdate) => Promise<void>,
+    _onGenerationStopped?: unknown,
+    onEdited?: (message: TgMessage) => Promise<void>,
   ) {
+    this.#onEdited = onEdited;
     this.#onInline = onInline;
     this.#onUnrecognised = onUnrecognised;
     this.#onBoost = onBoost;
@@ -520,6 +523,13 @@ class FakeTelegram implements TelegramPort {
 
   receive(message: TgMessage) {
     return this.#onMessage?.(message);
+  }
+
+  #onEdited: ((message: TgMessage) => Promise<void>) | undefined;
+
+  /** An edited message, as Telegram sends it (edited_message). */
+  edit(message: TgMessage) {
+    return this.#onEdited?.(message);
   }
 
   fail(end: PollingEnd) {
@@ -3043,20 +3053,24 @@ lines.on("line", async (line) => {
   if (inv !== undefined) { waiting.get(message.id)?.(message); return; }
   inv = message;
   await null;
-  if (inv.kind === "command") {
-    await call("conversation", { op: "start", state: { step: 1 } });
-    await call("send", { text: inv.command + ": name?", forceReply: { placeholder: "a name" } });
+  const tagOf = (c) => (c && c.state && c.state.tag ? " in " + c.state.tag : "");
+  if (inv.kind === "command" && inv.args === "button") {
+    await call("send", { text: "press it", buttons: [[{ text: "Go", label: "go" }]] });
+  } else if (inv.kind === "command" || inv.kind === "button") {
+    await call("conversation", { op: "start", state: { step: 1, tag: inv.args || undefined } });
+    const what = inv.kind === "button" ? "pressed" : inv.command;
+    await call("send", { text: what + ": name?" + (inv.args ? " " + inv.args : ""), forceReply: { placeholder: "a name" } });
   } else if (inv.kind === "message") {
     const c = inv.conversation;
-    await call("send", { text: "got " + inv.text + " step " + c.state.step + " prompt " + (c.prompt !== undefined) });
+    await call("send", { text: "got " + inv.text + " step " + c.state.step + " prompt " + (c.prompt !== undefined) + tagOf(c) + (inv.edited ? " (edited)" : "") });
     if (inv.text === "done") {
       await call("conversation", { op: "end" });
     } else {
-      await call("conversation", { op: "set", state: { step: c.state.step + 1 } });
+      await call("conversation", { op: "set", state: { ...c.state, step: c.state.step + 1 } });
     }
   } else if (inv.kind === "conversation-end") {
     const again = await call("conversation", { op: "start" });
-    await call("send", { text: inv.command + " ended " + inv.conversation.reason + " (" + again.error + ")" });
+    await call("send", { text: inv.command + tagOf(inv.conversation).replace(" in ", " ") + " ended " + inv.conversation.reason + " (" + again.error + ")" });
   }
   lines.close();
 });
@@ -3084,6 +3098,13 @@ lines.on("line", async (line) => {
               ...bot.commands,
               ["ask", { description: "Ask", code: codeSpec(handlerDir, access) }],
               ["ask2", { description: "Ask again", code: codeSpec(handlerDir) }],
+              [
+                "multi",
+                {
+                  description: "Ask several",
+                  code: { ...codeSpec(handlerDir), conversation: "concurrent" as const },
+                },
+              ],
             ]),
           },
           telegram,
@@ -3224,22 +3245,158 @@ lines.on("line", async (line) => {
         expect(messagesTo(events)).toEqual([]);
       });
 
+      /** The id of the bot's message with this text (the store's audit trail). */
+      const sentId = (text: string): number => {
+        const row = sentRows().find((one) => (one as { text: string }).text === text) as
+          | { message_id: number }
+          | undefined;
+        return row?.message_id ?? 0;
+      };
+      const replyingTo = (message: TgMessage, to: number): TgMessage => ({
+        ...message,
+        reply_to_message: { message_id: to, date: 1_700_000_000, chat: message.chat },
+      });
+
+      it("restarts the command's own conversation silently on a second /ask", async () => {
+        await restartWithAsk();
+        await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
+        await sentText("ask: name?");
+        await telegram.receive(dm(OWNER, "Tom"));
+        await sentText("got Tom step 1 prompt true");
+        const prompts = telegram.sent.filter((one) => one.text === "ask: name?").length;
+        await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
+        await vi.waitFor(() =>
+          expect(telegram.sent.filter((one) => one.text === "ask: name?")).toHaveLength(
+            prompts + 1,
+          ),
+        );
+        await telegram.receive(dm(OWNER, "Jerry"));
+        await sentText("got Jerry step 1 prompt true");
+        expect(telegram.sent.some((one) => one.text.includes("ended"))).toBe(false);
+        expect(
+          store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER }),
+        ).toHaveLength(1);
+      });
+
+      it("keeps several of a concurrent command: by the prompt replied to, else the newest", async () => {
+        await restartWithAsk();
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(dm(OWNER, ""), "/multi one"));
+        await sentText("multi: name? one");
+        await telegram.receive(cmd(dm(OWNER, ""), "/multi two"));
+        await sentText("multi: name? two");
+        const first = sentId("multi: name? one");
+        expect(first).toBeGreaterThan(0);
+
+        await telegram.receive(dm(OWNER, "plain"));
+        await sentText("got plain step 1 prompt true in two");
+        await telegram.receive(replyingTo(dm(OWNER, "answer"), first));
+        await sentText("got answer step 1 prompt true in one");
+        await telegram.receive(replyingTo(dm(OWNER, "again"), first));
+        await sentText("got again step 2 prompt true in one");
+
+        // /cancel as a reply ends that one; a plain /cancel the newest.
+        await telegram.receive(replyingTo(cmd(dm(OWNER, ""), "/cancel"), first));
+        await sentText(
+          "multi one ended cancelled (a conversation's end run cannot start another one there)",
+        );
+        await telegram.receive(dm(OWNER, "still two"));
+        await sentText("got still two step 2 prompt true in two");
+        await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
+        await sentText(
+          "multi two ended cancelled (a conversation's end run cannot start another one there)",
+        );
+        await telegram.receive(dm(OWNER, "to the session"));
+        await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
+      });
+
+      it("a prompt from a press in a group mentions the person, selectively", async () => {
+        await restartWithAsk();
+        await telegram.receive(cmd(inGroup(FRIEND, ""), "/ask button"));
+        await sentText("press it");
+        const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data = telegram.keyboards
+          .get(messageId)
+          ?.inline_keyboard.flat()
+          .find((button) => button.text === "Go")?.callback_data;
+        await telegram.press({
+          id: "cb-go",
+          from: { id: FRIEND, first_name: `user${FRIEND}` },
+          message: { message_id: messageId, chat: { id: GROUP } },
+          data: data ?? "",
+        });
+        const text = `user${FRIEND}, pressed: name?`;
+        await sentText(text);
+        const index = telegram.sent.findIndex((one) => one.text === text);
+        expect(telegram.sent[index]).toEqual({
+          chatId: GROUP,
+          text,
+          forceReply: { placeholder: "a name", selective: true },
+        });
+        expect(telegram.formatting[index]?.entities).toEqual([
+          { type: "text_mention", offset: 0, length: `user${FRIEND}`.length, user: { id: FRIEND } },
+        ]);
+        await telegram.receive(inGroup(FRIEND, "Garfield", false));
+        await sentText("got Garfield step 1 prompt true");
+      });
+
+      it("hands an edit of a message it took to the command, edited", async () => {
+        await restartWithAsk();
+        const events = await attachedSession("a");
+        const before = dm(OWNER, "for the session");
+        await telegram.receive(before);
+        await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
+        await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
+        await sentText("ask: name?");
+        const answer = dm(OWNER, "Whiskers");
+        await telegram.receive(answer);
+        await sentText("got Whiskers step 1 prompt true");
+        await telegram.edit({ ...answer, text: "Whiskas" });
+        await sentText("got Whiskas step 2 prompt true (edited)");
+        const history = store.history({
+          chatId: OWNER,
+          range: { kind: "last", count: 20 },
+          limit: 20,
+        });
+        expect(history.messages.find((one) => one.id === answer.message_id)).toMatchObject({
+          text: "Whiskas",
+          edited: true,
+          command: "ask",
+        });
+        // An edit of a message it did not take goes nowhere, as before.
+        const count = telegram.sent.length;
+        await telegram.edit({ ...before, text: "edited for the session" });
+        await telegram.receive(dm(OWNER, "done"));
+        await sentText("got done step 3 prompt true");
+        // Once it ended, an edit of its message goes nowhere either.
+        await telegram.edit({ ...answer, text: "Whiskers again" });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(telegram.sent.slice(count).map((one) => one.text)).toEqual([
+          "got done step 3 prompt true",
+        ]);
+        expect(messagesTo(events)).toHaveLength(1);
+      });
+
       it("ends a conversation that expired while the sidecar was down (timeout)", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
         await sentText("ask: name?");
-        const open = store.conversations.get({ chatId: OWNER, threadId: undefined, userId: OWNER });
+        const [open] = store.conversations.at({
+          chatId: OWNER,
+          threadId: undefined,
+          userId: OWNER,
+        });
         expect(open).toMatchObject({ command: "ask", state: { step: 1 }, timeoutMs: 600_000 });
         if (open !== undefined) {
-          store.conversations.put({ ...open, expiresAt: Date.now() - 1 });
+          store.conversations.update({ ...open, expiresAt: Date.now() - 1 });
         }
         await restartWithAsk();
         await sentText(
           "ask ended timeout (a conversation's end run cannot start another one there)",
         );
-        expect(store.conversations.get({ chatId: OWNER, threadId: undefined, userId: OWNER })).toBe(
-          undefined,
-        );
+        expect(
+          store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER }),
+        ).toEqual([]);
       });
     });
   });

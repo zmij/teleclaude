@@ -743,7 +743,7 @@ describe("CodeCommands", () => {
         await call("send", { text: started.result.expires });
       `);
       await commands.run("ask", command, call(), target());
-      expect(conversations.of("ask", key)).toMatchObject({
+      expect(conversations.newestOf("ask", key)).toMatchObject({
         state: { step: 2 },
         prompt: 101,
         chatType: "group",
@@ -783,15 +783,47 @@ describe("CodeCommands", () => {
         {
           ...call(),
           kind: "conversation-end",
-          conversation: { started: "", expires: "", reason: "timeout" },
+          conversation: { id: 1, started: "", expires: "", reason: "timeout" },
         },
-        target(),
+        { ...target(), conversation: 1 },
         { system: true },
       );
       expect(sent.at(-1)?.text).toBe(
         "conversation-end timeout: a conversation's end run cannot start another one there",
       );
-      expect(conversations.get(key)).toBeUndefined();
+      expect(conversations.at(key)).toEqual([]);
+    });
+
+    it("acts on the run's own conversation, and opens several for a concurrent command", async () => {
+      const opener = await spec(`
+        const opened = await call("conversation", { op: "start", state: inv.args });
+        await call("send", { text: "Q " + inv.args, forceReply: true });
+        await call("send", { text: "opened " + opened.result.id });
+      `);
+      const concurrent = { ...(await spec("")), conversation: "concurrent" as const };
+      const opening = { ...concurrent, handler: opener.handler };
+      await commands.run("ask", opening, { ...call(), args: "a" }, target());
+      await commands.run("ask", opening, { ...call(), args: "b" }, target());
+      const [a, b] = conversations.at(key);
+      expect([a?.state, a?.prompt, b?.state, b?.prompt]).toEqual(["a", 101, "b", 103]);
+      // A message run of the first: set and end act on it, not on the newest.
+      const answer = await spec(`
+        await call("conversation", { op: "set", state: "a2" });
+        const ended = await call("conversation", { op: "end" });
+        await call("send", { text: "ended " + ended.result.ended });
+      `);
+      await commands.run(
+        "ask",
+        { ...concurrent, handler: answer.handler },
+        { ...call(), kind: "message", text: "x" },
+        { ...target(), conversation: a?.id ?? 0 },
+      );
+      expect(conversations.at(key).map((one) => one.state)).toEqual(["b"]);
+      expect(endings).toEqual([]);
+      // Without concurrent, a second start restarts the command's own silently.
+      await commands.run("ask", opener, { ...call(), args: "c" }, target());
+      expect(conversations.at(key).map((one) => one.state)).toEqual(["c"]);
+      expect(endings).toEqual([]);
     });
 
     it("an end run goes even past the command's access and rate", async () => {
@@ -815,14 +847,22 @@ describe("CodeCommands", () => {
       expect(sent[0]?.options).toEqual({ forceReply: {} });
       await commands.run("ask", prompt, call(), target());
       expect(sent[1]?.options).toEqual({ replyTo: 55, forceReply: { selective: true } });
-      // A press has no message of the person's to reply to: not selective.
+      // A press has no message of the person's to reply to: it mentions them instead.
       await commands.run(
         "ask",
         prompt,
-        { ...call(), kind: "button", button: { label: "go", text: "Go" } },
+        {
+          ...call(),
+          kind: "button",
+          button: { label: "go", text: "Go" },
+          user: { id: FRIEND, name: "Ann", access: "group" },
+        },
         target(),
       );
-      expect(sent[2]?.options).toEqual({ forceReply: {} });
+      expect(sent[2]?.options).toEqual({
+        forceReply: { selective: true },
+        mention: { userId: FRIEND, name: "Ann" },
+      });
     });
 
     it("refuses forceReply with buttons, ephemeral, to the owner, or in an inline run", async () => {

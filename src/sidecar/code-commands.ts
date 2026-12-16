@@ -48,7 +48,7 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
-import type { ConversationKey, Conversations } from "./conversations.js";
+import type { Conversation, ConversationKey, Conversations } from "./conversations.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -75,6 +75,8 @@ export interface RunTarget {
   pick?: PickSlot;
   /** The last prompt (a send with forceReply) the run sent, kept by a conversation it opens later. */
   prompt?: number;
+  /** The conversation the run is in (by id): a message or end run's, or one it opened. */
+  conversation?: number;
 }
 
 /** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
@@ -132,6 +134,8 @@ export interface CodeCommandsHost {
        * reply, with the placeholder; `selective` in groups, with replyTo.
        */
       forceReply?: { placeholder?: string; selective?: boolean };
+      /** A mention of the person put before the text (a prompt in a group with no message of theirs to reply to). */
+      mention?: { userId: number; name: string };
     },
   ): Promise<{ messages: number[]; ephemeral?: number[]; note?: string }>;
   edit(
@@ -776,7 +780,7 @@ export class CodeCommands {
       case "send":
         return this.#send(name, invocation, target, args);
       case "conversation":
-        return this.#conversation(name, invocation, target, args);
+        return this.#conversation(name, spec, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -924,6 +928,7 @@ export class CodeCommands {
     // A prompt in a group opens only for the person the run is for: Telegram's
     // `selective` names the sender of the message it replies to, so it replies
     // to theirs (the command, or the answer it took) unless told otherwise.
+    // With no message of theirs to reply to (a press), the prompt mentions them.
     const personal = personalMessageOf(invocation);
     const group = invocation.chat !== undefined && invocation.chat.type !== "private";
     if (
@@ -934,8 +939,14 @@ export class CodeCommands {
     ) {
       reply.replyTo = personal;
     }
-    const selective =
-      forceReply !== undefined && group && reply.replyTo === personal && personal !== undefined;
+    const selective = forceReply !== undefined && group;
+    const mention =
+      selective && (personal === undefined || reply.replyTo !== personal)
+        ? {
+            userId: target.userId,
+            name: invocation.user.name ?? invocation.user.username ?? "you",
+          }
+        : undefined;
     const sent = await this.#replying(where, target, reply.replyTo, (replyTo) =>
       this.#deps.host.send(where, text, {
         ...formatOf(args),
@@ -950,17 +961,35 @@ export class CodeCommands {
             ...(selective && { selective: true }),
           },
         }),
+        ...(mention !== undefined && { mention }),
       }),
     );
     const promptId = forceReply === undefined ? undefined : sent.result.messages.at(-1);
     if (promptId !== undefined) {
       target.prompt = promptId;
-      const key = conversationKeyOf(target);
-      if (key !== undefined) {
-        this.#deps.conversations?.prompt(name, key, promptId);
+      const open = this.#runConversation(name, target);
+      if (open !== undefined) {
+        this.#deps.conversations?.prompt(open.id, promptId);
       }
     }
     return withWhere(sent.result, choice, sent.note);
+  }
+
+  /**
+   * The run's conversation: the one it is in (a message or end run, or one it
+   * opened), else the command's newest with the run's person here.
+   */
+  #runConversation(name: string, target: RunTarget): Conversation | undefined {
+    const conversations = this.#deps.conversations;
+    if (conversations === undefined) {
+      return undefined;
+    }
+    if (target.conversation !== undefined) {
+      const own = conversations.byId(target.conversation);
+      return own?.command === name ? own : undefined;
+    }
+    const key = conversationKeyOf(target);
+    return key === undefined ? undefined : conversations.newestOf(name, key);
   }
 
   /**
@@ -971,6 +1000,7 @@ export class CodeCommands {
    */
   #conversation(
     name: string,
+    spec: CodeCommandSpec,
     invocation: Invocation,
     target: RunTarget,
     args: Record<string, unknown>,
@@ -1015,8 +1045,12 @@ export class CodeCommands {
           ...(state !== undefined && { state }),
           timeoutMs: timeout * 1000,
           ...(target.prompt !== undefined && { prompt: target.prompt }),
+          ...(spec.conversation !== undefined && { mode: spec.conversation }),
         });
+        // The run's conversation is the one it opened from here on.
+        target.conversation = opened.id;
         return {
+          id: opened.id,
           started: new Date(opened.startedAt).toISOString(),
           expires: new Date(opened.expiresAt).toISOString(),
         };
@@ -1025,13 +1059,16 @@ export class CodeCommands {
         if (!("state" in args)) {
           throw new CallError("give state (any JSON value)");
         }
-        if (!conversations.set(name, key, stateOf(args))) {
+        const open = this.#runConversation(name, target);
+        if (open === undefined || !conversations.set(open.id, stateOf(args))) {
           throw new CallError(`no conversation of /${name} is open here`);
         }
         return {};
       }
-      case "end":
-        return { ended: conversations.end(name, key) };
+      case "end": {
+        const open = this.#runConversation(name, target);
+        return { ended: open !== undefined && conversations.end(open.id) };
+      }
       default:
         throw new CallError("op must be start, set or end");
     }

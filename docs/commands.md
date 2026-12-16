@@ -27,6 +27,7 @@ commands:
     access: access # optional: access (default), owner, or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
+    conversation: restart # optional: restart (default) or concurrent, see Conversations
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
@@ -48,13 +49,16 @@ commands:
   as they are.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
-  `access`, `limits` and `inline` are read only on a command with a `handler`; other commands
+  `access`, `limits`, `inline` and `conversation` are read only on a command with a `handler`; other commands
   (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone.
 - `limits`:
   - `rate`: runs per person per command, such as `6/min` or `1/s` (default `10/min`);
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
     gets SIGTERM, and SIGKILL 2 s later;
   - `storage-bytes`: the command's storage, up to `100MiB` (default `5MiB`).
+- `conversation`: what a second `conversation.start` does where the command already has one open
+  for the same person, chat and topic: `restart` (the default) replaces it silently, `concurrent`
+  opens another beside it. See [Conversations](#conversations).
 - A command with a `handler` can't also have a `response`, `photo` or `app`, and `/start` can't
   have one.
 - At most 8 runs go at once across the bot. People who hit a limit are told so.
@@ -101,8 +105,9 @@ of standard error go to the sidecar's log when a run fails.
 - `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`);
 - `button`: `label` and `text`, for a press;
 - `text`: what the person typed, for a `message` run;
-- `conversation`: the command's open conversation with this person here (`state`, `started`,
-  `expires`, `prompt`), and on the end run also its `reason`; see [Conversations](#conversations);
+- `edited`: `true` on a `message` run for an edit of a message the conversation took;
+- `conversation`: the run's conversation (`id`, `state`, `started`, `expires`, `prompt`), and on
+  the end run also its `reason`; see [Conversations](#conversations);
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
   `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
@@ -190,14 +195,22 @@ await run({
 });
 ```
 
-- `conversation.start({state, timeout})` opens it, and returns `{started, expires}`. `state` is
-  any JSON value up to 16 KB, kept with the conversation and handed to each of its runs as
+- `conversation.start({state, timeout})` opens it, and returns `{id, started, expires}`. `state`
+  is any JSON value up to 16 KB, kept with the conversation and handed to each of its runs as
   `tc.invocation.conversation.state`; `timeout` is how long it may stay idle, in seconds (10 to
-  86400, default 600). One conversation is open per chat, topic and person: opening another
-  there, from this command or another, ends the first.
-- `conversation.set(state)` replaces its state (`null` clears it); it fails when none of the
-  command's conversations is open there.
-- `conversation.end()` ends it, with no end run; it returns `{ended}`.
+  86400, default 600). Opening one where another command has a conversation with the person ends
+  that one (reason `replaced`). Where this command already has one, the command's `conversation`
+  setting decides: `restart` (the default) replaces it silently, with no end run; `concurrent`
+  opens another beside it (see below).
+- `conversation.set(state)` replaces the state of the run's conversation (`null` clears it); it
+  fails when there is none.
+- `conversation.end()` ends the run's conversation, with no end run; it returns `{ended}`.
+- The run's conversation is the one it is in (`tc.invocation.conversation.id`): the one a
+  `message` or end run is for, or the one the run opened. A command or button run is in the
+  command's newest with the person there.
+- **Edits.** When the person edits a message the conversation took, while it is open, the command
+  runs again with kind `message`, the new `text` and `edited: true`; what that means is the
+  command's to decide. Edits of other messages are not acted on.
 - Each message it takes, the command itself and a press of its buttons (by that person, there)
   restart the idle clock.
 - When it ends without the command asking (the person sent `/cancel`, it was idle past its
@@ -211,14 +224,20 @@ await run({
   They count against the command's `rate`.
 - Not taken: media, forwarded messages, messages from a backlog, and other people's messages.
 
+**Several at once.** A command declared `conversation: concurrent` may keep several conversations
+open with one person in one chat and topic (say, one per session it asks about). An answer that
+replies to one of their prompts goes to that conversation; any other plain text goes to the newest.
+`/cancel` as a reply to a prompt ends that conversation; a plain `/cancel` ends the newest. Each run
+knows which it is in by `tc.invocation.conversation.id`.
+
 **Prompts.** `send(text, {forceReply: true})` (or `{forceReply: {placeholder}}`, up to 64
 characters) sends Telegram's ForceReply: the person's client opens a reply to the message, with
 the placeholder in the input field. It is only a hint (a plain message is taken the same), but in
 groups it matters: with privacy mode on, the bot sees only commands and replies to it, so the
-reply is what brings the answer to the bot at all. In a group the prompt replies to the person's
-own message (the command, or the answer just taken) and opens only for them (`selective`); a
-button run, which has no message of the person's, sends it without `selective`, so it opens for
-anyone there. The prompt's id is kept as `conversation.prompt`. A message carries buttons or a
+reply is what brings the answer to the bot at all. In a group a prompt always opens only for the
+person (`selective`): it replies to their own message (the command, or the answer just taken),
+and when there is none (a button run) or the send replies elsewhere, it starts with their name,
+linked to them, which Telegram's `selective` takes as well. The prompt's id is kept as `conversation.prompt`. A message carries buttons or a
 ForceReply, not both, so `forceReply` fails with `buttons` (and with `ephemeral`): put Skip and
 Cancel buttons on a message of their own.
 

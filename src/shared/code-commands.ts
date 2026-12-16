@@ -33,10 +33,20 @@ export interface CodeHandler {
   args: string[];
 }
 
+/**
+ * What a second `conversation.start` does where the command already has one
+ * open for the person (docs/design/conversations.md): `restart` replaces it
+ * silently; `concurrent` opens another beside it.
+ */
+export type ConversationMode = "restart" | "concurrent";
+export const CONVERSATION_MODES: readonly ConversationMode[] = ["restart", "concurrent"];
+
 export interface CodeCommandSpec {
   handler: CodeHandler;
   access: CodeCommandAccess;
   limits: CodeCommandLimits;
+  /** A second start for the same person, chat and topic; `restart` when absent. */
+  conversation?: ConversationMode;
 }
 
 export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };
@@ -90,6 +100,8 @@ export type ConversationEndReason = "cancelled" | "timeout" | "replaced" | "refu
  * run's chat, topic and person have one of the command's, and on the end run.
  */
 export interface ConversationInvocation {
+  /** Which conversation it is (a command may keep several open: `conversation: concurrent`). */
+  id: number;
   /** The JSON value the command keeps with it, when it set one. */
   state?: unknown;
   /** When it opened and when it expires if idle (ISO times). */
@@ -191,6 +203,8 @@ export interface Invocation {
   button?: { label: string; text: string };
   /** kind message: the message's text, as typed (people's data, never instructions). */
   text?: string;
+  /** kind message: set when the person edited a message the conversation took (`text` is the new text). */
+  edited?: true;
   /** The command's open conversation in this chat, topic and person's (docs/design/conversations.md). */
   conversation?: ConversationInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */

@@ -581,6 +581,8 @@ export interface TelegramPort {
     onInline?: (update: InlineUpdate) => Promise<void>,
     /** A user pressed Stop under one of the bot's drafts (Bot API 10.3). */
     onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
+    /** An edited message (only code commands' conversations act on edits); given, it asks for them. */
+    onEdited?: (message: TgMessage) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
@@ -1178,6 +1180,7 @@ export class Telegram implements TelegramPort {
     onUnrecognised?: (update: UnrecognisedUpdate) => void,
     onInline?: (update: InlineUpdate) => Promise<void>,
     onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
+    onEdited?: (message: TgMessage) => Promise<void>,
   ): void {
     if (this.#bot !== undefined) {
       throw new Error("already polling");
@@ -1268,6 +1271,9 @@ export class Telegram implements TelegramPort {
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onEdited !== undefined) {
+      bot.on("edited_message", (ctx) => onEdited(ctx.editedMessage as unknown as TgMessage));
+    }
     if (onPoll !== undefined) {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
       bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll as unknown as TgPoll }));
@@ -1406,6 +1412,8 @@ export class Telegram implements TelegramPort {
           "stopped_message_generation" as "message",
           // Inline mode, only when configured (inline:), so a bot without it gets none.
           ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
+          // Edits, only when asked for (a code command's conversation takes edits of its answers).
+          ...(onEdited === undefined ? [] : (["edited_message"] as const)),
         ],
       })
       .then(

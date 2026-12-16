@@ -1267,6 +1267,19 @@ export class MessageStore {
       .run(KEEP_FOREVER, chatId, messageId);
   }
 
+  /**
+   * A person's edit of a message a code command's conversation took
+   * (docs/design/conversations.md): the new text, marked edited.
+   */
+  recordConversationEdit(chatId: number, messageId: number, text: string, at = Date.now()): void {
+    this.#db
+      .prepare(
+        `UPDATE messages SET text = ?, edited_at = ?
+         WHERE chat_id = ? AND message_id = ? AND action = 'conversation'`,
+      )
+      .run(text, at, chatId, messageId);
+  }
+
   /** The status message's new text after an edit (no edit history: it changes often). */
   updateStatusText(row: number, text: string, at = Date.now()): void {
     this.#db.prepare("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?").run(text, at, row);

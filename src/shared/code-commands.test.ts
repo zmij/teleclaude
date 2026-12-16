@@ -34,8 +34,29 @@ describe("commands handled by code in the config", () => {
     expect(parse({ handler })?.inline).toBeUndefined();
     expect(() => parse({ handler, inline: "Kitty!" })).toThrow(/inline must be true/);
     expect(() => parse({ response: "x", inline: true })).toThrow(
-      /access, limits and inline are for commands with a handler/,
+      /access, limits, inline and conversation are for commands with a handler/,
     );
+  });
+
+  it("reads what a second conversation start does, on the config and on the wire", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    expect(parse({ handler })?.code?.conversation).toBeUndefined();
+    const concurrent = parse({ handler, conversation: "concurrent" })?.code;
+    expect(concurrent?.conversation).toBe("concurrent");
+    expect(parse({ handler, conversation: "restart" })?.code?.conversation).toBe("restart");
+    expect(() => parse({ handler, conversation: "shared" })).toThrow(/planned, not available/);
+    expect(() => parse({ handler, conversation: "many" })).toThrow(
+      /must be restart \(the default\) or concurrent/,
+    );
+    expect(() => parse({ response: "x", conversation: "restart" })).toThrow(
+      /are for commands with a handler/,
+    );
+    const wire = parseCommandEntries(
+      { cat: { description: "A cat", code: JSON.parse(JSON.stringify(concurrent)) } },
+      "commands",
+      { wire: true },
+    ).get("cat");
+    expect(wire?.code?.conversation).toBe("concurrent");
   });
 
   it("reads the handler, access and limits, with defaults", () => {

@@ -46,73 +46,101 @@ describe("conversations", () => {
   it("opens one per chat, topic and person, keeping state and prompt", () => {
     let now = 1_000_000;
     const conversations = open(() => now);
-    conversations.start("ask", KEY, { ...OPTIONS, state: { step: 1 } });
-    expect(conversations.of("ask", KEY)).toMatchObject({
+    const { id } = conversations.start("ask", KEY, { ...OPTIONS, state: { step: 1 } });
+    expect(conversations.newestOf("ask", KEY)).toMatchObject({
+      id,
       command: "ask",
       state: { step: 1 },
       startedAt: 1_000_000,
       expiresAt: 1_060_000,
     });
-    expect(conversations.of("other", KEY)).toBeUndefined();
-    expect(conversations.get({ ...KEY, threadId: undefined })).toBeUndefined();
-    expect(conversations.get({ ...KEY, userId: 43 })).toBeUndefined();
+    expect(conversations.newestOf("other", KEY)).toBeUndefined();
+    expect(conversations.at({ ...KEY, threadId: undefined })).toEqual([]);
+    expect(conversations.at({ ...KEY, userId: 43 })).toEqual([]);
 
-    expect(conversations.set("ask", KEY, { step: 2 })).toBe(true);
-    expect(conversations.set("other", KEY, { step: 9 })).toBe(false);
-    conversations.prompt("ask", KEY, 555);
+    expect(conversations.set(id, { step: 2 })).toBe(true);
+    expect(conversations.set(id + 100, { step: 9 })).toBe(false);
+    conversations.prompt(id, 555);
     now += 30_000;
-    const touched = conversations.touch("ask", KEY);
+    const touched = conversations.touch(id);
     expect(touched).toMatchObject({ state: { step: 2 }, prompt: 555, expiresAt: 1_090_000 });
     expect(touched === undefined ? undefined : conversationView(touched)).toEqual({
+      id,
       state: { step: 2 },
       started: new Date(1_000_000).toISOString(),
       expires: new Date(1_090_000).toISOString(),
       prompt: 555,
     });
-    expect(conversations.set("ask", KEY, undefined)).toBe(true);
-    expect(conversations.of("ask", KEY)?.state).toBeUndefined();
+    expect(conversations.set(id, undefined)).toBe(true);
+    expect(conversations.byId(id)?.state).toBeUndefined();
   });
 
-  it("replaces one open at the same place, with an end run for it", () => {
+  it("restarts the command's own silently, and replaces another command's with an end run", () => {
     const conversations = open();
-    conversations.start("ask", KEY, { ...OPTIONS, state: "first" });
-    conversations.start("ask", KEY, { ...OPTIONS, state: "second" });
+    const first = conversations.start("ask", KEY, { ...OPTIONS, state: "first" });
+    const second = conversations.start("ask", KEY, { ...OPTIONS, state: "second" });
+    expect(ended).toEqual([]);
+    expect(conversations.byId(first.id)).toBeUndefined();
+    expect(conversations.at(KEY).map((one) => one.id)).toEqual([second.id]);
     conversations.start("spawn", KEY, OPTIONS);
-    expect(ended).toEqual([
-      { command: "ask", reason: "replaced", state: "first" },
-      { command: "ask", reason: "replaced", state: "second" },
-    ]);
-    expect(conversations.of("spawn", KEY)).toBeDefined();
+    expect(ended).toEqual([{ command: "ask", reason: "replaced", state: "second" }]);
+    expect(conversations.at(KEY).map((one) => one.command)).toEqual(["spawn"]);
+  });
+
+  it("keeps several of a concurrent command, routing by the prompt replied to, else the newest", () => {
+    const conversations = open();
+    const concurrent = { ...OPTIONS, mode: "concurrent" as const };
+    const a = conversations.start("ask", KEY, { ...concurrent, state: "a" });
+    conversations.prompt(a.id, 900);
+    const b = conversations.start("ask", KEY, { ...concurrent, state: "b" });
+    conversations.prompt(b.id, 901);
+    expect(conversations.at(KEY).map((one) => one.id)).toEqual([a.id, b.id]);
+    expect(conversations.forMessage(KEY, 900)?.id).toBe(a.id);
+    expect(conversations.forMessage(KEY, 901)?.id).toBe(b.id);
+    expect(conversations.forMessage(KEY, 12345)?.id).toBe(b.id);
+    expect(conversations.forMessage(KEY, undefined)?.id).toBe(b.id);
+    expect(conversations.newestOf("ask", KEY)?.id).toBe(b.id);
+    // Another person's prompt is not theirs.
+    expect(conversations.forMessage({ ...KEY, userId: 9 }, 900)).toBeUndefined();
+    conversations.taken(a.id, 77);
+    expect(conversations.takenBy(KEY.chatId, 77)?.id).toBe(a.id);
+    expect(conversations.end(a.id)).toBe(true);
+    expect(conversations.takenBy(KEY.chatId, 77)).toBeUndefined();
+    expect(conversations.forMessage(KEY, 900)?.id).toBe(b.id);
+    expect(ended).toEqual([]);
   });
 
   it("ends as the command asks with no end run, and otherwise with one", () => {
     const conversations = open();
-    conversations.start("ask", KEY, OPTIONS);
-    expect(conversations.end("other", KEY)).toBe(false);
-    expect(conversations.end("ask", KEY)).toBe(true);
-    expect(conversations.end("ask", KEY)).toBe(false);
+    const first = conversations.start("ask", KEY, OPTIONS);
+    expect(conversations.end(first.id)).toBe(true);
+    expect(conversations.end(first.id)).toBe(false);
     expect(ended).toEqual([]);
-    conversations.start("ask", KEY, OPTIONS);
-    expect(conversations.close(KEY, "cancelled")?.command).toBe("ask");
-    expect(conversations.close(KEY, "cancelled")).toBeUndefined();
+    const second = conversations.start("ask", KEY, OPTIONS);
+    expect(conversations.close(second.id, "cancelled")?.command).toBe("ask");
+    expect(conversations.close(second.id, "cancelled")).toBeUndefined();
     expect(ended).toEqual([{ command: "ask", reason: "cancelled" }]);
   });
 
   it("ends one idle past its timeout, and each touch restarts the clock", () => {
     vi.useFakeTimers({ now: 5_000_000 });
     const conversations = open();
-    conversations.start("ask", KEY, OPTIONS);
-    conversations.start("ask", { ...KEY, userId: 7 }, { ...OPTIONS, timeoutMs: 120_000 });
+    const first = conversations.start("ask", KEY, OPTIONS);
+    const other = conversations.start(
+      "ask",
+      { ...KEY, userId: 7 },
+      { ...OPTIONS, timeoutMs: 120_000 },
+    );
     vi.advanceTimersByTime(45_000);
-    conversations.touch("ask", KEY);
+    conversations.touch(first.id);
     vi.advanceTimersByTime(45_000);
     expect(ended).toEqual([]);
     vi.advanceTimersByTime(20_000);
     expect(ended).toEqual([{ command: "ask", reason: "timeout" }]);
-    expect(conversations.get({ ...KEY, userId: 7 })).toBeDefined();
+    expect(conversations.byId(other.id)).toBeDefined();
     vi.advanceTimersByTime(20_000);
     expect(ended.map((one) => one.reason)).toEqual(["timeout", "timeout"]);
-    expect(conversations.get(KEY)).toBeUndefined();
+    expect(conversations.at(KEY)).toEqual([]);
     conversations.stop();
   });
 
@@ -129,20 +157,22 @@ describe("conversations", () => {
     const second = open(() => now);
     second.sweep();
     expect(ended).toEqual([{ command: "ask", reason: "timeout", state: { kept: true } }]);
-    expect(second.of("long", { ...KEY, userId: 9 })).toMatchObject({ chatType: "supergroup" });
+    expect(second.newestOf("long", { ...KEY, userId: 9 })).toMatchObject({
+      chatType: "supergroup",
+    });
     second.stop();
   });
 
   it("upgrades a schema 55 store with the conversations table", () => {
     MessageStore.open(file).close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE conversations; PRAGMA user_version = 55");
+    db.exec("DROP TABLE conversations; DROP TABLE conversation_messages; PRAGMA user_version = 55");
     db.close();
 
     const conversations = open();
-    expect(conversations.get(KEY)).toBeUndefined();
+    expect(conversations.at(KEY)).toEqual([]);
     conversations.start("ask", KEY, OPTIONS);
-    expect(conversations.get(KEY)?.command).toBe("ask");
+    expect(conversations.at(KEY)[0]?.command).toBe("ask");
     conversations.stop();
     store?.close();
     store = undefined;

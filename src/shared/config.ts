@@ -30,9 +30,11 @@ import {
   type BoostThanksRoute,
 } from "./boosts.js";
 import {
+  CONVERSATION_MODES,
   type CodeCommandAccess,
   type CodeCommandLimits,
   type CodeCommandSpec,
+  type ConversationMode,
   DEFAULT_CODE_RATE,
   DEFAULT_CODE_STORAGE_BYTES,
   DEFAULT_CODE_TIMEOUT_MS,
@@ -1770,7 +1772,9 @@ export function parseCommandEntries(
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"]),
+        ...(options.wire === true
+          ? ["code"]
+          : ["handler", "access", "limits", "inline", "conversation"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -1793,9 +1797,14 @@ export function parseCommandEntries(
     }
     if (
       code === undefined &&
-      (map.access !== undefined || map.limits !== undefined || map.inline !== undefined)
+      (map.access !== undefined ||
+        map.limits !== undefined ||
+        map.inline !== undefined ||
+        map.conversation !== undefined)
     ) {
-      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+      throw new ConfigError(
+        `${at}: access, limits, inline and conversation are for commands with a handler`,
+      );
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
     if (
@@ -1973,13 +1982,33 @@ function parseCodeCommand(
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run, args }, access, limits };
+  const conversation = checkConversationMode(map.conversation, `${at}.conversation`);
+  return {
+    handler: { type: "code", dir, run, args },
+    access,
+    limits,
+    ...(conversation !== undefined && { conversation }),
+  };
+}
+
+/** A code command's `conversation:` (docs/design/conversations.md): restart or concurrent. */
+function checkConversationMode(value: unknown, at: string): ConversationMode | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === "shared") {
+    throw new ConfigError(`${at}: shared conversations are planned, not available yet`);
+  }
+  if (typeof value !== "string" || !(CONVERSATION_MODES as readonly string[]).includes(value)) {
+    throw new ConfigError(`${at} must be restart (the default) or concurrent`);
+  }
+  return value as ConversationMode;
 }
 
 /** A parsed handler spec from the wire (a session's project commands): checked again. */
 function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "conversation"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -2002,6 +2031,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   ) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
+  const conversation = checkConversationMode(map.conversation, `${at}.conversation`);
   return {
     handler: { type: "code", dir: handler.dir, run, args },
     access,
@@ -2010,6 +2040,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
       timeoutMs: limits.timeoutMs,
       storageBytes: limits.storageBytes,
     },
+    ...(conversation !== undefined && { conversation }),
   };
 }
 
