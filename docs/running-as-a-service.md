@@ -301,6 +301,8 @@ model:
   provider: anthropic # or codex: Codex models through the Codex proxy (docs/codex.md), with
   # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
 capabilities: [codex, xcode] # what this instance has at hand, reported with its sessions' facts (roles' require:/prefer: check them)
+custody: # opt-in: run the sessions on plans the custodian holds (credential custody, below)
+  plans: [sfp] # they run on the first; a session's own list under sessions: <name>: [...]
 spawn: # sessions this wrapper starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
@@ -348,7 +350,8 @@ private chat with them reaches it as ordinary Telegram messages, which it answer
 A wrapper also starts new interactive sessions when you ask ([design](design/spawning.md)): send
 `/spawn <name> [folder]` in your private chat with the bot, in the topic of the session whose
 wrapper should start it (or anywhere, when only one wrapper runs). The wrapper runs the new one
-next to its own, with the same harness, model, bots and config, in its own topic. It runs in a new
+next to its own, with the same harness, model, bots and config (and the custody plans of the
+session it was asked from), in its own topic. It runs in a new
 folder `<spawn.root>/<name>` (no folder given), in the wrapper's own (`.`), or in an existing
 folder named by its absolute path; lines after the first are its first message, passed as you
 wrote them. The bot answers with buttons for how long it lives (persistent or transient, the
@@ -362,6 +365,15 @@ sessions have stopped, and an update waits until every one of them is idle.
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml
 ```
+
+#### Credential custody
+
+With `custody:` in the wrapper config, the wrapper's sessions run on plans (Claude `setup-token`s)
+held by your custodian instead of your login in `~/.claude`: at each start of `claude` the wrapper
+asks the custodian for the session's plan and puts its token in that `claude`'s environment alone.
+The custodian is started by the first wrapper that needs it, in a systemd scope of its own on
+Linux, so restarting the wrapper's service leaves it running. Setting it up, the files and the
+keys: [credential custody](configuration.md#credential-custody).
 
 #### Your private chat as the session's terminal
 
@@ -632,7 +644,9 @@ Restarting the service ends its running sessions; the conversations are kept. A 
 comes back under the same session id reattaches to its bot by itself: with remote control, when
 you next message it from the app; headless, as soon as `--continue` brings it back. A new session
 needs `/teleclaude connect`. The bot's sidecar exits on its own 15 minutes after the last session
-disconnects and starts again when a session needs it.
+disconnects and starts again when a session needs it. The [custodian](configuration.md#credential-custody),
+when you use custody, keeps running the version that started it across plugin updates;
+`teleclaude custodian stop` lets the next wrapper that needs it start the installed one.
 
 To update the plugin:
 

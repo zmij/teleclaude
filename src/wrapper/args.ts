@@ -2,6 +2,7 @@
 import { parseShortDuration, WRAPPER_PROGRESS, type WrapperProgress } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import type { CredentialArgs } from "./credential.js";
+import { CUSTODIAN_ACTIONS, type CustodianAction } from "./custody.js";
 import type { GithubAppArgs } from "./github-app.js";
 import { ownedFlag } from "./harness-args.js";
 import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
@@ -52,6 +53,9 @@ export const USAGE = `Usage:
   teleclaude proxy install|login|status|uninstall [--dry-run]
       The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
       through your ChatGPT account, as a service; teleclaude proxy --help tells more.
+  teleclaude custodian status|stop|run
+      The custodian that holds this OS user's plans (credential custody, opt-in);
+      teleclaude custodian --help tells more.
   teleclaude --version
   teleclaude --help
 
@@ -150,7 +154,8 @@ export type Parsed =
   | { kind: "github-app"; githubApp: GithubAppArgs }
   | { kind: "settings"; settings: SettingsArgs }
   | { kind: "service"; service: ServiceArgs }
-  | { kind: "proxy"; action: ProxyAction; dryRun: boolean };
+  | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
+  | { kind: "custodian"; action: CustodianAction };
 
 export interface RunArgs {
   /** --config: the wrapper config's path, as given. */
@@ -430,6 +435,44 @@ export const PROXY_USAGE = `Usage:
 One proxy serves every session of this OS user that uses Codex models: teleclaude run
 --codex, or model.provider: codex in the wrapper config (docs/codex.md).`;
 
+export const CUSTODIAN_USAGE = `Usage:
+  teleclaude custodian status
+      Whether this OS user's custodian runs, and its plans (from
+      ~/.config/teleclaude/custody.yaml), each ready or what is wrong with it; never a token.
+  teleclaude custodian stop
+      Stop it; the next wrapper that needs a plan starts it again.
+  teleclaude custodian run
+      Run it here, in the foreground (a wrapper whose config has custody: starts it in the
+      background by itself).
+
+Credential custody runs wrapped sessions on plans (Claude setup-tokens) the custodian holds,
+instead of the account-wide login: the wrapper config's custody: names them
+(docs/configuration.md#credential-custody).`;
+
+/** \`custodian <action>\`. */
+function parseCustodianArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  if (help(action) || more.some(help)) {
+    return { kind: "help", usage: CUSTODIAN_USAGE };
+  }
+  if (action === undefined || !(CUSTODIAN_ACTIONS as readonly string[]).includes(action)) {
+    return {
+      kind: "error",
+      message: `custodian takes ${CUSTODIAN_ACTIONS.join(", ")}`,
+      usage: CUSTODIAN_USAGE,
+    };
+  }
+  if (more.length > 0) {
+    return {
+      kind: "error",
+      message: `custodian ${action}: unexpected "${more[0]}"`,
+      usage: CUSTODIAN_USAGE,
+    };
+  }
+  return { kind: "custodian", action: action as CustodianAction };
+}
+
 /** \`proxy <action> [--dry-run]\`. */
 function parseProxyArgs(rest: readonly string[]): Parsed {
   const [action, ...more] = rest;
@@ -484,6 +527,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);
+  }
+  if (command === "custodian") {
+    return parseCustodianArgs(rest);
   }
   if (command === "service") {
     const parsed = parseServiceArgs(rest);

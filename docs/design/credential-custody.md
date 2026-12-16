@@ -1,6 +1,7 @@
 # LLM provider credential custody: design
 
-Status: sketch for discussion, nothing built; sixth pass. The owner's brief and answers are under
+Status: step 2 built (the custodian, `custody.yaml`, the wrapper's launch on a plan; see
+[Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
 [Open questions](#open-questions). Builds on [the headless wrapper](headless-wrapper.md),
@@ -178,10 +179,10 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 - **Plans:** the owner's own accounts: a Claude `setup-token`, or a Codex subscription behind its
   proxy, each with a name.
 - **Custody files**, mode 600 in a folder of mode 700, YAML for teleclaude's own:
-  - `~/.config/teleclaude/custody.yaml`: the plans and their `setup-token`s, editable by hand (the
-    owner edits in vim) and by the custodian, which keeps comments and layout;
-  - `~/.config/teleclaude/custody/<plan>/`: a Codex plan's proxy auth folder (CLIProxyAPI's own
-    format).
+  - `~/.config/teleclaude/custody.yaml`: the plans (name, provider, kind, when made), no secret,
+    editable by hand (the owner edits in vim) and by the custodian, which keeps comments and layout;
+  - `~/.config/teleclaude/custody/<plan>/`: a plan's secret: `setup-token` for a Claude plan (the
+    token alone), a Codex plan's proxy auth folder (CLIProxyAPI's own format).
 - **A wrapper's plans:** its YAML config lists the plans its sessions may use, with optional
   per-session overrides. A spawned session inherits the plans of the session it was spawned from
   (the topic it was asked in), or the wrapper's when spawned outside a session.
@@ -292,7 +293,20 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    no Keychain item and no credentials file. Left: a real `setup-token` turn on macOS; Codex usage
    with an expired access token; the conversion on the Linux-pinned CLIProxyAPI (8.1.27).
 2. **The custodian:** opt-in service, `custody.yaml`, the wrapper's launch with a plan's token,
-   plans in the wrapper config.
+   plans in the wrapper config. Built: `teleclaude custodian` (`src/custodian/`), started on
+   demand by the first wrapper that needs it, as clients start the sidecar (detached, in a
+   systemd scope of its own where there is one, one per user by a lock in the runtime folder),
+   rather than installed as a service: custody then needs nothing beyond its files, and a
+   service unit can run `teleclaude custodian run` later if polling (step 4) wants it up without
+   wrappers. It reads `custody.yaml` and the plan's `custody/<plan>/setup-token` at each request
+   (hand edits count at once, no token stays in its memory) and refuses files other users could
+   read or change. The wrapper config's `custody:` gives the wrapper's plans and a session's own
+   by name; a spawn inherits the list of the session whose topic asked for it, kept in its
+   record. A session runs on the first plan of its list; the wrapper asks at every launch of
+   `claude` (so a resume takes a replaced token) and sets `CLAUDE_CODE_OAUTH_TOKEN` in that
+   process's environment only; without the token it doesn't start `claude` and retries after
+   the back-off. Seams for later: the request names a plan (switching picks another), the
+   protocol has room for Codex credentials, and the wrapper knows each session's plan to report.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
 4. **Plan facts** in the sidecar, from the sessions' readings; sessions report their plan.
 5. **Adding Claude plans** through Telegram.
@@ -359,10 +373,12 @@ The owner's answers:
 
 1. A plan's fields: a name, provider, its `setup-token` (Claude), and when the token was made (for
    the yearly warning).
-2. `custody.yaml` and `custody/<plan>/` under `~/.config/teleclaude/`.
+2. `custody.yaml` and `custody/<plan>/` under `~/.config/teleclaude/` (or
+   `$XDG_CONFIG_HOME/teleclaude/`); a Claude plan's token in `custody/<plan>/setup-token`.
 3. The custodian rewrites `custody.yaml` keeping comments (as the GitHub extension edits
    `config.yaml`) and reloads it when the owner edits it.
-4. It runs as a service of the user, installed like the sessions' services.
+4. It runs as a process of the user, started on demand by the wrapper like the sidecar (step 2);
+   a service unit may come with the polls.
 5. The wrapper talks to it over a socket in the user's runtime folder.
 6. The custodian runs `claude setup-token` in a throwaway config folder, so nothing touches
    `~/.claude`.

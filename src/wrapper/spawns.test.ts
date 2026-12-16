@@ -173,4 +173,23 @@ describe("spawnRecordsOf", () => {
     ]);
     expect(spawnRecordsOf(undefined)).toEqual([]);
   });
+
+  it("keeps a record's custody plans when they are plan names", () => {
+    expect(
+      spawnRecordsOf([
+        { name: "a", cwd: "/w/a", lifetime: "persistent", plans: ["sfp", "work"] },
+        { name: "b", cwd: "/w/b", lifetime: "persistent", plans: ["../x"] },
+      ]),
+    ).toEqual([
+      {
+        name: "a",
+        cwd: "/w/a",
+        lifetime: "persistent",
+        plans: ["sfp", "work"],
+        created: false,
+        at: "",
+      },
+      { name: "b", cwd: "/w/b", lifetime: "persistent", created: false, at: "" },
+    ]);
+  });
 });

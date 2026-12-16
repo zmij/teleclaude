@@ -136,6 +136,41 @@ describe("Codex models", () => {
   });
 });
 
+describe("custody", () => {
+  it("is absent without the key: no custody", () => {
+    expect(parse("dir: .").custody).toBeUndefined();
+    expect(effectiveRun(run(), parse("dir: ."), "/l").custody).toBeUndefined();
+  });
+
+  it("reads the wrapper's plans and a session's own, without repeats", () => {
+    const config = parse(`
+custody:
+  plans: [sfp, work, sfp]
+  sessions:
+    docs: [work]
+    connectors: []
+`);
+    expect(config.custody).toEqual({
+      plans: ["sfp", "work"],
+      sessions: new Map([
+        ["docs", ["work"]],
+        ["connectors", []],
+      ]),
+    });
+    expect(effectiveRun(run(), config, "/l").custody).toBe(config.custody);
+    expect(parse("custody:").custody).toEqual({ plans: [], sessions: new Map() });
+  });
+
+  it("refuses what is not a plan name, and keys it doesn't know", () => {
+    expect(() => parse("custody: { plans: [../etc] }")).toThrow(
+      /custody.plans: "..\/etc" is not a plan name/,
+    );
+    expect(() => parse("custody: { plans: sfp }")).toThrow(/custody.plans must be a list/);
+    expect(() => parse("custody: { sessions: { a: [b c] } }")).toThrow(/is not a plan name/);
+    expect(() => parse("custody: { plan: [sfp] }")).toThrow(/unknown key custody.plan/);
+  });
+});
+
 describe("findWrapperConfig", () => {
   const files = new Map([
     ["/launch/.teleclaude.yaml", "model: { name: sonnet }"],

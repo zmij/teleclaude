@@ -21,6 +21,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { runCustodian } from "../custodian/run.js";
 import {
   launcherPath,
   reexecNodePath,
@@ -32,6 +33,7 @@ import {
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
   loadConfig,
+  type Secret,
   type WrapperStall,
 } from "../shared/config.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
@@ -49,6 +51,7 @@ import { findOnPath, parseArgs, projectKey, type RunArgs, USAGE } from "./args.j
 import { CodexSignIn } from "./codex-signin.js";
 import { Conversation, type ConversationState, conversationStateOf } from "./conversion.js";
 import { type CredentialDeps, gitCredential, githubToken, TOKEN_TOOL } from "./credential.js";
+import { askCustodian, claudeCredentials, currentPlan, custodian, plansFor } from "./custody.js";
 import { githubApp } from "./github-app.js";
 import { SidecarLink, type SpawnHandler } from "./link.js";
 import { pluginCli } from "./plugin-cli.js";
@@ -146,6 +149,10 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
     } else {
       env[name] = value;
     }
+  }
+  // A plan's token: revealed here, into the child's environment only.
+  for (const [name, value] of Object.entries(request.secretEnv ?? {})) {
+    env[name] = value.reveal();
   }
   const child = spawn(command, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   const exited = new Promise<number | null>((resolve) => {
@@ -429,6 +436,18 @@ async function runWrapper(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
+  const custody = effective.custody;
+  if (
+    effective.provider === "codex" &&
+    custody !== undefined &&
+    (custody.plans.length > 0 || [...custody.sessions.values()].some((list) => list.length > 0))
+  ) {
+    process.stderr.write(
+      "teleclaude: custody plans are Claude plans; a session on Codex models runs without them (leave custody: out)\n",
+    );
+    return 2;
+  }
   // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
   let codexEnvironment: Record<string, string | undefined> | undefined;
   if (effective.provider === "codex") {
@@ -478,10 +497,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
   const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
+    const plans = plansFor(custody, record.name, record.plans);
     const running = startSession(common, {
       name: record.name,
       cwd: record.cwd,
       roles: record.roles ?? roles,
+      ...(plans !== undefined && { plans }),
       state: spawnState,
       saved: await spawnState.load(),
       log: prefixed,
@@ -492,28 +513,35 @@ async function runWrapper(run: RunArgs): Promise<number> {
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
-  const takeSpawn: SpawnHandler = (event) => {
-    const next = spawning.then(async () => {
-      if (controller.signal.aborted) {
-        throw new Error("the wrapper is stopping");
-      }
-      const prepared = await prepareSpawn(
-        event.spec,
-        { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
-        new Set([...sessions.keys(), ...records.map((record) => record.name)]),
-        spawnFiles,
-        new Date(),
-      );
-      const { record } = prepared;
-      records.push(record);
-      await keepRecords();
-      await startSpawn(record, prepared.message);
-      log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
-      return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
-    });
-    spawning = next.catch(() => undefined);
-    return next;
-  };
+  const takeSpawn =
+    (from: string): SpawnHandler =>
+    (event) => {
+      const next = spawning.then(async () => {
+        if (controller.signal.aborted) {
+          throw new Error("the wrapper is stopping");
+        }
+        const prepared = await prepareSpawn(
+          event.spec,
+          { name, cwd, root: effective.spawn.root, lifetime: effective.spawn.lifetime },
+          new Set([...sessions.keys(), ...records.map((record) => record.name)]),
+          spawnFiles,
+          new Date(),
+        );
+        // Its plans: its own in the config, else the ones of the session it was asked from.
+        const plans = plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
+        const record: SpawnRecord = {
+          ...prepared.record,
+          ...(plans !== undefined && { plans }),
+        };
+        records.push(record);
+        await keepRecords();
+        await startSpawn(record, prepared.message);
+        log(`the owner spawned ${record.name} (${record.lifetime}) in ${record.cwd}`);
+        return { name: record.name, folder: record.cwd, lifetime: record.lifetime };
+      });
+      spawning = next.catch(() => undefined);
+      return next;
+    };
 
   const common: SessionCommon = {
     claude,
@@ -530,6 +558,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
     sleep,
     signal: controller.signal,
     onSpawn: takeSpawn,
+    ...(custody !== undefined && {
+      credentials: (plan: string) =>
+        claudeCredentials(plan, (request) =>
+          askCustodian(request, { script: fileURLToPath(import.meta.url), start: true }),
+        ),
+    }),
     spawnDefault: effective.spawn.lifetime,
     ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
       env: {
@@ -548,10 +582,12 @@ async function runWrapper(run: RunArgs): Promise<number> {
     },
   };
   let codex: CodexSignIn | undefined;
+  const ownPlans = plansFor(custody, name);
   const own = startSession(common, {
     name,
     cwd,
     roles,
+    ...(ownPlans !== undefined && { plans: ownPlans }),
     state,
     saved,
     log,
@@ -690,7 +726,10 @@ interface SessionCommon {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Aborting it stops every session. */
   signal: AbortSignal;
-  onSpawn: SpawnHandler;
+  /** The spawn handler of the session a spawn request came to (by its name). */
+  onSpawn(from: string): SpawnHandler;
+  /** A custody plan's credentials for claude's environment, from the custodian. */
+  credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
   /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
   spawnDefault: SpawnLifetime;
   /** More of claude's environment: Codex's. */
@@ -713,9 +752,13 @@ interface SessionSpec {
   debug(line: string): void;
   /** Its first input, when it is new. */
   first?: string;
+  /** The custody plans it may run on; it runs on the first. Absent: no custody. */
+  plans?: string[];
 }
 
 interface RunningSession {
+  /** Its custody plans, which the sessions it spawns inherit. */
+  plans?: string[];
   link: SidecarLink;
   conversation: Conversation;
   /** Resolves once it stopped and what its last turn left went out. */
@@ -743,7 +786,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           conversation?.onButtonPress(event);
         }
       },
-      onSpawn: common.onSpawn,
+      onSpawn: common.onSpawn(spec.name),
       spawnDefault: common.spawnDefault,
       harness: true,
     },
@@ -800,7 +843,18 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       stopping: () => talk.hold(),
     },
   };
-  const running: RunningSession = { link, conversation: talk, done: Promise.resolve() };
+  const running: RunningSession = {
+    link,
+    conversation: talk,
+    done: Promise.resolve(),
+    ...(spec.plans !== undefined && { plans: spec.plans }),
+  };
+  // The plan it runs on (switching among its plans comes later).
+  const plan = currentPlan(spec.plans);
+  const credentials = common.credentials;
+  if (plan !== undefined && credentials !== undefined) {
+    log(`on custody plan ${plan}`);
+  }
   running.done = (async () => {
     try {
       await supervise(
@@ -817,6 +871,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
           ...(common.env !== undefined && { env: common.env }),
+          ...(plan !== undefined &&
+            credentials !== undefined && { credentials: () => credentials(plan) }),
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
@@ -897,6 +953,15 @@ async function main(): Promise<number> {
       return service(parsed.service, serviceDeps());
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
+    case "custodian":
+      return custodian(parsed.action, {
+        // Asks only a custodian that runs: status and stop never start one.
+        ask: (request) =>
+          askCustodian(request, { script: fileURLToPath(import.meta.url), start: false }),
+        run: runCustodian,
+        out: (line) => process.stdout.write(`${line}\n`),
+        err: (line) => process.stderr.write(`${line}\n`),
+      });
     case "join": {
       const deps = await shareDeps();
       return join(parsed.join, {
