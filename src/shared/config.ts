@@ -894,6 +894,12 @@ export interface CommandConfig {
   app?: string;
   /** An extension's command, answered by that extension (docs/design/extensions.md#commands). */
   extension?: string;
+  /**
+   * Only the owner may run it (an extension's `access: "owner"` command): it
+   * is listed in the owner's private chat's menu only, never in other
+   * private chats' or groups' menus.
+   */
+  ownerOnly?: boolean;
   /** Handled by a program the sidecar runs for each call (#165); see docs/commands.md. */
   code?: CodeCommandSpec;
   /**
