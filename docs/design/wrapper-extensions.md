@@ -28,6 +28,28 @@ same extension are its **wrapper parts**: one in each wrapper that turns it on. 
 one head per bot and any number of wrapper parts, and they talk over the wrappers' links
 ([The head and its wrapper parts](#the-head-and-its-wrapper-parts)).
 
+## What a wrapper is, for the sidecar
+
+**A wrapper is a capability on the link, not a kind of process** (the owner's decision). A link
+whose `wrap` declares it can spawn (`spawnProtocol: 2`, with the extensions it runs) is a spawn
+target, and the sidecar treats any such link as a wrapper. The rules that say "only a wrapper
+spawns" ([Spawning sessions](spawning.md#who-spawns)) stay true, with "wrapper" meaning a link
+with the capability.
+
+- **Today** only the headless wrapper (`teleclaude run`) declares it.
+- **Possibly later** (not in the [steps](#steps)): the plugin in an interactive Claude Code
+  session declares it too and becomes a wrapper, starting and supervising headless sessions.
+- **One wrapper per project, as now.** A wrapper manages several sessions: its own and its
+  spawns. Merging wrappers into one per OS user and machine is deliberately not done: a crash would
+  take every session down, and config, custody plans and budgets are per project and session. If
+  parts shared per machine, such as the Codex proxy or extensions, get expensive, they can later
+  move to a per-machine helper the wrappers share, the way the
+  [custodian](credential-custody.md) works.
+- **Busy folders are shared instead.** What one wrapper per machine would give, a view of every
+  session's folder there, comes through the sidecar
+  ([Busy folders across wrappers](#busy-folders-across-wrappers)), without the single point of
+  failure.
+
 ## What a wrapper extension is
 
 - **A wrapper part of an extension.** An extension that has something to do on the wrapper's host
@@ -78,8 +100,11 @@ interface WrapperExtensionSdk<C> {
   readonly config: C;
   readonly log: ExtensionLog; // the wrapper's log, prefixed with the extension's name
   readonly wrapper: { name: string; folder: string; root: string; host: string; user: string };
-  /** The folders this wrapper's sessions run in now: its own and its spawns'. */
-  busy: () => { name: string; folder: string }[];
+  /**
+   * The folders sessions run in now: this wrapper's own and its spawns', and those of the other
+   * wrappers of the same OS user on the same machine (`wrapper` names them; below).
+   */
+  busy: () => { name: string; folder: string; wrapper?: string }[];
   /** The extension's head on its bot (below). */
   head: {
     call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
@@ -329,7 +354,8 @@ Three queries:
 - **`{what: "list", extension, kind, option, offset, limit}`**: one page.
 
   ```
-  { items: [{id, label, detail?, unavailable?}],  // unavailable: why it can't be picked ("in use by tcld-dev-mac")
+  { items: [{id, label, detail?, unavailable?,    // unavailable: why it can't be picked ("in use by tcld-dev-mac")
+             path?}],                              // a folder on the wrapper's host, to collapse duplicates
     more: boolean, total?: number,
     asOf?: ISO time,                               // when the data is a cache, and how old
     note?: string }                                // "GitHub is not answering: type the number"
@@ -372,10 +398,15 @@ the form targets.
 - **Who is asked.** Every attached wrapper whose `options` offer the same `extension`, `kind` and
   `scope` (for GitHub, the same repository). Each lists its own host's and user's worktrees. The
   core compares `scope` as an opaque string; it does not know it is a repository.
-- **Locked** means one of two things, said in the item's `unavailable`: a running session of that
-  wrapper is in it ("in use by tcld-dev-mac"), or that wrapper can't take a spawn there now (it is
-  stopping, or the worktree is broken: its folder is gone, or Git marks it prunable). Locked items
-  show, and can't be picked.
+- **Locked** means one of two things, said in the item's `unavailable`: a running session is in it
+  ("in use by tcld-dev-mac"), that wrapper's or another wrapper's of the same OS user on the same
+  machine ([below](#busy-folders-across-wrappers)); or that wrapper can't take a spawn there now (it
+  is stopping, or the worktree is broken: its folder is gone, or Git marks it prunable). Locked
+  items show, and can't be picked.
+- **The same worktree from two wrappers.** Two wrappers of one user on one machine with the same
+  repository list the same worktrees. Items carry their `path`, and the core collapses items with
+  the same host, user and path into one: under the targeted wrapper when it is among them, else
+  the first that listed it. Both see the same busy folders, so it is locked in both or in neither.
 - **Picking another wrapper's worktree changes the target.** The spawn goes to the wrapper that
   listed it, on its host and as its user. The form says so ("Wrapper changed to 🍎 tcld-dev-mac:
   the worktree is on the Mac"), and the wrapper's defaults follow, as when the wrapper is changed
@@ -395,6 +426,26 @@ the form targets.
   and its answer, when it comes within the 10 s deadline, updates the picker in place while it is
   still showing. Past 10 s it is left out, with a "did not answer" line, until ↻. Later pages
   ask only the wrappers they cover, with the same 10 s each.
+
+### Busy folders across wrappers
+
+Wrappers of the same OS user on the same machine see each other's busy folders through the
+sidecar (the owner's decision), so a worktree in use by another wrapper's session shows as locked
+in both lists.
+
+- **Reported:** each wrapper reports the folders its running sessions are in (absolute, resolved
+  through symbolic links), with the sessions' names: in `wrap`, and again with a `busy-folders`
+  request whenever the set changes (a spawn starts or ends, a session exits).
+- **Shared:** the sidecar groups wrappers by proven OS user and host, and sends each a
+  `busy-folders` event with the others' folders in its group when they change. It passes them on
+  and never reads them: the folders are labels, and the core does not ask what is in them.
+- **Used:** `busy()` in the wrapper SDK returns them beside the wrapper's own, so a provider
+  locks them; and the wrapper's core refuses a spawn into a folder busy in its group, as it
+  refuses one into a folder whose session it runs already.
+- **Only within a group.** Another OS user's or another machine's folders are never sent: a path
+  means nothing there, and it is no business of another user's.
+- **Stale for a moment.** A session that starts between the report and the pick is caught by the
+  wrapper's refusal at spawn time; the form shows that refusal on the folder field.
 
 ## Where issue and PR lists come from
 
@@ -528,9 +579,10 @@ Git:
   PR number still works (`git fetch origin pull/<n>/head` needs no API); a typed issue number gets
   a branch without the slug (`feat/292`).
 - **A worktree in use:** shown locked in the list; picking it, or a spec naming it, is refused
-  with the session's name. "In use" is what the listing wrapper's `busy()` sees: only wrappers
-  report worktrees ([Worktrees across wrappers](#worktrees-across-wrappers)). A spawn into a
-  folder whose session already runs is refused, as today.
+  with the session's name. "In use" is what the listing wrapper's `busy()` sees: its own
+  sessions' folders and those of the other wrappers of its user on its machine
+  ([Busy folders across wrappers](#busy-folders-across-wrappers)). A spawn into a busy folder is
+  refused.
 - **A wrapper part missing or old:** the head's calls to it fail with `no-part`, and its events
   are dropped; the head reads each part's `version` and leaves out what an older part can't do.
 - **A wrapper slow or gone while listing:** its worktrees are left out, said so, until ↻; a pick
@@ -573,7 +625,8 @@ Git:
    `extensions:` key in the wrapper config; the GitHub part's provider with ongoing work, a new
    branch, existing worktrees, and issues and PRs by number; `prepare`, `state` and `remove`; the
    spec and `model` in `SpawnSpec`, `spawnProtocol: 2` in `wrap`; the core's `git status` moved
-   into the part (`claims`, `state`). Usable at once through the `spawn` tool ("a session for
+   into the part (`claims`, `state`); busy folders shared between the wrappers of one user on one
+   machine (`busy-folders`). Usable at once through the `spawn` tool ("a session for
    issue 292").
 2. **The channel, the choices exchange and the form.** The channel between a head and its wrapper
    parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `wrappers`,

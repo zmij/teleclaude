@@ -16,7 +16,9 @@ in Telegram, or asks a session, which helps them spawn.
 
 - **Only a wrapper spawns.** A wrapper starts and supervises the spawned session the way it
   supervises its own: headless `claude`, resumed when it exits, its answers in its own topic.
-  The sidecar never runs a harness; it carries spawn requests to a wrapper.
+  The sidecar never runs a harness; it carries spawn requests to a wrapper. "Wrapper" here is a
+  capability a link declares, not a kind of process: today only the headless wrapper declares it
+  ([What a wrapper is, for the sidecar](wrapper-extensions.md#what-a-wrapper-is-for-the-sidecar)).
 - **It is the user's act.** A session can help: when the user asks it for a new session ("do this
   big job in another session"), it spawns one with the `spawn` tool. It formulates the first
   message as the user's request, quoting them where it can, and the new session gets it as the
