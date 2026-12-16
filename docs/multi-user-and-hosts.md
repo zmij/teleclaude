@@ -269,6 +269,17 @@ added to it).
 
 Then, in their sessions, `/teleclaude connect my_bot`, as for any shared bot.
 
+### Sandboxes on other hosts
+
+A [sandbox](configuration.md#creators-and-sandboxes) on another host dials in the same way, with
+`teleclaude relay my_bot --sandbox <profile>`: the relay connects to that profile's socket instead
+of the switchboard's own, and the switchboard takes the connection for that sandbox and nothing
+more. Make it the key's forced command, so the key can't do anything else:
+
+```text
+command="/home/you/.local/bin/teleclaude relay my_bot --sandbox playground",restrict ssh-ed25519 AAAA... sandbox-host
+```
+
 ### Checking it
 
 `/teleclaude doctor my_bot` on the remote side runs the whole path: ssh logs in, the relay reaches
