@@ -1,8 +1,9 @@
 # Creators and sandboxes: design
 
 Status: step 1 built (the creator level, the sandbox link and its limits, creator routing, requests
-waiting for the owner, instructions); step 2 built but for publishing apps as contents (the
-runner's sandbox mode, the direct client, workspaces, repositories, plans and models; see
+waiting for the owner, instructions); step 2 built (the runner's sandbox mode, the direct client,
+workspaces, repositories, plans and models, a runner per creator, apps as contents, the terminal
+before a creator connects, health and worktrees of a shared contents checkout; see
 [Step 2, as built](#step-2-as-built)); steps 3 and 4 to do. The owner's answers are under
 [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
@@ -333,9 +334,14 @@ workspace: /workspace # a folder per creator under it
 ### Step 2, as built
 
 - **The runner names the creator.** The profile's runner claims the profile on its link (the
-  `sandbox-runner` request; one runner per profile at a time) and names each session and its
-  creator before the harness starts, with a session id it chose (`--session-id`). A sandbox
-  session attaches only under a name its runner gave; the `TELECLAUDE_CREATOR` stopgap is gone.
+  `sandbox-runner` request) and names each session and its creator before the harness starts,
+  with a session id it chose (`--session-id`). A sandbox session attaches only under a name its
+  runner gave; the `TELECLAUDE_CREATOR` stopgap is gone.
+- **A runner per creator.** A claim may name one creator of a `per: creator` profile
+  (`teleclaude run --sandbox <profile> --creator <id>`, or `creator:` in the runner config): that
+  runner is told of its creator alone, and names sessions and gets tokens for them alone. One
+  runner at a time for each creator; a whole-profile claim and per-creator claims exclude each
+  other. The compose example has a service per creator.
 - **No terminal.** A sandbox runner takes no topic in the owner's DM (the runner's terminal
   requests stay refused); creators reach their sessions through their DMs, as in step 1. Its
   sessions run with `TELECLAUDE_RUNNER=sandbox`, so the plugin relays their permission prompts to
@@ -349,7 +355,38 @@ workspace: /workspace # a folder per creator under it
   creator's App, else the profile's), then git is pointed at `teleclaude git-credential`, which asks
   as the session. Commits carry the creator's name and `<profile>-<id>@sandbox.invalid`.
 - **Over ssh,** `relay --sandbox` takes the link as the profile without `auth-remote`.
-- **Not built:** `app_publish` as contents from a sandbox; it is still refused.
+- **A refused model** is reported by the runner (`sandbox-runner` `model-refused`); the
+  switchboard writes the notes itself: the creator is told in their chat which model it was and
+  that the owner sets the list, the owner which session, which model and the list.
+- **Apps as contents:** `{kind: "publish", contents: {name, files: [{path, upload}]}}`, where each
+  `upload` is one of the connection's own uploads (none for an empty file) and each `path` is
+  relative, inside the folder. ctl turns a folder into that for a sandbox or ssh client (dot files
+  and dot folders left out, as a publish does). The switchboard unpacks it into a private
+  temporary folder of its transfers, publishes from there with the profile's forced isolation and
+  access, and removes the folder; the apps keep their own copy. A sandbox may name no `dir`.
+- **Before a creator connects:** the switchboard records who opened their private chat with the
+  bot (`private_chats`, schema 58, filled from the messages kept). Until a creator of a
+  `per: creator` profile has, their session is treated as having `owner-terminal`: a topic in the
+  owner's DM, named after the session and marked "<creator> not connected yet" (topics are turned
+  on for it even with one other session), where the owner's messages are instructions and the
+  session's posts without a chat go. Their first private message moves the terminal: the owner
+  is told once, and without `owner-terminal: true` the topic is marked as moved and stops
+  routing the owner's messages to the session.
+- **Health:** the runner reports each session's model and restarts at its init and each finished
+  turn (`sandbox-runner` `report`); the switchboard notes each session's last message in and out.
+  `sessions` and `status` for the owner's sessions carry `sandboxHealth`: an entry per expected
+  session (per creator, or per profile) with its runner, attachment, connection, model, last
+  activity and restarts, and `missing: runner | session` where it isn't live. Kept in memory: a
+  switchboard restart clears the activity until the runners report again.
+- **Worktrees of a shared contents checkout:** with `contents:` (and optionally `worktrees:`) in
+  the runner config, a session's working folder is `<worktrees>/<creator id>` (default
+  `<contents>/../<name>.wt/`), a git worktree on the branch `<creator id>/main` (`profile/main` for
+  a `per: profile` profile), added from the checkout's HEAD when missing and kept when there. Its
+  git takes the credential helper and the creator's name from `GIT_CONFIG_*` and `GIT_AUTHOR_*`
+  in its environment, since a worktree shares the checkout's configuration file. The profile's
+  and creator's repositories are cloned beside it (`<workspace>/<id>/repos`) and given with
+  `--add-dir`. In a container, the worktree and the checkout's `.git` are mounted at their host
+  paths, never the settings checkout around them.
 
 ## Follow-ups
 
@@ -373,6 +410,7 @@ The owner's answers to the first pass:
 5. The owner may give a sandbox instructions directly, opt-in per profile (`owner-terminal`).
 6. One shared repository to start; creating a repository per creator is a follow-up.
 7. Creators may not use `/model`; a profile has an allowlist of models its sessions are spawned on.
+8. A runner may hold one creator of a profile, so each creator can have a container of their own.
 
 ## Open questions
 

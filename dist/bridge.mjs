@@ -9789,6 +9789,28 @@ function parseConfirm(value, where) {
   return value;
 }
 __name(parseConfirm, "parseConfirm");
+function parseDmTopics(value, where) {
+  if (value === void 0 || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return value.status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+__name(parseDmTopics, "parseDmTopics");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -10138,10 +10160,7 @@ function parseConfigBody(text4, source, managed, options) {
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -10266,7 +10285,7 @@ function parseConfigBody(text4, source, managed, options) {
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...keepReaction !== void 0 && { keepReaction },
           quietNotices,
-          ...!dmTopics && { dmTopics: false },
+          ...dmTopics !== true && { dmTopics },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
@@ -13347,6 +13366,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
+        ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },

@@ -1,6 +1,7 @@
 # Creating a GitHub App from a form: design
 
-Status: designed, not built. It builds on the form engine that the `/spawn` form brings
+Status: steps 1 to 3 built (the form, the steps after creation, the tool and the CLI); see
+[As built](#as-built). It builds on the form engine that the `/spawn` form brings
 ([spawning](spawning.md), [runner extensions](runner-extensions.md)), on
 [dialogues](dialogs.md), and on the GitHub extension's App creation
 ([the extension's README](../../extensions/github/README.md#creating-an-app),
@@ -189,6 +190,26 @@ more than the App's name, id, key path and install link.
    - the config written with "For"'s binding and the repositories;
    - the restart button.
 3. **The tool and CLI:** the same, with `for` and `repos`.
+
+## As built
+
+- **The engine is shared:** the switchboard keeps a registry of form engines (`FormRegistry` in
+  `src/switchboard/form-engine.ts`) that routes presses and typed answers; extensions register
+  forms through `sdk.forms`. The engine also takes link, Mini App and copy buttons, and an action
+  that stays live on a view of its own (the progress), redrawn as the flow changes.
+- **The config is written when the App is created,** as before, not after the installation: the
+  App's entry, "For"'s binding and the repositories, in one step. The progress message lists the
+  steps in the order above.
+- **Arguments act at once only when the name is known to be free:** a name GitHub couldn't be asked
+  about opens the form, with a note, and Create goes on from there.
+- **Owner candidates** are the organizations the owner's sign-in may read and the owners of every
+  configured repository (the bot's, the profiles' and the creators'); those GitHub says are users
+  are locked.
+- **Removing a repository** takes it out of the target's own list only: the bot's
+  `extensions.github.repos` for the bot, the profile's or creator's `repos` otherwise.
+- **The installation webhook** only reaches the bot when the delivery is signed with the bot's
+  webhook secret: a new App's own secret is loaded after the restart. Done (`GET /app/installations`
+  with the App's JWT) works either way.
 
 ## Open questions
 

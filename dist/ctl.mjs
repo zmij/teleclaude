@@ -23445,6 +23445,62 @@ var CORE_HANDLER_TYPES = [
   "extension",
   ...MODEL_ROUTE_TYPES
 ];
+var MAX_CONTENTS_FILES = 2e3;
+var CONTENTS_UPLOAD = /^[0-9a-f]{16,64}$/;
+var CONTENTS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function contentsPath(value, where) {
+  if (typeof value !== "string" || value === "" || value.length > 1024) {
+    throw new Error(`${where} must be a path of up to 1024 characters`);
+  }
+  const parts = value.split("/");
+  if (value.startsWith("/") || value.includes("\\") || value.includes("\0") || parts.some((part) => part === "" || part === "." || part === "..")) {
+    throw new Error(`${where} must be a relative path inside the app's folder`);
+  }
+  return value;
+}
+__name(contentsPath, "contentsPath");
+function parseContents(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("contents must be {name, files}");
+  }
+  const map2 = value;
+  if (typeof map2.name !== "string" || !CONTENTS_NAME.test(map2.name)) {
+    throw new Error("contents.name must be the folder's name: letters, digits, ., _ and -");
+  }
+  if (!Array.isArray(map2.files) || map2.files.length === 0) {
+    throw new Error("contents.files must list the folder's files");
+  }
+  if (map2.files.length > MAX_CONTENTS_FILES) {
+    throw new Error(`an app as contents has at most ${MAX_CONTENTS_FILES} files`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const files = map2.files.map((entry, index) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`contents.files[${index}] must be {path, upload}`);
+    }
+    const file = entry;
+    const filePath = contentsPath(file.path, `contents.files[${index}].path`);
+    if (seen.has(filePath)) {
+      throw new Error(`contents.files[${index}].path repeats ${filePath}`);
+    }
+    seen.add(filePath);
+    const upload = file.upload;
+    if (upload !== void 0 && (typeof upload !== "string" || !CONTENTS_UPLOAD.test(upload))) {
+      throw new Error(`contents.files[${index}].upload must be an upload id`);
+    }
+    return { path: filePath, ...typeof upload === "string" && { upload } };
+  });
+  for (const file of seen) {
+    const parts = file.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      if (seen.has(parts.slice(0, depth).join("/"))) {
+        throw new Error(`contents: ${parts.slice(0, depth).join("/")} is a file and a folder`);
+      }
+    }
+  }
+  return { name: map2.name, files };
+}
+__name(parseContents, "parseContents");
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 function parseAppsAction(value) {
@@ -23482,7 +23538,11 @@ function parseAppsAction(value) {
   switch (map2.kind) {
     case "publish": {
       const dir = text5("dir", 4096);
-      if (dir === void 0 || !dir.startsWith("/")) {
+      const contents = map2.contents === void 0 || map2.contents === null ? void 0 : parseContents(map2.contents);
+      if (contents !== void 0 && dir !== void 0) {
+        throw new Error("give the app's folder (dir) or its contents, not both");
+      }
+      if (contents === void 0 && (dir === void 0 || !dir.startsWith("/"))) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
       if (map2.replace !== void 0 && typeof map2.replace !== "boolean") {
@@ -23505,7 +23565,7 @@ function parseAppsAction(value) {
       const expires = text5("expires", 40);
       return {
         kind: "publish",
-        dir,
+        ...contents !== void 0 ? { contents } : { dir },
         ...id !== void 0 && { id },
         ...mount !== void 0 && { mount },
         ...map2.replace === true && { replace: true },
@@ -25735,6 +25795,28 @@ function parseConfirm(value, where) {
   return value;
 }
 __name(parseConfirm, "parseConfirm");
+function parseDmTopics(value, where) {
+  if (value === void 0 || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return value.status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+__name(parseDmTopics, "parseDmTopics");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -26085,10 +26167,7 @@ function parseConfigBody(text5, source, managed, options2) {
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -26213,7 +26292,7 @@ function parseConfigBody(text5, source, managed, options2) {
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...keepReaction !== void 0 && { keepReaction },
           quietNotices,
-          ...!dmTopics && { dmTopics: false },
+          ...dmTopics !== true && { dmTopics },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
@@ -30790,6 +30869,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
+        ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -30818,7 +30898,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
 };
 
 // src/shared/contents.ts
-import { mkdir as mkdir4, open as open2, stat as stat2 } from "node:fs/promises";
+import { lstat as lstat3, mkdir as mkdir4, open as open2, readdir, stat as stat2 } from "node:fs/promises";
 import path6 from "node:path";
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 async function othersMayRead(file) {
@@ -30998,10 +31078,63 @@ async function checkDownloadDir(dir) {
   }
 }
 __name(checkDownloadDir, "checkDownloadDir");
+var MAX_APP_CONTENTS_BYTES = 100 * 1024 * 1024;
+async function appFolderFiles(dir) {
+  if (!path6.isAbsolute(dir)) {
+    throw new Error(`${dir}: the app's folder must be an absolute path`);
+  }
+  const info = await lstat3(dir).catch(() => void 0);
+  if (info === void 0 || !info.isDirectory()) {
+    throw new Error(`${dir} is not a folder`);
+  }
+  const files = [];
+  let total = 0;
+  const visit = /* @__PURE__ */ __name(async (rel) => {
+    const entries = await readdir(path6.join(dir, rel), { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) {
+        continue;
+      }
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await visit(childRel);
+      } else if (entry.isFile()) {
+        const file = path6.join(dir, childRel);
+        const { size } = await stat2(file);
+        total += size;
+        if (files.length >= MAX_CONTENTS_FILES) {
+          throw new Error(`${dir} has more than ${MAX_CONTENTS_FILES} files to publish`);
+        }
+        if (total > MAX_APP_CONTENTS_BYTES) {
+          throw new Error(`${dir} holds more than 100 MB to publish`);
+        }
+        files.push({ path: childRel, file, size });
+      }
+    }
+  }, "visit");
+  await visit("");
+  if (files.length === 0) {
+    throw new Error(`${dir} has no files to publish`);
+  }
+  return files;
+}
+__name(appFolderFiles, "appFolderFiles");
+async function uploadAppFolder(connection, sessionId, dir) {
+  const name = path6.basename(path6.resolve(dir)).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64) || "app";
+  const files = [];
+  for (const file of await appFolderFiles(dir)) {
+    files.push(
+      file.size === 0 ? { path: file.path } : { path: file.path, upload: await uploadFile(connection, sessionId, file.file) }
+    );
+  }
+  return { name, files };
+}
+__name(uploadAppFolder, "uploadAppFolder");
 
 // src/shared/doctor.ts
 import { constants as constants2 } from "node:fs";
-import { access as access2, lstat as lstat3, readdir, readFile as readFile4, stat as stat3 } from "node:fs/promises";
+import { access as access2, lstat as lstat4, readdir as readdir2, readFile as readFile4, stat as stat3 } from "node:fs/promises";
 import path9 from "node:path";
 
 // src/shared/scope.ts
@@ -31372,7 +31505,7 @@ async function checkBuild(root, build) {
 __name(checkBuild, "checkBuild");
 async function newestMtime(dir) {
   let newest = 0;
-  const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+  const entries = await readdir2(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() && entry.name.endsWith(".ts")) {
       const info = await stat3(path9.join(entry.parentPath, entry.name)).catch(() => void 0);
@@ -31383,7 +31516,7 @@ async function newestMtime(dir) {
 }
 __name(newestMtime, "newestMtime");
 async function checkPrivateDir(name, dir, uid) {
-  const info = await lstat3(dir).catch(() => void 0);
+  const info = await lstat4(dir).catch(() => void 0);
   if (info === void 0) {
     return { name, status: "pass", detail: `${dir} does not exist yet (created on first use)` };
   }
@@ -31701,7 +31834,7 @@ async function checkRemote(bot, deps) {
     () => false
   ));
   if (!await canConnect(socket)) {
-    const exists = await lstat3(socket).catch(() => void 0) !== void 0;
+    const exists = await lstat4(socket).catch(() => void 0) !== void 0;
     return [
       {
         name,
@@ -32381,7 +32514,7 @@ __name(renderPrometheus, "renderPrometheus");
 // src/shared/transcription-env.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
-import { mkdir as mkdir5, readdir as readdir2, readFile as readFile7, realpath as realpath2, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir5, readdir as readdir3, readFile as readFile7, realpath as realpath2, rm as rm5, stat as stat5, writeFile as writeFile3 } from "node:fs/promises";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -32558,7 +32691,7 @@ var TranscriptionEnvError = class extends Error {
 async function envState(dir) {
   let entries;
   try {
-    entries = await readdir2(dir);
+    entries = await readdir3(dir);
   } catch (error) {
     const code = error.code;
     if (code === "ENOENT") {
@@ -32684,7 +32817,7 @@ __name(installEnv, "installEnv");
 async function listModels(config) {
   const modelsDir = path11.join(config.venv, "models");
   const configuredRepo = modelRepo(config.model);
-  const entries = await readdir2(modelsDir, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir3(modelsDir, { withFileTypes: true }).catch(() => []);
   const downloaded = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith("models--")) {
@@ -32782,7 +32915,7 @@ async function removeModel(config, model) {
     const used = await linkTargets(folder, modelsDir);
     await rm5(folder, { recursive: true, force: true });
     const kept = /* @__PURE__ */ new Set();
-    for (const entry of await readdir2(modelsDir, { withFileTypes: true }).catch(() => [])) {
+    for (const entry of await readdir3(modelsDir, { withFileTypes: true }).catch(() => [])) {
       if (entry.isDirectory() && entry.name.startsWith("models--")) {
         for (const target of await linkTargets(path11.join(modelsDir, entry.name), modelsDir)) {
           kept.add(target);
@@ -32803,7 +32936,7 @@ __name(removeModel, "removeModel");
 async function linkTargets(folder, within) {
   const targets = /* @__PURE__ */ new Set();
   const base = await realpath2(within).catch(() => within);
-  const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  const entries = await readdir3(folder, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isSymbolicLink()) {
       const target = await realpath2(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
@@ -32818,7 +32951,7 @@ __name(linkTargets, "linkTargets");
 async function modelSize(folder) {
   let total = 0;
   const seen = /* @__PURE__ */ new Set();
-  const entries = await readdir2(folder, { withFileTypes: true, recursive: true }).catch(() => []);
+  const entries = await readdir3(folder, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() || entry.isSymbolicLink()) {
       const file = await realpath2(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
@@ -32897,7 +33030,7 @@ async function writeMarker(dir, marker) {
 __name(writeMarker, "writeMarker");
 async function folderSize(dir) {
   let total = 0;
-  const entries = await readdir2(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+  const entries = await readdir3(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile()) {
       const info = await stat5(path11.join(entry.parentPath, entry.name)).catch(() => void 0);
@@ -34621,6 +34754,13 @@ async function asContents(connection, body, sameHost = false) {
       files.push({ upload, ...file.kind !== void 0 && { kind: file.kind } });
     }
     return { ...body, files };
+  }
+  if (body.type === "apps" && body.action.kind === "publish" && "dir" in body.action && !sameHost) {
+    const { dir, ...rest } = body.action;
+    return {
+      ...body,
+      action: { ...rest, contents: await uploadAppFolder(connection, body.sessionId, dir) }
+    };
   }
   if (body.type === "session-send" && body.files !== void 0) {
     const files = [];

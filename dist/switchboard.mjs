@@ -26378,6 +26378,66 @@ function appCsp(publicUrl, mount, csp, isolation = "path") {
   return directives.join("; ");
 }
 __name(appCsp, "appCsp");
+var MAX_CONTENTS_FILES = 2e3;
+function isContentsPublish(action) {
+  return action.kind === "publish" && "contents" in action;
+}
+__name(isContentsPublish, "isContentsPublish");
+var CONTENTS_UPLOAD = /^[0-9a-f]{16,64}$/;
+var CONTENTS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function contentsPath(value, where) {
+  if (typeof value !== "string" || value === "" || value.length > 1024) {
+    throw new Error(`${where} must be a path of up to 1024 characters`);
+  }
+  const parts = value.split("/");
+  if (value.startsWith("/") || value.includes("\\") || value.includes("\0") || parts.some((part2) => part2 === "" || part2 === "." || part2 === "..")) {
+    throw new Error(`${where} must be a relative path inside the app's folder`);
+  }
+  return value;
+}
+__name(contentsPath, "contentsPath");
+function parseContents(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("contents must be {name, files}");
+  }
+  const map2 = value;
+  if (typeof map2.name !== "string" || !CONTENTS_NAME.test(map2.name)) {
+    throw new Error("contents.name must be the folder's name: letters, digits, ., _ and -");
+  }
+  if (!Array.isArray(map2.files) || map2.files.length === 0) {
+    throw new Error("contents.files must list the folder's files");
+  }
+  if (map2.files.length > MAX_CONTENTS_FILES) {
+    throw new Error(`an app as contents has at most ${MAX_CONTENTS_FILES} files`);
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const files = map2.files.map((entry, index) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`contents.files[${index}] must be {path, upload}`);
+    }
+    const file = entry;
+    const filePath = contentsPath(file.path, `contents.files[${index}].path`);
+    if (seen.has(filePath)) {
+      throw new Error(`contents.files[${index}].path repeats ${filePath}`);
+    }
+    seen.add(filePath);
+    const upload = file.upload;
+    if (upload !== void 0 && (typeof upload !== "string" || !CONTENTS_UPLOAD.test(upload))) {
+      throw new Error(`contents.files[${index}].upload must be an upload id`);
+    }
+    return { path: filePath, ...typeof upload === "string" && { upload } };
+  });
+  for (const file of seen) {
+    const parts = file.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      if (seen.has(parts.slice(0, depth).join("/"))) {
+        throw new Error(`contents: ${parts.slice(0, depth).join("/")} is a file and a folder`);
+      }
+    }
+  }
+  return { name: map2.name, files };
+}
+__name(parseContents, "parseContents");
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var REQUEST_ID = /^r[A-Za-z0-9_-]{16}$/;
 function parseAppsAction(value) {
@@ -26415,7 +26475,11 @@ function parseAppsAction(value) {
   switch (map2.kind) {
     case "publish": {
       const dir = text7("dir", 4096);
-      if (dir === void 0 || !dir.startsWith("/")) {
+      const contents = map2.contents === void 0 || map2.contents === null ? void 0 : parseContents(map2.contents);
+      if (contents !== void 0 && dir !== void 0) {
+        throw new Error("give the app's folder (dir) or its contents, not both");
+      }
+      if (contents === void 0 && (dir === void 0 || !dir.startsWith("/"))) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
       if (map2.replace !== void 0 && typeof map2.replace !== "boolean") {
@@ -26438,7 +26502,7 @@ function parseAppsAction(value) {
       const expires = text7("expires", 40);
       return {
         kind: "publish",
-        dir,
+        ...contents !== void 0 ? { contents } : { dir },
         ...id !== void 0 && { id },
         ...mount !== void 0 && { mount },
         ...map2.replace === true && { replace: true },
@@ -28212,6 +28276,14 @@ function sandboxSocketPath(fileKey, profile, dir = runtimeDir()) {
   return path3.join(dir, `${digest}.sandbox.sock`);
 }
 __name(sandboxSocketPath, "sandboxSocketPath");
+function sandboxSessionName(profile, creator) {
+  if (creator === void 0) {
+    return profile;
+  }
+  const slug = creator.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+}
+__name(sandboxSessionName, "sandboxSessionName");
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -29361,6 +29433,28 @@ function parseConfirm(value, where) {
   return value;
 }
 __name(parseConfirm, "parseConfirm");
+function parseDmTopics(value, where) {
+  if (value === void 0 || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return value.status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+__name(parseDmTopics, "parseDmTopics");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -29699,10 +29793,7 @@ function parseConfigBody(text7, source, managed, options) {
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -29827,7 +29918,7 @@ function parseConfigBody(text7, source, managed, options) {
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...keepReaction !== void 0 && { keepReaction },
           quietNotices,
-          ...!dmTopics && { dmTopics: false },
+          ...dmTopics !== true && { dmTopics },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
@@ -36568,7 +36659,7 @@ function parseSandboxRunnerAction(value) {
   }
   switch (record3.kind) {
     case "claim":
-      return { kind: "claim" };
+      return { kind: "claim", ...creator !== void 0 && { creator } };
     case "credentials":
       return { kind: "credentials" };
     case "session":
@@ -36584,8 +36675,34 @@ function parseSandboxRunnerAction(value) {
       }
       return { kind: "token", repo, ...creator !== void 0 && { creator } };
     }
+    case "report": {
+      const session = field(record3, "session", LIMITS.sessionId);
+      const model = record3.model === void 0 ? void 0 : parseModelName(record3.model);
+      if (record3.turn !== void 0 && record3.turn !== true) {
+        throw new ProtocolError("turn must be true when given");
+      }
+      const restarts = optionalInteger2(record3, "restarts");
+      if (restarts !== void 0 && restarts < 0) {
+        throw new ProtocolError("restarts must be a count");
+      }
+      return {
+        kind: "report",
+        session,
+        ...model !== void 0 && { model },
+        ...record3.turn === true && { turn: true },
+        ...restarts !== void 0 && { restarts }
+      };
+    }
+    case "model-refused":
+      return {
+        kind: "model-refused",
+        session: field(record3, "session", LIMITS.sessionId),
+        model: parseModelName(record3.model)
+      };
     default:
-      throw new ProtocolError("action.kind must be claim, session, credentials or token");
+      throw new ProtocolError(
+        "action.kind must be claim, session, credentials, token, report or model-refused"
+      );
   }
 }
 __name(parseSandboxRunnerAction, "parseSandboxRunnerAction");
@@ -36842,6 +36959,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
+        ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -37629,7 +37747,7 @@ function encodeSpanLine(span, resource, scope2) {
 __name(encodeSpanLine, "encodeSpanLine");
 
 // src/switchboard/app.ts
-import { mkdtemp as mkdtemp4, readFile as readFile14, rm as rm13, stat as stat16 } from "node:fs/promises";
+import { mkdtemp as mkdtemp5, readFile as readFile14, rm as rm13, stat as stat16 } from "node:fs/promises";
 import { tmpdir as tmpdir6 } from "node:os";
 import path28 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
@@ -48687,9 +48805,9 @@ var DmTopics = class {
   constructor(deps) {
     this.#deps = deps;
   }
-  /** The roles a private chat gets: Status only in the owner's. */
+  /** The roles a private chat gets: Status only in the owner's, unless turned off. */
   roles(chatId2) {
-    return chatId2 === this.#deps.ownerId ? ["general", "status"] : ["general"];
+    return chatId2 === this.#deps.ownerId && this.#deps.noStatus !== true ? ["general", "status"] : ["general"];
   }
   /** Whether a chat gets standing topics at all (before asking Telegram). */
   #eligible(chatId2) {
@@ -48826,6 +48944,9 @@ var DmTopics = class {
    * it failed.
    */
   async thread(chatId2, role) {
+    if (role === "status" && this.#deps.noStatus === true) {
+      return this.thread(chatId2, "general");
+    }
     if (!this.#eligible(chatId2) || !this.roles(chatId2).includes(role)) {
       return void 0;
     }
@@ -49171,6 +49292,565 @@ import path16 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
+// src/switchboard/form-engine.ts
+function formDialogName(name) {
+  return `builtin:${name}`;
+}
+__name(formDialogName, "formDialogName");
+function pairs(items) {
+  const rows = [];
+  for (let index = 0; index < items.length; index += 2) {
+    rows.push(items.slice(index, index + 2));
+  }
+  return rows;
+}
+__name(pairs, "pairs");
+var FORM_PROMPT_MS = 6e5;
+var FORM_PAGE = 8;
+function pageOf(items, page2) {
+  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
+  const at = Math.min(Math.max(0, page2), pages - 1);
+  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
+}
+__name(pageOf, "pageOf");
+function pager(page2, pages, more, go) {
+  const row = [];
+  if (page2 > 0) {
+    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
+  }
+  if (page2 > 0 || more) {
+    row.push({
+      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
+      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
+    });
+  }
+  if (more) {
+    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
+  }
+  return row;
+}
+__name(pager, "pager");
+function pagedRows(buttons, paging) {
+  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
+}
+__name(pagedRows, "pagedRows");
+var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
+var HOME = { id: "form" };
+var FormEngine = class {
+  static {
+    __name(this, "FormEngine");
+  }
+  #definition;
+  #port;
+  #live;
+  #nextId = 1;
+  /** The latest step queued, of any form. */
+  #last = Promise.resolve();
+  constructor(definition, port) {
+    this.#definition = definition;
+    this.#port = port;
+  }
+  /** The form's name (its command's, and its callback prefix). */
+  get name() {
+    return this.#definition.name;
+  }
+  /** The dialogue's command name. */
+  get dialogName() {
+    return formDialogName(this.#definition.name);
+  }
+  /** Resolves once the live form has done what it was asked so far (tests). */
+  async idle() {
+    let seen;
+    while (seen !== this.#last) {
+      seen = this.#last;
+      await seen;
+    }
+  }
+  /** The live form's state (tests). */
+  get state() {
+    return this.#live?.state;
+  }
+  /** Opens a form in a chat (the owner's), retiring the one before it. */
+  async open(params) {
+    await this.#retire("Replaced by a newer form below.");
+    const id = this.#nextId++;
+    const loading = this.#definition.loading === void 0 ? void 0 : await this.#port.send(params.chatId, params.threadId, {
+      html: this.#definition.loading
+    });
+    const started = await this.#definition.init(params.input);
+    if ("refuse" in started) {
+      if (loading === void 0) {
+        await this.#port.send(params.chatId, params.threadId, { html: started.refuse });
+      } else {
+        await this.#port.edit(params.chatId, loading, { html: started.refuse });
+      }
+      return;
+    }
+    const live = {
+      id,
+      chatId: params.chatId,
+      threadId: params.threadId,
+      ...loading !== void 0 && { messageId: loading },
+      stack: [HOME, ...started.view === void 0 ? [] : [started.view]],
+      ...started.note !== void 0 && { note: started.note },
+      state: started.state,
+      renders: /* @__PURE__ */ new Map(),
+      render: 0,
+      busy: false,
+      closed: false,
+      queue: Promise.resolve()
+    };
+    await this.#retire("Replaced by a newer form below.");
+    this.#live = live;
+    await this.#enqueue(live, async () => {
+      if (started.act === true) {
+        await this.#act(live);
+      } else {
+        await this.#show(live);
+      }
+    });
+  }
+  /**
+   * A press on a button (callback data); `handled` is false for another
+   * engine's. The toast answers the press at once; the run goes in turn.
+   */
+  press(data, fromId) {
+    const prefix2 = `${this.#definition.name}:`;
+    if (data === void 0 || !data.startsWith(prefix2)) {
+      return { handled: false };
+    }
+    const match = /^(\d+):(\d+):(\d+)$/.exec(data.slice(prefix2.length));
+    if (match === null) {
+      return { handled: false };
+    }
+    if (fromId !== this.#port.ownerId) {
+      return { handled: true, toast: "Only the bot's owner can do this." };
+    }
+    const live = this.#live;
+    if (live === void 0 || live.id !== Number(match[1]) || live.closed) {
+      return {
+        handled: true,
+        toast: `This form is out of date: send /${this.#definition.name} for a fresh one.`
+      };
+    }
+    const button = live.renders.get(Number(match[2]))?.[Number(match[3])];
+    if (button === void 0) {
+      return { handled: true, toast: "That was an older view of the form: use it as it is now." };
+    }
+    if (button.locked !== void 0 || button.toast !== void 0) {
+      return { handled: true, toast: (button.locked ?? button.toast ?? "").slice(0, 190) };
+    }
+    if (live.busy) {
+      return { handled: true, toast: "Working on it\u2026" };
+    }
+    const run4 = button.run;
+    if (run4 !== void 0) {
+      void this.#enqueue(live, () => this.#run(live, run4));
+    }
+    return { handled: true };
+  }
+  /** The owner's typed answer, which the form's dialogue took. */
+  async answer(text7) {
+    const live = this.#live;
+    if (live === void 0 || live.awaiting === void 0) {
+      return;
+    }
+    await this.#enqueue(live, () => this.#take(live, text7.trim()));
+  }
+  /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
+  async dialogEnded(id, reason) {
+    const live = this.#live;
+    if (live === void 0 || live.dialog !== id) {
+      return;
+    }
+    live.dialog = void 0;
+    await this.#enqueue(
+      live,
+      () => this.#reform(
+        live,
+        reason === "timeout" ? "The answer timed out; nothing changed." : reason === "replaced" ? "Another command took the chat's answers; nothing changed." : void 0
+      )
+    );
+  }
+  // ------------------------------------------------------------------ internals
+  #enqueue(live, step) {
+    const next = live.queue.then(async () => {
+      if (live.closed) {
+        return;
+      }
+      try {
+        await step();
+      } catch (error2) {
+        this.#port.log(`the /${this.#definition.name} form failed: ${error2.message}`);
+      }
+    });
+    live.queue = next;
+    this.#last = next;
+    return next;
+  }
+  #close(live) {
+    live.closed = true;
+    if (this.#live === live) {
+      this.#live = void 0;
+    }
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+  }
+  async #retire(line) {
+    const live = this.#live;
+    if (live === void 0) {
+      return;
+    }
+    this.#close(live);
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
+      });
+    }
+  }
+  /** A context for one run: what it asked for is the effect. */
+  #context(live, effect) {
+    const top = /* @__PURE__ */ __name(() => live.stack.at(-1) ?? HOME, "top");
+    return {
+      state: live.state,
+      get view() {
+        return top();
+      },
+      open: /* @__PURE__ */ __name((view) => {
+        live.stack.push(view);
+      }, "open"),
+      replace: /* @__PURE__ */ __name((view) => {
+        if (live.stack.length > 1) {
+          live.stack[live.stack.length - 1] = view;
+        } else {
+          live.stack.push(view);
+        }
+      }, "replace"),
+      back: /* @__PURE__ */ __name(() => {
+        if (live.stack.length > 1) {
+          live.stack.pop();
+        }
+      }, "back"),
+      home: /* @__PURE__ */ __name(() => {
+        live.stack = [HOME];
+      }, "home"),
+      note: /* @__PURE__ */ __name((text7) => {
+        live.note = live.note === void 0 ? text7 : `${live.note}
+${text7}`;
+      }, "note"),
+      ask: /* @__PURE__ */ __name((field2) => {
+        effect.value = { kind: "ask", field: field2 };
+      }, "ask"),
+      act: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "act" };
+      }, "act"),
+      cancel: /* @__PURE__ */ __name(() => {
+        effect.value = { kind: "cancel" };
+      }, "cancel"),
+      finish: /* @__PURE__ */ __name((html) => {
+        effect.value = { kind: "finish", html };
+      }, "finish"),
+      later: /* @__PURE__ */ __name((step) => {
+        void this.#enqueue(live, () => this.#run(live, step, false));
+      }, "later")
+    };
+  }
+  /** Runs a button's (or a late) step, then does what it asked. */
+  async #run(live, step, fresh = true) {
+    if (fresh) {
+      live.note = void 0;
+    }
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    try {
+      await step(this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    switch (effect.value.kind) {
+      case "ask":
+        await this.#ask(live, effect.value.field);
+        return;
+      case "act":
+        await this.#act(live);
+        return;
+      case "cancel":
+        await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
+        return;
+      case "finish":
+        this.#close(live);
+        await this.#update(live, { html: effect.value.html });
+        return;
+      default:
+        if (live.awaiting === void 0) {
+          await this.#show(live);
+        }
+    }
+  }
+  async #ask(live, field2, error2) {
+    if (live.messageId !== void 0 && live.promptId === void 0) {
+      await this.#port.edit(live.chatId, live.messageId, {
+        html: "<i>The form comes back after your answer below.</i>"
+      }).catch(() => {
+      });
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+    }
+    const text7 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
+
+`}\u270D\uFE0F ${field2.ask}
+
+Reply here, or send /cancel to go back to the form.`;
+    live.promptId = await this.#port.prompt(
+      live.chatId,
+      live.threadId,
+      text7,
+      field2.placeholder.slice(0, 64)
+    );
+    live.awaiting = field2;
+    live.dialog = this.#port.dialog(
+      this.dialogName,
+      live.chatId,
+      live.threadId,
+      live.promptId,
+      live.dialog
+    );
+  }
+  async #take(live, text7) {
+    const field2 = live.awaiting;
+    if (field2 === void 0) {
+      return;
+    }
+    live.note = void 0;
+    const effect = { value: { kind: "show" } };
+    live.busy = true;
+    let error2;
+    try {
+      error2 = await field2.take(text7, this.#context(live, effect));
+    } finally {
+      live.busy = false;
+    }
+    if (error2 !== void 0) {
+      await this.#ask(live, field2, error2);
+      return;
+    }
+    await this.#reform(live, live.note);
+  }
+  /** The form back at the bottom of the chat, after a prompt. */
+  async #reform(live, note2) {
+    if (live.dialog !== void 0) {
+      this.#port.endDialog(live.dialog);
+      live.dialog = void 0;
+    }
+    if (live.promptId !== void 0) {
+      await this.#port.delete(live.chatId, live.promptId).catch(() => {
+      });
+      live.promptId = void 0;
+    }
+    if (live.messageId !== void 0) {
+      await this.#port.delete(live.chatId, live.messageId).catch(() => {
+      });
+      live.messageId = void 0;
+    }
+    live.awaiting = void 0;
+    live.note = note2;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #act(live) {
+    const missing = this.#definition.missing?.(live.state);
+    if (missing !== void 0) {
+      live.note = missing;
+      live.stack = [HOME];
+      await this.#show(live);
+      return;
+    }
+    live.busy = true;
+    let outcome;
+    const handle2 = {
+      update: /* @__PURE__ */ __name((step) => {
+        if (live.closed) {
+          return false;
+        }
+        void this.#enqueue(live, () => this.#run(live, step ?? (() => {
+        }), false));
+        return true;
+      }, "update"),
+      get live() {
+        return !live.closed;
+      }
+    };
+    try {
+      outcome = await this.#definition.action.run(
+        live.state,
+        (html) => this.#update(live, { html }),
+        handle2
+      );
+    } catch (error2) {
+      outcome = { retry: error2.message };
+    } finally {
+      live.busy = false;
+    }
+    if ("done" in outcome) {
+      this.#close(live);
+      await this.#update(live, { html: outcome.done });
+      return;
+    }
+    if ("view" in outcome) {
+      live.note = void 0;
+      live.stack = [HOME, outcome.view];
+      await this.#show(live);
+      return;
+    }
+    live.note = outcome.retry;
+    live.stack = [HOME];
+    await this.#show(live);
+  }
+  async #update(live, message) {
+    if (live.messageId === void 0) {
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+      return;
+    }
+    try {
+      await this.#port.edit(live.chatId, live.messageId, message);
+    } catch (error2) {
+      if (/message is not modified/i.test(error2.message)) {
+        return;
+      }
+      this.#port.log(
+        `editing the /${this.#definition.name} form failed: ${error2.message}`
+      );
+      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
+    }
+  }
+  async #show(live) {
+    const effect = { value: { kind: "show" } };
+    const ctx = this.#context(live, effect);
+    const view = ctx.view;
+    let built;
+    if (view.id === HOME.id) {
+      built = this.#form(live);
+    } else {
+      built = this.#definition.view(view, ctx);
+      if (built.back !== false) {
+        built = {
+          ...built,
+          rows: [...built.rows, [{ text: built.back ?? "\u2B05\uFE0F Back", run: /* @__PURE__ */ __name((c) => c.back(), "run") }]]
+        };
+      }
+    }
+    const buttons = [];
+    const render = ++live.render;
+    const rows = built.rows.map(
+      (row) => row.map((button) => {
+        if (button.locked === void 0) {
+          if (button.url !== void 0) {
+            return { text: button.text, url: button.url };
+          }
+          if (button.webApp !== void 0) {
+            return { text: button.text, webApp: button.webApp };
+          }
+          if (button.copy !== void 0) {
+            return { text: button.text, copy: button.copy };
+          }
+        }
+        buttons.push(button);
+        return {
+          text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
+          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
+        };
+      })
+    ).filter((row) => row.length > 0);
+    live.renders.set(render, buttons);
+    for (const old of [...live.renders.keys()]) {
+      if (old <= render - 4) {
+        live.renders.delete(old);
+      }
+    }
+    const note2 = live.note === void 0 ? "" : `
+
+\u26A0\uFE0F ${escapeHtml2(live.note)}`;
+    await this.#update(live, { html: `${built.html}${note2}`, rows });
+  }
+  /** The form: the title, a line per field, a button per field, the action and Cancel. */
+  #form(live) {
+    const definition = this.#definition;
+    const fields = definition.fields(live.state);
+    const fieldButtons = fields.filter((field2) => field2.noButton !== true).map((field2) => {
+      if (field2.locked !== void 0) {
+        return { text: field2.button, locked: field2.locked };
+      }
+      const open9 = field2.open;
+      const typed = field2.typed;
+      return {
+        text: field2.button,
+        run: /* @__PURE__ */ __name((ctx) => {
+          if (typed !== void 0) {
+            ctx.ask(typed);
+          } else if (typeof open9 === "function") {
+            return open9(ctx);
+          } else if (open9 !== void 0) {
+            ctx.open(open9);
+          }
+          return void 0;
+        }, "run")
+      };
+    });
+    return {
+      html: [definition.title(live.state), "", ...fields.map((field2) => field2.line)].join("\n"),
+      rows: [
+        ...pairs(fieldButtons),
+        ...definition.extraRows?.(live.state) ?? [],
+        [
+          { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
+          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
+        ]
+      ],
+      back: false
+    };
+  }
+};
+var FormRegistry = class {
+  static {
+    __name(this, "FormRegistry");
+  }
+  #engines = /* @__PURE__ */ new Map();
+  /** Adds an engine; a second one of the same name is refused. */
+  add(engine) {
+    if (this.#engines.has(engine.name)) {
+      throw new Error(`there is a form named ${engine.name} already`);
+    }
+    this.#engines.set(engine.name, engine);
+    return engine;
+  }
+  /** A press on any form's buttons; `handled` false when it is none of theirs. */
+  press(data, fromId) {
+    for (const engine of this.#engines.values()) {
+      const pressed = engine.press(data, fromId);
+      if (pressed.handled) {
+        return pressed;
+      }
+    }
+    return { handled: false };
+  }
+  /** The engine whose dialogue this is, by the dialogue's command name. */
+  forDialog(command) {
+    for (const engine of this.#engines.values()) {
+      if (engine.dialogName === command) {
+        return engine;
+      }
+    }
+    return void 0;
+  }
+};
+
 // src/extension-sdk/index.ts
 var EXTENSION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 var TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
@@ -49381,7 +50061,13 @@ var ExtensionHost = class {
         ownerId: deps.bot.ownerId,
         hasAccess: /* @__PURE__ */ __name((userId) => deps.hasAccess?.(userId) ?? userId === deps.bot.ownerId, "hasAccess"),
         ...deps.bot.publicUrl !== void 0 && { publicUrl: deps.bot.publicUrl },
-        ...deps.bot.config !== void 0 && { config: deps.bot.config }
+        ...deps.bot.config !== void 0 && { config: deps.bot.config },
+        restart: /* @__PURE__ */ __name(async (reason) => {
+          if (deps.restart === void 0) {
+            throw new Error("this switchboard can't be restarted by an extension");
+          }
+          await deps.restart(name, reason);
+        }, "restart")
       },
       config,
       log: {
@@ -49444,7 +50130,23 @@ var ExtensionHost = class {
         }, "notify"),
         get: /* @__PURE__ */ __name((appId) => deps.apps?.()?.get(appId), "get"),
         canOpen: /* @__PURE__ */ __name(async (appId, userId) => await deps.apps?.()?.canOpen(appId, userId) ?? false, "canOpen"),
-        directLink: /* @__PURE__ */ __name((appId, param) => deps.apps?.()?.directLink(appId, param), "directLink")
+        directLink: /* @__PURE__ */ __name((appId, param) => deps.apps?.()?.directLink(appId, param), "directLink"),
+        list: /* @__PURE__ */ __name(() => deps.apps?.()?.list?.() ?? [], "list")
+      },
+      forms: {
+        register: /* @__PURE__ */ __name((definition) => {
+          if (!COMMAND_NAME3.test(definition.name) || isReservedCommand(definition.name)) {
+            throw new Error(`${name}: ${definition.name} can't be a form's name`);
+          }
+          if (deps.forms === void 0) {
+            return {
+              open: /* @__PURE__ */ __name(async () => {
+                throw new Error("this switchboard has no forms for extensions");
+              }, "open")
+            };
+          }
+          return deps.forms(name, definition);
+        }, "register")
       },
       tools: {
         register: /* @__PURE__ */ __name((definition) => {
@@ -50119,490 +50821,6 @@ var FanOuts = class {
   }
   get(id) {
     return this.#records.get(id);
-  }
-};
-
-// src/switchboard/form-engine.ts
-function formDialogName(name) {
-  return `builtin:${name}`;
-}
-__name(formDialogName, "formDialogName");
-function pairs(items) {
-  const rows = [];
-  for (let index = 0; index < items.length; index += 2) {
-    rows.push(items.slice(index, index + 2));
-  }
-  return rows;
-}
-__name(pairs, "pairs");
-var FORM_PROMPT_MS = 6e5;
-var FORM_PAGE = 8;
-function pageOf(items, page2) {
-  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
-  const at = Math.min(Math.max(0, page2), pages - 1);
-  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
-}
-__name(pageOf, "pageOf");
-function pager(page2, pages, more, go) {
-  const row = [];
-  if (page2 > 0) {
-    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
-  }
-  if (page2 > 0 || more) {
-    row.push({
-      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
-      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
-    });
-  }
-  if (more) {
-    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
-  }
-  return row;
-}
-__name(pager, "pager");
-function pagedRows(buttons, paging) {
-  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
-}
-__name(pagedRows, "pagedRows");
-var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
-var HOME = { id: "form" };
-var FormEngine = class {
-  static {
-    __name(this, "FormEngine");
-  }
-  #definition;
-  #port;
-  #live;
-  #nextId = 1;
-  /** The latest step queued, of any form. */
-  #last = Promise.resolve();
-  constructor(definition, port) {
-    this.#definition = definition;
-    this.#port = port;
-  }
-  /** The dialogue's command name. */
-  get dialogName() {
-    return formDialogName(this.#definition.name);
-  }
-  /** Resolves once the live form has done what it was asked so far (tests). */
-  async idle() {
-    let seen;
-    while (seen !== this.#last) {
-      seen = this.#last;
-      await seen;
-    }
-  }
-  /** The live form's state (tests). */
-  get state() {
-    return this.#live?.state;
-  }
-  /** Opens a form in a chat (the owner's), retiring the one before it. */
-  async open(params) {
-    await this.#retire("Replaced by a newer form below.");
-    const id = this.#nextId++;
-    const loading = this.#definition.loading === void 0 ? void 0 : await this.#port.send(params.chatId, params.threadId, {
-      html: this.#definition.loading
-    });
-    const started = await this.#definition.init(params.input);
-    if ("refuse" in started) {
-      if (loading === void 0) {
-        await this.#port.send(params.chatId, params.threadId, { html: started.refuse });
-      } else {
-        await this.#port.edit(params.chatId, loading, { html: started.refuse });
-      }
-      return;
-    }
-    const live = {
-      id,
-      chatId: params.chatId,
-      threadId: params.threadId,
-      ...loading !== void 0 && { messageId: loading },
-      stack: [HOME, ...started.view === void 0 ? [] : [started.view]],
-      ...started.note !== void 0 && { note: started.note },
-      state: started.state,
-      renders: /* @__PURE__ */ new Map(),
-      render: 0,
-      busy: false,
-      closed: false,
-      queue: Promise.resolve()
-    };
-    await this.#retire("Replaced by a newer form below.");
-    this.#live = live;
-    await this.#enqueue(live, async () => {
-      if (started.act === true) {
-        await this.#act(live);
-      } else {
-        await this.#show(live);
-      }
-    });
-  }
-  /**
-   * A press on a button (callback data); `handled` is false for another
-   * engine's. The toast answers the press at once; the run goes in turn.
-   */
-  press(data, fromId) {
-    const prefix2 = `${this.#definition.name}:`;
-    if (data === void 0 || !data.startsWith(prefix2)) {
-      return { handled: false };
-    }
-    const match = /^(\d+):(\d+):(\d+)$/.exec(data.slice(prefix2.length));
-    if (match === null) {
-      return { handled: false };
-    }
-    if (fromId !== this.#port.ownerId) {
-      return { handled: true, toast: "Only the bot's owner can do this." };
-    }
-    const live = this.#live;
-    if (live === void 0 || live.id !== Number(match[1]) || live.closed) {
-      return {
-        handled: true,
-        toast: `This form is out of date: send /${this.#definition.name} for a fresh one.`
-      };
-    }
-    const button = live.renders.get(Number(match[2]))?.[Number(match[3])];
-    if (button === void 0) {
-      return { handled: true, toast: "That was an older view of the form: use it as it is now." };
-    }
-    if (button.locked !== void 0 || button.toast !== void 0) {
-      return { handled: true, toast: (button.locked ?? button.toast ?? "").slice(0, 190) };
-    }
-    if (live.busy) {
-      return { handled: true, toast: "Working on it\u2026" };
-    }
-    const run4 = button.run;
-    if (run4 !== void 0) {
-      void this.#enqueue(live, () => this.#run(live, run4));
-    }
-    return { handled: true };
-  }
-  /** The owner's typed answer, which the form's dialogue took. */
-  async answer(text7) {
-    const live = this.#live;
-    if (live === void 0 || live.awaiting === void 0) {
-      return;
-    }
-    await this.#enqueue(live, () => this.#take(live, text7.trim()));
-  }
-  /** The dialogue ended without an answer: /cancel, its timeout, or another took its place. */
-  async dialogEnded(id, reason) {
-    const live = this.#live;
-    if (live === void 0 || live.dialog !== id) {
-      return;
-    }
-    live.dialog = void 0;
-    await this.#enqueue(
-      live,
-      () => this.#reform(
-        live,
-        reason === "timeout" ? "The answer timed out; nothing changed." : reason === "replaced" ? "Another command took the chat's answers; nothing changed." : void 0
-      )
-    );
-  }
-  // ------------------------------------------------------------------ internals
-  #enqueue(live, step) {
-    const next = live.queue.then(async () => {
-      if (live.closed) {
-        return;
-      }
-      try {
-        await step();
-      } catch (error2) {
-        this.#port.log(`the /${this.#definition.name} form failed: ${error2.message}`);
-      }
-    });
-    live.queue = next;
-    this.#last = next;
-    return next;
-  }
-  #close(live) {
-    live.closed = true;
-    if (this.#live === live) {
-      this.#live = void 0;
-    }
-    if (live.dialog !== void 0) {
-      this.#port.endDialog(live.dialog);
-      live.dialog = void 0;
-    }
-  }
-  async #retire(line) {
-    const live = this.#live;
-    if (live === void 0) {
-      return;
-    }
-    this.#close(live);
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
-    if (live.messageId !== void 0) {
-      await this.#port.edit(live.chatId, live.messageId, { html: line }).catch(() => {
-      });
-    }
-  }
-  /** A context for one run: what it asked for is the effect. */
-  #context(live, effect) {
-    const top = /* @__PURE__ */ __name(() => live.stack.at(-1) ?? HOME, "top");
-    return {
-      state: live.state,
-      get view() {
-        return top();
-      },
-      open: /* @__PURE__ */ __name((view) => {
-        live.stack.push(view);
-      }, "open"),
-      replace: /* @__PURE__ */ __name((view) => {
-        if (live.stack.length > 1) {
-          live.stack[live.stack.length - 1] = view;
-        } else {
-          live.stack.push(view);
-        }
-      }, "replace"),
-      back: /* @__PURE__ */ __name(() => {
-        if (live.stack.length > 1) {
-          live.stack.pop();
-        }
-      }, "back"),
-      home: /* @__PURE__ */ __name(() => {
-        live.stack = [HOME];
-      }, "home"),
-      note: /* @__PURE__ */ __name((text7) => {
-        live.note = live.note === void 0 ? text7 : `${live.note}
-${text7}`;
-      }, "note"),
-      ask: /* @__PURE__ */ __name((field2) => {
-        effect.value = { kind: "ask", field: field2 };
-      }, "ask"),
-      act: /* @__PURE__ */ __name(() => {
-        effect.value = { kind: "act" };
-      }, "act"),
-      cancel: /* @__PURE__ */ __name(() => {
-        effect.value = { kind: "cancel" };
-      }, "cancel"),
-      later: /* @__PURE__ */ __name((step) => {
-        void this.#enqueue(live, () => this.#run(live, step, false));
-      }, "later")
-    };
-  }
-  /** Runs a button's (or a late) step, then does what it asked. */
-  async #run(live, step, fresh = true) {
-    if (fresh) {
-      live.note = void 0;
-    }
-    const effect = { value: { kind: "show" } };
-    live.busy = true;
-    try {
-      await step(this.#context(live, effect));
-    } finally {
-      live.busy = false;
-    }
-    switch (effect.value.kind) {
-      case "ask":
-        await this.#ask(live, effect.value.field);
-        return;
-      case "act":
-        await this.#act(live);
-        return;
-      case "cancel":
-        await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
-        return;
-      default:
-        if (live.awaiting === void 0) {
-          await this.#show(live);
-        }
-    }
-  }
-  async #ask(live, field2, error2) {
-    if (live.messageId !== void 0 && live.promptId === void 0) {
-      await this.#port.edit(live.chatId, live.messageId, {
-        html: "<i>The form comes back after your answer below.</i>"
-      }).catch(() => {
-      });
-    }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-    }
-    const text7 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
-
-`}\u270D\uFE0F ${field2.ask}
-
-Reply here, or send /cancel to go back to the form.`;
-    live.promptId = await this.#port.prompt(
-      live.chatId,
-      live.threadId,
-      text7,
-      field2.placeholder.slice(0, 64)
-    );
-    live.awaiting = field2;
-    live.dialog = this.#port.dialog(
-      this.dialogName,
-      live.chatId,
-      live.threadId,
-      live.promptId,
-      live.dialog
-    );
-  }
-  async #take(live, text7) {
-    const field2 = live.awaiting;
-    if (field2 === void 0) {
-      return;
-    }
-    live.note = void 0;
-    const effect = { value: { kind: "show" } };
-    live.busy = true;
-    let error2;
-    try {
-      error2 = await field2.take(text7, this.#context(live, effect));
-    } finally {
-      live.busy = false;
-    }
-    if (error2 !== void 0) {
-      await this.#ask(live, field2, error2);
-      return;
-    }
-    await this.#reform(live, live.note);
-  }
-  /** The form back at the bottom of the chat, after a prompt. */
-  async #reform(live, note2) {
-    if (live.dialog !== void 0) {
-      this.#port.endDialog(live.dialog);
-      live.dialog = void 0;
-    }
-    if (live.promptId !== void 0) {
-      await this.#port.delete(live.chatId, live.promptId).catch(() => {
-      });
-      live.promptId = void 0;
-    }
-    if (live.messageId !== void 0) {
-      await this.#port.delete(live.chatId, live.messageId).catch(() => {
-      });
-      live.messageId = void 0;
-    }
-    live.awaiting = void 0;
-    live.note = note2;
-    live.stack = [HOME];
-    await this.#show(live);
-  }
-  async #act(live) {
-    const missing = this.#definition.missing?.(live.state);
-    if (missing !== void 0) {
-      live.note = missing;
-      live.stack = [HOME];
-      await this.#show(live);
-      return;
-    }
-    live.busy = true;
-    let outcome;
-    try {
-      outcome = await this.#definition.action.run(
-        live.state,
-        (html) => this.#update(live, { html })
-      );
-    } catch (error2) {
-      outcome = { retry: error2.message };
-    } finally {
-      live.busy = false;
-    }
-    if ("done" in outcome) {
-      this.#close(live);
-      await this.#update(live, { html: outcome.done });
-      return;
-    }
-    live.note = outcome.retry;
-    live.stack = [HOME];
-    await this.#show(live);
-  }
-  async #update(live, message) {
-    if (live.messageId === void 0) {
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-      return;
-    }
-    try {
-      await this.#port.edit(live.chatId, live.messageId, message);
-    } catch (error2) {
-      if (/message is not modified/i.test(error2.message)) {
-        return;
-      }
-      this.#port.log(
-        `editing the /${this.#definition.name} form failed: ${error2.message}`
-      );
-      live.messageId = await this.#port.send(live.chatId, live.threadId, message);
-    }
-  }
-  async #show(live) {
-    const effect = { value: { kind: "show" } };
-    const ctx = this.#context(live, effect);
-    const view = ctx.view;
-    let built;
-    if (view.id === HOME.id) {
-      built = this.#form(live);
-    } else {
-      built = this.#definition.view(view, ctx);
-      if (built.back !== false) {
-        built = {
-          ...built,
-          rows: [...built.rows, [{ text: built.back ?? "\u2B05\uFE0F Back", run: /* @__PURE__ */ __name((c) => c.back(), "run") }]]
-        };
-      }
-    }
-    const buttons = [];
-    const render = ++live.render;
-    const rows = built.rows.map(
-      (row) => row.map((button) => {
-        buttons.push(button);
-        return {
-          text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
-          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
-        };
-      })
-    ).filter((row) => row.length > 0);
-    live.renders.set(render, buttons);
-    for (const old of [...live.renders.keys()]) {
-      if (old <= render - 4) {
-        live.renders.delete(old);
-      }
-    }
-    const note2 = live.note === void 0 ? "" : `
-
-\u26A0\uFE0F ${escapeHtml2(live.note)}`;
-    await this.#update(live, { html: `${built.html}${note2}`, rows });
-  }
-  /** The form: the title, a line per field, a button per field, the action and Cancel. */
-  #form(live) {
-    const definition = this.#definition;
-    const fields = definition.fields(live.state);
-    const fieldButtons = fields.filter((field2) => field2.noButton !== true).map((field2) => {
-      if (field2.locked !== void 0) {
-        return { text: field2.button, locked: field2.locked };
-      }
-      const open9 = field2.open;
-      const typed = field2.typed;
-      return {
-        text: field2.button,
-        run: /* @__PURE__ */ __name((ctx) => {
-          if (typed !== void 0) {
-            ctx.ask(typed);
-          } else if (typeof open9 === "function") {
-            return open9(ctx);
-          } else if (open9 !== void 0) {
-            ctx.open(open9);
-          }
-          return void 0;
-        }, "run")
-      };
-    });
-    return {
-      html: [definition.title(live.state), "", ...fields.map((field2) => field2.line)].join("\n"),
-      rows: [
-        ...pairs(fieldButtons),
-        ...definition.extraRows?.(live.state) ?? [],
-        [
-          { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
-          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
-        ]
-      ],
-      back: false
-    };
   }
 };
 
@@ -53658,8 +53876,8 @@ __name(readFileSyncUtf8, "readFileSyncUtf8");
 // src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync6 } from "node:fs";
-import { chmod as chmod5, chown as chown2, rm as rm9 } from "node:fs/promises";
+import { constants as fsConstants, readFileSync as readFileSync6 } from "node:fs";
+import { chmod as chmod5, chown as chown2, copyFile as copyFile2, mkdir as mkdir6, mkdtemp as mkdtemp2, rm as rm9, writeFile as writeFile2 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
 import path23 from "node:path";
@@ -55702,11 +55920,11 @@ function chatsOf(context) {
 }
 __name(chatsOf, "chatsOf");
 function defaultChat(context) {
-  return context.creator;
+  return context.creator !== void 0 && !context.creatorConnected ? context.ownerId : context.creator;
 }
 __name(defaultChat, "defaultChat");
 function postable(chatId2, context) {
-  return chatsOf(context).has(chatId2) || context.profile.ownerTerminal && chatId2 === context.ownerId;
+  return chatsOf(context).has(chatId2) || context.ownerTerminal && chatId2 === context.ownerId;
 }
 __name(postable, "postable");
 function readable(chatId2, context) {
@@ -55818,8 +56036,8 @@ var RULES = {
     return why === void 0 ? { ok: true, request } : no(why);
   }, "session-send"),
   // Chats: posting.
-  send: /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.profile.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send"),
-  "send-media": /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.profile.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send-media"),
+  send: /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send"),
+  "send-media": /* @__PURE__ */ __name((request, context) => request.fanOut !== void 0 && !context.ownerTerminal ? no("the owner's @all is not for sandbox sessions") : inChat("post")(request, context), "send-media"),
   edit: inChat("post"),
   "delete-own": inChat("post"),
   draft: inChat("post"),
@@ -55965,7 +56183,7 @@ function accessWithin(asked, allowed) {
   return known2 && users !== void 0 && chats !== void 0 && users.every((user) => allowed.users.includes(user)) && chats.every((chat) => allowed.chats.includes(chat));
 }
 __name(accessWithin, "accessWithin");
-function sandboxRunnerProfile(bot, config, profile) {
+function sandboxRunnerProfile(bot, config, profile, only) {
   return {
     bot,
     profile: profile.name,
@@ -55973,11 +56191,12 @@ function sandboxRunnerProfile(bot, config, profile) {
     frontDesk: profile.frontDesk,
     container: profile.container,
     repos: [...profile.repos],
-    creators: creatorsOf(config, profile.name).map((creator) => ({
+    creators: creatorsOf(config, profile.name).filter((creator) => only === void 0 || creator.id === only).map((creator) => ({
       id: creator.id,
       name: creator.name,
       repos: [...creator.repos]
     })),
+    ...only !== void 0 && { creator: only },
     ...profile.model !== void 0 && { model: profile.model },
     ...profile.models !== void 0 && { models: profile.models },
     ...profile.plan !== void 0 && { plan: profile.plan }
@@ -56793,6 +57012,19 @@ function sandboxHeldKey(profile, creator) {
   return creator === void 0 ? `sandbox:${profile}` : `sandbox:${profile}:${creator}`;
 }
 __name(sandboxHeldKey, "sandboxHeldKey");
+var SANDBOX_POSTS = /* @__PURE__ */ new Set([
+  "send",
+  "send-media",
+  "edit",
+  "forward",
+  "poll-create",
+  "react",
+  "session-send"
+]);
+function claimLabel(claim) {
+  return claim.creator === void 0 ? claim.profile : `${claim.profile} (creator ${claim.creator})`;
+}
+__name(claimLabel, "claimLabel");
 var SANDBOX_BEFORE_REGISTER = /* @__PURE__ */ new Set([
   "register",
   // The profile's runner: it runs sessions, and is none itself.
@@ -56805,10 +57037,28 @@ var SANDBOX_BEFORE_REGISTER = /* @__PURE__ */ new Set([
   "health"
 ]);
 function sandboxPathProblem(request) {
-  const named3 = request.type === "send-media" && request.files.some((file) => file.path !== void 0) || request.type === "session-send" && (request.files ?? []).some((file) => "path" in file) || request.type === "apps" && request.action.kind === "publish";
-  return named3 ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; apps from contents come later)" : void 0;
+  const named3 = request.type === "send-media" && request.files.some((file) => file.path !== void 0) || request.type === "session-send" && (request.files ?? []).some((file) => "path" in file) || request.type === "apps" && request.action.kind === "publish" && !isContentsPublish(request.action);
+  return named3 ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; an app's folder goes as contents too)" : void 0;
 }
 __name(sandboxPathProblem, "sandboxPathProblem");
+async function unpackAppContents(contents, parent, uploaded) {
+  const root = path23.join(parent, contents.name);
+  await mkdir6(root, { mode: 448 });
+  for (const file of contents.files) {
+    const target = path23.join(root, ...file.path.split("/"));
+    if (!target.startsWith(`${root}${path23.sep}`)) {
+      throw new Error(`${file.path} is outside the app's folder`);
+    }
+    await mkdir6(path23.dirname(target), { recursive: true, mode: 448 });
+    if (file.upload === void 0) {
+      await writeFile2(target, "", { mode: 384, flag: "wx" });
+    } else {
+      await copyFile2(uploaded(file.upload), target, fsConstants.COPYFILE_EXCL);
+    }
+  }
+  return root;
+}
+__name(unpackAppContents, "unpackAppContents");
 var COLLECTION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_COLLECTIONS = 1e3;
 var SwitchboardServer = class {
@@ -56835,8 +57085,16 @@ var SwitchboardServer = class {
    * only once named, and as the creator named.
    */
   #sandboxNamed = /* @__PURE__ */ new Map();
-  /** Each sandbox profile's runner: the connection that claimed it, while it lives. */
+  /**
+   * The sandbox profiles' runners, by connection, while it lives: the profile it
+   * claimed, and the creator when it claimed only that creator's sessions.
+   */
   #sandboxRunners = /* @__PURE__ */ new Map();
+  /**
+   * What the switchboard saw of each sandbox session, by its slot
+   * (`sandboxHeldKey`): for the owner's health view.
+   */
+  #sandboxActivity = /* @__PURE__ */ new Map();
   /** The sandbox profiles' sockets, while listening. */
   #sandboxServers = /* @__PURE__ */ new Map();
   /** The shared socket, when the bot shares its switchboard. */
@@ -58996,7 +59254,7 @@ var SwitchboardServer = class {
       return void 0;
     }
     const identity = topics.identityOf(threadId);
-    return identity === void 0 ? void 0 : this.#identityTarget(identity);
+    return identity === void 0 || this.#walledOffIdentity(identity) ? void 0 : this.#identityTarget(identity);
   }
   /** A session by identity, attached or away. */
   #identityTarget(identity) {
@@ -59344,6 +59602,18 @@ var SwitchboardServer = class {
     const known2 = this.#ownTopics.has(id) || [...this.#identities.values()].some((identity) => identity.id === id) || this.#identityName(id) !== void 0;
     return known2 ? this.#identityTarget(id) : void 0;
   }
+  /**
+   * A sandbox session's topic name while its creator has not connected yet:
+   * its name, marked; undefined for any other session.
+   */
+  #notConnectedLabel(sessionId, name) {
+    const sandbox = this.#sandboxOf(sessionId);
+    if (sandbox === void 0 || this.#creatorConnected(sandbox.profile, sandbox.creator)) {
+      return void 0;
+    }
+    const creator = sandbox.creator === void 0 ? void 0 : this.#options.sandboxes?.creators.get(sandbox.creator);
+    return `${name} \xB7 ${creator?.name ?? "its creator"} not connected yet`;
+  }
   /** Brings the sessions' own topics up to date; runs one at a time, again when asked meanwhile. */
   #syncTopics() {
     const topics = this.#options.sessionTopics;
@@ -59375,30 +59645,37 @@ var SwitchboardServer = class {
     try {
       const attached = this.#attachments.attachedAll();
       const live = /* @__PURE__ */ new Map();
+      let waiting = false;
       for (const session of attached) {
         const identity = this.#identities.get(session.sessionId);
         if (identity !== void 0 && !this.#walledOff(session.sessionId)) {
-          live.set(identity.id, { name: identity.name, session });
+          const label = this.#notConnectedLabel(session.sessionId, identity.name);
+          waiting ||= label !== void 0;
+          live.set(identity.id, {
+            name: identity.name,
+            session,
+            ...label !== void 0 && { label }
+          });
         }
       }
-      const threaded = live.size >= 2 && await topics.enable();
-      for (const [identity, { name, session }] of live) {
+      const threaded = (live.size >= 2 || waiting) && await topics.enable();
+      for (const [identity, { name, session, label: waitingLabel }] of live) {
         const runner = this.#runners.get(session.sessionId);
         let threadId = topics.known(identity);
         if (threadId === void 0 && runner?.threadId !== void 0) {
           topics.adopt(identity, runner.threadId);
           threadId = runner.threadId;
         } else if (threadId === void 0 && threaded) {
-          threadId = await topics.ensure(identity, name);
+          threadId = await topics.ensure(identity, waitingLabel ?? name);
         }
         if (threadId === void 0) {
           continue;
         }
+        const label = waitingLabel ?? runner?.name ?? name;
         const state = this.#ownTopics.get(identity);
-        if (state?.online === true && state.threadId === threadId) {
+        if (state?.online === true && state.threadId === threadId && state.name === label) {
           continue;
         }
-        const label = runner?.name ?? name;
         this.#ownTopics.set(identity, { threadId, name: label, online: true });
         this.#offlineTold.delete(identity);
         this.#setTopicStatus(threadId, label, "online");
@@ -59463,6 +59740,7 @@ var SwitchboardServer = class {
     if (sessionId === void 0) {
       return;
     }
+    this.#sandboxActive(sessionId, "lastInAt");
     let places = this.#deliveredTo.get(sessionId);
     if (places === void 0) {
       places = /* @__PURE__ */ new Set();
@@ -60324,11 +60602,10 @@ var SwitchboardServer = class {
           }
         }
       }
-      for (const [profile, runner] of [...this.#sandboxRunners]) {
-        if (runner === connection) {
-          this.#sandboxRunners.delete(profile);
-          this.#log(`sandbox ${profile}: its runner disconnected`);
-        }
+      const sandboxClaim = this.#sandboxRunners.get(connection);
+      if (sandboxClaim !== void 0) {
+        this.#sandboxRunners.delete(connection);
+        this.#log(`sandbox ${claimLabel(sandboxClaim)}: its runner disconnected`);
       }
       this.#toldBusy.delete(connection);
       this.#shareBusy();
@@ -60536,10 +60813,13 @@ var SwitchboardServer = class {
     if (paths !== void 0) {
       return refuse3(paths);
     }
+    const connected = this.#creatorConnected(profile, creator);
     const context = {
       config,
       profile,
       creator,
+      creatorConnected: connected,
+      ownerTerminal: profile.ownerTerminal || !connected,
       ownerId: this.#options.ownerChatId,
       sendTarget: /* @__PURE__ */ __name((to) => this.#sandboxSendProblem(profile, to), "sendTarget"),
       madePoll: /* @__PURE__ */ __name((pollId) => this.#created.get(`poll:${pollId}`) === sessionId, "madePoll")
@@ -60551,6 +60831,9 @@ var SwitchboardServer = class {
     const allowed = verdict.request;
     if (allowed.type === "register" && holder === void 0) {
       this.#sessionOwners.set(sessionId, owner);
+    }
+    if (SANDBOX_POSTS.has(allowed.type)) {
+      this.#sandboxActive(sessionId, "lastOutAt");
     }
     if (allowed.type !== "attach") {
       return allowed;
@@ -60676,29 +60959,47 @@ var SwitchboardServer = class {
       refuse3(`sandbox profile ${name} is no longer configured`);
       return;
     }
-    const holder = this.#sandboxRunners.get(name);
     if (action.kind === "claim") {
-      if (holder !== void 0 && holder !== connection && this.#connections.has(holder)) {
-        refuse3(`sandbox ${name} has a runner already`);
+      const why = this.#sandboxClaimProblem(connection, config, profile, action.creator);
+      if (why !== void 0) {
+        refuse3(why);
         return;
       }
-      this.#sandboxRunners.set(name, connection);
-      this.#log(`sandbox ${name}: its runner linked`);
+      const claim2 = {
+        profile: name,
+        ...action.creator !== void 0 && { creator: action.creator }
+      };
+      this.#sandboxRunners.set(connection, claim2);
+      this.#log(`sandbox ${claimLabel(claim2)}: its runner linked`);
       this.#write(connection, {
         type: "response",
         id,
         ok: true,
         sandboxRunner: {
-          profile: sandboxRunnerProfile(this.#options.botName ?? "", config, profile)
+          profile: sandboxRunnerProfile(
+            this.#options.botName ?? "",
+            config,
+            profile,
+            action.creator
+          )
         }
       });
       return;
     }
-    if (holder !== connection) {
+    const claim = this.#sandboxRunners.get(connection);
+    if (claim === void 0 || claim.profile !== name) {
       refuse3(`only sandbox ${name}'s runner asks this: claim the profile first`, "unauthorized");
       return;
     }
+    if (action.kind === "report" || action.kind === "model-refused") {
+      this.#sandboxReport(connection, id, claim, action);
+      return;
+    }
     const creator = action.kind === "credentials" ? void 0 : action.creator;
+    if (claim.creator !== void 0 && (action.kind === "session" || action.kind === "token") && creator !== claim.creator) {
+      refuse3(`this runner claimed creator ${claim.creator} of sandbox ${name} alone`);
+      return;
+    }
     if (action.kind === "session" || action.kind === "token") {
       if (profile.per === "profile" && creator !== void 0) {
         refuse3(`sandbox ${name} has one session for everyone it serves: it names no creator`);
@@ -60797,6 +61098,62 @@ var SwitchboardServer = class {
       }
     }
   }
+  /**
+   * Why a connection may not claim a sandbox profile (or one creator of it), or
+   * undefined: a creator is claimed alone only in a `per: creator` profile, and
+   * only one of the profile's; a live claim of the whole profile excludes any
+   * other claim, and a live claim of a creator excludes the whole profile and
+   * that creator.
+   */
+  #sandboxClaimProblem(connection, config, profile, creator) {
+    const name = profile.name;
+    if (creator !== void 0) {
+      if (profile.per !== "creator") {
+        return `sandbox ${name} has one session for everyone it serves: its runner claims the whole profile`;
+      }
+      const entry = config.creators.get(creator);
+      if (entry === void 0 || entry.sandbox !== name) {
+        return `${creator} is not a creator of sandbox ${name}`;
+      }
+    }
+    for (const [other, claim] of this.#sandboxRunners) {
+      if (other === connection || claim.profile !== name || !this.#connections.has(other)) {
+        continue;
+      }
+      if (claim.creator === void 0) {
+        return `sandbox ${name} has a runner for the whole profile already`;
+      }
+      if (creator === void 0) {
+        return `sandbox ${name} has a runner for creator ${claim.creator} already: a whole-profile runner and per-creator runners exclude each other`;
+      }
+      if (claim.creator === creator) {
+        return `sandbox ${name} has a runner for creator ${creator} already`;
+      }
+    }
+    return void 0;
+  }
+  /**
+   * Runs an apps action; a publish that carries contents is unpacked from the
+   * connection's uploads into a private temporary folder first, published from
+   * there (the apps keep a copy) and the folder removed.
+   */
+  async #runApps(connection, action, run4) {
+    if (!isContentsPublish(action)) {
+      return run4(action);
+    }
+    const { contents, ...rest } = action;
+    const parent = await mkdtemp2(path23.join(await this.#transfers.dir(), "app-"));
+    try {
+      const dir = await unpackAppContents(
+        contents,
+        parent,
+        (upload) => this.#transfers.uploaded(connection, upload)
+      );
+      return await run4({ ...rest, dir });
+    } finally {
+      await rm9(parent, { recursive: true, force: true });
+    }
+  }
   /** A sandbox session's profile and creator, or undefined for any other session. */
   #sandboxOf(sessionId) {
     const known2 = this.#sandboxSessions.get(sessionId);
@@ -60841,12 +61198,228 @@ var SwitchboardServer = class {
    * creator's DM (the sandbox's terminal); none for any other session.
    */
   sandboxTerminal(sessionId) {
-    return this.#sandboxOf(sessionId)?.creator;
+    const sandbox = this.#sandboxOf(sessionId);
+    return sandbox !== void 0 && this.#creatorConnected(sandbox.profile, sandbox.creator) ? sandbox.creator : void 0;
   }
   /** Whether a session is a sandbox's that has no terminal in the owner's DM. */
   #walledOff(sessionId) {
     const sandbox = this.#sandboxOf(sessionId);
-    return sandbox !== void 0 && !sandbox.profile.ownerTerminal;
+    return sandbox !== void 0 && !sandbox.profile.ownerTerminal && this.#creatorConnected(sandbox.profile, sandbox.creator);
+  }
+  /**
+   * Whether a sandbox session's creator can be messaged by the bot: they
+   * opened their private chat with it. Until then the session's terminal is
+   * the owner's (docs/design/sandboxes.md, "Before a creator has connected").
+   * A session for everyone a profile serves has no one creator: connected.
+   */
+  #creatorConnected(profile, creator) {
+    if (creator === void 0 || profile.per !== "creator") {
+      return true;
+    }
+    return this.#options.privateChatOpened?.(creator) ?? true;
+  }
+  /**
+   * Whether an identity is a sandbox session's that has no terminal in the
+   * owner's DM: its topic there, if any, no longer takes the owner's messages.
+   */
+  #walledOffIdentity(identity) {
+    const attached = this.#attachedUnder(identity, "");
+    if (attached !== void 0) {
+      return this.#walledOff(attached.sessionId);
+    }
+    let user;
+    try {
+      user = this.#options.sessions?.identity?.(identity)?.user;
+    } catch {
+      return false;
+    }
+    const match = user === void 0 ? null : /^sandbox:([a-z][a-z0-9-]*)(?::(\d+))?$/.exec(user);
+    if (match === null) {
+      return false;
+    }
+    const profile = this.#options.sandboxes?.profiles.get(match[1]);
+    if (profile === void 0) {
+      return true;
+    }
+    const creator = match[2] === void 0 ? void 0 : Number(match[2]);
+    return !profile.ownerTerminal && this.#creatorConnected(profile, creator);
+  }
+  /** Stamps a sandbox session's latest message in or out, for the health view. */
+  #sandboxActive(sessionId, field2) {
+    const known2 = this.#sandboxSessions.get(sessionId);
+    if (known2 === void 0) {
+      return;
+    }
+    const activity = this.#activityOf(known2.profile, known2.creator);
+    activity[field2] = Date.now();
+  }
+  #activityOf(profile, creator) {
+    const key = sandboxHeldKey(profile, creator);
+    let activity = this.#sandboxActivity.get(key);
+    if (activity === void 0) {
+      activity = { restarts: 0 };
+      this.#sandboxActivity.set(key, activity);
+    }
+    return activity;
+  }
+  /**
+   * A creator opened their private chat with the bot (the store recorded it for
+   * the first time): their sandbox session's terminal moves from the owner's DM
+   * to them. The owner is told once, and keeps the session's topic only where
+   * the profile says so (`owner-terminal`).
+   */
+  async privateChatOpened(userId) {
+    const config = this.#options.sandboxes;
+    const creator = config?.creators.get(userId);
+    const profile = creator === void 0 ? void 0 : config?.profiles.get(creator.sandbox);
+    if (creator === void 0 || profile === void 0 || profile.per !== "creator") {
+      return;
+    }
+    let sessionName = sandboxSessionName(profile.name, creator);
+    for (const [sessionId, sandbox] of this.#sandboxSessions) {
+      if (sandbox.profile !== profile.name || sandbox.creator !== userId) {
+        continue;
+      }
+      const identity = this.#identities.get(sessionId);
+      if (identity === void 0) {
+        continue;
+      }
+      sessionName = identity.name;
+      const topic = this.#ownTopics.get(identity.id);
+      if (topic !== void 0 && !profile.ownerTerminal) {
+        this.#ownTopics.delete(identity.id);
+        this.#setTopicStatus(
+          topic.threadId,
+          `${identity.name} \xB7 moved to ${creator.name}`,
+          "offline"
+        );
+      }
+    }
+    this.#log(`sandbox ${profile.name}: ${creator.name} opened their private chat with the bot`);
+    const text7 = `${creator.name} opened their private chat with the bot: sandbox session ${sessionName} answers them there now.` + (profile.ownerTerminal ? " Its topic here stays yours (owner-terminal)." : " Its topic here is closed; set owner-terminal: true on the profile to keep one.");
+    try {
+      await this.#options.messenger.send(this.#options.ownerChatId, text7, void 0, "switchboard");
+    } catch (error2) {
+      this.#log(`telling the owner a creator connected failed: ${error2.message}`);
+    }
+    this.#syncTopics();
+  }
+  /**
+   * Every sandbox session the config expects, and how it is (docs/design/
+   * sandboxes.md, "Health"): one per creator of a `per: creator` profile,
+   * one for a `per: profile` one; a slot without a runner or without a live
+   * session is missing. For the owner's sessions.
+   */
+  sandboxHealth() {
+    const config = this.#options.sandboxes;
+    if (config === void 0) {
+      return [];
+    }
+    const claims = [...this.#sandboxRunners].filter(([connection]) => this.#connections.has(connection)).map(([, claim]) => claim);
+    const entries = [];
+    for (const profile of config.profiles.values()) {
+      const slots = profile.per === "creator" ? creatorsOf(config, profile.name) : [void 0];
+      for (const creator of slots) {
+        const id = creator?.id;
+        const runner = claims.some(
+          (claim) => claim.profile === profile.name && (claim.creator === void 0 || claim.creator === id)
+        );
+        let attached;
+        for (const [sessionId, sandbox] of this.#sandboxSessions) {
+          if (sandbox.profile === profile.name && sandbox.creator === id && this.#attachments.attachedSession(sessionId) !== void 0) {
+            attached = sessionId;
+          }
+        }
+        const activity = this.#sandboxActivity.get(sandboxHeldKey(profile.name, id));
+        const name = attached === void 0 ? sandboxSessionName(profile.name, creator) : this.#identities.get(attached)?.name ?? sandboxSessionName(profile.name, creator);
+        entries.push({
+          profile: profile.name,
+          ...creator !== void 0 && {
+            creator: { id: creator.id, name: creator.name },
+            connected: this.#creatorConnected(profile, creator.id)
+          },
+          session: name,
+          runner,
+          attached: attached !== void 0,
+          ...activity?.model !== void 0 && { model: activity.model },
+          ...activity?.lastInAt !== void 0 && { lastInAt: activity.lastInAt },
+          ...activity?.lastOutAt !== void 0 && { lastOutAt: activity.lastOutAt },
+          ...activity?.lastTurnAt !== void 0 && { lastTurnAt: activity.lastTurnAt },
+          ...activity !== void 0 && activity.restarts > 0 && { restarts: activity.restarts },
+          ...activity?.refusedModel !== void 0 && { refusedModel: activity.refusedModel },
+          ...!runner ? { missing: "runner" } : attached === void 0 ? { missing: "session" } : {}
+        });
+      }
+    }
+    return entries;
+  }
+  /**
+   * What a sandbox runner saw of a session it named: its model, a turn that
+   * ended, its restarts; or that it stopped the session for a model the
+   * profile refuses, which the creator and the owner are told of, in words.
+   */
+  #sandboxReport(connection, id, claim, action) {
+    const named3 = this.#sandboxNamed.get(action.session);
+    if (named3 === void 0 || named3.profile !== claim.profile || claim.creator !== void 0 && named3.creator !== claim.creator) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`
+      );
+      return;
+    }
+    const activity = this.#activityOf(named3.profile, named3.creator);
+    if (action.kind === "report") {
+      if (action.model !== void 0) {
+        activity.model = action.model;
+        delete activity.refusedModel;
+      }
+      if (action.turn === true) {
+        activity.lastTurnAt = Date.now();
+      }
+      if (action.restarts !== void 0) {
+        activity.restarts = action.restarts;
+      }
+      this.#write(connection, { type: "response", id, ok: true });
+      return;
+    }
+    activity.model = action.model;
+    activity.refusedModel = action.model;
+    this.#write(connection, { type: "response", id, ok: true });
+    void this.#tellModelRefused(named3.profile, named3.creator, action.model);
+  }
+  async #tellModelRefused(name, creatorId, model) {
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(name);
+    if (config === void 0 || profile === void 0) {
+      return;
+    }
+    const creator = creatorId === void 0 ? void 0 : config.creators.get(creatorId);
+    this.#log(
+      `sandbox ${name}: its runner stopped ${creator?.name ?? "its"} session on model ${model}`
+    );
+    const allowedModels = [
+      ...(profile.models?.allow ?? []).map((pattern) => `allow ${pattern}`),
+      ...(profile.models?.deny ?? []).map((pattern) => `deny ${pattern}`)
+    ].join(", ");
+    const tell = /* @__PURE__ */ __name(async (chatId2, text7) => {
+      try {
+        await this.#options.messenger.send(chatId2, text7, void 0, "switchboard");
+      } catch (error2) {
+        this.#log(`telling ${chatId2} of a refused model failed: ${error2.message}`);
+      }
+    }, "tell");
+    if (creator !== void 0 && this.#creatorConnected(profile, creator.id)) {
+      await tell(
+        creator.id,
+        `Your sandbox session has stopped: it started on the model ${model}, which this sandbox doesn't allow. The bot's owner sets which models it may use, and has been told.`
+      );
+    }
+    await tell(
+      this.#options.ownerChatId,
+      `Sandbox ${name}: the runner stopped ${creator === void 0 ? "its session" : `${creator.name}'s session`}, as it started on the model ${model}, outside the profile's models (${allowedModels}). Fix the profile's model or models, then restart its runner.`
+    );
   }
   /**
    * Why another OS user's request may not name the files it names, or
@@ -60885,7 +61458,7 @@ var SwitchboardServer = class {
         }
       }
     } else if (request.type === "apps") {
-      if (request.action.kind === "publish") {
+      if (request.action.kind === "publish" && !isContentsPublish(request.action)) {
         folders.push(request.action.dir);
       }
     }
@@ -61814,7 +62387,14 @@ var SwitchboardServer = class {
         }).filter(
           (session) => role === void 0 || (role === GENERIC_ROLE ? session.roles.length === 0 : session.roles.includes(role))
         ).filter((session) => this.#sandboxMaySee(sessionId, session));
-        this.#write(connection, { type: "response", id, ok: true, sessions });
+        const health = this.#principalOf(connection).kind === "sandbox" ? [] : this.sandboxHealth();
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessions,
+          ...health.length > 0 && { sandboxHealth: health }
+        });
         return;
       }
       case "status": {
@@ -61862,6 +62442,10 @@ var SwitchboardServer = class {
               attachedSessions: this.attachedSessions(sessionId)
             },
             pid: process.pid,
+            ...(() => {
+              const health = this.sandboxHealth();
+              return health.length > 0 ? { sandboxHealth: health } : {};
+            })(),
             ...this.#shared !== void 0 && { sharedSocket: this.#shared.config.socket },
             ...this.sharedSocketError !== void 0 && this.#principalOf(connection).kind === "local" && {
               sharedSocketError: this.sharedSocketError
@@ -62731,7 +63315,7 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          const apps2 = await run4(request.action);
+          const apps2 = await this.#runApps(connection, request.action, run4);
           if (request.action.kind === "publish" && apps2.app !== void 0) {
             this.#noteCreated(sessionId, [appKey(apps2.app.id)]);
           }
@@ -66832,7 +67416,7 @@ var StatusBoard = class {
 
 // src/switchboard/stickers.ts
 import { createHash as createHash7, randomBytes as randomBytes19 } from "node:crypto";
-import { lstat as lstat8, mkdtemp as mkdtemp2, readFile as readFile10, rm as rm10, stat as stat11, writeFile as writeFile2 } from "node:fs/promises";
+import { lstat as lstat8, mkdtemp as mkdtemp3, readFile as readFile10, rm as rm10, stat as stat11, writeFile as writeFile3 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path24 from "node:path";
 
@@ -67885,7 +68469,7 @@ var StickerService = class {
       if ((await lstat8(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
-      await writeFile2(destination, data, { mode: 420 });
+      await writeFile3(destination, data, { mode: 420 });
       return {
         path: destination,
         format: extension === "webm" ? "video" : "static",
@@ -67898,7 +68482,7 @@ var StickerService = class {
   async #video(bytes2, format, temp) {
     const input = path24.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
     const output = path24.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
-    await writeFile2(input, bytes2);
+    await writeFile3(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
   }
@@ -67936,7 +68520,7 @@ var StickerService = class {
     const file = path24.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
-      await writeFile2(`${file}.webm`, bytes2);
+      await writeFile3(`${file}.webm`, bytes2);
       return { localFile: `${file}.webm`, format: "video" };
     }
     if (video !== void 0) {
@@ -67950,14 +68534,14 @@ var StickerService = class {
     const fits = header !== void 0 && (header.format === "png" || header.format === "webp") && (use === "sticker" ? Math.max(header.width, header.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : header.width === THUMBNAIL_SIDE && header.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
     if (fits) {
       const name = `${file}.${header.format}`;
-      await writeFile2(name, bytes2);
+      await writeFile3(name, bytes2);
       return { localFile: name, format: "static" };
     }
     const converted = use === "sticker" ? makeStickerPng(bytes2) : makeThumbnailPng(bytes2);
     notes.push(
       `converted a ${header?.width ?? "?"}\xD7${header?.height ?? "?"} ${header?.format ?? "picture"} to a ${converted.width}\xD7${converted.height} PNG`
     );
-    await writeFile2(`${file}.png`, converted.data);
+    await writeFile3(`${file}.png`, converted.data);
     return { localFile: `${file}.png`, format: "static" };
   }
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
@@ -68039,7 +68623,7 @@ var StickerService = class {
     }
   }
   async #withTemp(work) {
-    const dir = await mkdtemp2(path24.join(tmpdir4(), "teleclaude-sticker-"));
+    const dir = await mkdtemp3(path24.join(tmpdir4(), "teleclaude-sticker-"));
     try {
       return await work(dir);
     } finally {
@@ -69126,6 +69710,40 @@ function toSummary(row) {
   };
 }
 __name(toSummary, "toSummary");
+
+// src/switchboard/private-chats.ts
+var PRIVATE_CHATS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS private_chats (
+    user_id   INTEGER PRIMARY KEY,
+    opened_at INTEGER NOT NULL    -- their first private message the switchboard saw, ms since epoch
+  );
+`;
+var PRIVATE_CHATS_BACKFILL = `
+  INSERT OR IGNORE INTO private_chats (user_id, opened_at)
+    SELECT sender_id, MIN(received_at) FROM messages
+     WHERE chat_type = 'private' AND sender_id = chat_id AND sender_id > 0
+     GROUP BY sender_id;
+`;
+var PrivateChatStore = class {
+  static {
+    __name(this, "PrivateChatStore");
+  }
+  #db;
+  #now;
+  constructor(db, now = Date.now) {
+    this.#db = db;
+    this.#now = now;
+  }
+  /** Whether the person opened their private chat with the bot. */
+  opened(userId) {
+    return this.#db.prepare("SELECT 1 FROM private_chats WHERE user_id = ?").get(userId) !== void 0;
+  }
+  /** Records that they did; whether this is the first time. */
+  open(userId) {
+    const result = this.#db.prepare("INSERT OR IGNORE INTO private_chats (user_id, opened_at) VALUES (?, ?)").run(userId, this.#now());
+    return Number(result.changes) > 0;
+  }
+};
 
 // src/switchboard/session-store.ts
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
@@ -70890,7 +71508,7 @@ function storePath(bot, dir = dataDir()) {
   return path25.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 57;
+var SCHEMA_VERSION = 58;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -71239,6 +71857,8 @@ var MessageStore = class _MessageStore {
   budgetAlerts;
   /** Code commands' open dialogs (docs/design/dialogs.md). */
   dialogs;
+  /** The people who opened their private chat with the bot (sandboxes' creators). */
+  privateChats;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -71264,6 +71884,7 @@ var MessageStore = class _MessageStore {
     this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
     this.dialogs = new DialogStore(db);
+    this.privateChats = new PrivateChatStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -71337,6 +71958,10 @@ var MessageStore = class _MessageStore {
         UPDATE messages SET sent_by = 'switchboard' WHERE sent_by = 'sidecar';
         UPDATE message_edits SET by = 'switchboard' WHERE by = 'sidecar';
       `);
+    }
+    if (version < 58) {
+      db.exec(PRIVATE_CHATS_SCHEMA);
+      db.exec(PRIVATE_CHATS_BACKFILL);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -73539,14 +74164,14 @@ var TopicQueue = class {
 
 // src/switchboard/transcriber.ts
 import { execFile as execFile6 } from "node:child_process";
-import { mkdtemp as mkdtemp3, rm as rm12 } from "node:fs/promises";
+import { mkdtemp as mkdtemp4, rm as rm12 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
 import path27 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync5 } from "node:fs";
-import { mkdir as mkdir6, readdir as readdir5, readFile as readFile12, realpath as realpath2, rm as rm11, stat as stat13, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir7, readdir as readdir5, readFile as readFile12, realpath as realpath2, rm as rm11, stat as stat13, writeFile as writeFile4 } from "node:fs/promises";
 import path26 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -73756,7 +74381,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir6(path26.dirname(dir), { recursive: true });
+  await mkdir7(path26.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -73864,7 +74489,7 @@ async function hasNvidiaGpu(run4 = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile3(path26.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile4(path26.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -73973,7 +74598,7 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp3(path27.join(tmpdir5(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp4(path27.join(tmpdir5(), "teleclaude-transcribe-"));
     try {
       const input = path27.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
@@ -75129,6 +75754,7 @@ async function startSwitchboard(deps) {
   const dmTopics = new DmTopics({
     ownerId: bot.ownerId,
     disabled: bot.dmTopics === false,
+    noStatus: bot.dmTopics !== false && bot.dmTopics?.status === false,
     topicsEnabled: /* @__PURE__ */ __name(async () => (await deps.telegram.describeBot()).topicsEnabled, "topicsEnabled"),
     hasDmAccess: /* @__PURE__ */ __name((userId) => {
       const access2 = store.accessOf(userId, bot.ownerId);
@@ -76242,7 +76868,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     return true;
   }, "onSettingsPress");
   const onFormPress = /* @__PURE__ */ __name(async (press) => {
-    const pressed = spawnForms.press(press.data, press.from.id);
+    const pressed = forms.press(press.data, press.from.id);
     if (!pressed.handled) {
       return false;
     }
@@ -76950,6 +77576,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
+    if (received.chat.type === "private" && received.from !== void 0 && received.from.id === received.chat.id && received.from.is_bot !== true && store.privateChats.open(received.chat.id)) {
+      await server.privateChatOpened(received.chat.id);
+    }
     const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1e3 <= bot.staleAfterMs;
     if (fresh && takeByDialog(withMovedReply(received))) {
       return;
@@ -77807,6 +78436,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "post"),
     now
   });
+  const extensionAppInfo = /* @__PURE__ */ __name((app) => ({
+    id: app.id,
+    title: app.title,
+    isolation: app.spec.isolation,
+    ...apps2 !== void 0 && { url: apps2.url(app) },
+    discarded: app.discardedAt !== void 0,
+    routes: Object.entries(app.spec.routes).flatMap(
+      ([name, route2]) => route2.handler.type === "extension" ? [{ name, type: route2.handler.routeType, params: route2.handler.params }] : []
+    )
+  }), "extensionAppInfo");
+  const restartOwnSwitchboard = /* @__PURE__ */ __name(async (_name, reason) => {
+    await restartSwitchboard(botPaths(bot.fileKey), { sessionId: "the owner", reason });
+  }, "restartOwnSwitchboard");
   const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
   const extensions = new ExtensionHost({
     bot: {
@@ -77843,23 +78485,26 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }, "notify"),
       get: /* @__PURE__ */ __name((appId) => {
         const app = apps2?.get(appId);
-        return app === void 0 ? void 0 : {
-          id: app.id,
-          title: app.title,
-          isolation: app.spec.isolation,
-          ...apps2 !== void 0 && { url: apps2.url(app) },
-          discarded: app.discardedAt !== void 0,
-          routes: Object.entries(app.spec.routes).flatMap(
-            ([name, route2]) => route2.handler.type === "extension" ? [{ name, type: route2.handler.routeType, params: route2.handler.params }] : []
-          )
-        };
+        return app === void 0 ? void 0 : extensionAppInfo(app);
       }, "get"),
       canOpen: /* @__PURE__ */ __name(async (appId, userId) => {
         const app = apps2?.get(appId);
         return app !== void 0 && await apps2?.openerAccess(app.spec.access, userId) !== void 0;
       }, "canOpen"),
-      directLink: /* @__PURE__ */ __name((appId, param) => apps2?.directLink({ id: appId }, param), "directLink")
+      directLink: /* @__PURE__ */ __name((appId, param) => apps2?.directLink({ id: appId }, param), "directLink"),
+      list: /* @__PURE__ */ __name(() => (apps2?.live() ?? []).map(extensionAppInfo), "list")
     }, "apps"),
+    // Extensions' forms (sdk.forms), on the same engine and wiring as /spawn.
+    forms: /* @__PURE__ */ __name((_extension, definition) => {
+      const engine = forms.add(new FormEngine(definition, formPort));
+      return {
+        open: /* @__PURE__ */ __name((params) => engine.open({ chatId: params.chatId, threadId: params.threadId, input: params.input }), "open")
+      };
+    }, "forms"),
+    // The owner pressed an extension's restart button (a GitHub App it created, say).
+    restart: /* @__PURE__ */ __name(async (extension, reason) => {
+      await (deps.restartBot ?? restartOwnSwitchboard)(bot.name, `${extension}: ${reason}`);
+    }, "restart"),
     events: events.child("extensions"),
     // The channel to runner parts and the helpers: there once the server and the commands are.
     runners: /* @__PURE__ */ __name(() => {
@@ -77909,7 +78554,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // A claimed document (a key the owner hands over): read through a private
       // temporary folder, never into the store's media folder.
       download: /* @__PURE__ */ __name(async (fileId) => {
-        const dir = await mkdtemp4(path28.join(tmpdir6(), "teleclaude-claim-"));
+        const dir = await mkdtemp5(path28.join(tmpdir6(), "teleclaude-claim-"));
         try {
           const file = path28.join(dir, "document");
           await telegram.downloadFile(fileId, file);
@@ -78249,8 +78894,16 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const dialogs = new Dialogs({
     store: store.dialogs,
     now,
-    onEnd: /* @__PURE__ */ __name((dialog, reason) => dialog.command === spawnForms.dialogName ? void spawnForms.dialogEnded(dialog.id, reason) : runDialogEnd(dialog, reason), "onEnd")
+    onEnd: /* @__PURE__ */ __name((dialog, reason) => {
+      const form = forms.forDialog(dialog.command);
+      return form !== void 0 ? void form.dialogEnded(dialog.id, reason) : runDialogEnd(dialog, reason);
+    }, "onEnd")
   });
+  const formKeyboard = /* @__PURE__ */ __name((rows) => rows.map(
+    (row) => row.map(
+      (button) => button.url !== void 0 ? { text: button.text, url: button.url } : button.webApp !== void 0 ? { text: button.text, web_app: { url: button.webApp } } : button.copy !== void 0 ? { text: button.text, copy_text: { text: button.copy } } : { text: button.text, callback_data: button.data ?? "" }
+    )
+  ), "formKeyboard");
   const formSend = /* @__PURE__ */ __name(async (chatId2, threadId, message, forceReply) => {
     const styled = formatFor(message.html, "html");
     const thread = await dmThreads.resolve(chatId2, threadId);
@@ -78260,11 +78913,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         threadId: thread,
         entities,
         ...message.rows !== void 0 && {
-          replyMarkup: {
-            inline_keyboard: message.rows.map(
-              (row) => row.map((button) => ({ text: button.text, callback_data: button.data }))
-            )
-          }
+          replyMarkup: { inline_keyboard: formKeyboard(message.rows) }
         },
         ...forceReply !== void 0 && { forceReply }
       }),
@@ -78296,11 +78945,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           message_id: messageId,
           text: styled.formatted.text,
           ...entities !== void 0 && { entities },
-          reply_markup: {
-            inline_keyboard: (message.rows ?? []).map(
-              (row) => row.map((button) => ({ text: button.text, callback_data: button.data }))
-            )
-          }
+          reply_markup: { inline_keyboard: formKeyboard(message.rows ?? []) }
         }),
         () => {
         }
@@ -78328,6 +78973,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "endDialog"),
     log: log2
   };
+  const forms = new FormRegistry();
   const spawnForms = new FormEngine(
     spawnForm({
       runners: /* @__PURE__ */ __name((here) => server.spawnFormRunners(here), "runners"),
@@ -78343,6 +78989,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }),
     formPort
   );
+  forms.add(spawnForms);
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -78682,19 +79329,25 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (startsWithCommand === true && command?.name !== "cancel") {
       return false;
     }
-    if (open9.command === spawnForms.dialogName) {
+    const form = forms.forDialog(open9.command);
+    if (form !== void 0) {
       if (from.id !== bot.ownerId) {
         dialogs.close(open9.id, "refused");
         return false;
       }
-      store.record(message, { action: "dialog", command: "spawn" }, void 0, hashtagsOf(message));
+      store.record(
+        message,
+        { action: "dialog", command: form.name },
+        void 0,
+        hashtagsOf(message)
+      );
       telemetry.routed("dialog");
       if (command?.name === "cancel") {
         dialogs.close(open9.id, "cancelled");
         return true;
       }
       dialogs.taken(open9.id, message.message_id);
-      void spawnForms.answer(message.text ?? "");
+      void form.answer(message.text ?? "");
       return true;
     }
     const spec = dialogSpec(open9, message, from.id);
@@ -78722,7 +79375,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     const open9 = dialogs.takenBy(message.chat.id, message.message_id);
-    if (open9 === void 0 || open9.userId !== from.id || open9.command === spawnForms.dialogName) {
+    if (open9 === void 0 || open9.userId !== from.id || forms.forDialog(open9.command) !== void 0) {
       return;
     }
     const spec = dialogSpec(open9, message, from.id);
@@ -79157,6 +79810,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       botName: bot.name,
       sandboxPlan: deps.sandboxPlan ?? custodianPlan,
       sendersIn: /* @__PURE__ */ __name((chatIds) => store.sendersIn(chatIds), "sendersIn"),
+      privateChatOpened: /* @__PURE__ */ __name((userId) => store.privateChats.opened(userId), "privateChatOpened"),
       askOwner: /* @__PURE__ */ __name((ask) => ownerRequests.ask(ask), "askOwner")
     },
     ...bot.offline !== void 0 && { offlineRule: bot.offline },

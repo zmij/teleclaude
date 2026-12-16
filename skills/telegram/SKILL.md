@@ -264,11 +264,13 @@ the owner's own; files follow the same rule.
 
 When the teleclaude instructions have a sandbox section, this session is a creator's sandbox: it
 may act only within its profile. Its creator's DM is its terminal (posting without a chat goes
-there); it may post only to its chats, `session_send` only to the sessions it lists, and owner-level
-tools answer `sandbox-refused`. For anything beyond that (another repository, a chat, more apps),
+there; until the creator has opened their chat with the bot, the terminal is a topic in the
+owner's DM, where the owner's messages are instructions); it may post only to its chats,
+`session_send` only to the sessions it lists, and owner-level tools answer `sandbox-refused`. For anything beyond that (another repository, a chat, more apps),
 call `escalate` with what is needed and why: it goes to the owner's DM with Allow and Deny, the
 creator sees it waiting, and the owner's answer arrives later as a message. Don't ask the creator
-to approve it: only the owner can.
+to approve it: only the owner can. `app_publish` works with a folder as usual: it travels as
+contents, and the app always gets sandbox isolation and access within the sandbox's chats.
 
 ## Several sessions on one bot
 
@@ -707,8 +709,11 @@ Telegram reports reactions only when the bot is an administrator.
   (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
 - `github_app_create` (the GitHub extension's; the owner's own sessions only): creates a GitHub
   App for the bot. The bot runs the whole flow itself and tells the owner in Telegram; you only
-  start it (`name`, `presets`, `org`, `mode`) and pass on the link or file it gives, then ask with
-  `flow` how it ended. No secret reaches you. The switchboard must restart to load the new App.
+  start it (`name`, `presets`, `org`, `mode`; `for`, a sandbox profile or `<profile>/<creator>`
+  whose `github-app` it becomes; `repos` to install it on) and pass on the link or file it gives,
+  then ask with `flow` how it ended. It refuses a name that is taken (the bot's config, or GitHub).
+  No secret reaches you. The switchboard must restart to load the new App. The owner's own way is
+  `/github_app` in Telegram, a pre-filled form.
 - `usage`: the tokens sessions spent through the bot (`range` today, 7d or 30d; `by` model,
   session, route or day), when someone asks what the conversations cost. teleclaude measures this
   from Claude Code's own reports for every message you send; you never report it yourself.

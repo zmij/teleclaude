@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path6) {
-      const ctrl = callVisitor(key, node, visitor, path6);
+    function visit_(key, node, visitor, path7) {
+      const ctrl = callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visit_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visit_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path6);
+            const ci = visit_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = visit_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = visit_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path6);
+          const cv = visit_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path6) {
-      const ctrl = await callVisitor(key, node, visitor, path6);
+    async function visitAsync_(key, node, visitor, path7) {
+      const ctrl = await callVisitor(key, node, visitor, path7);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path6, ctrl);
-        return visitAsync_(key, ctrl, visitor, path6);
+        replaceNode(key, path7, ctrl);
+        return visitAsync_(key, ctrl, visitor, path7);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path6 = Object.freeze(path6.concat(node));
+          path7 = Object.freeze(path7.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path6);
+            const ci = await visitAsync_(i, node.items[i], visitor, path7);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path6 = Object.freeze(path6.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path6);
+          path7 = Object.freeze(path7.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path7);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path6);
+          const cv = await visitAsync_("value", node.value, visitor, path7);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path6) {
+    function callVisitor(key, node, visitor, path7) {
       if (typeof visitor === "function")
-        return visitor(key, node, path6);
+        return visitor(key, node, path7);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path6);
+        return visitor.Map?.(key, node, path7);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path6);
+        return visitor.Seq?.(key, node, path7);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path6);
+        return visitor.Pair?.(key, node, path7);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path6);
+        return visitor.Scalar?.(key, node, path7);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path6);
+        return visitor.Alias?.(key, node, path7);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path6, node) {
-      const parent = path6[path6.length - 1];
+    function replaceNode(key, path7, node) {
+      const parent = path7[path7.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path6, value2) {
+    function collectionFromPath(schema, path7, value2) {
       let v = value2;
-      for (let i = path6.length - 1; i >= 0; --i) {
-        const k = path6[i];
+      for (let i = path7.length - 1; i >= 0; --i) {
+        const k = path7[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path6) => path6 == null || typeof path6 === "object" && !!path6[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path7) => path7 == null || typeof path7 === "object" && !!path7[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path6, value2) {
-        if (isEmptyPath(path6))
+      addIn(path7, value2) {
+        if (isEmptyPath(path7))
           this.add(value2);
         else {
-          const [key, ...rest] = path6;
+          const [key, ...rest] = path7;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value2);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        const [key, ...rest] = path6;
+      deleteIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        const [key, ...rest] = path6;
+      getIn(path7, keepScalar) {
+        const [key, ...rest] = path7;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path6) {
-        const [key, ...rest] = path6;
+      hasIn(path7) {
+        const [key, ...rest] = path7;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value2) {
-        const [key, ...rest] = path6;
+      setIn(path7, value2) {
+        const [key, ...rest] = path7;
         if (rest.length === 0) {
           this.set(key, value2);
         } else {
@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str += json.slice(start, i);
-                const code = json.substr(i + 2, 4);
-                switch (code) {
+                const code2 = json.substr(i + 2, 4);
+                switch (code2) {
                   case "0000":
                     str += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str += "\\P";
                     break;
                   default:
-                    if (code.substr(0, 2) === "00")
-                      str += "\\x" + code.substr(2);
+                    if (code2.substr(0, 2) === "00")
+                      str += "\\x" + code2.substr(2);
                     else
                       str += json.substr(i, 6);
                 }
@@ -2765,8 +2765,8 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs2 = new YAMLSeq.YAMLSeq(schema);
-      pairs2.tag = "tag:yaml.org,2002:pairs";
+      const pairs3 = new YAMLSeq.YAMLSeq(schema);
+      pairs3.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
         for (let it of iterable) {
@@ -2790,12 +2790,12 @@ ${cn.comment}` : item.comment;
           } else {
             key = it;
           }
-          pairs2.items.push(Pair.createPair(key, value2, ctx));
+          pairs3.items.push(Pair.createPair(key, value2, ctx));
         }
-      return pairs2;
+      return pairs3;
     }
     __name(createPairs, "createPairs");
-    var pairs = {
+    var pairs2 = {
       collection: "seq",
       default: false,
       tag: "tag:yaml.org,2002:pairs",
@@ -2803,7 +2803,7 @@ ${cn.comment}` : item.comment;
       createNode: createPairs
     };
     exports.createPairs = createPairs;
-    exports.pairs = pairs;
+    exports.pairs = pairs2;
     exports.resolvePairs = resolvePairs;
   }
 });
@@ -2816,7 +2816,7 @@ var require_omap = __commonJS({
     var toJS = require_toJS();
     var YAMLMap = require_YAMLMap();
     var YAMLSeq = require_YAMLSeq();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
@@ -2855,7 +2855,7 @@ var require_omap = __commonJS({
         return map2;
       }
       static from(schema, iterable, ctx) {
-        const pairs$1 = pairs.createPairs(schema, iterable, ctx);
+        const pairs$1 = pairs2.createPairs(schema, iterable, ctx);
         const omap2 = new this();
         omap2.items = pairs$1.items;
         return omap2;
@@ -2869,7 +2869,7 @@ var require_omap = __commonJS({
       default: false,
       tag: "tag:yaml.org,2002:omap",
       resolve(seq, onError) {
-        const pairs$1 = pairs.resolvePairs(seq, onError);
+        const pairs$1 = pairs2.resolvePairs(seq, onError);
         const seenKeys = [];
         for (const { key } of pairs$1.items) {
           if (identity.isScalar(key)) {
@@ -3248,7 +3248,7 @@ var require_schema3 = __commonJS({
     var int = require_int2();
     var merge = require_merge();
     var omap = require_omap();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var set = require_set();
     var timestamp = require_timestamp();
     var schema = [
@@ -3268,7 +3268,7 @@ var require_schema3 = __commonJS({
       binary.binary,
       merge.merge,
       omap.omap,
-      pairs.pairs,
+      pairs2.pairs,
       set.set,
       timestamp.intTime,
       timestamp.floatTime,
@@ -3294,7 +3294,7 @@ var require_tags = __commonJS({
     var binary = require_binary();
     var merge = require_merge();
     var omap = require_omap();
-    var pairs = require_pairs();
+    var pairs2 = require_pairs();
     var schema$2 = require_schema3();
     var set = require_set();
     var timestamp = require_timestamp();
@@ -3320,7 +3320,7 @@ var require_tags = __commonJS({
       merge: merge.merge,
       null: _null.nullTag,
       omap: omap.omap,
-      pairs: pairs.pairs,
+      pairs: pairs2.pairs,
       seq: seq.seq,
       set: set.set,
       timestamp: timestamp.timestamp
@@ -3329,7 +3329,7 @@ var require_tags = __commonJS({
       "tag:yaml.org,2002:binary": binary.binary,
       "tag:yaml.org,2002:merge": merge.merge,
       "tag:yaml.org,2002:omap": omap.omap,
-      "tag:yaml.org,2002:pairs": pairs.pairs,
+      "tag:yaml.org,2002:pairs": pairs2.pairs,
       "tag:yaml.org,2002:set": set.set,
       "tag:yaml.org,2002:timestamp": timestamp.timestamp
     };
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value2);
       }
       /** Adds a value to the document. */
-      addIn(path6, value2) {
+      addIn(path7, value2) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path6, value2);
+          this.contents.addIn(path7, value2);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path6) {
-        if (Collection.isEmptyPath(path6)) {
+      deleteIn(path7) {
+        if (Collection.isEmptyPath(path7)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path6) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path7) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path6, keepScalar) {
-        if (Collection.isEmptyPath(path6))
+      getIn(path7, keepScalar) {
+        if (Collection.isEmptyPath(path7))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path6, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path7, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path6) {
-        if (Collection.isEmptyPath(path6))
+      hasIn(path7) {
+        if (Collection.isEmptyPath(path7))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path6) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path7) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path6, value2) {
-        if (Collection.isEmptyPath(path6)) {
+      setIn(path7, value2) {
+        if (Collection.isEmptyPath(path7)) {
           this.contents = value2;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path6), value2);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path7), value2);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path6, value2);
+          this.contents.setIn(path7, value2);
         }
       }
       /**
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code, message) {
+      constructor(name, pos, code2, message) {
         super();
         this.name = name;
-        this.code = code;
+        this.code = code2;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code, message) {
-        super("YAMLParseError", pos, code, message);
+      constructor(pos, code2, message) {
+        super("YAMLParseError", pos, code2, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code, message) {
-        super("YAMLWarning", pos, code, message);
+      constructor(pos, code2, message) {
+        super("YAMLWarning", pos, code2, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error) => {
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value2;
-      const _onError = /* @__PURE__ */ __name((rel, code, msg) => onError(offset + rel, code, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code2, msg) => onError(offset + rel, code2, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code = ok ? parseInt(cc, 16) : NaN;
+      const code2 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code);
+        return String.fromCodePoint(code2);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code, message, warning) => {
+        this.onError = (source, code2, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code2, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code, message));
+            this.errors.push(new errors.YAMLParseError(pos, code2, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code2, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code, message);
+            onError(offset, code2, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code2, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head = source.substring(0, he);
+          const head2 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head }
+            { type: "block-scalar-header", offset, indent, source: head2 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head = source.substring(0, he);
+      const head2 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head;
+        header.source = head2;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head }
+          { type: "block-scalar-header", offset, indent, source: head2 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path6) => {
+    visit.itemAtPath = (cst, path7) => {
       let item = cst;
-      for (const [field, index] of path6) {
+      for (const [field, index] of path7) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path6) => {
-      const parent = visit.itemAtPath(cst, path6.slice(0, -1));
-      const field = path6[path6.length - 1][0];
+    visit.parentCollection = (cst, path7) => {
+      const parent = visit.itemAtPath(cst, path7.slice(0, -1));
+      const field = path7[path7.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path6, item, visitor) {
-      let ctrl = visitor(item, path6);
+    function _visit(path7, item, visitor) {
+      let ctrl = visitor(item, path7);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path6.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path7.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path6);
+            ctrl = ctrl(item, path7);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path6) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path7) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7545,6 +7545,45 @@ import { DatabaseSync } from "node:sqlite";
 // src/shared/extension-channel.ts
 var MAX_CHANNEL_PAYLOAD = 64 * 1024;
 
+// src/switchboard/form-engine.ts
+function pairs(items) {
+  const rows = [];
+  for (let index = 0; index < items.length; index += 2) {
+    rows.push(items.slice(index, index + 2));
+  }
+  return rows;
+}
+__name(pairs, "pairs");
+var FORM_PAGE = 8;
+function pageOf(items, page2) {
+  const pages = Math.max(1, Math.ceil(items.length / FORM_PAGE));
+  const at = Math.min(Math.max(0, page2), pages - 1);
+  return { items: items.slice(at * FORM_PAGE, at * FORM_PAGE + FORM_PAGE), page: at, pages };
+}
+__name(pageOf, "pageOf");
+function pager(page2, pages, more, go) {
+  const row = [];
+  if (page2 > 0) {
+    row.push({ text: "\u2039", run: /* @__PURE__ */ __name((ctx) => go(page2 - 1, ctx), "run") });
+  }
+  if (page2 > 0 || more) {
+    row.push({
+      text: pages === void 0 ? `${page2 + 1}` : `${page2 + 1}/${pages}`,
+      toast: pages === void 0 ? `Page ${page2 + 1}` : `Page ${page2 + 1} of ${pages}`
+    });
+  }
+  if (more) {
+    row.push({ text: "\u203A", run: /* @__PURE__ */ __name((ctx) => go(page2 + 1, ctx), "run") });
+  }
+  return row;
+}
+__name(pager, "pager");
+function pagedRows(buttons, paging) {
+  return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
+}
+__name(pagedRows, "pagedRows");
+var escapeHtml = /* @__PURE__ */ __name((value2) => value2.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
+
 // src/extension-sdk/index.ts
 function defineExtension(definition) {
   return definition;
@@ -7928,11 +7967,61 @@ __name(parseSlug, "parseSlug");
 
 // extensions/github/app-create.ts
 import { createPrivateKey as createPrivateKey2, randomBytes as randomBytes2 } from "node:crypto";
-import { mkdir, rm as rm2 } from "node:fs/promises";
+import { mkdir, readFile as readFile5, rm as rm2 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir as homedir2 } from "node:os";
 import path3 from "node:path";
 import { pathToFileURL } from "node:url";
+
+// extensions/github/app-install.ts
+function installUrl(slug, targetId, repositoryIds = []) {
+  const base = `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
+  if (targetId === void 0) {
+    return base;
+  }
+  const query = new URLSearchParams({ suggested_target_id: String(targetId) });
+  for (const id of repositoryIds) {
+    query.append("repository_ids[]", String(id));
+  }
+  return `${base}/permissions?${query.toString()}`;
+}
+__name(installUrl, "installUrl");
+function installationOf(value2) {
+  if (value2 === null || typeof value2 !== "object") {
+    return void 0;
+  }
+  const raw = value2;
+  const login = raw.account?.login;
+  if (typeof raw.id !== "number" || typeof login !== "string") {
+    return void 0;
+  }
+  return {
+    id: raw.id,
+    account: login,
+    selection: raw.repository_selection === "all" ? "all" : "selected",
+    ...typeof raw.app_id === "number" && { appId: raw.app_id }
+  };
+}
+__name(installationOf, "installationOf");
+function repoNames(value2) {
+  if (!Array.isArray(value2)) {
+    return [];
+  }
+  return value2.flatMap((repo) => {
+    const name = repo?.full_name;
+    return typeof name === "string" ? [name.toLowerCase()] : [];
+  });
+}
+__name(repoNames, "repoNames");
+function missingFrom(picked, installations) {
+  return picked.filter((repo) => {
+    const owner = repo.split("/")[0]?.toLowerCase();
+    return !installations.some(
+      (installation) => installation.repos === "all" ? installation.account.toLowerCase() === owner : installation.repos.includes(repo.toLowerCase())
+    );
+  });
+}
+__name(missingFrom, "missingFrom");
 
 // src/shared/webhooks.ts
 var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
@@ -8423,13 +8512,13 @@ function installLink(slug) {
   return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
 }
 __name(installLink, "installLink");
-function escapeHtml(text4) {
+function escapeHtml2(text4) {
   return text4.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("'", "&#39;");
 }
-__name(escapeHtml, "escapeHtml");
+__name(escapeHtml2, "escapeHtml");
 function manifestPage(manifest, action, nonce) {
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://github.com; base-uri 'none'`;
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><title>Create the GitHub App</title></head><body><form id="f" method="post" action="${escapeHtml(action)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}"><p>Creating the GitHub App <b>${escapeHtml(manifest.name)}</b> on GitHub\u2026</p><button type="submit">Continue to GitHub</button></form><script nonce="${nonce}">document.getElementById("f").submit();</script></body></html>`;
+  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><title>Create the GitHub App</title></head><body><form id="f" method="post" action="${escapeHtml2(action)}"><input type="hidden" name="manifest" value="${escapeHtml2(JSON.stringify(manifest))}"><p>Creating the GitHub App <b>${escapeHtml2(manifest.name)}</b> on GitHub\u2026</p><button type="submit">Continue to GitHub</button></form><script nonce="${nonce}">document.getElementById("f").submit();</script></body></html>`;
   return {
     body,
     headers: {
@@ -8441,7 +8530,7 @@ function manifestPage(manifest, action, nonce) {
 }
 __name(manifestPage, "manifestPage");
 function resultPage(title, lines, link) {
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1>` + lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") + (link === void 0 ? "" : `<p><a href="${escapeHtml(link.url)}">${escapeHtml(link.text)}</a></p>`) + `</body></html>`;
+  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml2(title)}</title></head><body><h1>${escapeHtml2(title)}</h1>` + lines.map((line) => `<p>${escapeHtml2(line)}</p>`).join("") + (link === void 0 ? "" : `<p><a href="${escapeHtml2(link.url)}">${escapeHtml2(link.text)}</a></p>`) + `</body></html>`;
   return {
     body,
     headers: {
@@ -8455,6 +8544,7 @@ __name(resultPage, "resultPage");
 
 // extensions/github/config-edit.ts
 var import_yaml4 = __toESM(require_dist(), 1);
+import { readFileSync as readFileSync2 } from "node:fs";
 import { readFile as readFile2 } from "node:fs/promises";
 
 // src/shared/config.ts
@@ -9365,12 +9455,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+    const code2 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : void 0;
+    const code2 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -10503,6 +10593,28 @@ function parseConfirm(value2, where) {
   return value2;
 }
 __name(parseConfirm, "parseConfirm");
+function parseDmTopics(value2, where) {
+  if (value2 === void 0 || value2 === true) {
+    return true;
+  }
+  if (value2 === false) {
+    return false;
+  }
+  if (typeof value2 === "object" && value2 !== null && !Array.isArray(value2)) {
+    const entries = Object.entries(value2);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return value2.status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+__name(parseDmTopics, "parseDmTopics");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -10782,10 +10894,7 @@ function parseConfigBody(text4, source, managed, options) {
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -10910,7 +11019,7 @@ function parseConfigBody(text4, source, managed, options) {
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...keepReaction !== void 0 && { keepReaction },
           quietNotices,
-          ...!dmTopics && { dmTopics: false },
+          ...dmTopics !== true && { dmTopics },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
@@ -11032,13 +11141,13 @@ function parseCommandEntries(value2, where, options = {}) {
       ],
       at
     );
-    const code = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code2 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code2 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code2 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -11056,7 +11165,7 @@ function parseCommandEntries(value2, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code !== void 0) {
+      if (code2 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -11079,7 +11188,7 @@ function parseCommandEntries(value2, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code !== void 0 && { code },
+      ...code2 !== void 0 && { code: code2 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -11154,7 +11263,7 @@ function parseCodeCommand(map2, at, baseDir) {
   }
   const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map2.access, `${at}.access`);
+  const access2 = checkCodeAccess(map2.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
@@ -11190,7 +11299,7 @@ function parseCodeCommand(map2, at, baseDir) {
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir, run: run2, args },
-    access,
+    access: access2,
     limits,
     ...dialog !== void 0 && { dialog }
   };
@@ -11219,7 +11328,7 @@ function checkCodeSpec(value2, at) {
   }
   const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access = checkCodeAccess(map2.access, `${at}.access`);
+  const access2 = checkCodeAccess(map2.access, `${at}.access`);
   const limits = expectMap2(map2.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
@@ -11229,7 +11338,7 @@ function checkCodeSpec(value2, at) {
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args },
-    access,
+    access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
@@ -12836,9 +12945,9 @@ function parseApps3(value2, where, baseDir) {
       if (title !== void 0 && (typeof title !== "string" || title.trim() === "" || title.length > 64)) {
         throw new ConfigError(`${at}.title must be 1-64 characters`);
       }
-      const access = parseAccess(entry.access);
-      if (typeof access === "object" && "error" in access) {
-        throw new ConfigError(`${at}: ${access.error}`);
+      const access2 = parseAccess(entry.access);
+      if (typeof access2 === "object" && "error" in access2) {
+        throw new ConfigError(`${at}: ${access2.error}`);
       }
       const manifest = entry.manifest === void 0 || entry.manifest === null ? void 0 : parsePermanentManifest(entry.manifest, `${at}.manifest`);
       const files = entry.files === void 0 || entry.files === null ? void 0 : parsePermanentFiles(entry.files, `${at}.files`);
@@ -12847,7 +12956,7 @@ function parseApps3(value2, where, baseDir) {
         mount,
         dir: resolvePath(entry.dir, `${at}.dir`, baseDir),
         ...typeof title === "string" && { title: title.trim() },
-        access,
+        access: access2,
         ...manifest !== void 0 && { manifest },
         ...files !== void 0 && { files }
       });
@@ -13019,6 +13128,21 @@ function resolvePath(value2, where, baseDir) {
   return path.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
+function botSettingsFile(entry, where, source) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return void 0;
+  }
+  const settings = entry.settings;
+  if (settings === void 0 || settings === null) {
+    return void 0;
+  }
+  return resolvePath(
+    settings,
+    `${where}.settings`,
+    path.isAbsolute(source) ? path.dirname(source) : void 0
+  );
+}
+__name(botSettingsFile, "botSettingsFile");
 var RENAMED_KEYS = {
   sidecar: "switchboard",
   wrapper: "runner"
@@ -13214,14 +13338,14 @@ function parseRolePick(value2, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code2 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code,
+        ...code2,
         access: "owner",
-        limits: { ...code.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code2.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -13459,8 +13583,8 @@ __name(writeConfigEdit, "writeConfigEdit");
 // extensions/github/config-edit.ts
 async function configuredAppNames(file, section) {
   const doc = (0, import_yaml4.parseDocument)(await readFile2(file, "utf8"));
-  const access = accessPath(doc.getIn(section, true), section);
-  const apps = doc.getIn([...access, "apps"], true);
+  const access2 = accessPath(doc.getIn(section, true), section);
+  const apps = doc.getIn([...access2, "apps"], true);
   return (0, import_yaml4.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
 }
 __name(configuredAppNames, "configuredAppNames");
@@ -13485,10 +13609,66 @@ function accessPath(bot, section) {
   return [...section, "extensions", "github"];
 }
 __name(accessPath, "accessPath");
-function check(text4, file, section) {
+async function readBotSetup(file, section) {
+  const doc = (0, import_yaml4.parseDocument)(await readFile2(file, "utf8"));
+  const bot = doc.getIn(section, true);
+  const access2 = accessPath(bot, section);
+  const accessValue = doc.getIn(access2, true)?.toJSON?.();
+  const github = isPlain(accessValue) ? accessValue : {};
+  let holder = (0, import_yaml4.isMap)(bot) ? bot.toJSON() : {};
+  const settings = botSettingsFile(holder, section.join("."), file);
+  if (settings !== void 0) {
+    const values = (0, import_yaml4.parseDocument)(await readFile2(settings, "utf8")).toJSON();
+    if (isPlain(values)) {
+      holder = { ...holder, ...values };
+    }
+  }
+  const strings = /* @__PURE__ */ __name((value2) => Array.isArray(value2) ? value2.filter((item) => typeof item === "string") : [], "strings");
+  const app = /* @__PURE__ */ __name((value2) => typeof value2 === "string" ? { githubApp: value2 } : {}, "app");
+  const profiles = isPlain(holder.sandboxes) ? holder.sandboxes : {};
+  const creators = isPlain(holder.creators) ? holder.creators : {};
+  return {
+    apps: Array.isArray(github.apps) ? github.apps.flatMap(
+      (entry) => isPlain(entry) && typeof entry.name === "string" ? [entry.name] : []
+    ) : [],
+    repos: strings(github.repos).map((repo) => repo.toLowerCase()),
+    profiles: Object.entries(profiles).map(([name, value2]) => {
+      const profile = isPlain(value2) ? value2 : {};
+      return {
+        name,
+        repos: strings(profile.repos).map((repo) => repo.toLowerCase()),
+        ...app(profile["github-app"])
+      };
+    }),
+    creators: Object.entries(creators).flatMap(([key, value2]) => {
+      const creator = isPlain(value2) ? value2 : {};
+      const id = Number(key);
+      if (!Number.isSafeInteger(id) || typeof creator.sandbox !== "string") {
+        return [];
+      }
+      return [
+        {
+          id,
+          name: typeof creator.name === "string" ? creator.name : key,
+          sandbox: creator.sandbox,
+          repos: strings(creator.repos).map((repo) => repo.toLowerCase()),
+          ...app(creator["github-app"])
+        }
+      ];
+    })
+  };
+}
+__name(readBotSetup, "readBotSetup");
+function isPlain(value2) {
+  return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+}
+__name(isPlain, "isPlain");
+function check(text4, file, section, settings) {
   let bots;
   try {
-    bots = parseConfig(text4, file);
+    bots = parseConfig(text4, file, void 0, {
+      readFile: /* @__PURE__ */ __name((read) => settings !== void 0 && read === settings.file ? settings.text : readFileSync2(read, "utf8"), "readFile")
+    });
   } catch (error) {
     throw new ConfigEditError(`the config wouldn't load: ${error.message}`);
   }
@@ -13509,17 +13689,75 @@ function check(text4, file, section) {
   }
 }
 __name(check, "check");
+function mapAt(doc, at) {
+  const node = doc.getIn(at, true);
+  if ((0, import_yaml4.isMap)(node)) {
+    return node;
+  }
+  doc.setIn(at, doc.createNode({}));
+  return doc.getIn(at, true);
+}
+__name(mapAt, "mapAt");
+function editRepos(doc, at, add, remove) {
+  const node = doc.getIn(at, true);
+  if (node !== void 0 && node !== null && !(0, import_yaml4.isSeq)(node) && !isNullScalar(node)) {
+    throw new ConfigEditError(`${at.join(".")} isn't a list; fix it first`);
+  }
+  const drop = new Set(remove.map((repo) => repo.toLowerCase()));
+  const has = /* @__PURE__ */ __name((item) => {
+    const value2 = (0, import_yaml4.isScalar)(item) ? item.value : item;
+    return typeof value2 === "string" ? value2.toLowerCase() : void 0;
+  }, "has");
+  let list2 = (0, import_yaml4.isSeq)(node) ? node : void 0;
+  if (list2 !== void 0) {
+    list2.items = list2.items.filter((item) => !drop.has(has(item) ?? ""));
+  }
+  const present = new Set((list2?.items ?? []).map(has));
+  const missing = [...new Set(add.map((repo) => repo.toLowerCase()))].filter(
+    (repo) => !present.has(repo) && !drop.has(repo)
+  );
+  if (missing.length === 0) {
+    return;
+  }
+  if (list2 === void 0) {
+    doc.setIn(at, doc.createNode(missing));
+    list2 = doc.getIn(at, true);
+    return;
+  }
+  for (const repo of missing) {
+    list2.add(doc.createNode(repo));
+  }
+}
+__name(editRepos, "editRepos");
+function isNullScalar(node) {
+  return (0, import_yaml4.isScalar)(node) && node.value === null;
+}
+__name(isNullScalar, "isNullScalar");
+function creatorKey(creators, id) {
+  if (!(0, import_yaml4.isMap)(creators)) {
+    return void 0;
+  }
+  for (const pair of creators.items) {
+    const key = (0, import_yaml4.isScalar)(pair.key) ? pair.key.value : pair.key;
+    if (Number(key) === id) {
+      return key;
+    }
+  }
+  return void 0;
+}
+__name(creatorKey, "creatorKey");
 async function addGithubApp(input) {
   const { file, section, entry } = input;
-  const { original, mode, doc } = await readConfigDocument(file);
-  const access = accessPath(doc.getIn(section, true), section);
-  const accessNode = doc.getIn(access, true);
+  const config = await readConfigDocument(file);
+  const doc = config.doc;
+  const access2 = accessPath(doc.getIn(section, true), section);
+  const accessNode = doc.getIn(access2, true);
   if (accessNode !== void 0 && !(0, import_yaml4.isMap)(accessNode)) {
-    doc.setIn(access, doc.createNode({}));
+    doc.setIn(access2, doc.createNode({}));
   }
-  const apps = doc.getIn([...access, "apps"], true);
+  const apps = doc.getIn([...access2, "apps"], true);
   if (apps !== void 0 && apps !== null && !(0, import_yaml4.isSeq)(apps)) {
-    throw new ConfigEditError(`${[...access, "apps"].join(".")} isn't a list; fix it first`);
+    throw new ConfigEditError(`${[...access2, "apps"].join(".")} isn't a list; fix it first`);
   }
   if ((0, import_yaml4.isSeq)(apps)) {
     if (apps.items.some((item) => nameOf(item).includes(entry.name))) {
@@ -13527,7 +13765,7 @@ async function addGithubApp(input) {
     }
     apps.add(doc.createNode(entry));
   } else {
-    doc.setIn([...access, "apps"], doc.createNode([entry]));
+    doc.setIn([...access2, "apps"], doc.createNode([entry]));
   }
   let webhookSecret = "none";
   if (input.webhookSecretFile !== void 0) {
@@ -13545,18 +13783,99 @@ async function addGithubApp(input) {
       }
     }
   }
-  const text4 = documentText(doc);
-  check(text4, file, section);
+  const add = input.repos ?? [];
+  const remove = input.removeRepos ?? [];
+  const binding = input.binding ?? { kind: "bot" };
+  if (add.length > 0 || remove.length > 0 && binding.kind === "bot") {
+    editRepos(doc, [...access2, "repos"], add, binding.kind === "bot" ? remove : []);
+  }
+  const edits = [{ file, ...config, text: "" }];
+  if (binding.kind !== "bot") {
+    const key = binding.kind === "profile" ? "sandboxes" : "creators";
+    const bot = doc.getIn(section, true);
+    let target = {
+      edit: edits[0],
+      base: [...section]
+    };
+    if (!(0, import_yaml4.isMap)(bot) || !bot.has(key)) {
+      const settings2 = (0, import_yaml4.isMap)(bot) ? botSettingsFile(bot.toJSON(), section.join("."), file) : void 0;
+      if (settings2 === void 0) {
+        throw new ConfigEditError(`${section.join(".")} has no ${key}:`);
+      }
+      const read = await readConfigDocument(settings2);
+      if (!(0, import_yaml4.isMap)(read.doc.contents) || !read.doc.contents.has(key)) {
+        throw new ConfigEditError(`${section.join(".")} has no ${key}: (nor ${settings2})`);
+      }
+      const edit = { file: settings2, ...read, text: "" };
+      edits.push(edit);
+      target = { edit, base: [] };
+    }
+    const holder = target.edit.doc;
+    let at;
+    if (binding.kind === "profile") {
+      if (!(0, import_yaml4.isMap)(holder.getIn([...target.base, "sandboxes"], true)) || !holder.getIn([...target.base, "sandboxes"], true).has(binding.profile)) {
+        throw new ConfigEditError(`there is no sandbox profile ${binding.profile}`);
+      }
+      at = [...target.base, "sandboxes", binding.profile];
+    } else {
+      const creatorAt = creatorKey(
+        holder.getIn([...target.base, "creators"], true),
+        binding.creator
+      );
+      if (creatorAt === void 0) {
+        throw new ConfigEditError(`there is no creator ${binding.creator}`);
+      }
+      at = [...target.base, "creators", creatorAt];
+    }
+    const node = mapAt(holder, at);
+    node.set("github-app", entry.name);
+    const sandbox = binding.kind === "creator" ? node.get("sandbox") : void 0;
+    const shared = holder.getIn([...target.base, "sandboxes", sandbox, "repos"]);
+    const fromProfile = new Set(
+      typeof sandbox === "string" && (0, import_yaml4.isSeq)(shared) ? shared.items.flatMap((item) => {
+        const value2 = (0, import_yaml4.isScalar)(item) ? item.value : item;
+        return typeof value2 === "string" ? [value2.toLowerCase()] : [];
+      }) : []
+    );
+    const own = add.filter((repo) => !fromProfile.has(repo.toLowerCase()));
+    if (own.length > 0 || remove.length > 0) {
+      editRepos(holder, [...at, "repos"], own, remove);
+    }
+  }
+  for (const edit of edits) {
+    edit.text = documentText(edit.doc);
+  }
+  const [main, settings] = edits;
+  const settingsText = settings === void 0 ? void 0 : { file: settings.file, text: settings.text };
+  check(main.text, file, section, settingsText);
   const backup = await writeConfigEdit({
     file,
-    original,
-    mode,
-    text: text4,
-    check: /* @__PURE__ */ __name((written) => check(written, file, section), "check"),
+    original: main.original,
+    mode: main.mode,
+    text: main.text,
+    check: /* @__PURE__ */ __name((written) => check(written, file, section, settingsText), "check"),
     ...input.now !== void 0 && { now: input.now },
     ...input.readBack !== void 0 && { readBack: input.readBack }
   });
-  return { backup, webhookSecret };
+  if (settings === void 0) {
+    return { backup, webhookSecret };
+  }
+  let settingsBackup;
+  try {
+    settingsBackup = await writeConfigEdit({
+      file: settings.file,
+      original: settings.original,
+      mode: settings.mode,
+      text: settings.text,
+      check: /* @__PURE__ */ __name(() => check(main.text, file, section), "check"),
+      ...input.now !== void 0 && { now: input.now },
+      ...input.readBack !== void 0 && { readBack: input.readBack }
+    });
+  } catch (error) {
+    await replaceFile(file, main.original, main.mode);
+    throw new ConfigEditError(`${error.message}; ${file} was put back from ${backup}`);
+  }
+  return { backup, settingsBackup, webhookSecret };
 }
 __name(addGithubApp, "addGithubApp");
 
@@ -13830,12 +14149,12 @@ var GithubProxy = class {
     };
     return secret;
   }
-  #log(event, text4, repo, path6, status) {
-    this.#deps.log?.(event, text4, { repo, path: path6, ...status !== void 0 && { status } });
+  #log(event, text4, repo, path7, status) {
+    this.#deps.log?.(event, text4, { repo, path: path7, ...status !== void 0 && { status } });
   }
 };
-function fail(status, code, message, headers = {}) {
-  return { status, code, message, headers: rateHeaders(headers) };
+function fail(status, code2, message, headers = {}) {
+  return { status, code: code2, message, headers: rateHeaders(headers) };
 }
 __name(fail, "fail");
 function passed(headers) {
@@ -14179,11 +14498,11 @@ var SessionTokens = class {
    * One request as the App (its JWT); undefined on a 404 of an installation
    * lookup. Errors name the App and the status, never the key or a token.
    */
-  async #call(app, path6, method, repo, body) {
+  async #call(app, path7, method, repo, body) {
     const jwt = appJwt(app.appId, await this.#key(app), this.#now());
     let response;
     try {
-      response = await this.#fetch(new URL(path6, GITHUB_API2), {
+      response = await this.#fetch(new URL(path7, GITHUB_API2), {
         method: method ?? "GET",
         redirect: "error",
         signal: AbortSignal.timeout(TIMEOUT_MS2),
@@ -14279,6 +14598,7 @@ __name(describeToken, "describeToken");
 var APP_MODES = ["exposed", "local", "manual"];
 var NEW_APP_PATH = "/github/app/new";
 var CREATED_APP_PATH = "/github/app/created";
+var OPEN_APP_PATH = "/github/app/open";
 var FLOW_MS = 30 * 6e4;
 var MAX_KEY_BYTES = 64 * 1024;
 var TIMEOUT_MS3 = 15e3;
@@ -14316,8 +14636,31 @@ var AppCreator = class {
     const browser = this.#deps.hasBrowser ?? (() => process.platform === "darwin" || Boolean(process.env.DISPLAY) || Boolean(process.env.WAYLAND_DISPLAY));
     return browser() ? "local" : "manual";
   }
-  /** Starts a flow; throws a CreateRefusal saying why it can't. */
-  async start(request) {
+  /** Whether a mode can work here: undefined, or why not. */
+  modeProblem(mode) {
+    if (mode === "exposed" && this.#deps.publicUrl === void 0) {
+      return "needs the bot's listener with a public URL (webhooks: and apps.public-url)";
+    }
+    if (mode === "local" && this.modeFor(void 0) === "manual") {
+      return "no browser runs on the bot's machine";
+    }
+    return void 0;
+  }
+  /** Whether the bot's listener has a public URL (the webhook and the exposed mode). */
+  get hasPublicUrl() {
+    return this.#deps.publicUrl !== void 0;
+  }
+  /** Where the key files go: the name check looks for `<slug>.pem` there. */
+  get keyDir() {
+    const config = this.#deps.config;
+    return this.#deps.keyDir ?? (config === void 0 ? void 0 : path3.dirname(config.file));
+  }
+  /**
+   * Starts a flow; throws a CreateRefusal saying why it can't. `watch` hears
+   * every change of it (the form's progress); while it returns true, the
+   * owner gets no messages of the flow's own.
+   */
+  async start(request, watch) {
     const config = this.#deps.config;
     if (config === void 0) {
       throw new CreateRefusal(
@@ -14371,27 +14714,30 @@ var AppCreator = class {
       state,
       request,
       mode,
+      ...watch !== void 0 && { watch },
       // The redirect is set below, once it is known.
       manifest: void 0,
       expiresAt,
       status: { status: "waiting", mode, expiresAt: new Date(expiresAt).toISOString() }
     };
-    const manifestWith = /* @__PURE__ */ __name((redirectUrl, publicUrl) => buildManifest({
+    const hook = request.webhook === false ? void 0 : this.#deps.publicUrl;
+    const manifestWith = /* @__PURE__ */ __name((redirectUrl) => buildManifest({
       name: request.name,
       presets: request.presets,
       redirectUrl,
-      ...publicUrl !== void 0 && { publicUrl },
+      ...hook !== void 0 && { publicUrl: hook },
       callbackUrls
     }), "manifestWith");
     let started;
     if (mode === "exposed") {
       const base = this.#deps.publicUrl;
-      flow.manifest = manifestWith(`${base}${CREATED_APP_PATH}`, base);
+      flow.manifest = manifestWith(`${base}${CREATED_APP_PATH}`);
       const link = `${base}${NEW_APP_PATH}?state=${encodeURIComponent(state)}`;
       started = {
         flow: id,
         mode,
         link,
+        openPage: `${base}${OPEN_APP_PATH}?state=${encodeURIComponent(state)}`,
         expiresAt: flow.status.status === "waiting" ? flow.status.expiresAt : "",
         text: `Open the link to create the GitHub App ${request.name} on GitHub${request.org === void 0 ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`
       };
@@ -14439,9 +14785,160 @@ var AppCreator = class {
   state(id) {
     return this.#flows.get(id)?.status;
   }
-  /** The exposed mode's endpoints: the form's page and GitHub's redirect. */
+  /** Ends a flow still waiting for GitHub (the form's Cancel, or the name taken there). */
+  cancel(id) {
+    const flow = this.#flows.get(id);
+    if (flow === void 0 || flow.status.status !== "waiting") {
+      return;
+    }
+    flow.status = { status: "cancelled" };
+    this.#deps.log.info("github.app_create.cancelled", "a GitHub App flow was cancelled", {
+      flow: id
+    });
+    this.#end(flow);
+  }
+  /**
+   * Asks GitHub where the created App is installed (`GET /app/installations`
+   * with its JWT, and each selected installation's repositories), and names
+   * the picked repositories it isn't on. Throws when GitHub can't say.
+   */
+  async checkInstallation(id) {
+    const flow = this.#flows.get(id);
+    if (flow?.created === void 0 || flow.status.status !== "created") {
+      throw new Error("no App of this flow to check");
+    }
+    const { keyFile, appId } = flow.created;
+    let key;
+    try {
+      key = createPrivateKey2(await readFile5(keyFile));
+    } catch (error) {
+      throw new Error(
+        `the App's key couldn't be read: ${error.code ?? error.message}`
+      );
+    }
+    const jwt = appJwt(String(appId), key, this.#now());
+    const listed = await this.#api("/app/installations?per_page=100", "GET", jwt);
+    const seen = [];
+    for (const raw of Array.isArray(listed) ? listed : []) {
+      const installation = installationOf(raw);
+      if (installation === void 0) {
+        continue;
+      }
+      let repos2 = "all";
+      if (installation.selection === "selected") {
+        const minted = await this.#api(
+          `/app/installations/${installation.id}/access_tokens`,
+          "POST",
+          jwt
+        );
+        if (typeof minted.token !== "string") {
+          throw new Error("GitHub gave no installation token");
+        }
+        const page2 = await this.#api(
+          "/installation/repositories?per_page=100",
+          "GET",
+          minted.token
+        );
+        repos2 = repoNames(page2.repositories);
+      }
+      seen.push({ id: installation.id, account: installation.account, repos: repos2 });
+    }
+    return this.#installed(flow, seen);
+  }
+  /**
+   * An `installation` (or `installation_repositories`) webhook delivery: when it
+   * is a created App's, the flow notes where it was installed.
+   */
+  installationEvent(event, payload) {
+    if (event !== "installation" && event !== "installation_repositories") {
+      return;
+    }
+    const value2 = payload ?? {};
+    const installation = installationOf(value2.installation);
+    if (installation?.appId === void 0) {
+      return;
+    }
+    const flow = [...this.#flows.values()].find(
+      (candidate) => candidate.created?.appId === installation.appId
+    );
+    if (flow === void 0 || flow.status.status !== "created") {
+      return;
+    }
+    if (value2.action === "deleted") {
+      return;
+    }
+    const listed = repoNames(
+      event === "installation" ? value2.repositories : value2.repositories_added
+    );
+    const before = flow.status.app.install?.installations.find(
+      (seen) => seen.id === installation.id
+    );
+    const earlier = before === void 0 || before.repos === "all" ? [] : before.repos;
+    const repos2 = installation.selection === "all" ? "all" : [.../* @__PURE__ */ new Set([...earlier, ...listed])];
+    const others = (flow.status.app.install?.installations ?? []).filter(
+      (seen) => seen.id !== installation.id
+    );
+    this.#installed(flow, [
+      ...others,
+      { id: installation.id, account: installation.account, repos: repos2 }
+    ]);
+  }
+  #installed(flow, installations) {
+    if (flow.status.status !== "created") {
+      throw new Error("no App of this flow");
+    }
+    const install = {
+      installations,
+      missing: missingFrom(flow.status.app.repos, installations)
+    };
+    flow.status = { status: "created", app: { ...flow.status.app, install } };
+    this.#deps.log.info("github.app_create.installed", "a created GitHub App's installations", {
+      flow: flow.id,
+      installations: installations.length,
+      missing: install.missing.length
+    });
+    this.#changed(flow);
+    return install;
+  }
+  /** Tells the flow's watcher; false when there is none, or it is gone. */
+  #changed(flow) {
+    const watch = flow.watch;
+    if (watch === void 0) {
+      return false;
+    }
+    try {
+      if (watch(flow.status)) {
+        return true;
+      }
+    } catch (error) {
+      this.#deps.log.warn("github.app_create.watch_failed", "a flow's watcher failed", {
+        flow: flow.id,
+        error: error.message
+      });
+    }
+    delete flow.watch;
+    return false;
+  }
+  /** The exposed mode's endpoints: the opener, the form's page and GitHub's redirect. */
   endpoints() {
     return [
+      {
+        path: OPEN_APP_PATH,
+        methods: ["GET"],
+        handle: /* @__PURE__ */ __name(async (request) => {
+          const flow = this.#waiting(request.query.get("state"), "exposed");
+          if (flow === void 0 || flow.status.status !== "waiting") {
+            return page(404, resultPage("Link expired", ["Start creating the App again."]));
+          }
+          if (flow.status.opened !== true) {
+            flow.status = { ...flow.status, opened: true };
+            this.#changed(flow);
+          }
+          const base = this.#deps.publicUrl;
+          const link = `${base}${NEW_APP_PATH}?state=${encodeURIComponent(flow.state)}`;
+          return page(200, openerPage(flow.request.name, link, randomBytes2(16).toString("base64")));
+        }, "handle")
+      },
       {
         path: NEW_APP_PATH,
         methods: ["GET"],
@@ -14486,13 +14983,14 @@ var AppCreator = class {
       });
       return [400, resultPage("Not recognised", ["This link isn't one the bot is waiting for."])];
     }
-    const code = query.get("code");
-    if (code === null || !CODE.test(code)) {
+    const code2 = query.get("code");
+    if (code2 === null || !CODE.test(code2)) {
       return [400, resultPage("No code", ["GitHub sent no code back."])];
     }
     flow.status = { status: "working" };
     this.#byState.delete(flow.state);
-    const done = await this.#finish(flow, () => this.#convert(code));
+    this.#changed(flow);
+    const done = await this.#finish(flow, () => this.#convert(code2));
     if (done.status === "created") {
       return [
         200,
@@ -14556,6 +15054,7 @@ var AppCreator = class {
       );
     }
     flow.status = { status: "working" };
+    this.#changed(flow);
     const pem = taken.bytes.toString("utf8");
     taken.bytes.fill(0);
     const appId = taken.caption?.trim().match(/^[1-9][0-9]{0,15}$/)?.[0];
@@ -14594,9 +15093,9 @@ var AppCreator = class {
     };
   }
   /** The code's exchange: POST /app-manifests/{code}/conversions (no auth; the code is it). */
-  async #convert(code) {
+  async #convert(code2) {
     const answer = await this.#api(
-      `/app-manifests/${encodeURIComponent(code)}/conversions`,
+      `/app-manifests/${encodeURIComponent(code2)}/conversions`,
       "POST"
     );
     const { id, slug, pem } = answer;
@@ -14618,7 +15117,7 @@ var AppCreator = class {
       ...webhookSecret !== void 0 && { webhookSecret }
     };
   }
-  async #api(apiPath, method, jwt) {
+  async #api(apiPath, method, bearer) {
     let response;
     try {
       response = await this.#fetch(new URL(apiPath, GITHUB_API2), {
@@ -14629,7 +15128,7 @@ var AppCreator = class {
           accept: "application/vnd.github+json",
           "x-github-api-version": "2022-11-28",
           "user-agent": "teleclaude",
-          ...jwt !== void 0 && { authorization: `Bearer ${jwt}` }
+          ...bearer !== void 0 && { authorization: `Bearer ${bearer}` }
         }
       });
     } catch (error) {
@@ -14637,7 +15136,7 @@ var AppCreator = class {
     }
     if (!response.ok) {
       throw new Error(
-        response.status === 404 && method === "POST" ? "GitHub didn't take the code (used already, or over an hour old)" : response.status === 401 && method === "GET" ? "GitHub refused the key for that App ID (401): check the ID and the key" : `GitHub answered ${response.status}`
+        response.status === 404 && apiPath.startsWith("/app-manifests/") ? "GitHub didn't take the code (used already, or over an hour old)" : response.status === 401 && apiPath === "/app" ? "GitHub refused the key for that App ID (401): check the ID and the key" : `GitHub answered ${response.status}`
       );
     }
     try {
@@ -14698,52 +15197,84 @@ var AppCreator = class {
         section: config.section,
         entry,
         ...webhookSecretFile !== void 0 && { webhookSecretFile: tildePath(webhookSecretFile) },
+        ...flow.request.binding !== void 0 && { binding: flow.request.binding },
+        ...flow.request.repos !== void 0 && { repos: flow.request.repos },
+        ...flow.request.removeRepos !== void 0 && { removeRepos: flow.request.removeRepos },
         now: this.#now
       });
     } catch (error) {
       editError = error instanceof ConfigEditError ? error.message : `the config couldn't be written: ${error.code ?? error.message}`;
     }
+    const repos2 = flow.request.repos ?? this.#deps.repos();
+    const install = await this.#installLink(app, repos2);
+    const expected = flow.request.org ?? flow.request.expectedOwner;
+    const otherAccount = expected !== void 0 && app.owner !== void 0 && app.owner.toLowerCase() !== expected.toLowerCase();
     const summary = {
       name: flow.request.name,
       slug: app.slug,
       id: app.id,
       keyFile,
-      installLink: installLink(app.slug)
+      installLink: install.link,
+      ...app.owner !== void 0 && { owner: app.owner },
+      ...otherAccount && { expectedOwner: expected },
+      repos: repos2,
+      unselected: install.unselected,
+      lines: [],
+      configWritten: edit !== void 0
+    };
+    summary.lines = this.#createdLines(flow, app, summary, entry, {
+      ...clientSecretFile !== void 0 && { clientSecretFile },
+      ...webhookSecretFile !== void 0 && { webhookSecretFile },
+      ...edit !== void 0 && { edit },
+      ...editError !== void 0 && { editError }
+    });
+    flow.created = {
+      keyFile,
+      appId: app.id,
+      ...app.ownerId !== void 0 && { ownerId: app.ownerId }
     };
     flow.status = { status: "created", app: summary };
     this.#deps.log.info("github.app_create.created", "a GitHub App was created", {
       flow: flow.id,
       app: flow.request.name,
       app_id: app.id,
-      config: edit === void 0 ? "not written" : "written"
-    });
-    await this.#tellCreated(flow, app, summary, entry, {
-      ...clientSecretFile !== void 0 && { clientSecretFile },
-      ...webhookSecretFile !== void 0 && { webhookSecretFile },
-      ...edit !== void 0 && { edit },
-      ...editError !== void 0 && { editError }
+      config: edit === void 0 ? "not written" : "written",
+      other_account: otherAccount
     });
     this.#end(flow);
+    if (!this.#changed(flow)) {
+      await this.#tellCreated(flow, summary);
+    }
     return flow.status;
   }
-  async #tellCreated(flow, app, summary, entry, files) {
-    const repos2 = this.#deps.repos();
-    const foreign = app.owner === void 0 ? [] : repos2.filter((repo) => repo.split("/")[0] !== app.owner?.toLowerCase());
-    const lines = [
-      `Created the GitHub App ${summary.name} (id ${summary.id}${app.owner === void 0 ? "" : `, owned by ${app.owner}`}).`,
-      `Its private key: ${summary.keyFile}.`,
-      ...files.clientSecretFile === void 0 ? [] : [`Its client secret: ${files.clientSecretFile}.`],
-      ...files.webhookSecretFile === void 0 ? [] : [
-        files.edit?.webhookSecret === "set" ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.` : files.edit?.webhookSecret === "kept" ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.` : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`
-      ],
-      files.edit !== void 0 ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's switchboard to load it.` : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
-      repos2.length === 0 ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on." : `Install it on the bot's repositories, none of which it is on yet: ${repos2.join(", ")}.`,
-      ...foreign.length === 0 ? [] : [
-        `A private App installs only on its owner's account: ${foreign.join(", ")} belong to others (make the App public on GitHub, or create one there).`
-      ]
-    ];
+  /**
+   * The install link, with the owner's account and the repositories picked
+   * pre-selected where their ids are known; the others are ticked by hand.
+   */
+  async #installLink(app, repos2) {
+    if (app.ownerId === void 0) {
+      return { link: installLink(app.slug), unselected: [...repos2] };
+    }
+    const ids = [];
+    const unselected = [];
+    for (const repo of repos2) {
+      let id;
+      try {
+        id = await this.#deps.repoId?.(repo);
+      } catch {
+        id = void 0;
+      }
+      if (id === void 0) {
+        unselected.push(repo);
+      } else {
+        ids.push(id);
+      }
+    }
+    return { link: installUrl(app.slug, app.ownerId, ids), unselected };
+  }
+  async #tellCreated(flow, summary) {
     try {
-      await this.#deps.owner.send(lines.join("\n"), [
+      await this.#deps.owner.send(summary.lines.join("\n"), [
         [this.#deps.owner.url(`Install ${summary.name}`, summary.installLink)]
       ]);
     } catch (error) {
@@ -14753,6 +15284,30 @@ var AppCreator = class {
       });
     }
   }
+  /** What is said about a created App (never a secret). */
+  #createdLines(flow, app, summary, entry, files) {
+    const repos2 = summary.repos;
+    const foreign = app.owner === void 0 ? [] : repos2.filter((repo) => repo.split("/")[0] !== app.owner?.toLowerCase());
+    const binding = flow.request.binding;
+    const bound = binding === void 0 || binding.kind === "bot" ? "" : binding.kind === "profile" ? `, as the sandbox profile ${binding.profile}'s github-app` : `, as creator ${binding.creator}'s github-app`;
+    return [
+      `Created the GitHub App ${summary.name} (id ${summary.id}${app.owner === void 0 ? "" : `, owned by ${app.owner}`}).`,
+      ...summary.expectedOwner === void 0 ? [] : [
+        `GitHub made it for ${app.owner}, not ${summary.expectedOwner}: the browser was signed in as ${app.owner}. It is kept: use it, or delete it on GitHub (the App's settings, Advanced) and create it again signed in as ${summary.expectedOwner}.`
+      ],
+      `Its private key: ${summary.keyFile}.`,
+      ...files.clientSecretFile === void 0 ? [] : [`Its client secret: ${files.clientSecretFile}.`],
+      ...files.webhookSecretFile === void 0 ? [] : [
+        files.edit?.webhookSecret === "set" ? `Its webhook secret: ${files.webhookSecretFile}, set as the bot's webhooks.github.secret-file.` : files.edit?.webhookSecret === "kept" ? `Its webhook secret: ${files.webhookSecretFile}. The bot's webhooks.github already has a secret: set the App's webhook secret on GitHub to that one, or point secret-file at this file, or its deliveries are refused.` : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`
+      ],
+      files.edit !== void 0 ? `Added it to the bot's extensions.github.apps in the config${bound}${flow.request.repos === void 0 || flow.request.repos.length === 0 ? "" : ", with its repositories"} (backup: ${files.edit.backup}${files.edit.settingsBackup === void 0 ? "" : `, and ${files.edit.settingsBackup}`}). Restart the bot's switchboard to load it.` : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
+      repos2.length === 0 ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on." : `Install it on ${flow.request.repos === void 0 ? "the bot's repositories" : "the repositories picked"}, none of which it is on yet: ${repos2.join(", ")}.`,
+      ...summary.unselected.length === 0 || summary.unselected.length === repos2.length ? [] : [`Tick these on GitHub's install page yourself: ${summary.unselected.join(", ")}.`],
+      ...foreign.length === 0 ? [] : [
+        `A private App installs only on its owner's account: ${foreign.join(", ")} belong to others (make the App public on GitHub, or create one there).`
+      ]
+    ];
+  }
   async #fail(flow, error) {
     flow.status = { status: "failed", error };
     this.#deps.log.warn("github.app_create.failed", "creating a GitHub App failed", {
@@ -14760,6 +15315,9 @@ var AppCreator = class {
       error
     });
     this.#end(flow);
+    if (this.#changed(flow)) {
+      return flow.status;
+    }
     try {
       await this.#deps.owner.send(`Creating the GitHub App ${flow.request.name} failed: ${error}`);
     } catch {
@@ -14772,6 +15330,9 @@ var AppCreator = class {
       this.#deps.log.info("github.app_create.expired", "a GitHub App flow timed out", {
         flow: flow.id
       });
+      this.#end(flow);
+      this.#changed(flow);
+      return;
     }
     this.#end(flow);
   }
@@ -14853,10 +15414,27 @@ function page(status, content) {
 }
 __name(page, "page");
 function ownerOf(owner) {
-  const login = owner?.login;
-  return typeof login === "string" ? { owner: login } : {};
+  const value2 = owner;
+  return {
+    ...typeof value2?.login === "string" && { owner: value2.login },
+    ...typeof value2?.id === "number" && Number.isSafeInteger(value2.id) && { ownerId: value2.id }
+  };
 }
 __name(ownerOf, "ownerOf");
+function openerPage(name, link, nonce) {
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}' https://telegram.org; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`;
+  const html = /* @__PURE__ */ __name((text4) => text4.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "html");
+  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Open GitHub</title><script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script></head><body style="font-family:sans-serif;padding:1em"><p>Creating the GitHub App <b>${html(name)}</b>: GitHub opens in your browser, where you're signed in.</p><p><a id="go" href="${html(link)}" target="_blank" rel="noreferrer">Open GitHub</a></p><p><button id="copy" type="button">Copy the link</button> <span id="note"></span></p><script nonce="${nonce}">const link=${JSON.stringify(link).replaceAll("<", "\\u003c")};const tg=window.Telegram&&window.Telegram.WebApp;const open=()=>{if(tg&&tg.openLink){tg.openLink(link)}else{window.open(link,"_blank","noreferrer")}};if(tg){tg.ready();open()}document.getElementById("go").addEventListener("click",(e)=>{e.preventDefault();open()});document.getElementById("copy").addEventListener("click",()=>{navigator.clipboard.writeText(link).then(()=>{document.getElementById("note").textContent="Copied."},()=>{document.getElementById("note").textContent=link})});</script></body></html>`;
+  return {
+    body,
+    headers: {
+      "content-security-policy": csp,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store"
+    }
+  };
+}
+__name(openerPage, "openerPage");
 async function writeNew(dir, slug, id, ext, text4) {
   const names = [`${slug}.${ext}`, `${slug}-${id}.${ext}`];
   for (let n = 2; n <= 9; n++) {
@@ -14886,17 +15464,1074 @@ function presetHelp() {
 }
 __name(presetHelp, "presetHelp");
 
+// extensions/github/app-name.ts
+import { access } from "node:fs/promises";
+import path4 from "node:path";
+var APP_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var TIMEOUT_MS4 = 1e4;
+function nameFormProblem(name) {
+  if (name.length === 0) {
+    return "Name the App.";
+  }
+  if (name.length > MAX_APP_NAME) {
+    return `${name.length} characters: GitHub takes at most ${MAX_APP_NAME}.`;
+  }
+  if (!APP_SLUG.test(name)) {
+    return "Lower-case letters, digits and single dashes between them (GitHub would change anything else).";
+  }
+  return void 0;
+}
+__name(nameFormProblem, "nameFormProblem");
+async function checkAppName(name, owner, deps) {
+  const problem = nameFormProblem(name);
+  if (problem !== void 0) {
+    return { status: "taken", reason: problem };
+  }
+  const local = await checkLocally(name, deps);
+  if (local !== void 0) {
+    return local;
+  }
+  return checkOnGithub(name, owner, deps);
+}
+__name(checkAppName, "checkAppName");
+async function checkLocally(name, deps) {
+  let configured;
+  try {
+    configured = await deps.configured();
+  } catch (error) {
+    return {
+      status: "unknown",
+      reason: `the config couldn't be read: ${error.message}`
+    };
+  }
+  if (configured.includes(name)) {
+    return { status: "taken", reason: `The bot already has a GitHub App named ${name}.` };
+  }
+  const key = path4.join(deps.keyDir, `${name}.pem`);
+  const exists = await access(key).then(
+    () => true,
+    () => false
+  );
+  if (exists) {
+    return { status: "taken", reason: `There is a key file ${key} already.` };
+  }
+  return void 0;
+}
+__name(checkLocally, "checkLocally");
+async function checkOnGithub(name, owner, deps) {
+  const get = deps.fetch ?? fetch;
+  let token;
+  try {
+    token = await deps.token?.();
+  } catch {
+    token = void 0;
+  }
+  const ask = /* @__PURE__ */ __name(async (apiPath) => {
+    const response = await get(new URL(apiPath, GITHUB_API2), {
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS4),
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "user-agent": "teleclaude",
+        ...token !== void 0 && { authorization: `Bearer ${token}` }
+      }
+    });
+    if (!response.ok) {
+      return { status: response.status };
+    }
+    return { status: response.status, body: await response.json().catch(() => void 0) };
+  }, "ask");
+  try {
+    const app = await ask(`/apps/${encodeURIComponent(name)}`);
+    if (app.status === 200) {
+      return { status: "taken", reason: `A GitHub App named ${name} exists on GitHub.` };
+    }
+    if (app.status !== 404) {
+      return { status: "unknown", reason: `GitHub answered ${app.status}` };
+    }
+    const user = await ask(`/users/${encodeURIComponent(name)}`);
+    if (user.status === 200) {
+      const login = user.body?.login;
+      if (typeof login === "string" && login.toLowerCase() === owner?.toLowerCase()) {
+        return { status: "free" };
+      }
+      return {
+        status: "taken",
+        reason: `${name} is a GitHub account's name: GitHub takes it only for that account's own App.`
+      };
+    }
+    if (user.status !== 404) {
+      return { status: "unknown", reason: `GitHub answered ${user.status}` };
+    }
+    return { status: "free" };
+  } catch (error) {
+    return { status: "unknown", reason: `GitHub couldn't be reached (${error.name})` };
+  }
+}
+__name(checkOnGithub, "checkOnGithub");
+function slugOf(text4) {
+  return text4.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, MAX_APP_NAME).replace(/-+$/, "");
+}
+__name(slugOf, "slugOf");
+function suggestNames(bot, target, taken, count = 3) {
+  const base = slugOf(bot) || "teleclaude";
+  const parts = target.profile === void 0 ? [base, "sessions"] : [
+    base,
+    slugOf(target.profile),
+    ...target.creator === void 0 ? [] : [slugOf(target.creator)]
+  ];
+  const first = fitName(parts.filter((part) => part !== "").join("-"));
+  const candidates = [first, fitName(`${first}-app`), fitName(`${first}-bot`)];
+  for (let n = 2; candidates.length < count + taken.length + 3 && n < 20; n++) {
+    candidates.push(fitName(`${first}-${n}`));
+  }
+  const seen = /* @__PURE__ */ new Set();
+  return candidates.filter((name) => {
+    if (seen.has(name) || taken.includes(name) || nameFormProblem(name) !== void 0) {
+      return false;
+    }
+    seen.add(name);
+    return true;
+  }).slice(0, count);
+}
+__name(suggestNames, "suggestNames");
+function fitName(name) {
+  if (name.length <= MAX_APP_NAME) {
+    return name;
+  }
+  const dash = name.lastIndexOf("-");
+  const suffix = dash > 0 && name.length - dash <= 6 ? name.slice(dash) : "";
+  return `${name.slice(0, MAX_APP_NAME - suffix.length).replace(/-+$/, "")}${suffix}`;
+}
+__name(fitName, "fitName");
+
+// extensions/github/app-form.ts
+var head = /* @__PURE__ */ __name((title) => `\u{1F419} <b>${title}</b>`, "head");
+var code = /* @__PURE__ */ __name((text4) => `<code>${escapeHtml(text4)}</code>`, "code");
+var PRESETS = Object.keys(PERMISSION_PRESETS);
+function targetLabel(state, target = state.target) {
+  if (target.kind === "bot") {
+    return "the bot";
+  }
+  if (target.kind === "profile") {
+    return `the sandbox profile ${escapeHtml(target.profile)}`;
+  }
+  const creator = state.setup.creators.find((entry) => entry.id === target.creator);
+  return `${escapeHtml(creator?.name ?? String(target.creator))}${creator === void 0 ? "" : ` (${escapeHtml(creator.sandbox)})`}`;
+}
+__name(targetLabel, "targetLabel");
+function defaultRepos(setup, target) {
+  if (target.kind === "bot") {
+    return [...setup.repos];
+  }
+  if (target.kind === "profile") {
+    return [...setup.profiles.find((entry) => entry.name === target.profile)?.repos ?? []];
+  }
+  const creator = setup.creators.find((entry) => entry.id === target.creator);
+  const profile = setup.profiles.find((entry) => entry.name === creator?.sandbox);
+  return [.../* @__PURE__ */ new Set([...profile?.repos ?? [], ...creator?.repos ?? []])];
+}
+__name(defaultRepos, "defaultRepos");
+function configuredRepos(setup, target) {
+  if (target.kind === "creator") {
+    return [...setup.creators.find((entry) => entry.id === target.creator)?.repos ?? []];
+  }
+  return defaultRepos(setup, target);
+}
+__name(configuredRepos, "configuredRepos");
+function suggestionsFor(deps, state) {
+  const target = state.target;
+  const creator = target.kind === "creator" ? state.setup.creators.find((entry) => entry.id === target.creator) : void 0;
+  const profile = target.kind === "profile" ? target.profile : target.kind === "creator" ? creator?.sandbox : void 0;
+  return suggestNames(
+    deps.bot,
+    {
+      ...profile !== void 0 && { profile },
+      ...creator !== void 0 && { creator: creator.name }
+    },
+    state.setup.apps
+  );
+}
+__name(suggestionsFor, "suggestionsFor");
+function expectedAccount(state) {
+  return state.owner.kind === "org" ? state.owner.org : state.login;
+}
+__name(expectedAccount, "expectedAccount");
+function signedInAs(state) {
+  if (state.owner.kind === "org") {
+    return `GitHub will ask you to be signed in as an admin of ${code(state.owner.org)}.`;
+  }
+  return state.login === void 0 ? "GitHub will ask you to be signed in as the account that will own the App (your own)." : `GitHub will ask you to be signed in as ${code(state.login)}.`;
+}
+__name(signedInAs, "signedInAs");
+function resolveFor(setup, spec) {
+  const profile = setup.profiles.find((entry) => entry.name === spec.profile);
+  if (profile === void 0) {
+    return setup.profiles.length === 0 ? `there is no sandbox profile ${spec.profile} (the bot has none)` : `there is no sandbox profile ${spec.profile} (${setup.profiles.map((entry) => entry.name).join(", ")})`;
+  }
+  if (spec.creator === void 0) {
+    return { kind: "profile", profile: profile.name };
+  }
+  const wanted = spec.creator.toLowerCase();
+  const creator = setup.creators.find(
+    (entry) => entry.sandbox === profile.name && (String(entry.id) === spec.creator || entry.name.toLowerCase() === wanted)
+  );
+  return creator === void 0 ? `${profile.name} serves no creator ${spec.creator}` : { kind: "creator", creator: creator.id };
+}
+__name(resolveFor, "resolveFor");
+function parseAppCommand(args) {
+  const words = args.trim().split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) {
+    return void 0;
+  }
+  const prefill = { notes: [] };
+  const [first, ...rest] = words;
+  const all = first?.includes(":") ? words : rest;
+  if (first !== void 0 && !first.includes(":")) {
+    prefill.name = first;
+  }
+  const presets = [];
+  const repos2 = [];
+  for (const word of all) {
+    const colon = word.indexOf(":");
+    const key = colon === -1 ? "" : word.slice(0, colon);
+    const value2 = word.slice(colon + 1);
+    const shown = word.slice(0, 60);
+    if (colon === -1) {
+      if (PRESETS.includes(word)) {
+        presets.push(word);
+      } else {
+        prefill.notes.push(`${shown} isn't a purpose (${PRESETS.join(", ")}).`);
+      }
+    } else if (key === "org") {
+      if (/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(value2)) {
+        prefill.org = value2;
+      } else {
+        prefill.notes.push(`${shown}: not an organization's login.`);
+      }
+    } else if (key === "mode") {
+      if (APP_MODES.includes(value2)) {
+        prefill.mode = value2;
+      } else {
+        prefill.notes.push(`mode is one of ${APP_MODES.join(", ")}.`);
+      }
+    } else if (key === "apps") {
+      prefill.signInApps = value2.split(",").filter((id) => id !== "");
+    } else if (key === "for") {
+      const [profile, creator, extra] = value2.split("/");
+      if (profile === void 0 || profile === "" || extra !== void 0 || creator === "") {
+        prefill.notes.push(`${shown}: for:<profile> or for:<profile>/<creator>.`);
+      } else {
+        prefill.for = { profile, ...creator !== void 0 && { creator } };
+      }
+    } else if (key === "repo") {
+      if (GITHUB_REPO.test(value2)) {
+        repos2.push(value2.toLowerCase());
+      } else {
+        prefill.notes.push(`${shown}: a repository is owner/name.`);
+      }
+    } else {
+      prefill.notes.push(`Unknown ${key.slice(0, 20)}: (org:, mode:, apps:, for:, repo:).`);
+    }
+  }
+  if (presets.length > 0) {
+    prefill.presets = [...new Set(presets)];
+  }
+  if (repos2.length > 0) {
+    prefill.repos = [...new Set(repos2)];
+  }
+  return prefill;
+}
+__name(parseAppCommand, "parseAppCommand");
+function appForm(deps) {
+  const check2 = /* @__PURE__ */ __name(async (state, name) => {
+    const result = await deps.checkName(name, expectedAccount(state));
+    state.name = name;
+    state.nameState = result;
+    return result;
+  }, "check");
+  const retarget = /* @__PURE__ */ __name(async (state, target) => {
+    state.target = target;
+    state.repos = defaultRepos(state.setup, target);
+    state.remove = [];
+    if (state.nameGiven !== true) {
+      const name = suggestionsFor(deps, state)[0];
+      if (name !== void 0) {
+        await check2(state, name);
+      }
+    }
+  }, "retarget");
+  const typedName = {
+    ask: "The App's name: lower-case letters, digits and single dashes, up to 34 (GitHub's limit). It must be free on GitHub.",
+    placeholder: "my-bot-sessions",
+    take: /* @__PURE__ */ __name(async (text4, ctx) => {
+      const name = text4.trim();
+      const problem = nameFormProblem(name);
+      if (problem !== void 0) {
+        return problem;
+      }
+      const result = await check2(ctx.state, name);
+      if (result.status === "taken") {
+        return `${result.reason} Pick another.`;
+      }
+      ctx.state.nameGiven = true;
+      if (result.status === "unknown") {
+        ctx.note(
+          `Couldn't check ${name} on GitHub (${result.reason}): it may still be taken there.`
+        );
+      }
+      return void 0;
+    }, "take")
+  };
+  const typedLogin = {
+    ask: "Your GitHub login: the account that will own the App, as GitHub will expect you to be signed in.",
+    placeholder: "octocat",
+    take: /* @__PURE__ */ __name((text4, ctx) => {
+      const login = text4.trim();
+      if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) {
+        return "That isn't a GitHub login.";
+      }
+      ctx.state.login = login;
+      ctx.state.owner = { kind: "me" };
+      return void 0;
+    }, "take")
+  };
+  const typedOrg = {
+    ask: "The organization that will own the App (its login). You must be an admin of it.",
+    placeholder: "my-org",
+    take: /* @__PURE__ */ __name(async (text4, ctx) => {
+      const org = text4.trim();
+      if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(org)) {
+        return "That isn't an organization's login.";
+      }
+      if (await deps.isOrganization(org) === false) {
+        return `${org} is a user's account, not an organization.`;
+      }
+      ctx.state.owner = { kind: "org", org };
+      return void 0;
+    }, "take")
+  };
+  const typedRepo = {
+    ask: "A repository to install the App on: owner/name.",
+    placeholder: "owner/name",
+    take: /* @__PURE__ */ __name((text4, ctx) => {
+      const repo = text4.trim().toLowerCase();
+      if (!GITHUB_REPO.test(repo)) {
+        return "A repository is owner/name.";
+      }
+      const state = ctx.state;
+      state.typedRepos = [.../* @__PURE__ */ new Set([...state.typedRepos, repo])];
+      state.repos = [.../* @__PURE__ */ new Set([...state.repos, repo])];
+      state.remove = state.remove.filter((entry) => entry !== repo);
+      return void 0;
+    }, "take")
+  };
+  const nameLine = /* @__PURE__ */ __name((state) => {
+    const name = state.name === void 0 ? "<i>not set</i>" : code(state.name);
+    const status = state.nameState;
+    const mark = status === void 0 || state.name === void 0 ? "" : status.status === "free" ? " \u2705" : status.status === "unknown" ? ` \u26A0\uFE0F couldn't check on GitHub (${escapeHtml(status.reason)})` : status.status === "late" ? ` \u274C taken on GitHub (${escapeHtml(status.reason)})` : ` \u274C ${escapeHtml(status.reason)}`;
+    return `\u{1F4DB} <b>Name</b>: ${name}${mark}`;
+  }, "nameLine");
+  const fields = /* @__PURE__ */ __name((state) => {
+    const signIn = state.presets.includes("sign-in");
+    const owner = state.owner.kind === "org" ? `the organization ${code(state.owner.org)}` : state.login === void 0 ? "your account" : `your account, ${code(state.login)}`;
+    const repos2 = state.repos.length === 0 ? "<i>none</i>" : state.repos.map((repo) => code(repo)).join(", ");
+    const removed = state.remove.length === 0 ? "" : ` (removing from the config: ${state.remove.map((repo) => code(repo)).join(", ")})`;
+    const modeProblem = deps.creator.modeProblem(state.mode);
+    return [
+      { button: "\u{1F4DB} Name", line: nameLine(state), open: { id: "name" } },
+      { button: "\u{1F464} Owner", line: `\u{1F464} <b>Owner</b>: ${owner}`, open: /* @__PURE__ */ __name((ctx) => openOwner(ctx), "open") },
+      {
+        button: "\u{1F3AF} Purpose",
+        line: `\u{1F3AF} <b>Purpose</b>: ${state.presets.join(", ")}`,
+        open: { id: "purpose" }
+      },
+      { button: "\u{1F4E6} For", line: `\u{1F4E6} <b>For</b>: ${targetLabel(state)}`, open: { id: "for" } },
+      {
+        button: "\u{1F4DA} Repositories",
+        line: `\u{1F4DA} <b>Repositories</b>: ${repos2}${removed}`,
+        open: { id: "repos" }
+      },
+      {
+        button: "\u{1F514} Webhook",
+        line: `\u{1F514} <b>Webhook</b>: ${state.webhook ? "on (the bot's public URL)" : "off"}`,
+        ...deps.creator.hasPublicUrl ? {
+          open: /* @__PURE__ */ __name((ctx) => {
+            ctx.state.webhook = !ctx.state.webhook;
+          }, "open")
+        } : {
+          locked: "Off: the bot's listener has no public URL (webhooks: and apps.public-url)."
+        }
+      },
+      ...signIn ? [
+        {
+          button: "\u{1F511} Sign-in apps",
+          line: `\u{1F511} <b>Sign-in apps</b>: ${state.signInApps.length === 0 ? "<i>none</i>" : state.signInApps.map((id) => code(id)).join(", ")}`,
+          open: { id: "apps" }
+        }
+      ] : [],
+      {
+        button: "\u{1F6E0} Mode",
+        line: `\u{1F6E0} <b>Mode</b>: ${state.mode}${modeProblem === void 0 ? "" : ` \u26A0\uFE0F ${escapeHtml(modeProblem)}`}`,
+        open: { id: "mode" }
+      }
+    ];
+  }, "fields");
+  const openOwner = /* @__PURE__ */ __name(async (ctx) => {
+    const state = ctx.state;
+    const fromRepos = [
+      ...state.setup.repos,
+      ...state.setup.profiles.flatMap((profile) => profile.repos),
+      ...state.setup.creators.flatMap((creator) => creator.repos)
+    ].map((repo) => repo.split("/")[0]);
+    let signedIn = [];
+    try {
+      signedIn = await deps.ownerOrgs();
+    } catch {
+      signedIn = [];
+    }
+    const login = state.login?.toLowerCase();
+    const candidates = [...new Set([...signedIn, ...fromRepos].map((name) => name.toLowerCase()))].filter((name) => name !== login).slice(0, 12);
+    const kinds = await Promise.all(
+      candidates.map(async (name) => ({ name, org: await deps.isOrganization(name) }))
+    );
+    ctx.open({ id: "owner", data: kinds });
+  }, "openOwner");
+  const views = {
+    name: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const suggestions = suggestionsFor(deps, state).filter((name) => name !== state.name);
+      return {
+        html: [
+          `${head("The App's name")}`,
+          "",
+          nameLine(state),
+          "",
+          "A GitHub App's name is unique on GitHub. Pick one, or type your own: it is checked before you leave Telegram."
+        ].join("\n"),
+        rows: [
+          ...suggestions.map((name) => [
+            {
+              text: name,
+              run: /* @__PURE__ */ __name(async (c) => {
+                const result = await check2(c.state, name);
+                c.state.nameGiven = true;
+                if (result.status === "taken") {
+                  c.note(result.reason);
+                  return;
+                }
+                c.home();
+              }, "run")
+            }
+          ]),
+          [{ text: "\u270D\uFE0F Type a name", run: /* @__PURE__ */ __name((c) => c.ask(typedName), "run") }]
+        ]
+      };
+    }, "name"),
+    owner: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const kinds = ctx.view.data ?? [];
+      const me = state.login === void 0 ? "\u{1F464} Your account" : `\u{1F464} ${state.login} (you)`;
+      const orgs = kinds.map((kind) => ({
+        text: `\u{1F3E2} ${kind.name}`,
+        ...kind.org === false ? {
+          locked: `${kind.name} is a user's account: an App is made for your own account or an organization you administer.`
+        } : {
+          run: /* @__PURE__ */ __name((c) => {
+            c.state.owner = { kind: "org", org: kind.name };
+            c.home();
+          }, "run")
+        }
+      }));
+      return {
+        html: [
+          head("Who owns the App"),
+          "",
+          "Your own account, or an organization you administer. GitHub's page must be signed in as that account (or an admin of it).",
+          ...state.login === void 0 ? [
+            "",
+            "Your GitHub login isn't known (you haven't signed in to GitHub through the bot): type it, so the form can tell you which account GitHub expects."
+          ] : []
+        ].join("\n"),
+        rows: [
+          [
+            {
+              text: me,
+              run: /* @__PURE__ */ __name((c) => {
+                c.state.owner = { kind: "me" };
+                c.home();
+              }, "run")
+            }
+          ],
+          ...pagedRows(orgs, []),
+          [
+            { text: "\u270D\uFE0F My login", run: /* @__PURE__ */ __name((c) => c.ask(typedLogin), "run") },
+            { text: "\u270D\uFE0F Organization", run: /* @__PURE__ */ __name((c) => c.ask(typedOrg), "run") }
+          ]
+        ]
+      };
+    }, "owner"),
+    purpose: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      return {
+        html: [
+          head("What the App is for"),
+          "",
+          ...PRESETS.map(
+            (name) => `${state.presets.includes(name) ? "\u2611\uFE0F" : "\u2B1C\uFE0F"} <b>${name}</b>: ${escapeHtml(PERMISSION_PRESETS[name]?.description ?? "")}`
+          ),
+          "",
+          "At least one. Sandboxes use sessions, like any session."
+        ].join("\n"),
+        rows: [
+          PRESETS.map((name) => ({
+            text: `${state.presets.includes(name) ? "\u2611\uFE0F" : "\u2B1C\uFE0F"} ${name}`,
+            run: /* @__PURE__ */ __name((c) => {
+              const presets = c.state.presets;
+              if (presets.includes(name)) {
+                if (presets.length === 1) {
+                  c.note("At least one purpose.");
+                  return;
+                }
+                c.state.presets = presets.filter((preset) => preset !== name);
+              } else {
+                c.state.presets = PRESETS.filter(
+                  (preset) => preset === name || presets.includes(preset)
+                );
+              }
+            }, "run")
+          }))
+        ]
+      };
+    }, "purpose"),
+    for: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const choices = [
+        { label: "\u{1F916} The bot", target: { kind: "bot" } },
+        ...state.setup.profiles.flatMap((profile) => [
+          { label: `\u{1F9EA} ${profile.name}`, target: { kind: "profile", profile: profile.name } },
+          ...state.setup.creators.filter((creator) => creator.sandbox === profile.name).map(
+            (creator) => ({
+              label: `\u{1F464} ${creator.name} (${profile.name})`,
+              target: { kind: "creator", creator: creator.id }
+            })
+          )
+        ])
+      ];
+      const page2 = pageOf(choices, ctx.view.page ?? 0);
+      const same = /* @__PURE__ */ __name((a, b) => JSON.stringify(a) === JSON.stringify(b), "same");
+      return {
+        html: [
+          head("Whom the App is for"),
+          "",
+          "The bot's sessions, a sandbox profile's sessions, or one creator's. A profile or a creator gets it as its github-app, and the repositories picked go to its repos as well as the bot's.",
+          ...state.setup.profiles.length === 0 ? ["", "<i>The bot has no sandbox profiles.</i>"] : []
+        ].join("\n"),
+        rows: pagedRows(
+          page2.items.map((choice) => ({
+            text: `${same(choice.target, state.target) ? "\u2705 " : ""}${choice.label}`,
+            run: /* @__PURE__ */ __name(async (c) => {
+              await retarget(c.state, choice.target);
+              c.home();
+            }, "run")
+          })),
+          pager(
+            page2.page,
+            page2.pages,
+            page2.page + 1 < page2.pages,
+            (to, c) => c.replace({ id: "for", page: to })
+          )
+        )
+      };
+    }, "for"),
+    repos: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const all = [
+        .../* @__PURE__ */ new Set([
+          ...state.repos,
+          ...state.setup.repos,
+          ...state.setup.profiles.flatMap((profile) => profile.repos),
+          ...state.setup.creators.flatMap((creator) => creator.repos),
+          ...state.typedRepos
+        ])
+      ].sort();
+      const page2 = pageOf(all, ctx.view.page ?? 0);
+      const configured = configuredRepos(state.setup, state.target);
+      return {
+        html: [
+          head("Repositories"),
+          "",
+          `Where ${targetLabel(state)}'s sessions work: the App's install page has them ticked, and they're added to the config.`,
+          ...all.length === 0 ? ["", "<i>None configured: type one.</i>"] : []
+        ].join("\n"),
+        rows: [
+          ...pagedRows(
+            page2.items.map((repo) => ({
+              text: `${state.repos.includes(repo) ? "\u2611\uFE0F" : "\u2B1C\uFE0F"} ${repo}`,
+              run: /* @__PURE__ */ __name((c) => {
+                const s = c.state;
+                if (!s.repos.includes(repo)) {
+                  s.repos = [...s.repos, repo];
+                  s.remove = s.remove.filter((entry) => entry !== repo);
+                  return;
+                }
+                if (configured.includes(repo)) {
+                  c.open({ id: "remove", data: repo });
+                  return;
+                }
+                s.repos = s.repos.filter((entry) => entry !== repo);
+              }, "run")
+            })),
+            pager(
+              page2.page,
+              page2.pages,
+              page2.page + 1 < page2.pages,
+              (to, c) => c.replace({ id: "repos", page: to })
+            )
+          ),
+          [{ text: "\u270D\uFE0F Type one", run: /* @__PURE__ */ __name((c) => c.ask(typedRepo), "run") }]
+        ]
+      };
+    }, "repos"),
+    remove: /* @__PURE__ */ __name((ctx) => {
+      const repo = String(ctx.view.data ?? "");
+      const where = ctx.state.target.kind === "bot" ? "the bot's extensions.github.repos" : `${targetLabel(ctx.state)}'s repos`;
+      const untick = /* @__PURE__ */ __name((removing) => (c) => {
+        c.state.repos = c.state.repos.filter((entry) => entry !== repo);
+        if (removing) {
+          c.state.remove = [.../* @__PURE__ */ new Set([...c.state.remove, repo])];
+        }
+        c.back();
+      }, "untick");
+      return {
+        html: [
+          head("Untick a configured repository"),
+          "",
+          `${code(repo)} is in ${where}. Leave it out of this App only, or also remove it from the config when the App is written?`
+        ].join("\n"),
+        rows: [
+          [{ text: "Only this App", run: untick(false) }],
+          [{ text: "\u{1F5D1} Also from the config", run: untick(true) }]
+        ]
+      };
+    }, "remove"),
+    apps: /* @__PURE__ */ __name((ctx) => {
+      const state = ctx.state;
+      const apps = deps.miniApps();
+      const page2 = pageOf(apps, ctx.view.page ?? 0);
+      return {
+        html: [
+          head("Sign-in apps"),
+          "",
+          "The Mini Apps people sign in to GitHub through (their sign-in callbacks go into the App).",
+          ...apps.length === 0 ? ["", "<i>The bot has no Mini Apps.</i>"] : []
+        ].join("\n"),
+        rows: pagedRows(
+          page2.items.map((app) => ({
+            text: `${state.signInApps.includes(app.id) ? "\u2611\uFE0F" : "\u2B1C\uFE0F"} ${app.title}`,
+            run: /* @__PURE__ */ __name((c) => {
+              const s = c.state;
+              s.signInApps = s.signInApps.includes(app.id) ? s.signInApps.filter((id) => id !== app.id) : [...s.signInApps, app.id];
+            }, "run")
+          })),
+          pager(
+            page2.page,
+            page2.pages,
+            page2.page + 1 < page2.pages,
+            (to, c) => c.replace({ id: "apps", page: to })
+          )
+        )
+      };
+    }, "apps"),
+    mode: /* @__PURE__ */ __name((ctx) => ({
+      html: [
+        head("How GitHub comes back"),
+        "",
+        "<b>exposed</b>: the bot's page posts the form to GitHub, which comes back to the bot's public URL.",
+        "<b>local</b>: a form file opened in a browser on the bot's machine, and a listener on 127.0.0.1.",
+        "<b>manual</b>: you create it from a form file, and send the bot the App's key."
+      ].join("\n"),
+      rows: [
+        APP_MODES.map((mode) => {
+          const problem = deps.creator.modeProblem(mode);
+          return {
+            text: `${ctx.state.mode === mode ? "\u2705 " : ""}${mode}`,
+            ...problem === void 0 ? {
+              run: /* @__PURE__ */ __name((c) => {
+                c.state.mode = mode;
+                c.home();
+              }, "run")
+            } : { locked: `${mode} ${problem}.` }
+          };
+        })
+      ]
+    }), "mode"),
+    progress: /* @__PURE__ */ __name((ctx) => progressView(ctx), "progress")
+  };
+  const nameTaken = /* @__PURE__ */ __name((c, reason) => {
+    const s = c.state;
+    s.nameState = { status: "late", reason };
+    s.nameGiven = false;
+    delete s.flow;
+    delete s.flowState;
+    c.home();
+    c.open({ id: "name" });
+  }, "nameTaken");
+  const progressView = /* @__PURE__ */ __name((ctx) => {
+    const state = ctx.state;
+    const flow = state.flow;
+    const status = state.flowState;
+    const name = code(state.name ?? "");
+    const cancel = {
+      text: "\u2716\uFE0F Cancel",
+      run: /* @__PURE__ */ __name((c) => {
+        if (flow !== void 0) {
+          deps.creator.cancel(flow.flow);
+        }
+        c.finish(`${head("GitHub App")}
+
+Cancelled: no App was created.`);
+      }, "run")
+    };
+    const backToForm = {
+      text: "\u21A9\uFE0F Back to the form",
+      run: /* @__PURE__ */ __name((c) => {
+        delete c.state.flow;
+        delete c.state.flowState;
+        c.home();
+      }, "run")
+    };
+    if (flow === void 0 || status === void 0) {
+      return { html: head("GitHub App"), rows: [], back: false };
+    }
+    switch (status.status) {
+      case "waiting": {
+        const until = status.expiresAt.slice(11, 16);
+        const how = flow.mode === "exposed" ? "Open GitHub: it opens in your browser, where you're usually signed in. Or copy the link into another browser." : flow.mode === "local" ? `Open ${code(flow.link ?? flow.file ?? "")} in a browser on the bot's machine.` : "Follow the steps in the messages below: create the App from the form file, then send me its key.";
+        const rows = [];
+        if (flow.mode === "exposed" && flow.link !== void 0) {
+          rows.push([
+            {
+              text: status.opened === true ? "\u{1F501} Open GitHub again" : "\u{1F310} Open GitHub",
+              ...flow.openPage === void 0 ? { url: flow.link } : { webApp: flow.openPage }
+            },
+            { text: "\u{1F4CB} Copy the link", copy: flow.link }
+          ]);
+        }
+        rows.push([
+          {
+            text: "\u{1F6AB} GitHub said the name is taken",
+            run: /* @__PURE__ */ __name((c) => {
+              deps.creator.cancel(flow.flow);
+              nameTaken(c, "GitHub refused it");
+            }, "run")
+          }
+        ]);
+        rows.push([cancel]);
+        return {
+          html: [
+            head(`Creating ${name}`),
+            "",
+            `\u23F3 Waiting for GitHub (${flow.mode} mode, until ${until} UTC).`,
+            signedInAs(state),
+            how,
+            ...flow.mode === "exposed" ? [
+              "",
+              "If GitHub sent you to sign in and came back without the form, open GitHub again: this flow still waits."
+            ] : []
+          ].join("\n"),
+          rows,
+          back: false
+        };
+      }
+      case "working":
+        return {
+          html: `${head(`Creating ${name}`)}
+
+\u2699\uFE0F GitHub sent the App back: saving it\u2026`,
+          rows: [],
+          back: false
+        };
+      case "created": {
+        const app = status.app;
+        const install = app.install;
+        const installLines = install === void 0 ? [
+          app.repos.length === 0 ? "\u{1F4E6} Install it on the repositories its sessions work on, then press Done." : `\u{1F4E6} Install it: GitHub's page has ${app.unselected.length === app.repos.length ? "the account" : "the repositories"} picked${app.unselected.length > 0 && app.unselected.length < app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")} yourself` : app.unselected.length === app.repos.length ? `; tick ${app.unselected.map((repo) => code(repo)).join(", ")}` : ""}. Then press Done.`
+        ] : [
+          install.installations.length === 0 ? "\u{1F4E6} Not installed yet." : `\u2705 Installed on ${install.installations.map(
+            (seen) => `${code(seen.account)} (${seen.repos === "all" ? "all its repositories" : seen.repos.map((repo) => code(repo)).join(", ") || "no repositories"})`
+          ).join(", ")}.`,
+          ...install.missing.length === 0 ? [] : [`Not on: ${install.missing.map((repo) => code(repo)).join(", ")}.`]
+        ];
+        return {
+          html: [
+            head(`Created ${name}`),
+            "",
+            ...app.lines.map((line) => escapeHtml(line)),
+            "",
+            ...installLines,
+            ...state.installError === void 0 ? [] : [`\u26A0\uFE0F Couldn't check the installation: ${escapeHtml(state.installError)}`],
+            ...app.configWritten ? ["", "\u{1F504} Restart the switchboard to load it."] : []
+          ].join("\n"),
+          rows: [
+            [
+              { text: "\u{1F4E6} Install on GitHub", url: app.installLink },
+              {
+                text: "\u2705 Done",
+                run: /* @__PURE__ */ __name(async (c) => {
+                  try {
+                    await deps.creator.checkInstallation(flow.flow);
+                    delete c.state.installError;
+                  } catch (error) {
+                    c.state.installError = error.message;
+                  }
+                }, "run")
+              }
+            ],
+            [
+              ...app.configWritten ? [
+                {
+                  text: "\u{1F504} Restart",
+                  run: /* @__PURE__ */ __name((c) => {
+                    c.finish(
+                      `${head(`Created ${name}`)}
+
+\u{1F504} Restarting the switchboard to load it\u2026`
+                    );
+                    const timer = setTimeout(() => {
+                      void deps.restart(`load the GitHub App ${state.name ?? ""}`);
+                    }, 500);
+                    timer.unref?.();
+                  }, "run")
+                }
+              ] : [],
+              {
+                text: "Close",
+                run: /* @__PURE__ */ __name((c) => c.finish(
+                  [head(`Created ${name}`), "", ...app.lines.map((line) => escapeHtml(line))].join("\n")
+                ), "run")
+              }
+            ]
+          ],
+          back: false
+        };
+      }
+      case "failed":
+        return {
+          html: `${head(`Creating ${name}`)}
+
+\u274C ${escapeHtml(status.error)}
+
+What is left is yours to do by hand, or go back to the form and try again.`,
+          rows: [
+            [backToForm],
+            [
+              {
+                text: "Close",
+                run: /* @__PURE__ */ __name((c) => c.finish(`${head("GitHub App")}
+
+\u274C ${escapeHtml(status.error)}`), "run")
+              }
+            ]
+          ],
+          back: false
+        };
+      case "expired":
+      case "cancelled":
+        return {
+          html: `${head(`Creating ${name}`)}
+
+The flow ended without an App.`,
+          rows: [[backToForm], [cancel]],
+          back: false
+        };
+    }
+  }, "progressView");
+  return {
+    name: "github_app",
+    loading: `${head("Create a GitHub App")}
+
+<i>Reading the bot's config\u2026</i>`,
+    cancelled: `${head("GitHub App")}
+
+Cancelled: no App was created.`,
+    title: /* @__PURE__ */ __name((state) => [head("Create a GitHub App"), "", signedInAs(state)].join("\n"), "title"),
+    fields,
+    missing: /* @__PURE__ */ __name((state) => {
+      if (state.name === void 0) {
+        return "Name the App.";
+      }
+      if (state.nameState?.status === "taken") {
+        return state.nameState.reason;
+      }
+      if (state.nameState?.status === "late") {
+        return "GitHub refused that name: pick another.";
+      }
+      return state.presets.length === 0 ? "Pick a purpose." : void 0;
+    }, "missing"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
+    }, "view"),
+    action: {
+      button: "\u{1F419} Create on GitHub",
+      run: /* @__PURE__ */ __name(async (state, progress, live) => {
+        const name = state.name;
+        await progress(`${head(`Creating ${code(name)}`)}
+
+<i>Checking the name\u2026</i>`);
+        const checked = await check2(state, name);
+        if (checked.status === "taken") {
+          return { retry: checked.reason };
+        }
+        let started;
+        try {
+          started = await deps.creator.start(requestOf(state), watcher(live));
+        } catch (error) {
+          if (error instanceof CreateRefusal) {
+            return { retry: error.message };
+          }
+          throw error;
+        }
+        state.flow = started;
+        state.flowState = {
+          status: "waiting",
+          mode: started.mode,
+          expiresAt: started.expiresAt
+        };
+        return { view: { id: "progress" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async (input) => {
+      let setup;
+      try {
+        setup = await deps.setup();
+      } catch (error) {
+        return {
+          refuse: `${head("GitHub App")}
+
+The config couldn't be read: ${escapeHtml(error.message)}`
+        };
+      }
+      if (setup === void 0) {
+        return {
+          refuse: `${head("GitHub App")}
+
+This bot's section isn't in the config file (a managed bot): add an App by hand.`
+        };
+      }
+      const prefill = input.prefill;
+      const notes = [...prefill?.notes ?? []];
+      const login = deps.ownerLogin();
+      const state = {
+        owner: prefill?.org === void 0 ? { kind: "me" } : { kind: "org", org: prefill.org },
+        ...login !== void 0 && { login },
+        presets: prefill?.presets ?? [DEFAULT_PRESET],
+        target: { kind: "bot" },
+        repos: [],
+        remove: [],
+        typedRepos: [],
+        webhook: deps.creator.hasPublicUrl,
+        signInApps: [],
+        mode: deps.creator.modeFor(void 0),
+        setup
+      };
+      if (prefill?.mode !== void 0) {
+        const problem = deps.creator.modeProblem(prefill.mode);
+        if (problem === void 0) {
+          state.mode = prefill.mode;
+        } else {
+          notes.push(`${prefill.mode} ${problem}.`);
+        }
+      }
+      if (prefill?.signInApps !== void 0) {
+        const known2 = new Set(deps.miniApps().map((app) => app.id));
+        const unknown = prefill.signInApps.filter((id) => !known2.has(id));
+        if (unknown.length > 0) {
+          notes.push(`The bot has no Mini App ${unknown.join(", ")}.`);
+        }
+        state.signInApps = prefill.signInApps.filter((id) => known2.has(id));
+        if (!state.presets.includes("sign-in")) {
+          notes.push("apps: are for the sign-in purpose: add it, or leave them out.");
+        }
+      }
+      let target = { kind: "bot" };
+      if (prefill?.for !== void 0) {
+        const resolved = resolveFor(setup, prefill.for);
+        if (typeof resolved === "string") {
+          notes.push(`For: ${resolved}.`);
+        } else {
+          target = resolved;
+        }
+      }
+      if (prefill?.name !== void 0) {
+        state.nameGiven = true;
+        state.name = prefill.name;
+      }
+      await retarget(state, target);
+      if (prefill?.repos !== void 0) {
+        state.repos = [...prefill.repos];
+        state.typedRepos = [...prefill.repos];
+      }
+      if (prefill?.name !== void 0) {
+        const checked = await check2(state, prefill.name);
+        if (checked.status === "taken") {
+          notes.push(checked.reason);
+        } else if (checked.status === "unknown") {
+          notes.push(
+            `Couldn't check ${prefill.name} on GitHub (${checked.reason}): press Create if you're sure.`
+          );
+        }
+      }
+      const clear = prefill?.name !== void 0 && state.nameState?.status === "free" && notes.length === 0;
+      return {
+        state,
+        ...notes.length > 0 && { note: notes.join("\n") },
+        ...clear && { act: true }
+      };
+    }, "init")
+  };
+}
+__name(appForm, "appForm");
+function requestOf(state) {
+  const expected = expectedAccount(state);
+  return {
+    name: state.name,
+    presets: state.presets,
+    ...state.owner.kind === "org" && { org: state.owner.org },
+    mode: state.mode,
+    ...state.presets.includes("sign-in") && { signInApps: state.signInApps },
+    ...expected !== void 0 && { expectedOwner: expected },
+    webhook: state.webhook,
+    binding: state.target,
+    repos: state.repos,
+    ...state.remove.length > 0 && { removeRepos: state.remove }
+  };
+}
+__name(requestOf, "requestOf");
+function watcher(live) {
+  return (flowState) => live.update((ctx) => {
+    ctx.state.flowState = flowState;
+    if (flowState.status === "expired") {
+      const s = ctx.state;
+      s.nameState = {
+        status: "late",
+        reason: "no App came back from GitHub in time: GitHub may have refused the name"
+      };
+      s.nameGiven = false;
+      delete s.flow;
+      delete s.flowState;
+      ctx.home();
+      ctx.note("No App came back from GitHub. If GitHub said the name is taken, pick another.");
+    }
+  });
+}
+__name(watcher, "watcher");
+
 // extensions/github/app-commands.ts
-var CREATE_HELP = `Presets: ${presetHelp()}; default ${DEFAULT_PRESET}. Modes: exposed (the bot's public URL), local (a form file and a 127.0.0.1 listener on the bot's machine), manual (you send the App's key to the bot); the best that can work by default.`;
-var COMMAND_USAGE = "Usage: /github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]";
-function registerAppCreation(sdk, creator) {
-  const start = /* @__PURE__ */ __name((request) => creator.start({
-    name: request.name,
-    presets: request.presets ?? [DEFAULT_PRESET],
-    ...request.org !== void 0 && { org: request.org },
-    ...request.mode !== void 0 && { mode: request.mode },
-    ...request.signInApps !== void 0 && { signInApps: request.signInApps }
-  }), "start");
+function registerAppCreation(sdk, creator, deps) {
+  const form = sdk.forms.register(appForm(deps));
   sdk.commands.telegram({
     name: "github_app",
     description: "Create a GitHub App for this bot (owner only)",
@@ -14905,38 +16540,59 @@ function registerAppCreation(sdk, creator) {
       if (run2.chatId !== sdk.bot.ownerId) {
         return "Create GitHub Apps in your private chat with the bot.";
       }
-      const asked = parseAppCommand(run2.args);
-      if (typeof asked === "string") {
-        return `${asked}
-${COMMAND_USAGE}
-${CREATE_HELP}`;
-      }
-      try {
-        const flow = await start(asked);
-        if (flow.mode === "exposed" && flow.link !== void 0) {
-          await sdk.telegram.send(run2.chatId, flow.text, {
-            buttons: [[sdk.buttons.url(`Create ${asked.name} on GitHub`, flow.link)]]
-          });
-          return void 0;
-        }
-        return flow.mode === "manual" ? void 0 : flow.text;
-      } catch (error) {
-        if (error instanceof CreateRefusal) {
-          return error.message;
-        }
-        throw error;
-      }
+      const prefill = parseAppCommand(run2.args);
+      await form.open({
+        chatId: run2.chatId,
+        ...run2.threadId !== void 0 && { threadId: run2.threadId },
+        input: prefill === void 0 ? {} : { prefill }
+      });
+      return void 0;
     }, "handle")
   });
+  const start = /* @__PURE__ */ __name(async (request) => {
+    const setup = await deps.setup();
+    if (setup === void 0) {
+      throw new CreateRefusal(
+        "this bot's section isn't in the config file (a managed bot): add the App by hand"
+      );
+    }
+    let binding = { kind: "bot" };
+    if (request.for !== void 0) {
+      const resolved = resolveFor(setup, request.for);
+      if (typeof resolved === "string") {
+        throw new CreateRefusal(resolved);
+      }
+      binding = resolved;
+    }
+    const login = deps.ownerLogin();
+    const checked = await deps.checkName(request.name, request.org ?? login);
+    if (checked.status === "taken") {
+      throw new CreateRefusal(checked.reason);
+    }
+    const flow = await creator.start({
+      name: request.name,
+      presets: request.presets ?? [DEFAULT_PRESET],
+      ...request.org !== void 0 && { org: request.org },
+      ...request.mode !== void 0 && { mode: request.mode },
+      ...request.signInApps !== void 0 && { signInApps: request.signInApps },
+      ...request.org === void 0 && login !== void 0 && { expectedOwner: login },
+      binding,
+      ...request.repos !== void 0 && { repos: request.repos }
+    });
+    return {
+      flow,
+      note: checked.status === "unknown" ? ` The name couldn't be checked on GitHub (${checked.reason}): GitHub's page may still refuse it.` : ""
+    };
+  }, "start");
   sdk.tools.register({
     name: "app_create",
-    description: "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode) and gives the link or file the owner opens; given `flow`, tells where a started one is. The bot saves the App's key, adds it to the config and tells the owner in Telegram; no secret reaches you.",
+    description: "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens; given `flow`, tells where a started one is. The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
     inputSchema: {
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "The App's name: lower-case letters, digits and - (also its name in the config)."
+          description: "The App's name: lower-case letters, digits and single dashes, up to 34 (also its name in the config)."
         },
         presets: {
           type: "array",
@@ -14957,6 +16613,15 @@ ${CREATE_HELP}`;
           items: { type: "string" },
           description: "Mini App ids people sign in through (the sign-in preset's callbacks)."
         },
+        for: {
+          type: "string",
+          description: "Whom it is for: a sandbox profile (`<profile>`) or one of its creators (`<profile>/<creator name or id>`), whose github-app it becomes. Default: the bot."
+        },
+        repos: {
+          type: "array",
+          items: { type: "string" },
+          description: "Repositories (owner/name) to install it on: added to the bot's extensions.github.repos and the profile's or creator's repos."
+        },
         flow: { type: "string", description: "A started flow's id: tells where it is." }
       }
     },
@@ -14976,9 +16641,9 @@ ${CREATE_HELP}`;
         return { text: describeFlow(state), data: { ...state } };
       }
       try {
-        const flow = await start(asked);
+        const { flow, note: note2 } = await start(asked);
         return {
-          text: `${flow.text}
+          text: `${flow.text}${note2}
 Flow ${flow.flow}: call again with flow to see how it went.`,
           data: {
             flow: flow.flow,
@@ -14997,7 +16662,7 @@ Flow ${flow.flow}: call again with flow to see how it went.`,
     }, "handle")
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram, or `teleclaude github-app create` in a shell."
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a sandbox profile, or `<profile>/<creator>`) the App becomes that profile's or creator's `github-app`; `repos` go to the bot's `extensions.github.repos` and the profile's or creator's `repos`. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot's switchboard must restart to load the new App. The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell."
   );
 }
 __name(registerAppCreation, "registerAppCreation");
@@ -15008,17 +16673,19 @@ function describeFlow(state) {
     case "working":
       return "GitHub sent the App back: saving it";
     case "created":
-      return `created the GitHub App ${state.app.name} (id ${state.app.id}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}. Restart the bot's switchboard to load it.`;
+      return `created the GitHub App ${state.app.name} (id ${state.app.id}${state.app.owner === void 0 ? "" : `, owned by ${state.app.owner}`}); its key: ${state.app.keyFile}; install it: ${state.app.installLink}.${state.app.expectedOwner === void 0 ? "" : ` GitHub made it for ${state.app.owner}, not ${state.app.expectedOwner} (kept).`}${state.app.install === void 0 ? "" : ` Installed on ${state.app.install.installations.map((seen) => seen.account).join(", ") || "nothing yet"}${state.app.install.missing.length === 0 ? "" : `; not on ${state.app.install.missing.join(", ")}`}.`} ${state.app.configWritten ? "Restart the bot's switchboard to load it." : "The config wasn't written: add it by hand."}`;
     case "failed":
       return `failed: ${state.error}`;
     case "expired":
-      return "timed out: start again";
+      return "timed out: start again (if GitHub refused the name, pick another)";
+    case "cancelled":
+      return "cancelled";
   }
 }
 __name(describeFlow, "describeFlow");
 function parseAppCreateInput(input) {
   const value2 = input ?? {};
-  const known2 = ["name", "presets", "org", "mode", "sign_in_apps", "flow"];
+  const known2 = ["name", "presets", "org", "mode", "sign_in_apps", "for", "repos", "flow"];
   const unknown = Object.keys(value2).filter((key) => !known2.includes(key));
   if (unknown.length > 0) {
     return `unknown field(s) ${unknown.join(", ")}`;
@@ -15044,47 +16711,34 @@ function parseAppCreateInput(input) {
   if (value2.mode !== void 0 && !APP_MODES.includes(value2.mode)) {
     return `mode must be one of ${APP_MODES.join(", ")}`;
   }
+  const repos2 = list2(value2.repos, "repos");
+  if (typeof repos2 === "string") {
+    return repos2;
+  }
+  const badRepo = repos2?.find((repo) => !GITHUB_REPO.test(repo));
+  if (badRepo !== void 0) {
+    return `repos: ${badRepo.slice(0, 60)} isn't owner/name`;
+  }
+  let target;
+  if (value2.for !== void 0) {
+    const parts = typeof value2.for === "string" ? value2.for.split("/") : [];
+    const [profile, creator] = parts;
+    if (parts.length < 1 || parts.length > 2 || profile === "" || creator === "") {
+      return "for must be <profile> or <profile>/<creator>";
+    }
+    target = { profile, ...creator !== void 0 && { creator } };
+  }
   return {
     name: value2.name,
     ...presets !== void 0 && { presets },
     ...typeof value2.org === "string" && { org: value2.org },
     ...value2.mode !== void 0 && { mode: value2.mode },
-    ...signInApps !== void 0 && { signInApps }
+    ...signInApps !== void 0 && { signInApps },
+    ...target !== void 0 && { for: target },
+    ...repos2 !== void 0 && { repos: [...new Set(repos2.map((repo) => repo.toLowerCase()))] }
   };
 }
 __name(parseAppCreateInput, "parseAppCreateInput");
-function parseAppCommand(args) {
-  const [name, ...rest] = args.trim().split(/\s+/).filter((word) => word !== "");
-  if (name === void 0) {
-    return "Name the App.";
-  }
-  const request = { name };
-  const presets = [];
-  for (const word of rest) {
-    const colon = word.indexOf(":");
-    const key = colon === -1 ? "" : word.slice(0, colon);
-    const value2 = word.slice(colon + 1);
-    if (colon === -1) {
-      presets.push(word);
-    } else if (key === "org") {
-      request.org = value2;
-    } else if (key === "mode") {
-      if (!APP_MODES.includes(value2)) {
-        return `mode is one of ${APP_MODES.join(", ")}.`;
-      }
-      request.mode = value2;
-    } else if (key === "apps") {
-      request.signInApps = value2.split(",").filter((id) => id !== "");
-    } else {
-      return `Unknown ${key}:.`;
-    }
-  }
-  if (presets.length > 0) {
-    request.presets = presets;
-  }
-  return request;
-}
-__name(parseAppCommand, "parseAppCommand");
 
 // extensions/github/approve.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
@@ -15293,7 +16947,7 @@ function callbackPage() {
       const finish = `${app.mountPath}_tc/github/finish`;
       const nonce = randomBytes3(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(app.mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
-      const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml2(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
+      const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml3(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">Signing in to GitHub\u2026</p>${script}`;
       return {
         status: 200,
         body,
@@ -15327,11 +16981,11 @@ function finishPage(deps) {
       if (state === void 0) {
         return { status: 400, json: { reason: "expired" } };
       }
-      const code = text4(value2.code);
+      const code2 = text4(value2.code);
       const refused = value2.error === void 0 ? void 0 : text4(value2.error) ?? "error";
       const outcome = await users.finish({
         state,
-        ...code !== void 0 && { code },
+        ...code2 !== void 0 && { code: code2 },
         ...refused !== void 0 && { error: refused },
         userId: person.userId,
         app: request.app.id,
@@ -15369,8 +17023,8 @@ var APPROVE_REFUSALS = {
   no_permission: [403, "you can't push to this repository"],
   github: [502, "GitHub refused the approval or didn't answer"]
 };
-function failure(status, code, message, headers = {}) {
-  return { status, json: { error: { code, message } }, headers };
+function failure(status, code2, message, headers = {}) {
+  return { status, json: { error: { code: code2, message } }, headers };
 }
 __name(failure, "failure");
 function originOf(app) {
@@ -15388,13 +17042,13 @@ function returnPathOf(value2, mountPath) {
   return value2;
 }
 __name(returnPathOf, "returnPathOf");
-function escapeHtml2(text4) {
+function escapeHtml3(text4) {
   return text4.replace(
     /[&<>"']/g,
     (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char
   );
 }
-__name(escapeHtml2, "escapeHtml");
+__name(escapeHtml3, "escapeHtml");
 
 // extensions/github/approve.ts
 var CONFIRM_MS = 3e4;
@@ -15638,10 +17292,10 @@ __name(routeFor, "routeFor");
 
 // extensions/github/config.ts
 import { homedir as homedir3 } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 function parseGithubSection(section, place) {
   const value2 = section ?? {};
-  const access = value2.access === void 0 ? void 0 : parseGithubAccess(value2.access, value2.accessAt ?? place.where, absolutePath);
+  const access2 = value2.access === void 0 ? void 0 : parseGithubAccess(value2.access, value2.accessAt ?? place.where, absolutePath);
   const watches = (value2.watch?.repos ?? []).flatMap((entry) => [
     entry,
     ...Object.values(entry.byEvent ?? {})
@@ -15651,29 +17305,29 @@ function parseGithubSection(section, place) {
       continue;
     }
     const at = `watch.github.repos.${repoWatch.repo}.approve-button`;
-    if (access?.userAuth?.actions.includes("approve") !== true) {
+    if (access2?.userAuth?.actions.includes("approve") !== true) {
       throw new Error(
         `${at}: Approve buttons need extensions.github.user-auth with actions: [approve] in the bot's config`
       );
     }
-    if (!access.repos.includes(repoWatch.repo)) {
+    if (!access2.repos.includes(repoWatch.repo)) {
       throw new Error(`${at}: the bot's extensions.github.repos doesn't list ${repoWatch.repo}`);
     }
   }
   return {
     ...value2.watch !== void 0 && { watch: value2.watch },
     ...value2.webhook !== void 0 && { webhook: value2.webhook },
-    ...access !== void 0 && { access },
-    apps: access?.apps ?? []
+    ...access2 !== void 0 && { access: access2 },
+    apps: access2?.apps ?? []
   };
 }
 __name(parseGithubSection, "parseGithubSection");
 function absolutePath(file, where) {
-  const expanded = file === "~" || file.startsWith("~/") ? path4.join(homedir3(), file.slice(1)) : file;
-  if (!path4.isAbsolute(expanded)) {
+  const expanded = file === "~" || file.startsWith("~/") ? path5.join(homedir3(), file.slice(1)) : file;
+  if (!path5.isAbsolute(expanded)) {
     throw new Error(`${where}: paths must be absolute or start with ~/`);
   }
-  return path4.resolve(expanded);
+  return path5.resolve(expanded);
 }
 __name(absolutePath, "absolutePath");
 
@@ -16096,7 +17750,7 @@ __name(value, "value");
 
 // src/shared/spawn.ts
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-function slugOf(text4) {
+function slugOf2(text4) {
   const words = text4.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
   for (const word of words.slice(0, 5)) {
@@ -16109,7 +17763,7 @@ function slugOf(text4) {
   slug = slug.slice(0, 30).replace(/-+$/, "");
   return SPAWN_NAME.test(slug) ? slug : void 0;
 }
-__name(slugOf, "slugOf");
+__name(slugOf2, "slugOf");
 
 // extensions/github/open-items.ts
 var OPEN_ITEMS_FRESH_MS = 6e4;
@@ -16150,16 +17804,16 @@ function itemOf2(value2, kind) {
     ...typeof user?.login === "string" && { author: user.login.slice(0, 64) }
   };
   if (kind === "pr") {
-    const head = raw.head !== null && typeof raw.head === "object" ? raw.head : void 0;
+    const head2 = raw.head !== null && typeof raw.head === "object" ? raw.head : void 0;
     const base = raw.base !== null && typeof raw.base === "object" ? raw.base : void 0;
     const repoName = /* @__PURE__ */ __name((side) => {
       const repo = side?.repo;
       return repo !== null && typeof repo === "object" ? repo.full_name : void 0;
     }, "repoName");
-    if (typeof head?.ref === "string" && head.ref.length <= 255) {
-      item.branch = head.ref;
+    if (typeof head2?.ref === "string" && head2.ref.length <= 255) {
+      item.branch = head2.ref;
     }
-    const headRepo = repoName(head);
+    const headRepo = repoName(head2);
     if (headRepo === void 0 || headRepo.toLowerCase() !== repoName(base)?.toLowerCase()) {
       item.fork = true;
     }
@@ -16203,8 +17857,8 @@ var OpenItems = class {
     const token = await this.#deps.token(repo).catch(() => void 0);
     const items = [];
     for (let page2 = 1; page2 <= OPEN_ITEMS_MAX / PER_PAGE; page2++) {
-      const path6 = kind === "issue" ? "issues" : "pulls";
-      const url = `${api}/repos/${repo}/${path6}?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page2}`;
+      const path7 = kind === "issue" ? "issues" : "pulls";
+      const url = `${api}/repos/${repo}/${path7}?state=open&sort=updated&direction=desc&per_page=${PER_PAGE}&page=${page2}`;
       const cached = this.#urls.get(url);
       const response = await this.#get(url, token, cached?.etag);
       let body;
@@ -16310,7 +17964,7 @@ async function issueBranchOf(deps, repo, number) {
     throw new Error(`${repo} has no issue #${number}`);
   }
   const type = typeOf(title);
-  const fallback = slugOf(bareTitle(title));
+  const fallback = slugOf2(bareTitle(title));
   const key = `slug:${repo}#${number}`;
   const cached = deps.storage.get(key);
   if (cached?.title === title && typeof cached.slug === "string" && SLUG2.test(cached.slug)) {
@@ -16507,8 +18161,8 @@ import {
   randomBytes as randomBytes5,
   timingSafeEqual
 } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
-import path5 from "node:path";
+import { mkdir as mkdir2, readFile as readFile6, writeFile } from "node:fs/promises";
+import path6 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API3 = "https://api.github.com";
 var SIGN_IN_TTL_MS = 10 * 60 * 1e3;
@@ -16516,7 +18170,7 @@ var REFRESH_AHEAD_MS = 5 * 60 * 1e3;
 var CAN_WRITE_TTL_MS = 5 * 60 * 1e3;
 var MAX_PENDING = 500;
 var MAX_PENDING_PER_USER = 5;
-var TIMEOUT_MS4 = 15e3;
+var TIMEOUT_MS5 = 15e3;
 var SECRET_REREAD_MS = 6e4;
 var KEY_BYTES = 32;
 var WRITE_LIMIT = { count: 10, windowMs: 6e4 };
@@ -16723,14 +18377,14 @@ var GithubUsers = class {
     if (current === void 0 || current.state !== "active") {
       return void 0;
     }
-    const access = this.#open(key, userId, current.accessToken);
-    if (access === void 0) {
+    const access2 = this.#open(key, userId, current.accessToken);
+    if (access2 === void 0) {
       return void 0;
     }
     const now = this.#now();
     if (current.accessExpiresAt === void 0 || current.accessExpiresAt - now > REFRESH_AHEAD_MS) {
       this.#deps.store.touch(userId, now);
-      return access;
+      return access2;
     }
     const refresh = this.#refresh(key, current).finally(() => {
       this.#refreshing.delete(userId);
@@ -16749,26 +18403,26 @@ var GithubUsers = class {
       return false;
     }
     const key = await this.#keyBuffer();
-    const access = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
+    const access2 = key === void 0 ? void 0 : this.#open(key, userId, row.accessToken);
     this.#deps.store.delete(userId);
     this.#forgetCanWrite(userId);
     const githubApp = this.#appOf(row);
     const secret = githubApp === void 0 ? void 0 : await this.#clientSecret(githubApp);
     let revoked = false;
-    if (access !== void 0 && githubApp !== void 0 && secret !== void 0) {
+    if (access2 !== void 0 && githubApp !== void 0 && secret !== void 0) {
       try {
         const response = await this.#fetch(
           new URL(`/applications/${encodeURIComponent(githubApp.clientId)}/grant`, GITHUB_API3),
           {
             method: "DELETE",
             redirect: "error",
-            signal: AbortSignal.timeout(TIMEOUT_MS4),
+            signal: AbortSignal.timeout(TIMEOUT_MS5),
             headers: {
               ...apiHeaders(),
               authorization: `Basic ${Buffer.from(`${githubApp.clientId}:${secret.reveal()}`).toString("base64")}`,
               "content-type": "application/json"
             },
-            body: JSON.stringify({ access_token: access.reveal() })
+            body: JSON.stringify({ access_token: access2.reveal() })
           }
         );
         await response.body?.cancel().catch(() => void 0);
@@ -16857,7 +18511,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL(pullPath, GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS4),
+        signal: AbortSignal.timeout(TIMEOUT_MS5),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status === 404) {
@@ -16890,7 +18544,7 @@ var GithubUsers = class {
       const response = await this.#fetch(new URL(`${pullPath}/reviews`, GITHUB_API3), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS4),
+        signal: AbortSignal.timeout(TIMEOUT_MS5),
         headers: {
           ...apiHeaders(),
           authorization: `Bearer ${token.reveal()}`,
@@ -16988,7 +18642,7 @@ var GithubUsers = class {
         new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API3),
         {
           redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS4),
+          signal: AbortSignal.timeout(TIMEOUT_MS5),
           headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
         }
       );
@@ -17020,7 +18674,7 @@ var GithubUsers = class {
       response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS4),
+        signal: AbortSignal.timeout(TIMEOUT_MS5),
         headers: {
           accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
@@ -17041,11 +18695,11 @@ var GithubUsers = class {
       body = void 0;
     }
     const now = this.#now();
-    const access = body?.access_token;
-    if (response.status !== 200 || typeof access !== "string" || access === "" || /\s/.test(access)) {
-      const code = typeof body?.error === "string" ? body.error : `status ${response.status}`;
+    const access2 = body?.access_token;
+    if (response.status !== 200 || typeof access2 !== "string" || access2 === "" || /\s/.test(access2)) {
+      const code2 = typeof body?.error === "string" ? body.error : `status ${response.status}`;
       this.#log("warn", "github.token.refused", `GitHub refused the ${kind} exchange`, {
-        error: code.slice(0, 64)
+        error: code2.slice(0, 64)
       });
       return {
         ok: false,
@@ -17059,7 +18713,7 @@ var GithubUsers = class {
     return {
       ok: true,
       value: {
-        accessToken: new Secret(access),
+        accessToken: new Secret(access2),
         ...accessIn !== void 0 && { accessExpiresAt: now + accessIn },
         ...typeof refresh === "string" && refresh !== "" && { refreshToken: new Secret(refresh) },
         ...refreshIn !== void 0 && { refreshExpiresAt: now + refreshIn }
@@ -17070,7 +18724,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL("/user", GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS4),
+        signal: AbortSignal.timeout(TIMEOUT_MS5),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status !== 200) {
@@ -17161,7 +18815,7 @@ var GithubUsers = class {
       return cached.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile5)(app.clientSecretFile)).toString("utf8").trim();
+      const raw = (await (this.#deps.readFile ?? readFile6)(app.clientSecretFile)).toString("utf8").trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
@@ -17188,7 +18842,7 @@ var GithubUsers = class {
   }
   async #loadKey() {
     const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile5;
+    const read = this.#deps.readFile ?? readFile6;
     try {
       const key2 = await read(file);
       if (key2.length !== KEY_BYTES) {
@@ -17266,14 +18920,14 @@ function open2(key, userId, sealed) {
 }
 __name(open2, "open");
 async function createKeyFile(file, key) {
-  await mkdir2(path5.dirname(file), { recursive: true, mode: 448 });
+  await mkdir2(path6.dirname(file), { recursive: true, mode: 448 });
   await writeFile(file, key, { mode: 384, flag: "wx" });
 }
 __name(createKeyFile, "createKeyFile");
 
 // extensions/github/webhook.ts
 import { createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFile as readFile6, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile7, stat as stat3 } from "node:fs/promises";
 var REMEMBERED_DELIVERIES = 1e3;
 var GithubWebhook = class {
   static {
@@ -17318,7 +18972,7 @@ var GithubWebhook = class {
       if ((info.mode & 63) !== 0) {
         throw new Error("group or others can read it; chmod 600 it");
       }
-      const value2 = (await readFile6(file, "utf8")).trim();
+      const value2 = (await readFile7(file, "utf8")).trim();
       if (value2.length < 16) {
         throw new Error("it holds no secret of at least 16 characters");
       }
@@ -17403,6 +19057,17 @@ var GithubWebhook = class {
     if (event === "ping") {
       log.info("webhook.ping", "GitHub pinged the webhook");
       return text3(200, "pong");
+    }
+    const installation = event === "installation" || event === "installation_repositories";
+    if (installation && this.#deps.onInstallation !== void 0) {
+      const onInstallation = this.#deps.onInstallation;
+      let payload2;
+      try {
+        payload2 = JSON.parse(request.body.toString("utf8"));
+      } catch {
+        return text3(400, "unreadable JSON");
+      }
+      return { ...text3(202, "accepted"), after: /* @__PURE__ */ __name(async () => onInstallation(event, payload2), "after") };
     }
     if (!GITHUB_WEBHOOK_EVENTS.includes(event)) {
       this.#ignore(event);
@@ -17504,7 +19169,7 @@ function githubExtension(options = {}, handle = {}) {
         }
       }
       let source;
-      const access = config.access;
+      const access2 = config.access;
       const logAt = /* @__PURE__ */ __name((event, text4, attributes) => {
         if (event.endsWith(".failed")) {
           sdk.log.warn(event, text4, attributes);
@@ -17513,8 +19178,8 @@ function githubExtension(options = {}, handle = {}) {
         }
       }, "logAt");
       let tokens;
-      const proxy = access === void 0 ? void 0 : new GithubProxy({
-        config: access,
+      const proxy = access2 === void 0 ? void 0 : new GithubProxy({
+        config: access2,
         ...options.fetch !== void 0 && { fetch: options.fetch },
         ...options.env !== void 0 && { env: options.env },
         log: logAt,
@@ -17523,9 +19188,9 @@ function githubExtension(options = {}, handle = {}) {
       if (proxy !== void 0) {
         tokens = new SessionTokens({
           apps: config.apps,
-          repos: access?.repos ?? [],
+          repos: access2?.repos ?? [],
           ownToken: /* @__PURE__ */ __name(() => proxy.ownToken(), "ownToken"),
-          ...access?.token !== void 0 && { ownSource: configuredSource(access.token) },
+          ...access2?.token !== void 0 && { ownSource: configuredSource(access2.token) },
           ...options.fetch !== void 0 && { fetch: options.fetch },
           ...options.now !== void 0 && { now: options.now },
           ...options.readKey !== void 0 && { readKey: options.readKey },
@@ -17535,19 +19200,19 @@ function githubExtension(options = {}, handle = {}) {
         registerTokenTool(sdk, tokens);
         void tokens.checkCoverage();
       }
-      if (access !== void 0) {
+      if (access2 !== void 0) {
         registerSpawnMethods(
           sdk,
-          access.repos,
-          access.slug ?? {},
+          access2.repos,
+          access2.slug ?? {},
           options,
           (repo) => tokens === void 0 ? Promise.resolve(void 0) : tokenFor(tokens, repo)
         );
       }
       let users;
-      if (access?.userAuth !== void 0) {
+      if (access2?.userAuth !== void 0) {
         users = new GithubUsers({
-          config: access.userAuth,
+          config: access2.userAuth,
           store: new GithubUserStore(openUsers()),
           ...options.fetch !== void 0 && { fetch: options.fetch },
           ...options.now !== void 0 && { now: options.now },
@@ -17699,11 +19364,35 @@ function githubExtension(options = {}, handle = {}) {
           }
         }, "buttons")
       });
+      const ownToken = /* @__PURE__ */ __name(async () => {
+        try {
+          return (await proxy?.ownToken())?.reveal();
+        } catch {
+          return void 0;
+        }
+      }, "ownToken");
+      const githubGet = /* @__PURE__ */ __name(async (apiPath, token) => {
+        try {
+          const response = await (options.fetch ?? fetch)(new URL(apiPath, GITHUB_API2), {
+            redirect: "error",
+            signal: AbortSignal.timeout(1e4),
+            headers: {
+              accept: "application/vnd.github+json",
+              "x-github-api-version": "2022-11-28",
+              "user-agent": "teleclaude",
+              ...token !== void 0 && { authorization: `Bearer ${token}` }
+            }
+          });
+          return response.ok ? await response.json() : void 0;
+        } catch {
+          return void 0;
+        }
+      }, "githubGet");
       creator = new AppCreator({
         log: sdk.log,
         ...sdk.bot.config !== void 0 && { config: sdk.bot.config },
         ...sdk.bot.publicUrl !== void 0 && { publicUrl: sdk.bot.publicUrl },
-        repos: /* @__PURE__ */ __name(() => access?.repos ?? [], "repos"),
+        repos: /* @__PURE__ */ __name(() => access2?.repos ?? [], "repos"),
         apps: /* @__PURE__ */ __name(() => config.apps.map((app) => app.name), "apps"),
         appUrl: /* @__PURE__ */ __name((appId) => sdk.apps.get(appId)?.url, "appUrl"),
         dataPath: sdk.dataPath,
@@ -17713,17 +19402,64 @@ function githubExtension(options = {}, handle = {}) {
           takeDocument: /* @__PURE__ */ __name((claim) => sdk.telegram.takeOwnerDocument(claim), "takeDocument"),
           url: /* @__PURE__ */ __name((text4, url) => sdk.buttons.url(text4, url), "url")
         },
+        // A repository's id for the install link: with an App's token on it, the bot's, or none.
+        repoId: /* @__PURE__ */ __name(async (repo) => {
+          const token = (tokens === void 0 ? void 0 : await tokenFor(tokens, repo)) ?? await ownToken();
+          const answer = await githubGet(`/repos/${repo}`, token);
+          const id = answer?.id;
+          return typeof id === "number" && Number.isSafeInteger(id) ? id : void 0;
+        }, "repoId"),
         ...options.fetch !== void 0 && { fetch: options.fetch },
         ...options.now !== void 0 && { now: options.now },
         ...options.hasBrowser !== void 0 && { hasBrowser: options.hasBrowser },
         ...options.keyDir !== void 0 && { keyDir: options.keyDir }
       });
       handle.creator = creator;
-      registerAppCreation(sdk, creator);
+      const made = creator;
+      const botConfig = sdk.bot.config;
+      registerAppCreation(sdk, creator, {
+        bot: sdk.bot.name,
+        creator,
+        setup: /* @__PURE__ */ __name(async () => botConfig === void 0 ? void 0 : readBotSetup(botConfig.file, botConfig.section), "setup"),
+        checkName: /* @__PURE__ */ __name((name, owner) => checkAppName(name, owner, {
+          configured: /* @__PURE__ */ __name(async () => [
+            ...config.apps.map((app) => app.name),
+            ...botConfig === void 0 ? [] : await configuredAppNames(botConfig.file, botConfig.section)
+          ], "configured"),
+          keyDir: made.keyDir ?? sdk.dataPath("keys"),
+          token: ownToken,
+          ...options.fetch !== void 0 && { fetch: options.fetch }
+        }), "checkName"),
+        ownerLogin: /* @__PURE__ */ __name(() => {
+          const link = users?.linkOf(sdk.bot.ownerId);
+          return link?.state === "active" ? link.login : void 0;
+        }, "ownerLogin"),
+        ownerOrgs: /* @__PURE__ */ __name(async () => {
+          const token = await users?.token(sdk.bot.ownerId);
+          if (token === void 0) {
+            return [];
+          }
+          const orgs = await githubGet("/user/orgs?per_page=100", token.reveal());
+          return Array.isArray(orgs) ? orgs.flatMap((org) => {
+            const login = org?.login;
+            return typeof login === "string" ? [login] : [];
+          }) : [];
+        }, "ownerOrgs"),
+        isOrganization: /* @__PURE__ */ __name(async (login) => {
+          const account = await githubGet(
+            `/users/${encodeURIComponent(login)}`,
+            await ownToken()
+          );
+          return typeof account?.type === "string" ? account.type === "Organization" : void 0;
+        }, "isOrganization"),
+        miniApps: /* @__PURE__ */ __name(() => sdk.apps.list().filter((app) => !app.discarded).map((app) => ({ id: app.id, title: app.title })), "miniApps"),
+        restart: /* @__PURE__ */ __name((reason) => sdk.bot.restart(reason), "restart")
+      });
       const webhook = new GithubWebhook({
         config: config.webhook,
         log: sdk.log,
         onDelivery: /* @__PURE__ */ __name((event, payload) => github.handleWebhook(event, payload), "onDelivery"),
+        onInstallation: /* @__PURE__ */ __name((event, payload) => made.installationEvent(event, payload), "onInstallation"),
         ...options.now !== void 0 && { now: options.now }
       });
       handle.webhook = webhook;

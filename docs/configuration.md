@@ -181,7 +181,7 @@ confirm: destructive # optional: admin actions that wait for your OK in Telegram
 ```yaml
 telegram:
   my_bot:
-    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status board's home); default true; see docs/messages.md#topics
+    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status board's home); default true; `false` turns it off, and `{ status: false }` keeps General but no Status topic (the board and notices go to General); see docs/messages.md#topics
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
@@ -410,8 +410,16 @@ telegram:
   mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
   playground` (put it as the forced command of the key in `authorized_keys`).
 - **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
+- **Before a creator connects:** the bot can't message someone who never opened their private
+  chat with it. Until the creator does, their session's terminal is a topic in your DM, named after
+  the session and marked "not connected yet", where your messages are your instructions. When they
+  open their chat, the terminal moves to them and you're told once; the topic stays yours only with
+  `owner-terminal: true`.
 - **Its runner** hosts the profile's sessions: `teleclaude run --sandbox playground`, usually in a
-  container. [Sandboxes](sandboxes.md) says how to run one, and its config.
+  container, or one runner per creator (`--creator <id>`). [Sandboxes](sandboxes.md) says how to
+  run one, and its config (`sandbox`, `bot`, `socket` or `ssh`, `workspace`, `creator`, `contents`,
+  `worktrees`). The `sessions` tool and `/teleclaude status` list every sandbox session the config
+  expects, and the missing ones.
 - `digest` and `apps` are read and checked now and used by the later steps of the design.
 
 ## Target sessions

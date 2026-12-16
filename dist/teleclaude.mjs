@@ -10613,6 +10613,14 @@ function sandboxSocketPath(fileKey, profile, dir = runtimeDir()) {
   return path6.join(dir, `${digest}.sandbox.sock`);
 }
 __name(sandboxSocketPath, "sandboxSocketPath");
+function sandboxSessionName(profile, creator) {
+  if (creator === void 0) {
+    return profile;
+  }
+  const slug = creator.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+}
+__name(sandboxSessionName, "sandboxSessionName");
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -11274,6 +11282,28 @@ function parseConfirm(value, where) {
   return value;
 }
 __name(parseConfirm, "parseConfirm");
+function parseDmTopics(value, where) {
+  if (value === void 0 || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return value.status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
+}
+__name(parseDmTopics, "parseDmTopics");
 var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
@@ -11623,10 +11653,7 @@ function parseConfigBody(text5, source, managed, options) {
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -11751,7 +11778,7 @@ function parseConfigBody(text5, source, managed, options) {
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...keepReaction !== void 0 && { keepReaction },
           quietNotices,
-          ...!dmTopics && { dmTopics: false },
+          ...dmTopics !== true && { dmTopics },
           ...offline === "front-desk" && { offline },
           ...streamDrafts && { streamDrafts: true },
           ...runner !== void 0 && { runner },
@@ -14855,6 +14882,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
         ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.sandboxRunner !== void 0 && { sandboxRunner: message.sandboxRunner },
+        ...message.sandboxHealth !== void 0 && { sandboxHealth: message.sandboxHealth },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -17513,10 +17541,11 @@ var USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
-  teleclaude run --sandbox <profile> [--socket <path>] [--workspace <folder>] [--bot <name>]
+  teleclaude run --sandbox <profile> [--creator <id>] [--socket <path>] [--workspace <folder>]
+                 [--bot <name>]
       Run a sandbox profile's sessions (docs/sandboxes.md), usually in a container: one
       per creator (or one for the profile), each in its own folder under the workspace,
-      over the profile's socket.
+      over the profile's socket. With --creator, that creator's session alone.
   teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
       Share the bot's switchboard with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
@@ -17541,10 +17570,12 @@ var USAGE = `Usage:
   teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
       Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
   teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
-                    [--mode exposed|local|manual] [--sign-in-apps <id,...>] [--no-wait]
+                    [--mode exposed|local|manual] [--sign-in-apps <id,...>]
+                    [--for <profile>[/<creator>]] [--repos <owner/name,...>] [--no-wait]
       Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
-      GitHub extension: it saves the App's key, adds the App to the bot's config and
-      tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
+      GitHub extension: it checks the name, saves the App's key, adds the App to the bot's
+      config (as the profile's or creator's github-app with --for, and the repositories)
+      and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
   teleclaude settings [save] [--bot <name>] [--yes]
@@ -17606,6 +17637,8 @@ Options of run:
                             socket:, else the profile's own on this host)
   --workspace <folder>      with --sandbox: where each creator's folder goes (default: the
                             config's workspace:, else ./workspace)
+  --creator <id>            with --sandbox: run only this creator's session (their Telegram
+                            user id), so each creator can have a container of their own
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
@@ -17666,7 +17699,8 @@ var VALUED = /* @__PURE__ */ new Set([
   "--role",
   "--sandbox",
   "--socket",
-  "--workspace"
+  "--workspace",
+  "--creator"
 ]);
 function parseCredentialArgs(command, rest) {
   const credential = {};
@@ -17729,6 +17763,8 @@ function parseGithubAppArgs(rest) {
       "--org",
       "--mode",
       "--sign-in-apps",
+      "--for",
+      "--repos",
       "--flow"
     ];
     if (!arg.startsWith("--") || !known3.includes(name)) {
@@ -17744,6 +17780,8 @@ function parseGithubAppArgs(rest) {
     else if (name === "--org") args.org = value;
     else if (name === "--mode") args.mode = value;
     else if (name === "--sign-in-apps") args.signInApps = lists(value);
+    else if (name === "--for") args.for = value;
+    else if (name === "--repos") args.repos = lists(value);
     else args.flow = value;
   }
   if (action === "create" && args.name === void 0) {
@@ -18107,6 +18145,17 @@ function parseArgs(argv) {
       case "--workspace":
         run4.workspace = value;
         break;
+      case "--creator": {
+        const id = Number(value);
+        if (!/^\d{1,15}$/.test(value) || !Number.isSafeInteger(id) || id <= 0) {
+          return {
+            kind: "error",
+            message: `--creator takes a creator's Telegram user id, not "${value}"`
+          };
+        }
+        run4.creator = id;
+        break;
+      }
       case "--role":
         if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {
           return {
@@ -23418,7 +23467,7 @@ __name(offChannel, "offChannel");
 
 // src/runner/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
-var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired"]);
+var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired", "cancelled"]);
 async function githubApp(args, deps) {
   const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
   if (sessionId === void 0 || sessionId === "") {
@@ -23447,7 +23496,9 @@ async function githubApp(args, deps) {
       ...args.presets !== void 0 && { presets: args.presets },
       ...args.org !== void 0 && { org: args.org },
       ...args.mode !== void 0 && { mode: args.mode },
-      ...args.signInApps !== void 0 && { sign_in_apps: args.signInApps }
+      ...args.signInApps !== void 0 && { sign_in_apps: args.signInApps },
+      ...args.for !== void 0 && { for: args.for },
+      ...args.repos !== void 0 && { repos: args.repos }
     });
     if (started === void 0) {
       return 1;
@@ -23470,7 +23521,7 @@ async function githubApp(args, deps) {
       last = answer.text;
     }
     if (args.action === "status" || typeof status2 === "string" && DONE.has(status2)) {
-      return status2 === "failed" || status2 === "expired" ? 1 : 0;
+      return status2 === "failed" || status2 === "expired" || status2 === "cancelled" ? 1 : 0;
     }
     await deps.sleep(deps.pollMs ?? 3e3);
   }
@@ -25731,7 +25782,10 @@ var TOP_KEYS = [
   "socket",
   "ssh",
   "ssh-command",
-  "workspace"
+  "workspace",
+  "creator",
+  "contents",
+  "worktrees"
 ];
 function parseRunnerConfig(text5, file, home) {
   let raw;
@@ -25799,9 +25853,27 @@ function parseRunnerConfig(text5, file, home) {
   if (top.workspace !== void 0) {
     sandbox.workspace = place(top.workspace, "workspace");
   }
+  if (top.creator !== void 0) {
+    const id = top.creator;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      fail("creator: give the creator's Telegram user id");
+    }
+    sandbox.creator = id;
+  }
+  if (top.contents !== void 0) {
+    sandbox.contents = place(top.contents, "contents");
+  }
+  if (top.worktrees !== void 0) {
+    if (top.contents === void 0) {
+      fail("worktrees goes with contents: they are worktrees of the contents checkout");
+    }
+    sandbox.worktrees = place(top.worktrees, "worktrees");
+  }
   if (Object.keys(sandbox).length > 0) {
     if (sandbox.profile === void 0) {
-      fail("bot, socket, ssh and workspace are a sandbox runner's: name its profile (sandbox)");
+      fail(
+        "bot, socket, ssh, workspace, creator, contents and worktrees are a sandbox runner's: name its profile (sandbox)"
+      );
     }
     if (sandbox.socket !== void 0 && sandbox.ssh !== void 0) {
       fail("give socket (the profile's socket, mounted) or ssh (another host), not both");
@@ -26166,14 +26238,37 @@ function slotFolder(workspace, creator) {
   return path20.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
 __name(slotFolder, "slotFolder");
-function sandboxSessionName(profile, creator) {
-  if (creator === void 0) {
-    return profile;
-  }
-  const slug = creator.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
-  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+function worktreeLayout(contents, worktrees, creator) {
+  const key = creator === void 0 ? "profile" : String(creator);
+  const parent = worktrees ?? path20.join(path20.dirname(contents), `${path20.basename(contents)}.wt`);
+  return { dir: path20.join(parent, key), branch: `${key}/main` };
 }
-__name(sandboxSessionName, "sandboxSessionName");
+__name(worktreeLayout, "worktreeLayout");
+function gitSessionEnv(helper, name, email) {
+  const entries = [
+    ["credential.helper", ""],
+    ["credential.helper", helper],
+    ["credential.useHttpPath", "true"]
+  ];
+  return {
+    GIT_CONFIG_COUNT: String(entries.length),
+    ...Object.fromEntries(
+      entries.flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${index}`, key],
+        [`GIT_CONFIG_VALUE_${index}`, value]
+      ])
+    ),
+    GIT_AUTHOR_NAME: name,
+    GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: name,
+    GIT_COMMITTER_EMAIL: email
+  };
+}
+__name(gitSessionEnv, "gitSessionEnv");
+function sandboxEmail(profile, creator) {
+  return `${profile}${creator === void 0 ? "" : `-${creator}`}@sandbox.invalid`;
+}
+__name(sandboxEmail, "sandboxEmail");
 function repoFolders(repos2) {
   const names = /* @__PURE__ */ new Map();
   for (const repo of repos2) {
@@ -26188,10 +26283,11 @@ function repoFolders(repos2) {
   );
 }
 __name(repoFolders, "repoFolders");
-function sandboxClaudeArgs(profile, pluginDir) {
+function sandboxClaudeArgs(profile, pluginDir, addDirs = []) {
   return [
     "--plugin-dir",
     pluginDir,
+    ...addDirs.flatMap((dir) => ["--add-dir", dir]),
     ...profile.model !== void 0 ? ["--model", profile.model] : [],
     ...profile.container ? ["--permission-mode", "bypassPermissions"] : [
       "--permission-mode",
@@ -26230,14 +26326,16 @@ var SandboxLink = class {
   }
   #deps;
   #profile;
+  #creator;
   #onProfile;
   #connection;
   #waiters = [];
   /** The sessions named so far, by id: their creator. */
   #named = /* @__PURE__ */ new Map();
-  constructor(deps, profile, onProfile) {
+  constructor(deps, profile, onProfile, creator) {
     this.#deps = deps;
     this.#profile = profile;
+    this.#creator = creator;
     this.#onProfile = onProfile;
   }
   /** Keeps the link up until `signal` aborts. */
@@ -26251,13 +26349,19 @@ var SandboxLink = class {
         const reply = await connection.request({
           type: "sandbox-runner",
           sessionId: RUNNER_SESSION,
-          action: { kind: "claim" }
+          action: {
+            kind: "claim",
+            ...this.#creator !== void 0 && { creator: this.#creator }
+          }
         });
         const profile = reply.sandboxRunner?.profile;
         if (profile === void 0 || profile.profile !== this.#profile) {
           throw new Error(
             `the socket is not sandbox ${this.#profile}'s${profile === void 0 ? "" : ` (it is ${profile.profile}'s)`}`
           );
+        }
+        if (this.#creator !== void 0 && profile.creator !== this.#creator) {
+          throw new Error(`the switchboard did not give creator ${this.#creator}'s sessions alone`);
         }
         for (const [session, creator] of this.#named) {
           await connection.request(nameRequest(session, creator)).catch((error) => {
@@ -26377,7 +26481,12 @@ var SandboxRunner = class {
     this.#deps = deps;
     this.#options = options;
     this.#signal = AbortSignal.any([options.signal, this.#stop.signal]);
-    this.#link = new SandboxLink(deps, options.profile, (profile) => this.#onProfile(profile));
+    this.#link = new SandboxLink(
+      deps,
+      options.profile,
+      (profile) => this.#onProfile(profile),
+      options.creator
+    );
   }
   /** The sessions it runs now, by key (a creator's id, or `profile`). */
   get sessions() {
@@ -26455,7 +26564,10 @@ var SandboxRunner = class {
     const controller = new AbortController();
     const signal = AbortSignal.any([this.#signal, controller.signal]);
     const folder = slotFolder(options.workspace, creator?.id);
-    const work = path20.join(folder, "work");
+    const contents = options.contents;
+    const tree = contents === void 0 ? void 0 : worktreeLayout(contents.checkout, contents.worktrees, creator?.id);
+    const work = tree?.dir ?? path20.join(folder, "work");
+    const reposDir = tree === void 0 ? work : path20.join(folder, "repos");
     const configDir = path20.join(folder, "claude");
     const stateFile2 = path20.join(folder, "runner.json");
     const slot = {
@@ -26467,10 +26579,26 @@ var SandboxRunner = class {
     this.#slots.set(key, slot);
     slot.done = (async () => {
       try {
-        await deps.files.mkdir(work);
         await deps.files.mkdir(configDir);
-        await this.#repositories(profile, creator, work, signal, log2);
-        await this.#supervise(profile, creator, slot, { work, configDir, stateFile: stateFile2, signal, log: log2 });
+        if (contents !== void 0 && tree !== void 0) {
+          await this.#worktree(contents.checkout, tree, log2);
+        } else {
+          await deps.files.mkdir(work);
+        }
+        const repos2 = [.../* @__PURE__ */ new Set([...profile.repos, ...creator?.repos ?? []])];
+        if (repos2.length > 0) {
+          await deps.files.mkdir(reposDir);
+        }
+        await this.#repositories(profile, creator, reposDir, signal, log2);
+        await this.#supervise(profile, creator, slot, {
+          work,
+          configDir,
+          stateFile: stateFile2,
+          signal,
+          log: log2,
+          addDirs: tree !== void 0 && repos2.length > 0 ? [reposDir] : [],
+          ...tree !== void 0 && { worktree: true }
+        });
       } catch (error) {
         log2(`${who} stopped on an error: ${error.message}`);
       } finally {
@@ -26486,6 +26614,12 @@ var SandboxRunner = class {
     const { signal, log: log2 } = at;
     let write;
     let expected;
+    let launches = 0;
+    const report = /* @__PURE__ */ __name((action) => {
+      this.#link.ask(action, this.#signal).catch((error) => {
+        deps.debug(`reporting ${action.kind} failed: ${error.message}`);
+      });
+    }, "report");
     const name = /* @__PURE__ */ __name(async (session) => {
       await this.#link.name(session, creator?.id, signal);
       slot.session = session;
@@ -26501,7 +26635,13 @@ var SandboxRunner = class {
       env: {
         ...options.clientEnv,
         // Its harness state and transcripts are its own, in its folder.
-        CLAUDE_CONFIG_DIR: at.configDir
+        CLAUDE_CONFIG_DIR: at.configDir,
+        // A worktree's configuration is the contents checkout's: its git is set up here.
+        ...at.worktree === true && gitSessionEnv(
+          options.credentialHelper(profile.bot),
+          creator?.name ?? `sandbox ${profile.profile}`,
+          sandboxEmail(profile.profile, creator?.id)
+        )
       },
       ...plan !== void 0 && {
         credentials: /* @__PURE__ */ __name(async () => {
@@ -26517,7 +26657,7 @@ var SandboxRunner = class {
         }, "credentials")
       },
       appendSystemPrompt: SANDBOX_PROMPT,
-      configArgs: sandboxClaudeArgs(profile, options.pluginDir),
+      configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs),
       ...options.stopTimeoutMs !== void 0 && { stopTimeoutMs: options.stopTimeoutMs },
       signal,
       newSessionId: /* @__PURE__ */ __name(() => deps.newId(), "newSessionId"),
@@ -26542,6 +26682,7 @@ var SandboxRunner = class {
       hooks: {
         started: /* @__PURE__ */ __name((writer) => {
           write = writer;
+          launches += 1;
         }, "started"),
         session: /* @__PURE__ */ __name((session) => {
           if (session === expected) {
@@ -26554,17 +26695,61 @@ var SandboxRunner = class {
           );
         }, "session"),
         output: /* @__PURE__ */ __name((record4) => {
+          const session = slot.session;
+          if (record4.type === "result" && session !== void 0) {
+            report({ kind: "report", session, turn: true });
+            return;
+          }
           if (record4.type !== "system" || record4.subtype !== "init" || typeof record4.model !== "string") {
             return;
           }
           const problem = modelProblem(profile, record4.model);
           if (problem !== void 0) {
             log2(`${problem}: stopping the session (fix the profile's model)`);
+            if (session !== void 0) {
+              report({ kind: "model-refused", session, model: record4.model });
+            }
             slot.controller.abort();
+            return;
+          }
+          if (session !== void 0) {
+            report({
+              kind: "report",
+              session,
+              model: record4.model,
+              restarts: Math.max(0, launches - 1)
+            });
           }
         }, "output")
       }
     });
+  }
+  /**
+   * The session's worktree of the contents checkout: kept when it is there (made by the
+   * owner on the host, say, before it was mounted), else added on its branch, which is
+   * made from the checkout's HEAD the first time. A failure stops the session from
+   * starting: it would otherwise work in a folder that isn't the contents.
+   */
+  async #worktree(contents, tree, log2) {
+    const deps = this.#deps;
+    if (await deps.files.isDirectory(tree.dir)) {
+      return;
+    }
+    await deps.files.mkdir(path20.dirname(tree.dir));
+    const known3 = await deps.git(
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${tree.branch}`],
+      { cwd: contents }
+    );
+    const result = await deps.git(
+      known3.code === 0 ? ["worktree", "add", tree.dir, tree.branch] : ["worktree", "add", "-b", tree.branch, tree.dir],
+      { cwd: contents }
+    );
+    if (result.code !== 0) {
+      throw new Error(
+        `adding the worktree ${tree.dir} of ${contents} failed: ${lastLine(result.output)}`
+      );
+    }
+    log2(`added the worktree ${tree.dir} of ${contents}, on ${tree.branch}`);
   }
   /**
    * Clones the session's repositories (the profile's and its creator's) into its working
@@ -26619,11 +26804,7 @@ var SandboxRunner = class {
         ["config", "--add", "credential.helper", this.#options.credentialHelper(profile.bot)],
         ["config", "credential.useHttpPath", "true"],
         ["config", "user.name", creator?.name ?? `sandbox ${profile.profile}`],
-        [
-          "config",
-          "user.email",
-          `${profile.profile}${creator === void 0 ? "" : `-${creator.id}`}@sandbox.invalid`
-        ]
+        ["config", "user.email", sandboxEmail(profile.profile, creator?.id)]
       ]) {
         const set = await this.#deps.git(args, { cwd: dir });
         if (set.code !== 0) {
@@ -27655,8 +27836,8 @@ async function runRunner(run4) {
     if (run4.sandbox !== void 0 || config?.sandbox !== void 0) {
       return await runSandbox(run4, config);
     }
-    if (run4.socket !== void 0 || run4.workspace !== void 0) {
-      throw new RunnerConfigError("--socket and --workspace go with --sandbox");
+    if (run4.socket !== void 0 || run4.workspace !== void 0 || run4.creator !== void 0) {
+      throw new RunnerConfigError("--socket, --workspace and --creator go with --sandbox");
     }
     effective = effectiveRun(run4, config, process.cwd());
   } catch (error) {
@@ -28120,10 +28301,11 @@ async function runSandbox(run4, config) {
   }
   if (config !== void 0 && (config.dir !== void 0 || config.addDirs.length > 0 || config.plugins.length > 0 || config.settings !== void 0 || config.allowTools.length > 0 || config.denyTools.length > 0 || config.args.length > 0 || config.model !== void 0 || config.bots.size > 0 || config.custody !== void 0 || config.extensions.size > 0 || config.menu !== void 0)) {
     throw new RunnerConfigError(
-      `${config.file}: a sandbox runner's config holds sandbox, bot, socket (or ssh), workspace and claude; the profile says the rest`
+      `${config.file}: a sandbox runner's config holds sandbox, bot, socket (or ssh), workspace, creator, contents, worktrees and claude; the profile says the rest`
     );
   }
   const bot = run4.bot ?? given?.bot;
+  const creator = run4.creator ?? given?.creator;
   const script = fileURLToPath3(import.meta.url);
   let socket = run4.socket ?? given?.socket;
   const ssh = run4.socket === void 0 ? given?.ssh : void 0;
@@ -28207,8 +28389,15 @@ async function runSandbox(run4, config) {
     },
     {
       profile,
+      ...creator !== void 0 && { creator },
       ...bot !== void 0 && { bot },
       workspace: run4.workspace ?? given?.workspace ?? path24.join(process.cwd(), "workspace"),
+      ...given?.contents !== void 0 && {
+        contents: {
+          checkout: given.contents,
+          ...given.worktrees !== void 0 && { worktrees: given.worktrees }
+        }
+      },
       claude: resolveClaude(run4.claude ?? config?.claude),
       pluginDir: path24.resolve(path24.dirname(script), ".."),
       credentialHelper: /* @__PURE__ */ __name((name) => `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`, "credentialHelper"),
@@ -28219,7 +28408,7 @@ async function runSandbox(run4, config) {
     }
   );
   log(
-    `${readBuild().version}: running sandbox ${profile} over ${ssh === void 0 ? socket : `ssh ${ssh.destination}`}`
+    `${readBuild().version}: running sandbox ${profile}${creator === void 0 ? "" : ` (creator ${creator})`} over ${ssh === void 0 ? socket : `ssh ${ssh.destination}`}`
   );
   const code = await runner.run();
   log("stopped");
