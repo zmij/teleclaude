@@ -6,8 +6,9 @@ teleclaude is a Claude Code plugin with a small sidecar process per Telegram bot
 Claude Code sessions to your bot; messages you send the bot reach a session between its turns, and
 Claude answers through the bot.
 
-> **Status:** under development; the design is tracked in
-> [issue #2](https://github.com/zmij/teleclaude/issues/2).
+> **Status:** under development. The design is documented in [`docs/design/`](docs/design/),
+> one document per area; [issue #2](https://github.com/zmij/teleclaude/issues/2) holds the
+> original brief.
 
 ## Quick start
 
