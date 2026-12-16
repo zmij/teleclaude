@@ -85,11 +85,15 @@ export async function connectToBot(
   deps: { spawn?: SshSpawner; relay?: boolean } = {},
 ): Promise<SwitchboardConnection> {
   if (bot.remote?.ssh !== undefined) {
-    return connectOverSsh(bot.remote.ssh, bot.name, deps);
+    return connectOverSsh(bot.remote.ssh, bot.name, {
+      ...deps,
+      ...(bot.remote.sandbox !== undefined && { sandbox: bot.remote.sandbox }),
+    });
   }
   const socket = targetPaths(bot).socket;
   const connection = await SwitchboardConnection.connect(socket);
-  if (bot.remote !== undefined) {
+  // A sandbox profile's socket: the switchboard knows the link by the socket itself.
+  if (bot.remote !== undefined && bot.remote.sandbox === undefined) {
     try {
       await proveUser(connection, socket, deps.relay === true);
     } catch (error) {

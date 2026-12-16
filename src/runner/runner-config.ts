@@ -11,6 +11,7 @@ import { BOT_NAME } from "../shared/config.js";
 import { PLAN_NAME } from "../shared/custody.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { parseCapabilities } from "../shared/session-facts.js";
+import { SSH_DESTINATION } from "../shared/share.js";
 import { SPAWN_EXTENSION, SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
 import type { CustodyChoice } from "./custody.js";
@@ -101,6 +102,25 @@ export interface RunnerConfig {
    * undefined: none.
    */
   menu?: MenuChoice;
+  /**
+   * The sandbox profile it runs (`sandbox`, `bot`, `socket`, `ssh`, `workspace`;
+   * docs/design/sandboxes.md), usually inside the profile's container.
+   */
+  sandbox?: RunnerSandboxConfig;
+}
+
+/** A sandbox runner's keys in its config (`teleclaude run --sandbox`). */
+export interface RunnerSandboxConfig {
+  /** `sandbox`: the profile's name. */
+  profile?: string;
+  /** `bot`: the bot whose profile it is. */
+  bot?: string;
+  /** `socket`: the profile's socket, as mounted. */
+  socket?: string;
+  /** `ssh`, `ssh-command`: the switchboard's host, reached through `teleclaude relay --sandbox`. */
+  ssh?: { destination: string; command?: string };
+  /** `workspace`: where each creator's folder goes. */
+  workspace?: string;
 }
 
 export class RunnerConfigError extends Error {}
@@ -117,6 +137,12 @@ const TOP_KEYS = [
   "custody",
   "commands",
   "extensions",
+  "sandbox",
+  "bot",
+  "socket",
+  "ssh",
+  "ssh-command",
+  "workspace",
 ];
 
 /** Parses a runner config's text; paths are taken relative to the file's folder. */
@@ -152,6 +178,50 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
 
   if (top.dir !== undefined) {
     config.dir = place(top.dir, "dir");
+  }
+  const sandbox: RunnerSandboxConfig = {};
+  if (top.sandbox !== undefined) {
+    const profile = text_(top.sandbox, "sandbox", fail);
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(profile)) {
+      fail(`sandbox: "${profile}" is not a sandbox profile's name`);
+    }
+    sandbox.profile = profile;
+  }
+  if (top.bot !== undefined) {
+    const bot = text_(top.bot, "bot", fail);
+    if (!BOT_NAME.test(bot.replace(/^test:/, ""))) {
+      fail(`bot: "${bot}" is not a bot name (letters, digits, _ and -)`);
+    }
+    sandbox.bot = bot;
+  }
+  if (top.socket !== undefined) {
+    sandbox.socket = place(top.socket, "socket");
+  }
+  if (top.ssh !== undefined) {
+    const destination = text_(top.ssh, "ssh", fail);
+    if (!SSH_DESTINATION.test(destination)) {
+      fail("ssh: give ssh's destination, [user@]host");
+    }
+    sandbox.ssh = {
+      destination,
+      ...(top["ssh-command"] !== undefined && {
+        command: text_(top["ssh-command"], "ssh-command", fail),
+      }),
+    };
+  } else if (top["ssh-command"] !== undefined) {
+    fail("ssh-command goes with ssh");
+  }
+  if (top.workspace !== undefined) {
+    sandbox.workspace = place(top.workspace, "workspace");
+  }
+  if (Object.keys(sandbox).length > 0) {
+    if (sandbox.profile === undefined) {
+      fail("bot, socket, ssh and workspace are a sandbox runner's: name its profile (sandbox)");
+    }
+    if (sandbox.socket !== undefined && sandbox.ssh !== undefined) {
+      fail("give socket (the profile's socket, mounted) or ssh (another host), not both");
+    }
+    config.sandbox = sandbox;
   }
   if (top.capabilities !== undefined && top.capabilities !== null) {
     try {

@@ -1,0 +1,691 @@
+/**
+ * The runner's sandbox mode (docs/design/sandboxes.md, "Hosting: runners in containers"):
+ * `teleclaude run --sandbox <profile>` runs a sandbox profile's sessions, usually inside the
+ * profile's container. It links to the profile's socket (or over SSH, `relay --sandbox`),
+ * claims the profile, and runs one session per creator (`per: creator`) or one for the
+ * profile (`per: profile`, the front desk's too), each in a folder of its own under the
+ * workspace: its repositories, its harness state and its transcripts.
+ *
+ * The runner names each session's creator to the switchboard before the session starts;
+ * the switchboard attaches a sandbox session only as the creator its runner named. The
+ * runner takes no terminal: the sessions answer through the plugin, as the switchboard
+ * routes the creators' messages to them (step 1). The plan's token comes over the link,
+ * and goes into claude's environment only.
+ *
+ * Everything outside (the link, git, the files, claude) sits behind {@link SandboxDeps}, so
+ * the logic is tested with fakes.
+ */
+import path from "node:path";
+import { type Reply, SwitchboardError } from "../shared/client.js";
+import { Secret } from "../shared/config.js";
+import type { RequestBody, SandboxRunnerAction, SandboxRunnerProfile } from "../shared/protocol.js";
+import { OAUTH_TOKEN_ENV } from "./custody.js";
+import { allowed } from "./models.js";
+import {
+  connectCommand,
+  type LaunchCredentials,
+  type SupervisorDeps,
+  type SupervisorOptions,
+  userMessage,
+} from "./supervisor.js";
+
+/** The connection to the profile's socket, as the runner uses it. */
+export interface SandboxConnection {
+  request(body: RequestBody): Promise<Reply>;
+  onClose(listener: () => void): void;
+  close(): void;
+}
+
+/** What a git command left: its exit code and what it wrote (never logged with a token). */
+export interface GitResult {
+  code: number;
+  output: string;
+}
+
+export interface SandboxDeps {
+  /** Connects to the profile's socket (or over SSH through `relay --sandbox`). */
+  connect(): Promise<SandboxConnection>;
+  /** Waits `ms`; resolves early when `signal` aborts. */
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  log(line: string): void;
+  debug(line: string): void;
+  files: {
+    mkdir(dir: string): Promise<void>;
+    isDirectory(dir: string): Promise<boolean>;
+    /** A JSON file's value; undefined when it is missing or unreadable. */
+    readJson(file: string): Promise<unknown>;
+    writeJson(file: string, value: unknown): Promise<void>;
+  };
+  /** Runs git with `args` in `cwd`, with more of its environment (a token, for one command). */
+  git(args: string[], options: { cwd: string; env?: Record<string, string> }): Promise<GitResult>;
+  /** Runs claude until the options' signal aborts (supervisor.ts's supervise). */
+  supervise(options: SupervisorOptions, deps: SupervisorDeps): Promise<void>;
+  /** Starts claude (supervisor.ts's spawn). */
+  spawn: SupervisorDeps["spawn"];
+  now(): number;
+  /** A new session id (a UUID). */
+  newId(): string;
+}
+
+export interface SandboxOptions {
+  /** The profile it runs. */
+  profile: string;
+  /** The bot it expects the profile to be of, when the config names one. */
+  bot?: string;
+  /** Where each creator's folder goes. */
+  workspace: string;
+  /** The claude executable. */
+  claude: string;
+  /** The plugin's folder, loaded with --plugin-dir (the sessions' config folders have none). */
+  pluginDir: string;
+  /** git's credential helper for the sessions' repositories (`!… git-credential --bot=…`). */
+  credentialHelper: (bot: string) => string;
+  /** SHELL for the sessions. */
+  shell?: string;
+  /**
+   * How the sessions' plugin reaches the profile: TELECLAUDE_SOCKET (or TELECLAUDE_SSH)
+   * and TELECLAUDE_SANDBOX, with TELECLAUDE_BOT added per profile.
+   */
+  clientEnv: Record<string, string>;
+  stopTimeoutMs?: number;
+  signal: AbortSignal;
+}
+
+/** The session id the runner's own requests carry: it runs sessions, and is none. */
+export const RUNNER_SESSION = "sandbox-runner";
+
+/** Back-off between attempts to link, as the owner's runner's link. */
+export const LINK_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+
+/** The tools a sandbox session goes without: it asks in the chat, where its creator is. */
+export const SANDBOX_DENIED_HARNESS_TOOLS = ["AskUserQuestion"] as const;
+
+/** What a sandbox session is told about running under its profile's runner. */
+export const SANDBOX_PROMPT =
+  "You run headless under the teleclaude runner, as a sandbox session (see the teleclaude " +
+  "instructions for whose sandbox this is). Every message reaches you as a teleclaude event: " +
+  "answer with the teleclaude tools (send, reply), never only in your reply text, which nobody " +
+  "reads. Ask questions in the chat, not with AskUserQuestion. Your repositories are in the " +
+  "folders under your working folder; git push works through the configured credential helper. " +
+  "Telegram shows Markdown bold, italics, code, code blocks, links and quotes, not headings or tables.";
+
+/** A session the runner runs: a creator's, or the profile's one. */
+interface Slot {
+  key: string;
+  creator?: { id: number; name: string; repos: string[] };
+  controller: AbortController;
+  done: Promise<void>;
+  /** The session id it was last named with. */
+  session?: string;
+}
+
+/** The folder of a slot under the workspace: the creator's id, or `profile`. */
+export function slotFolder(workspace: string, creator: number | undefined): string {
+  return path.join(workspace, creator === undefined ? "profile" : String(creator));
+}
+
+/**
+ * A sandbox session's name with the bot: the profile's, and the creator's in a lower-case
+ * slug (their id when the name gives none).
+ */
+export function sandboxSessionName(
+  profile: string,
+  creator: { id: number; name: string } | undefined,
+): string {
+  if (creator === undefined) {
+    return profile;
+  }
+  const slug = creator.name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+}
+
+/**
+ * Where each repository is cloned in the session's working folder: its name, or
+ * `owner-name` when two repositories share a name.
+ */
+export function repoFolders(repos: readonly string[]): Map<string, string> {
+  const names = new Map<string, number>();
+  for (const repo of repos) {
+    const name = repo.split("/")[1] ?? repo;
+    names.set(name.toLowerCase(), (names.get(name.toLowerCase()) ?? 0) + 1);
+  }
+  return new Map(
+    repos.map((repo) => {
+      const [owner, name] = repo.split("/") as [string, string];
+      return [repo, (names.get(name.toLowerCase()) ?? 0) > 1 ? `${owner}-${name}` : name];
+    }),
+  );
+}
+
+/**
+ * claude's arguments for a profile's sessions: the plugin, the model, and the permissions:
+ * in a container (`container: true`), no prompts; otherwise the harness's own sandbox on,
+ * commands kept in it, and prompts on (the plugin relays them to the owner).
+ */
+export function sandboxClaudeArgs(profile: SandboxRunnerProfile, pluginDir: string): string[] {
+  return [
+    "--plugin-dir",
+    pluginDir,
+    ...(profile.model !== undefined ? ["--model", profile.model] : []),
+    ...(profile.container
+      ? ["--permission-mode", "bypassPermissions"]
+      : [
+          "--permission-mode",
+          "default",
+          "--settings",
+          JSON.stringify({ sandbox: { enabled: true, allowUnsandboxedCommands: false } }),
+        ]),
+    "--disallowedTools",
+    ...SANDBOX_DENIED_HARNESS_TOOLS,
+  ];
+}
+
+/**
+ * Why a session may not run on `model` (claude's own name for it, from its init), or
+ * undefined when the profile's `models` allow it.
+ */
+export function modelProblem(profile: SandboxRunnerProfile, model: string): string | undefined {
+  if (profile.models === undefined || allowed(profile.models, model)) {
+    return undefined;
+  }
+  return `model ${model} is outside sandbox ${profile.profile}'s models (${[
+    ...(profile.models.allow ?? []).map((pattern) => `allow ${pattern}`),
+    ...(profile.models.deny ?? []).map((pattern) => `deny ${pattern}`),
+  ].join(", ")})`;
+}
+
+/** A shell word for git's `!` helpers: single-quoted. */
+export function shellWord(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/** git's arguments that give it one token for one command, from its environment only. */
+const TOKEN_HELPER = [
+  "-c",
+  "credential.helper=",
+  "-c",
+  'credential.helper=!f() { echo username=x-access-token; echo "password=$TELECLAUDE_GIT_TOKEN"; }; f',
+];
+
+/**
+ * The link to the profile's socket: claims the profile, keeps the sessions it named named
+ * across reconnects, and carries the runner's requests.
+ */
+export class SandboxLink {
+  readonly #deps: Pick<SandboxDeps, "connect" | "sleep" | "log" | "debug">;
+  readonly #profile: string;
+  readonly #onProfile: (profile: SandboxRunnerProfile) => void;
+  #connection: SandboxConnection | undefined;
+  #waiters: (() => void)[] = [];
+  /** The sessions named so far, by id: their creator. */
+  readonly #named = new Map<string, number | undefined>();
+
+  constructor(
+    deps: Pick<SandboxDeps, "connect" | "sleep" | "log" | "debug">,
+    profile: string,
+    onProfile: (profile: SandboxRunnerProfile) => void,
+  ) {
+    this.#deps = deps;
+    this.#profile = profile;
+    this.#onProfile = onProfile;
+  }
+
+  /** Keeps the link up until `signal` aborts. */
+  async run(signal: AbortSignal): Promise<void> {
+    let failures = 0;
+    while (!signal.aborted) {
+      let connection: SandboxConnection | undefined;
+      try {
+        connection = await this.#deps.connect();
+        const closed = new Promise<void>((resolve) => connection?.onClose(resolve));
+        const reply = await connection.request({
+          type: "sandbox-runner",
+          sessionId: RUNNER_SESSION,
+          action: { kind: "claim" },
+        });
+        const profile = reply.sandboxRunner?.profile;
+        if (profile === undefined || profile.profile !== this.#profile) {
+          throw new Error(
+            `the socket is not sandbox ${this.#profile}'s${profile === undefined ? "" : ` (it is ${profile.profile}'s)`}`,
+          );
+        }
+        // After a reconnect (the switchboard restarted, say), the sessions are named again.
+        for (const [session, creator] of this.#named) {
+          await connection.request(nameRequest(session, creator)).catch((error: unknown) => {
+            this.#deps.log(`naming session ${session} again failed: ${(error as Error).message}`);
+          });
+        }
+        this.#connection = connection;
+        failures = 0;
+        this.#deps.log(`linked to sandbox ${profile.profile} of ${profile.bot}`);
+        for (const wake of this.#waiters.splice(0)) {
+          wake();
+        }
+        this.#onProfile(profile);
+        const aborted = new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        await Promise.race([closed, aborted]);
+        this.#connection = undefined;
+        if (signal.aborted) {
+          connection.close();
+          return;
+        }
+        this.#deps.log("the link to the switchboard dropped; linking again");
+      } catch (error) {
+        this.#connection = undefined;
+        connection?.close();
+        if (failures === 0) {
+          this.#deps.log(`linking to sandbox ${this.#profile} failed: ${(error as Error).message}`);
+        }
+        failures += 1;
+      }
+      const wait = LINK_RETRY_MS[Math.min(failures, LINK_RETRY_MS.length - 1)] ?? 1_000;
+      await this.#deps.sleep(wait, signal);
+    }
+    for (const wake of this.#waiters.splice(0)) {
+      wake();
+    }
+  }
+
+  /** Whether the profile is claimed on a live link now. */
+  get linked(): boolean {
+    return this.#connection !== undefined;
+  }
+
+  /**
+   * Asks the switchboard, once linked: a refusal rejects (a SwitchboardError); a link that
+   * drops meanwhile is waited out and asked again. Rejects once `signal` aborts.
+   */
+  async ask(action: SandboxRunnerAction, signal: AbortSignal): Promise<Reply> {
+    let failed: SandboxConnection | undefined;
+    for (;;) {
+      const connection = await this.#ready(signal, failed);
+      if (connection === undefined) {
+        throw new Error("the runner is stopping");
+      }
+      try {
+        return await connection.request({
+          type: "sandbox-runner",
+          sessionId: RUNNER_SESSION,
+          action,
+        });
+      } catch (error) {
+        if (error instanceof SwitchboardError) {
+          throw error;
+        }
+        failed = connection;
+      }
+    }
+  }
+
+  /** Names a session's creator; the creator's earlier sessions are no longer named. */
+  async name(session: string, creator: number | undefined, signal: AbortSignal): Promise<void> {
+    await this.ask({ kind: "session", session, ...(creator !== undefined && { creator }) }, signal);
+    for (const [other, named] of [...this.#named]) {
+      if (other !== session && named === creator) {
+        this.#named.delete(other);
+      }
+    }
+    this.#named.set(session, creator);
+  }
+
+  /** The live link, once there is one other than `not`; undefined once `signal` aborts. */
+  async #ready(
+    signal: AbortSignal,
+    not: SandboxConnection | undefined,
+  ): Promise<SandboxConnection | undefined> {
+    while (!signal.aborted) {
+      const connection = this.#connection;
+      if (connection !== undefined && connection !== not) {
+        return connection;
+      }
+      await new Promise<void>((resolve) => {
+        this.#waiters.push(resolve);
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
+    return undefined;
+  }
+}
+
+function nameRequest(session: string, creator: number | undefined): RequestBody {
+  return {
+    type: "sandbox-runner",
+    sessionId: RUNNER_SESSION,
+    action: { kind: "session", session, ...(creator !== undefined && { creator }) },
+  };
+}
+
+/** The runner of one sandbox profile: its link and its sessions. */
+export class SandboxRunner {
+  readonly #deps: SandboxDeps;
+  readonly #options: SandboxOptions;
+  readonly #link: SandboxLink;
+  readonly #slots = new Map<string, Slot>();
+  #profile: SandboxRunnerProfile | undefined;
+  /** Resolves the first profile's wait. */
+  #gotProfile: (() => void) | undefined;
+  #reconciling: Promise<void> = Promise.resolve();
+  /** Stops it from within (a profile of another bot); the options' signal from without. */
+  readonly #stop = new AbortController();
+  readonly #signal: AbortSignal;
+
+  constructor(deps: SandboxDeps, options: SandboxOptions) {
+    this.#deps = deps;
+    this.#options = options;
+    this.#signal = AbortSignal.any([options.signal, this.#stop.signal]);
+    this.#link = new SandboxLink(deps, options.profile, (profile) => this.#onProfile(profile));
+  }
+
+  /** The sessions it runs now, by key (a creator's id, or `profile`). */
+  get sessions(): string[] {
+    return [...this.#slots.keys()];
+  }
+
+  /** Runs until the options' signal aborts and every session stopped. Resolves with an exit code. */
+  async run(): Promise<number> {
+    const signal = this.#signal;
+    const linking = this.#link.run(signal);
+    let failed = false;
+    // The sessions come with the first profile; until then (or a stop) there is nothing to run.
+    await new Promise<void>((resolve) => {
+      this.#gotProfile = resolve;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    const profile = this.#profile;
+    if (
+      profile !== undefined &&
+      this.#options.bot !== undefined &&
+      profile.bot !== this.#options.bot
+    ) {
+      this.#deps.log(
+        `sandbox ${profile.profile} is ${profile.bot}'s, not ${this.#options.bot}'s: check the socket and the config's bot`,
+      );
+      failed = true;
+      this.#stop.abort();
+    }
+    await new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    await this.#reconciling;
+    for (const slot of this.#slots.values()) {
+      slot.controller.abort();
+    }
+    await Promise.all([...this.#slots.values()].map((slot) => slot.done));
+    await linking;
+    return failed ? 1 : 0;
+  }
+
+  #onProfile(profile: SandboxRunnerProfile): void {
+    if (this.#options.bot !== undefined && profile.bot !== this.#options.bot) {
+      this.#profile = profile;
+      this.#gotProfile?.();
+      return;
+    }
+    this.#profile = profile;
+    this.#reconciling = this.#reconciling.then(() => this.#reconcile(profile));
+    void this.#reconciling.then(() => this.#gotProfile?.());
+  }
+
+  /** Starts the sessions the profile serves that don't run, and stops those it no longer does. */
+  async #reconcile(profile: SandboxRunnerProfile): Promise<void> {
+    if (this.#signal.aborted) {
+      return;
+    }
+    const wanted = new Map<string, SandboxRunnerProfile["creators"][number] | undefined>(
+      profile.per === "profile"
+        ? [["profile", undefined]]
+        : profile.creators.map((creator) => [String(creator.id), creator]),
+    );
+    for (const [key, slot] of this.#slots) {
+      if (!wanted.has(key)) {
+        this.#deps.log(
+          `${slot.creator?.name ?? key} is no longer served by the profile: stopping their session`,
+        );
+        slot.controller.abort();
+      }
+    }
+    for (const [key, creator] of wanted) {
+      if (!this.#slots.has(key)) {
+        await this.#start(profile, key, creator);
+      }
+    }
+  }
+
+  /** Starts one session: its folder, its repositories, then claude under the supervisor. */
+  async #start(
+    profile: SandboxRunnerProfile,
+    key: string,
+    creator: SandboxRunnerProfile["creators"][number] | undefined,
+  ): Promise<void> {
+    const deps = this.#deps;
+    const options = this.#options;
+    const who = creator === undefined ? `sandbox ${profile.profile}` : `${creator.name}'s session`;
+    const log = (line: string): void => deps.log(`[${creator?.name ?? profile.profile}] ${line}`);
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.#signal, controller.signal]);
+    const folder = slotFolder(options.workspace, creator?.id);
+    const work = path.join(folder, "work");
+    const configDir = path.join(folder, "claude");
+    const stateFile = path.join(folder, "runner.json");
+    const slot: Slot = {
+      key,
+      ...(creator !== undefined && { creator }),
+      controller,
+      done: Promise.resolve(),
+    };
+    this.#slots.set(key, slot);
+    slot.done = (async () => {
+      try {
+        await deps.files.mkdir(work);
+        await deps.files.mkdir(configDir);
+        await this.#repositories(profile, creator, work, signal, log);
+        await this.#supervise(profile, creator, slot, { work, configDir, stateFile, signal, log });
+      } catch (error) {
+        log(`${who} stopped on an error: ${(error as Error).message}`);
+      } finally {
+        if (this.#slots.get(key) === slot) {
+          this.#slots.delete(key);
+        }
+      }
+    })();
+  }
+
+  async #supervise(
+    profile: SandboxRunnerProfile,
+    creator: SandboxRunnerProfile["creators"][number] | undefined,
+    slot: Slot,
+    at: {
+      work: string;
+      configDir: string;
+      stateFile: string;
+      signal: AbortSignal;
+      log: (line: string) => void;
+    },
+  ): Promise<void> {
+    const deps = this.#deps;
+    const options = this.#options;
+    const { signal, log } = at;
+    let write: ((line: string) => void) | undefined;
+    let expected: string | undefined;
+    const name = async (session: string): Promise<void> => {
+      await this.#link.name(session, creator?.id, signal);
+      slot.session = session;
+    };
+    const plan = profile.plan;
+    const supervisorOptions: SupervisorOptions = {
+      claude: options.claude,
+      cwd: at.work,
+      bot: profile.bot,
+      name: sandboxSessionName(profile.profile, creator),
+      ...(profile.frontDesk && { roles: new Map([[profile.bot, ["front-desk"]]]) }),
+      ...(options.shell !== undefined && { shell: options.shell }),
+      env: {
+        ...options.clientEnv,
+        // Its harness state and transcripts are its own, in its folder.
+        CLAUDE_CONFIG_DIR: at.configDir,
+      },
+      ...(plan !== undefined && {
+        credentials: async (): Promise<LaunchCredentials> => {
+          const reply = await this.#link.ask({ kind: "credentials" }, signal);
+          const credentials = reply.sandboxRunner?.credentials;
+          if (credentials === undefined || credentials.plan !== plan) {
+            throw new Error(`the switchboard gave no credentials for plan ${plan}`);
+          }
+          return {
+            plan,
+            secretEnv: { [OAUTH_TOKEN_ENV]: new Secret(credentials.token) },
+          };
+        },
+      }),
+      appendSystemPrompt: SANDBOX_PROMPT,
+      configArgs: sandboxClaudeArgs(profile, options.pluginDir),
+      ...(options.stopTimeoutMs !== undefined && { stopTimeoutMs: options.stopTimeoutMs }),
+      signal,
+      newSessionId: () => deps.newId(),
+      prepare: async (session) => {
+        expected = session;
+        await name(session);
+      },
+      mark: "sandbox",
+    };
+    await deps.supervise(supervisorOptions, {
+      spawn: deps.spawn,
+      readState: async () => {
+        const value = await deps.files.readJson(at.stateFile);
+        const sessionId =
+          value !== null && typeof value === "object"
+            ? (value as Record<string, unknown>).sessionId
+            : undefined;
+        return typeof sessionId === "string" ? { sessionId } : {};
+      },
+      writeState: (state) => deps.files.writeJson(at.stateFile, state),
+      now: deps.now,
+      sleep: deps.sleep,
+      log,
+      debug: deps.debug,
+      hooks: {
+        started: (writer) => {
+          write = writer;
+        },
+        session: (session) => {
+          if (session === expected) {
+            return;
+          }
+          // claude started another session than the one named (a resume that failed):
+          // named now, then attached again.
+          expected = session;
+          void name(session).then(
+            () => write?.(userMessage(connectCommand(profile.bot))),
+            (error: unknown) =>
+              log(`naming session ${session} failed: ${(error as Error).message}`),
+          );
+        },
+        output: (record) => {
+          if (
+            record.type !== "system" ||
+            record.subtype !== "init" ||
+            typeof record.model !== "string"
+          ) {
+            return;
+          }
+          const problem = modelProblem(profile, record.model);
+          if (problem !== undefined) {
+            log(`${problem}: stopping the session (fix the profile's model)`);
+            slot.controller.abort();
+          }
+        },
+      },
+    });
+  }
+
+  /**
+   * Clones the session's repositories (the profile's and its creator's) into its working
+   * folder at its first start, and fetches them at later ones, with tokens the switchboard
+   * gives for them alone; then points git at `teleclaude git-credential`, which asks over
+   * the link as the session. Failures are logged: the session still starts.
+   */
+  async #repositories(
+    profile: SandboxRunnerProfile,
+    creator: SandboxRunnerProfile["creators"][number] | undefined,
+    work: string,
+    signal: AbortSignal,
+    log: (line: string) => void,
+  ): Promise<void> {
+    const repos = [...new Set([...profile.repos, ...(creator?.repos ?? [])])];
+    const folders = repoFolders(repos);
+    for (const repo of repos) {
+      if (signal.aborted) {
+        return;
+      }
+      const dir = path.join(work, folders.get(repo) ?? repo);
+      let token: string | undefined;
+      try {
+        const reply = await this.#link.ask(
+          { kind: "token", repo, ...(creator !== undefined && { creator: creator.id }) },
+          signal,
+        );
+        const answer = reply.sandboxRunner?.token;
+        const given = answer?.data?.token;
+        if (answer?.error === true || typeof given !== "string" || given === "") {
+          log(`no token for ${repo}: ${answer?.text ?? "the switchboard gave none"}`);
+        } else {
+          token = given;
+        }
+      } catch (error) {
+        log(`no token for ${repo}: ${(error as Error).message}`);
+      }
+      const withToken = token === undefined ? [] : TOKEN_HELPER;
+      const env: Record<string, string> = {
+        GIT_TERMINAL_PROMPT: "0",
+        ...(token !== undefined && { TELECLAUDE_GIT_TOKEN: token }),
+      };
+      const cloned = await this.#deps.files.isDirectory(path.join(dir, ".git"));
+      const result = cloned
+        ? await this.#deps.git([...withToken, "fetch", "--prune", "origin"], { cwd: dir, env })
+        : await this.#deps.git([...withToken, "clone", `https://github.com/${repo}.git`, dir], {
+            cwd: work,
+            env,
+          });
+      if (result.code !== 0) {
+        log(`${cloned ? "fetching" : "cloning"} ${repo} failed: ${lastLine(result.output)}`);
+        continue;
+      }
+      log(`${cloned ? "fetched" : "cloned"} ${repo}`);
+      if (cloned) {
+        continue;
+      }
+      // The session's own pushes and fetches: a token for this session, over the link.
+      for (const args of [
+        ["config", "--add", "credential.helper", ""],
+        ["config", "--add", "credential.helper", this.#options.credentialHelper(profile.bot)],
+        ["config", "credential.useHttpPath", "true"],
+        ["config", "user.name", creator?.name ?? `sandbox ${profile.profile}`],
+        [
+          "config",
+          "user.email",
+          `${profile.profile}${creator === undefined ? "" : `-${creator.id}`}@sandbox.invalid`,
+        ],
+      ]) {
+        const set = await this.#deps.git(args, { cwd: dir });
+        if (set.code !== 0) {
+          log(`git ${args.slice(0, 2).join(" ")} in ${repo} failed: ${lastLine(set.output)}`);
+        }
+      }
+    }
+  }
+}
+
+/** A command's last line of output (git's error), short, for a log line. */
+function lastLine(output: string): string {
+  return (output.trim().split("\n").at(-1) ?? "").slice(0, 300) || "no output";
+}

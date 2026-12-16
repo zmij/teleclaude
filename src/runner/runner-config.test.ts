@@ -495,3 +495,30 @@ describe("effectiveRun", () => {
     );
   });
 });
+
+describe("a sandbox runner's config", () => {
+  it("names the profile, its bot, its socket and the workspace", () => {
+    expect(
+      parse("sandbox: playground\nbot: mybot\nsocket: /run/teleclaude/p.sock\nworkspace: ./ws\n")
+        .sandbox,
+    ).toEqual({
+      profile: "playground",
+      bot: "mybot",
+      socket: "/run/teleclaude/p.sock",
+      workspace: "/etc/wrap/ws",
+    });
+    expect(parse("sandbox: playground\nssh: me@host\nssh-command: /opt/tc\n").sandbox).toEqual({
+      profile: "playground",
+      ssh: { destination: "me@host", command: "/opt/tc" },
+    });
+  });
+
+  it.each([
+    ["a socket without a profile", "socket: /run/p.sock\n", /name its profile/],
+    ["socket and ssh", "sandbox: p\nsocket: /x.sock\nssh: me@host\n", /not both/],
+    ["ssh-command alone", "sandbox: p\nssh-command: x\n", /goes with ssh/],
+    ["a bad profile name", "sandbox: P Q\n", /not a sandbox profile's name/],
+  ])("refuses %s", (_what, text, error) => {
+    expect(() => parse(text)).toThrow(error);
+  });
+});

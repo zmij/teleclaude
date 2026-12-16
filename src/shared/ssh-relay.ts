@@ -37,14 +37,16 @@ const MAX_STDERR = 4096;
 
 /**
  * Connects to a bot's switchboard on another host over SSH, and names this
- * session's OS user and host to it.
+ * session's OS user and host to it; to a sandbox profile's socket (`sandbox`),
+ * which knows the link by the socket and takes no names, it only checks the
+ * link answers.
  */
 export async function connectOverSsh(
   ssh: SshRemote,
   bot: string,
-  deps: { spawn?: SshSpawner; identity?: { user: string; host: string } } = {},
+  deps: { spawn?: SshSpawner; identity?: { user: string; host: string }; sandbox?: string } = {},
 ): Promise<SwitchboardConnection> {
-  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot));
+  const child = (deps.spawn ?? defaultSpawner)(sshArgs(ssh, bot, deps.sandbox));
   const { stdin, stdout, stderr } = child;
   if (stdin === null || stdout === null) {
     child.kill();
@@ -73,7 +75,11 @@ export async function connectOverSsh(
   const connection = SwitchboardConnection.fromStream(stream);
   const identity = deps.identity ?? localIdentity();
   try {
-    await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    if (deps.sandbox === undefined) {
+      await connection.request({ type: "auth-remote", sessionId: "auth", ...identity });
+    } else {
+      await connection.request({ type: "health", sessionId: "auth" });
+    }
   } catch (error) {
     connection.close();
     if (error instanceof SwitchboardError) {

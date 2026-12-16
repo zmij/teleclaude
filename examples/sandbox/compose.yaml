@@ -1,0 +1,21 @@
+# A sandbox profile in a container, next to the switchboard on the same host.
+# See docs/sandboxes.md. Replace playground with your profile's name and my_bot with your bot's.
+#
+# The switchboard makes the profile's socket (sandboxes.<profile>.socket in the bot config, or the
+# default in its runtime folder). Mount only that socket: nothing else of the owner's home.
+services:
+  playground:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.sandbox
+    image: teleclaude-sandbox
+    restart: unless-stopped
+    # The socket is the owner's (mode 0600): run the container as the owner's uid:gid, or give the
+    # socket to a group the container's user is in.
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - /run/teleclaude/playground.sock:/run/teleclaude/playground.sock
+      - ./runner.yaml:/etc/teleclaude/runner.yaml:ro
+      - ./workspace:/workspace # create it first, owned by the same uid
+    environment:
+      HOME: /workspace

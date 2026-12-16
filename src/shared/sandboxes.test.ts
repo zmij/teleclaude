@@ -52,6 +52,7 @@ describe("creators and sandboxes in the config", () => {
       plan: "main",
       model: "sonnet",
       models: { allow: ["claude-sonnet-*", "claude-haiku-*"], deny: ["claude-haiku-3*"] },
+      container: false,
       digest: { at: "20:00", to: "dm" },
       apps: { max: 50, maxSize: 20 * 1024 * 1024 },
     });
@@ -138,7 +139,7 @@ describe("creators and sandboxes in the config", () => {
     ["a repository without an owner", "    sandboxes:\n      p: { repos: [stuff] }\n", /not valid/],
     [
       "a model pattern with spaces",
-      '    sandboxes:\n      p: { models: { allow: ["claude sonnet"] } }\n',
+      '    sandboxes:\n      p: { model: sonnet, models: { allow: ["claude sonnet"] } }\n',
       /not valid/,
     ],
     [

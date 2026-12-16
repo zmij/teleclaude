@@ -128,6 +128,12 @@ export function isTrustedUser(
 export interface RemoteConfig {
   /** The switchboard's shared socket, on this host. */
   socket?: string;
+  /**
+   * `socket` is a sandbox profile's socket, named here (docs/design/sandboxes.md): inside
+   * the profile's container, where the switchboard knows the link by that socket alone, so
+   * nothing is proved on it, and files travel as contents.
+   */
+  sandbox?: string;
   /** The switchboard's host, reached over SSH through `teleclaude relay` (#225, step 13). */
   ssh?: SshRemote;
 }
@@ -146,16 +152,19 @@ export const DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
 /** An ssh destination: `[user@]host` (or a Host alias); never an option. */
 export const SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
 
-/** The command line ssh runs on the switchboard's host for a bot. */
-export function relayCommand(ssh: SshRemote, bot: string): string {
-  return `${ssh.command} relay ${bot}`;
+/**
+ * The command line ssh runs on the switchboard's host for a bot; with a sandbox profile,
+ * the relay to that profile's socket (an `authorized_keys` entry may force it anyway).
+ */
+export function relayCommand(ssh: SshRemote, bot: string, sandbox?: string): string {
+  return `${ssh.command} relay ${bot}${sandbox === undefined ? "" : ` --sandbox ${sandbox}`}`;
 }
 
 /**
  * ssh's arguments for a relay: no terminal, never a prompt (the bridge and
  * ctl have nobody to answer one), and keepalives for the long-lived bridge.
  */
-export function sshArgs(ssh: SshRemote, bot: string): string[] {
+export function sshArgs(ssh: SshRemote, bot: string, sandbox?: string): string[] {
   return [
     "-T",
     "-o",
@@ -163,7 +172,7 @@ export function sshArgs(ssh: SshRemote, bot: string): string[] {
     "-o",
     "ServerAliveInterval=30",
     ssh.destination,
-    relayCommand(ssh, bot),
+    relayCommand(ssh, bot, sandbox),
   ];
 }
 
