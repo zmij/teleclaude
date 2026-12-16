@@ -13258,6 +13258,7 @@ async function connectOrStart(options) {
     throw new Error("no sidecar command given");
   }
   const spawn3 = options.spawn ?? nodeSpawn;
+  const what = options.what ?? "the sidecar";
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
@@ -13291,9 +13292,7 @@ async function connectOrStart(options) {
   );
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
-    await note2(
-      `could not start the sidecar in ${options.scopeUnit} (${why}); starting it directly`
-    );
+    await note2(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
     current = await start(options.command);
   }, "fallBack");
   const deadline = Date.now() + (options.timeoutMs ?? 1e4);
@@ -13321,13 +13320,13 @@ async function connectOrStart(options) {
       }
       if (!existing) {
         throw new Error(
-          `the sidecar exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`
+          `${what} exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`
         );
       }
     }
     if (Date.now() > deadline) {
       throw new Error(
-        existing ? `the sidecar in ${options.scopeUnit} did not answer in time; see ${options.logPath}` : `the sidecar did not start in time; see ${options.logPath}`
+        existing ? `${what} in ${options.scopeUnit} did not answer in time; see ${options.logPath}` : `${what} did not start in time; see ${options.logPath}`
       );
     }
     await new Promise((resolve) => setTimeout(resolve, wait));

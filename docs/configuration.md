@@ -22,6 +22,7 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Delegation](#delegation)
 - [Voice transcription](#voice-transcription)
 - [Plugin options](#plugin-options)
+- [Credential custody](#credential-custody): plans for wrapped sessions, `custody.yaml`
 
 ## The config file
 
@@ -711,3 +712,78 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
   from other sessions, ...) to the session, helper agents and triage models alike as a structured
   `<teleclaude-event>` (see the [skill](../skills/telegram/SKILL.md#structured-envelope)). Set it to
   `prose` for the older plain-text form.
+
+## Credential custody
+
+Opt-in: wrapped sessions run on **plans**, accounts of yours whose credentials a **custodian**
+holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
+Without it, sessions start on their own login as always. So far a plan is a Claude
+`setup-token` (made with `claude setup-token`, valid a year); switching a session among its plans,
+plan usage in Telegram, adding plans from Telegram and Codex plans come later.
+
+The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
+each plan's secret is in its own folder, `custody/<plan>/`:
+
+```yaml
+plans:
+  sfp: # the plan's name: letters, digits, _ and -
+    provider: claude # claude (codex plans are read, not served yet)
+    kind: setup-token # a claude plan's token is in custody/sfp/setup-token
+    created: 2026-12-16 # optional: when the token was made
+```
+
+```sh
+mkdir -p -m 700 ~/.config/teleclaude/custody/sfp
+claude setup-token  # sign in; it prints the token once
+(umask 077; cat > ~/.config/teleclaude/custody/sfp/setup-token)  # paste it, then Ctrl-D
+```
+
+The file `custody/<plan>/setup-token` holds the token alone (`sk-ant-oat01-…`, one line). The
+custodian checks the files at every request and refuses a plan whose token could be read or swapped
+by another user: `custody.yaml` and `custody/` must be yours and writable by you alone, each
+`custody/<plan>/` folder mode 700, each token file mode 600 and not a link; the refusal names the
+`chmod` to run. Keys the file doesn't know are ignored with a warning. Edits count at once: the
+custodian reads the files when asked, and keeps no token in memory between requests.
+
+**A wrapper's plans** are in its [wrapper config](running-as-a-service.md#the-wrapper-config):
+
+```yaml
+custody:
+  plans: [sfp, work] # the plans the wrapper's sessions may use, in order: they run on the first
+  sessions: # a session's own list, by its name (the wrapper's session, or a spawn's)
+    research: [work]
+    mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
+```
+
+A session takes its own list under `custody.sessions`, else the list of the session it was spawned
+from (the topic `/spawn` was sent in), else `custody.plans`; a spawn keeps the list it was given
+when the wrapper restarts. An empty list runs the session without custody. Without a `custody:` key
+the wrapper never asks the custodian. A session on Codex models (`model.provider: codex`,
+`--codex`) can't have Claude plans: the wrapper refuses a config that gives it any.
+
+At each start of `claude` (the first, and every restart and `--resume`) the wrapper asks the
+custodian for the session's plan and starts `claude` with the token in `CLAUDE_CODE_OAUTH_TOKEN`,
+in that process's environment only; the token goes into no log, state file, message or reply.
+When the custodian can't give it (no such plan, a file with a loose mode, ...), `claude` is not
+started on another login: the wrapper logs why and tries again after the usual back-off, keeping
+the session to resume. On a plan a session goes without claude.ai connectors, Remote Control and
+the account's details in `/status` (a `setup-token` can only run models).
+
+`ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` win over `CLAUDE_CODE_OAUTH_TOKEN` in Claude Code.
+The wrapper leaves them alone, but when a session on a plan would start with either set in the
+wrapper's environment (its service's, or the shell that started it), it tells you in your private
+chat with the bot, once: a setup warning naming the plan and the variables, never their values.
+It warns again only when the plan or the variables change.
+
+**The custodian** is one process per OS user, started by the first wrapper that needs it, in the
+background (in a systemd scope of its own on Linux, `teleclaude-custodian.scope`, so a wrapper's
+service restarting doesn't take it along). It listens on `custodian.sock` in the user's runtime
+folder (`$XDG_RUNTIME_DIR/teleclaude`, else `$TMPDIR/teleclaude-<uid>`), mode 600 in a folder only
+you can enter, and logs to `custodian.log` there (plan names, never a token).
+`teleclaude custodian status` shows whether it runs and each plan, ready or what is wrong with it;
+`teleclaude custodian stop` stops it (the next wrapper that needs it starts it again);
+`teleclaude custodian run` runs it in the foreground. A wrapper asks the custodian's plugin
+version before its first request; a custodian of another version (after a plugin update) is
+stopped and the wrapper's own started in its place. The old one answers the stop once no
+request of any wrapper is in flight, and refuses new ones meanwhile. Each wrapper does this once,
+so two wrappers of different versions don't take turns restarting it.
