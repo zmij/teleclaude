@@ -10,9 +10,10 @@ skill, [`skills/telegram/SKILL.md`](skills/telegram/SKILL.md); keep it in step w
 **teleclaude** is a plugin for the Claude Code harness with a sidecar Telegram bot that
 talks to one of the running Claude sessions, so a user can drive that session from Telegram.
 
-The brief and the design decisions that refine it are on
-[issue #2](https://github.com/zmij/teleclaude/issues/2); read them before changing the
-architecture. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
+The design is documented in [`docs/design/`](docs/design/), one document per area (multi-session,
+the headless wrapper, roles, spawning, credential custody, extensions and so on); read the ones
+your change touches before changing the architecture.
+[Issue #2](https://github.com/zmij/teleclaude/issues/2) holds the original brief. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
 Unix socket to a per-bot `sidecar` that polls Telegram and keeps a SQLite store; one-shot `ctl`
 processes carry every other request (attach, send, history, polls, media, reactions, transcription
 and so on).
@@ -75,7 +76,7 @@ and report the real results.
 - `docs/` — human-facing guides, one per topic; the README is a short overview, and
   `docs/configuration.md` is the configuration reference.
 
-The design decisions are recorded on issue #2.
+The design documents are in `docs/design/`.
 
 ## Architecture notes
 
