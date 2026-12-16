@@ -384,6 +384,18 @@ function parseCommandLine() {
 const { values, positionals } = parseCommandLine();
 
 /** `--for`: a duration such as 30d, 2w, 6m (months) or 1y; forever; or default. */
+/** TELECLAUDE_CREATOR: the creator a sandbox session is for, as its runner set it. */
+function sandboxCreator(value: string | undefined): { creator?: number } {
+  if (value === undefined || value.trim() === "") {
+    return {};
+  }
+  const creator = Number(value.trim());
+  if (!Number.isSafeInteger(creator) || creator <= 0) {
+    throw new Error("TELECLAUDE_CREATOR must be the creator's Telegram user id");
+  }
+  return { creator };
+}
+
 function keepUntil(value: string | undefined): KeepUntil {
   if (value === undefined) {
     throw new Error("--for is required: a duration such as 30d, forever, or default");
@@ -584,6 +596,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.model !== undefined && values.model !== "" && { model: values.model }),
         // What this build's plugin does with the switchboard's events (it receives hand-offs).
         features: [...SESSION_FEATURES],
+        // A sandbox session's creator, as its runner named it (docs/design/sandboxes.md).
+        ...sandboxCreator(process.env.TELECLAUDE_CREATOR),
       };
     case "session-model":
       if (values.model === undefined || values.model === "") {
