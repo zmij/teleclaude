@@ -69254,7 +69254,7 @@ function wrapperMenu(base, wrapper) {
 __name(wrapperMenu, "wrapperMenu");
 async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: false, session: [] }) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
-  const configured = /* @__PURE__ */ __name((inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
+  const configured = /* @__PURE__ */ __name((inGroups, owner = false) => sorted.filter(([, spec]) => owner || spec.ownerOnly !== true).map(([command, { description, ephemeral }]) => ({
     command,
     description,
     ...inGroups && ephemeral === true && { ephemeral: true }
@@ -69266,7 +69266,7 @@ async function publishMenus(telegram, bot, commands, log2, wrapper = { offered: 
     ...inGroups && { ephemeral: true }
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const ownerBase = [...configured(false), ...toMenu(entries, false)];
+  const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
   const harness = wrapperMenu(ownerBase, wrapper);
   const menus = [
     {
@@ -69297,7 +69297,14 @@ __name(publishMenus, "publishMenus");
 function mergeCommands(configured, project2, apps = /* @__PURE__ */ new Map(), extensions = []) {
   return new Map([
     ...extensions.map(
-      (command) => [command.name, { description: command.description, extension: command.extension }]
+      (command) => [
+        command.name,
+        {
+          description: command.description,
+          extension: command.extension,
+          ...command.access === "owner" && { ownerOnly: true }
+        }
+      ]
     ),
     ...apps,
     ...configured,
