@@ -21,7 +21,9 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../bridge/budget.js";
 import { runCustodian } from "../custodian/run.js";
+import type { BudgetFact } from "../shared/budget.js";
 import {
   launcherPath,
   reexecNodePath,
@@ -30,12 +32,14 @@ import {
 } from "../shared/cli-launcher.js";
 import { SidecarConnection, SidecarError } from "../shared/client.js";
 import {
+  DEFAULT_FACTS,
   DEFAULT_WRAPPER_STALL,
   defaultConfigPath,
   loadConfig,
   type Secret,
   type WrapperStall,
 } from "../shared/config.js";
+import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import type { SettingsReport } from "../shared/settings.js";
 import { groupId, ownGroups } from "../shared/share.js";
@@ -189,6 +193,34 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
       child.kill(signal);
     },
     pid: child.pid,
+  };
+}
+
+/**
+ * The account's budget as the session's bridges read it (src/bridge/budget.ts),
+ * sharing their cache: a usage-limit pause ends early on a reading that shows
+ * usage available. None for a session without a subscription to read.
+ */
+function budgetReader(
+  env: Readonly<Record<string, string | undefined>>,
+  everyMs: number,
+  log: (line: string) => void,
+): (() => Promise<BudgetFact | undefined>) | undefined {
+  const source = budgetSourceOf(env);
+  if (source === undefined) {
+    return undefined;
+  }
+  let poller: Promise<BudgetPoller> | undefined;
+  return async () => {
+    poller ??= ensureRuntimeDir().then(
+      (dir) =>
+        new BudgetPoller({ source, dir, account: budgetAccountOf(source, env), everyMs, log }),
+      (error: unknown) => {
+        poller = undefined;
+        throw error;
+      },
+    );
+    return (await poller).read();
   };
 }
 
@@ -810,6 +842,12 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       harness: true,
     },
   );
+  // claude's environment, which its bridges read the budget with.
+  const readBudget = budgetReader(
+    { ...process.env, ...common.env },
+    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
+    log,
+  );
   const talk = new Conversation(
     {
       out: link,
@@ -823,6 +861,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       persist: (value) => void state.update({ conversation: conversationField(value) }),
       processes: claudeProcesses(),
       plugins: pluginCli(common.claude, spec.cwd, common.env),
+      ...(readBudget !== undefined && { readBudget }),
     },
     {
       progress: common.progress,
