@@ -3646,13 +3646,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         log(`a press on a button of /${codeButton.command}, which is no longer a code command`);
         return;
       }
-      // A press restarts the idle clock of the command's (newest) conversation with the presser here.
-      const newest = conversations.newestOf(codeButton.command, {
-        chatId: message.chat.id,
-        threadId,
-        userId: press.from.id,
-      });
-      const open = newest === undefined ? undefined : conversations.touch(newest.id);
+      // A press is for the conversation whose run sent the message under it, else the
+      // command's newest with the presser here; it restarts that one's idle clock.
+      const pressKey = { chatId: message.chat.id, threadId, userId: press.from.id };
+      const pressed =
+        conversations.forPress(codeButton.command, pressKey, messageId) ??
+        conversations.newestOf(codeButton.command, pressKey);
+      const open = pressed === undefined ? undefined : conversations.touch(pressed.id);
       const running = codeCommands.run(
         codeButton.command,
         spec,

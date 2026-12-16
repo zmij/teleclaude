@@ -39,8 +39,12 @@ commands:
 - `concurrent`: the new one opens beside the old, so the person may have several of the
   command's open in one chat and topic. A message that replies to one of a conversation's prompts
   goes to that conversation; any other plain text goes to the newest. `/cancel` as a reply to a
-  prompt ends that conversation; a plain `/cancel` ends the newest. Each conversation has an
-  `id`, so a run knows which it is in, and `set` and `end` act on the run's own.
+  prompt ends that conversation; a plain `/cancel` ends the newest. A press of a button goes to
+  the conversation whose run sent the message under it: every message a run sends in its chat
+  (`send`, `media`) while in a conversation is recorded as that conversation's, beside its
+  prompts and the messages it took. A press on a message of no open conversation goes to the
+  newest. Each conversation has an `id`, so a run knows which it is in, and `set` and `end` act on
+  the run's own.
 
 So there is at most one command's conversations per key; with `restart`, at most one
 conversation.
@@ -77,8 +81,9 @@ any other message are not acted on, as before: the sidecar asks Telegram for edi
 ## What a run sees
 
 `tc.invocation.conversation`, the run's conversation: for a `message` run the one that took the
-message, for the end run the one that ended, and for a command or button run the command's newest
-open for the run's (chat, topic, person), if any:
+message, for the end run the one that ended, for a button run the one whose run sent the
+pressed message (when it is still open, of this command and person), and otherwise the command's
+newest open for the run's (chat, topic, person), if any:
 
 - `id`: which conversation it is;
 - `state`: the JSON value the command keeps with it (below), or absent;

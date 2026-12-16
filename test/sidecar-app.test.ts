@@ -3054,7 +3054,13 @@ lines.on("line", async (line) => {
   inv = message;
   await null;
   const tagOf = (c) => (c && c.state && c.state.tag ? " in " + c.state.tag : "");
-  if (inv.kind === "command" && inv.args === "button") {
+  if (inv.kind === "command" && inv.args.startsWith("btn-")) {
+    await call("conversation", { op: "start", state: { step: 1, tag: inv.args } });
+    await call("send", { text: "choose " + inv.args, buttons: [[{ text: "Pick", label: "pick" }]] });
+  } else if (inv.kind === "button" && inv.button.label === "pick") {
+    const ended = await call("conversation", { op: "end" });
+    await call("send", { text: "picked " + inv.conversation.state.tag + " " + ended.result.ended });
+  } else if (inv.kind === "command" && inv.args === "button") {
     await call("send", { text: "press it", buttons: [[{ text: "Go", label: "go" }]] });
   } else if (inv.kind === "command" || inv.kind === "button") {
     await call("conversation", { op: "start", state: { step: 1, tag: inv.args || undefined } });
@@ -3308,6 +3314,32 @@ lines.on("line", async (line) => {
         );
         await telegram.receive(dm(OWNER, "to the session"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
+      });
+
+      it("gives a press the concurrent conversation whose message carries the button", async () => {
+        await restartWithAsk();
+        await telegram.receive(cmd(dm(OWNER, ""), "/multi btn-one"));
+        await sentText("choose btn-one");
+        await telegram.receive(cmd(dm(OWNER, ""), "/multi btn-two"));
+        await sentText("choose btn-two");
+        const older = sentId("choose btn-one");
+        const data = telegram.keyboards
+          .get(older)
+          ?.inline_keyboard.flat()
+          .find((button) => button.text === "Pick")?.callback_data;
+        expect(data).toBeDefined();
+        await telegram.press({
+          id: "cb-pick",
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: older, chat: { id: OWNER } },
+          data: data ?? "",
+        });
+        await sentText("picked btn-one true");
+        const open = store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER });
+        expect(open.map((one) => (one.state as { tag: string }).tag)).toEqual(["btn-two"]);
+        // Plain text still goes to the newest, the one left.
+        await telegram.receive(dm(OWNER, "hello"));
+        await sentText("got hello step 1 prompt false in btn-two");
       });
 
       it("a prompt from a press in a group mentions the person, selectively", async () => {

@@ -828,6 +828,7 @@ export class CodeCommands {
             ...(replyTo !== undefined && { replyTo }),
           }),
         );
+        this.#noteSent(name, target, sent.result.messages);
         return withWhere(sent.result, choice, sent.note);
       }
       case "delete": {
@@ -964,6 +965,9 @@ export class CodeCommands {
         ...(mention !== undefined && { mention }),
       }),
     );
+    if (!toOwner) {
+      this.#noteSent(name, target, sent.result.messages);
+    }
     const promptId = forceReply === undefined ? undefined : sent.result.messages.at(-1);
     if (promptId !== undefined) {
       target.prompt = promptId;
@@ -973,6 +977,17 @@ export class CodeCommands {
       }
     }
     return withWhere(sent.result, choice, sent.note);
+  }
+
+  /**
+   * Ties what a run sent in its chat to the run's conversation, so a press on
+   * a button under one of them is that conversation's (`concurrent`).
+   */
+  #noteSent(name: string, target: RunTarget, messageIds: number[]): void {
+    const open = this.#runConversation(name, target);
+    if (open !== undefined) {
+      this.#deps.conversations?.sent(open.id, messageIds);
+    }
   }
 
   /**
@@ -986,7 +1001,7 @@ export class CodeCommands {
     }
     if (target.conversation !== undefined) {
       const own = conversations.byId(target.conversation);
-      return own?.command === name ? own : undefined;
+      return own?.command === name && own.userId === target.userId ? own : undefined;
     }
     const key = conversationKeyOf(target);
     return key === undefined ? undefined : conversations.newestOf(name, key);

@@ -17,8 +17,9 @@ import type {
 
 /**
  * Schema 56: the open conversations, and the messages that tie to one: its
- * prompts (a reply to one answers that conversation) and the messages it took
- * (an edit of one goes to it).
+ * prompts (a reply to one answers that conversation), what its runs sent (a
+ * press on a button under one is that conversation's) and the messages it
+ * took (an edit of one goes to it).
  */
 export const CONVERSATIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS conversations (
@@ -41,7 +42,7 @@ export const CONVERSATIONS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS conversation_messages (
     chat_id         INTEGER NOT NULL,
     message_id      INTEGER NOT NULL,
-    kind            TEXT    NOT NULL, -- prompt (the bot's) or taken (the person's)
+    kind            TEXT    NOT NULL, -- prompt or sent (the bot's), or taken (the person's)
     conversation_id INTEGER NOT NULL,
     PRIMARY KEY (chat_id, message_id, kind)
   );
@@ -71,7 +72,7 @@ export interface Conversation extends ConversationKey {
 }
 
 /** A message tied to a conversation: one of its prompts, or a message it took. */
-export type ConversationMessageKind = "prompt" | "taken";
+export type ConversationMessageKind = "prompt" | "taken" | "sent";
 
 interface Row {
   id: number;
@@ -404,6 +405,31 @@ export class Conversations {
       this.#store.update({ ...conversation, prompt: messageId });
       this.#store.note(id, conversation.chatId, messageId, "prompt");
     }
+  }
+
+  /** Keeps what a conversation's run sent: a press on a button under one is this one's. */
+  sent(id: number, messageIds: readonly number[]): void {
+    const conversation = this.#store.get(id);
+    if (conversation !== undefined) {
+      for (const messageId of messageIds) {
+        this.#store.note(id, conversation.chatId, messageId, "sent");
+      }
+    }
+  }
+
+  /**
+   * The conversation a press on a button under one of the bot's messages is
+   * for: the open one of the command, with the presser, whose run sent it.
+   */
+  forPress(command: string, key: ConversationKey, messageId: number): Conversation | undefined {
+    this.#expire();
+    const owner = this.#store.byMessage(key.chatId, messageId, "sent");
+    return owner !== undefined &&
+      owner.command === command &&
+      owner.userId === key.userId &&
+      owner.threadId === key.threadId
+      ? owner
+      : undefined;
   }
 
   /** Keeps a message a conversation took: an edit of it goes to this one. */

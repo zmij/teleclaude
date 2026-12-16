@@ -206,8 +206,9 @@ await run({
   fails when there is none.
 - `conversation.end()` ends the run's conversation, with no end run; it returns `{ended}`.
 - The run's conversation is the one it is in (`tc.invocation.conversation.id`): the one a
-  `message` or end run is for, or the one the run opened. A command or button run is in the
-  command's newest with the person there.
+  `message` or end run is for, or the one the run opened. A button run is in the conversation
+  whose run sent the message the button is under, when that one is still open; otherwise, like a
+  command run, in the command's newest with the person there.
 - **Edits.** When the person edits a message the conversation took, while it is open, the command
   runs again with kind `message`, the new `text` and `edited: true`; what that means is the
   command's to decide. Edits of other messages are not acted on.
@@ -227,8 +228,11 @@ await run({
 **Several at once.** A command declared `conversation: concurrent` may keep several conversations
 open with one person in one chat and topic (say, one per session it asks about). An answer that
 replies to one of their prompts goes to that conversation; any other plain text goes to the newest.
-`/cancel` as a reply to a prompt ends that conversation; a plain `/cancel` ends the newest. Each run
-knows which it is in by `tc.invocation.conversation.id`.
+`/cancel` as a reply to a prompt ends that conversation; a plain `/cancel` ends the newest. A press
+of a button goes to the conversation whose run sent the message under it (what a run sends with
+`send` or `media` in its chat while in a conversation is that conversation's), so each form's
+buttons act on their own conversation. Each run knows which it is in by
+`tc.invocation.conversation.id`.
 
 **Prompts.** `send(text, {forceReply: true})` (or `{forceReply: {placeholder}}`, up to 64
 characters) sends Telegram's ForceReply: the person's client opens a reply to the message, with

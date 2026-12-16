@@ -102,6 +102,11 @@ describe("conversations", () => {
     expect(conversations.newestOf("ask", KEY)?.id).toBe(b.id);
     // Another person's prompt is not theirs.
     expect(conversations.forMessage({ ...KEY, userId: 9 }, 900)).toBeUndefined();
+    conversations.sent(a.id, [300, 301]);
+    expect(conversations.forPress("ask", KEY, 301)?.id).toBe(a.id);
+    expect(conversations.forPress("other", KEY, 301)).toBeUndefined();
+    expect(conversations.forPress("ask", { ...KEY, userId: 9 }, 301)).toBeUndefined();
+    expect(conversations.forPress("ask", KEY, 999)).toBeUndefined();
     conversations.taken(a.id, 77);
     expect(conversations.takenBy(KEY.chatId, 77)?.id).toBe(a.id);
     expect(conversations.end(a.id)).toBe(true);
