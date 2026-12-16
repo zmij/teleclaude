@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routing: where things go — teleclaude</title>
+<meta name="description" content="Where a teleclaude bot sends each Telegram message, command, button press or Mini App request: the gate, what the sidecar answers itself, which session gets the rest, who in it answers, and what happens while it's away.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/routing.html">
+<meta property="og:title" content="Every message goes somewhere. On purpose. — teleclaude">
+<meta property="og:description" content="The gate, the sidecar's own answers, the session the first matching rule picks, and who in it answers.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">feature · routing</p>
+  <h1 class="act-h">Every message goes somewhere.<br><em>On purpose.</em></h1>
+  <p class="act-lede">A message, a command, a button press, an app request: each passes the same
+    gate. The sidecar answers what it can. For the rest, the first rule that applies picks the
+    session, and the route picks who in it answers.</p>
+  <p class="shape-q">I sent this. Which of my agents got it, and why that one?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 400" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">An update passes the gate, then the sidecar answers it or picks a session; an away session's work is held or kept; inside the session, the route picks who answers</title>
+        <path class="wire" d="M135 60 V75"/>
+        <path class="wire" d="M135 125 V140"/>
+        <path class="wire" d="M135 190 V205"/>
+        <path class="wire" d="M135 255 V270"/>
+        <path class="wire" d="M135 320 V335"/>
+        <path class="wire" d="M260 100 H330"/>
+        <path class="wire" d="M260 165 H330"/>
+        <path class="wire" d="M260 295 H330"/>
+        <g class="node"><rect x="10" y="10" width="250" height="50" rx="25"/><text x="135" y="31">an update</text><text x="135" y="50" class="s">message · press · request</text></g>
+        <g class="node hot"><rect x="10" y="75" width="250" height="50" rx="10"/><text x="135" y="96">the gate</text><text x="135" y="115" class="s">allowlist, default deny</text></g>
+        <g class="node hot"><rect x="10" y="140" width="250" height="50" rx="10"/><text x="135" y="161">the sidecar</text><text x="135" y="180" class="s">answers what it can</text></g>
+        <g class="node hot"><rect x="10" y="205" width="250" height="50" rx="10"/><text x="135" y="226">which session</text><text x="135" y="245" class="s">first rule that applies</text></g>
+        <g class="node"><rect x="10" y="270" width="250" height="50" rx="10"/><text x="135" y="291">is it there?</text><text x="135" y="310" class="s">away · out of usage</text></g>
+        <g class="node"><rect x="10" y="335" width="250" height="50" rx="10"/><text x="135" y="356">who answers</text><text x="135" y="375" class="s">agent · delegate · triage</text></g>
+        <g class="node"><rect x="330" y="75" width="220" height="50" rx="10"/><text x="440" y="96">no access</text><text x="440" y="115" class="s">a fixed reply</text></g>
+        <g class="node"><rect x="330" y="140" width="220" height="50" rx="10"/><text x="440" y="161">answered</text><text x="440" y="180" class="s">no session, no model</text></g>
+        <g class="node"><rect x="330" y="270" width="220" height="50" rx="10"/><text x="440" y="291">held or kept</text><text x="440" y="310" class="s">or the front desk</text></g>
+      </svg>
+      <figcaption>Down the left is the usual path; the boxes on the right are where an update stops
+        early. Messages between sessions skip all of it: they go to the session they name.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: routing in a private chat with topics">
+        <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· illustration</span></div>
+        <ol class="chat" data-chat="routing-chat"></ol>
+        <script type="application/json" id="routing-chat">
+[
+  { "kind": "topic", "text": "General" },
+  { "from": "me", "text": "Anyone know why staging is slow?" },
+  { "from": "bot", "who": "desk · reply", "text": "Staging is the api session's. Ask in its topic; I've sent it a note." },
+  { "kind": "topic", "text": "api" },
+  { "from": "me", "text": "Is it the new cache?" },
+  { "from": "bot", "who": "api", "text": "Yes. Rolling it back now." },
+  { "kind": "topic", "text": "Status" },
+  { "from": "bot", "kind": "sys", "text": "2 message(s) kept for role reviewer: no session holding it is available. They go to one when it is; or hand them over, or discard them.", "buttons": [{ "text": "Hand over…", "owner": true }, { "text": "Discard", "owner": true }] }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration. General goes to the front desk, a session's topic to that
+        session, and work no holder can take waits in Status with buttons only you can press.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">01</span> What each kind of update does</h2>
+  <ol class="rules wide">
+    <li><span class="k">Your private chat</span><span class="d">a session's topic → that session;
+      General and Status → the front desk; a reply → the session that wrote what you replied to.
+      The topic beats every other rule.</span></li>
+    <li><span class="k">A group</span><span class="d">only what addresses the bot goes on (a mention,
+      a reply, a command for it), plus watched hashtags and watched topics. Your <code>@all</code>
+      only where the group watch is on.</span></li>
+    <li><span class="k">Someone else's chat</span><span class="d">another person's private chat skips
+      topics and replies: <code>dms:</code> names a session, else the front desk, whatever it replies
+      to. The front desk is told which session it concerned.</span></li>
+    <li><span class="k">A command</span><span class="d">the sidecar's own, and yours with a fixed
+      answer or a program, never reach a session; the rest go by topic, reply,
+      <code>session:</code> or <code>role:</code>, else the front desk. <a href="commands.html">commands.html</a></span></li>
+    <li><span class="k">A press, a vote</span><span class="d">button presses, poll votes and widget
+      requests → the session that made them. A code command's buttons run the command again.</span></li>
+    <li><span class="k">An app request</span><span class="d">Mini App events and model routes → the
+      session that published the app, or the session or role the route names.
+      <a href="apps.html">apps.html</a></span></li>
+    <li><span class="k">A watch</span><span class="d">watched tags, topics and GitHub events → the
+      route's <code>session:</code> or <code>role:</code>; a watch a session set itself stays with
+      that session; else the front desk.</span></li>
+    <li><span class="k">Never delivered</span><span class="d">inline queries (answered by the
+      sidecar), forwarded messages (kept as data), and other bots, unless you allowed them as
+      peers.</span></li>
+  </ol>
+  <p class="aside">The order, in short: topic, reply, target, creator, watch, front desk.
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#how-an-update-is-routed">How an update is routed</a></p>
+</section>
+
+<section>
+  <h2><span class="num">→</span> The parts</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>The gate</h3>
+      <p>Your messages, and those of people you granted access, go on. Everyone else gets the
+        sidecar's answer, or nothing, and never reaches a session. Default deny.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/messages.md#people-without-access">People without access</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Security</a></span>
+    </li>
+    <li>
+      <h3>The front desk</h3>
+      <p>One session takes what nothing else claims. It's a holder of the <code>front-desk</code>
+        role, one with usage left first. When it leaves or runs out, another holder takes over;
+        <code>/frontdesk</code> in a session's topic moves it by hand.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#the-front-desk">The front desk</a></span>
+    </li>
+    <li>
+      <h3>Targets and roles</h3>
+      <p>A route names a <code>session:</code> or a <code>role:</code>, never both. A role's
+        <code>dispatch</code> picks the holder: one active, all of them, the first available, in
+        turns, or a program or model that chooses.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#targets-which-session-answers">Targets</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles</a></span>
+    </li>
+    <li>
+      <h3>Who answers inside</h3>
+      <p>The route decides: the session itself (<code>agent</code>), its helper agent
+        (<code>delegate</code>), or its small model (<code>triage</code>). A plain message follows the
+        session's delegation mode. Each session's helpers see only what was routed to it.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#routes-how-something-is-answered">Routes</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md">Delegation</a></span>
+    </li>
+    <li>
+      <h3>Away sessions</h3>
+      <p>What's routed to an away session is held, and arrives together when it's back. With
+        <code>offline: front-desk</code> it goes to the front desk instead, marked. Presses, votes and
+        app events always wait for their maker. <code>/handoff</code> gives what's held to another
+        session.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#offline-and-limited-sessions">Offline and limited sessions</a></span>
+    </li>
+    <li>
+      <h3>Kept work</h3>
+      <p>When a role had holders and none is available, its work is kept, in the store, across
+        restarts. You get one message in Status with the count, and Hand over and Discard buttons.
+        It goes by itself to the first holder that's back.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#kept-work">Kept work</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">⇵</span> Who changes the routes</h2>
+  <ul class="facts cols">
+    <li><b>The config</b> is the baseline: tags, watches, commands, widgets, app routes, welcomes,
+      the guard, <code>dms:</code>, <code>offline:</code>. Read when the sidecar starts.</li>
+    <li><b>A session, at runtime,</b> changes its own part: its tag and topic watches, its delegation,
+      its widget handlers, its apps' routes, its project's commands, its offline rule.</li>
+    <li><b>You, from Telegram:</b> <code>/role</code>, <code>/frontdesk</code>,
+      <code>/rename</code>, <code>/handoff</code>, the topic you write in, what you reply to, and
+      who has access.</li>
+    <li><b>It sticks to the identity.</b> What a session set survives a restart, a reattach and
+      <code>/clear</code>. <code>/teleclaude disconnect</code> drops it.</li>
+  </ul>
+  <p class="aside"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#configured-and-dynamic-routing">Configured and dynamic routing</a></p>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li><b>Rules, not judgement.</b> The front desk gets what the rules leave over. A helper that
+      picks a session for it is <a class="tag" href="https://github.com/zmij/teleclaude/issues/225">planned</a>,
+      as is passing a conversation on with <code>/pass</code>.</li>
+    <li>The front desk that gets an away session's work can acknowledge or queue it. It doesn't act
+      for that project.</li>
+    <li>With only other OS users' untrusted sessions attached, there is no front desk: its messages
+      wait for one of yours.</li>
+    <li>Held messages arrive together, and may contradict each other. The session reads them as a
+      whole.</li>
+    <li>Config changes need a sidecar restart.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    offline: hold                       <span class="c"># or front-desk</span>
+    roles:
+      coder: { dispatch: one-active }
+      design: { dispatch: first-available, offline: front-desk }
+    tags:
+      design: { role: design }          <span class="c"># #design goes to the design role</span>
+      bug: { route: triage, instructions: "Thank the reporter.", role: coder }
+    dms:                                <span class="c"># other people's private chats</span>
+      route: triage
+      instructions: "Answer questions about the project; pass the rest on."</code></pre>
+    <p>In Telegram, <code>/role add coder</code> in a session's topic, and <code>/frontdesk</code>
+      where the front desk should be.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#examples">Examples</a>
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#target-sessions">Target sessions</a></p>
+  </details>
+  <p class="closing">Somebody always answers. The rules make sure it's the right somebody, most of
+    the time.</p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Features">
+    <a href="apps.html">← apps · Mini Apps</a>
+    <a class="back" href="./#features">back to the story</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>
