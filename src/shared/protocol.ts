@@ -724,7 +724,7 @@ export type SessionEvent =
   | SpawnEvent
   /**
    * The busy folders of the other wrappers of this wrapper's OS user on its
-   * host (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * host (docs/design/wrapper-extensions.md#busy-folders-across-runners):
    * only to wrappers' links, whenever they change. Labels: the sidecar never
    * reads what is in them.
    */

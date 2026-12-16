@@ -1201,7 +1201,7 @@ export class SidecarServer {
       spawnProtocol?: number;
       /** The extensions' wrapper parts it runs. */
       extensions?: readonly WrapperExtensionInfo[];
-      /** Its latest busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers). */
+      /** Its latest busy folders (docs/design/wrapper-extensions.md#busy-folders-across-runners). */
       busy?: BusyReport;
       /** The models it offers for spawns, by provider: for the spawn form (step 2). */
       models?: readonly ProviderModels[];
@@ -4788,7 +4788,7 @@ export class SidecarServer {
   }
 
   /**
-   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+   * Passes on busy folders (docs/design/wrapper-extensions.md#busy-folders-across-runners):
    * each wrapper's link hears of the folders of the other wrappers of its OS
    * user on its host, when they changed. Never across users or hosts.
    */

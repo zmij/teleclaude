@@ -82,7 +82,7 @@ export interface RouteLimits {
   timeoutMs: number;
 }
 
-/** Who answers a model route, in the shared route vocabulary (docs/delegation.md#routes). */
+/** Who answers a model route, in the shared route vocabulary (docs/delegation.md#answer-modes). */
 export type ModelRouteType = "triage" | "delegate" | "agent";
 export const MODEL_ROUTE_TYPES: readonly ModelRouteType[] = ["triage", "delegate", "agent"];
 

@@ -11,7 +11,7 @@ for anyone who doesn't already know systemd. This document proposes **a guided s
 those steps for you.
 
 A second service variant, where teleclaude itself is the service and runs Claude Code headless, is
-designed separately in [The headless wrapper](headless-wrapper.md); the setup offers it as the
+designed separately in [The runner](headless-wrapper.md); the setup offers it as the
 "headless" variant once it exists.
 
 ## Goals and non-goals
@@ -21,7 +21,7 @@ Goals:
 - Someone who can make a Telegram bot with BotFather can get a session running as a service by
   answering a few questions.
 
-Non-goals: Windows services; replacing remote control (it stays the variant for people who use the
+Non-goals: Windows services; replacing Remote Control (it stays the variant for people who use the
 Claude app).
 
 ## The setup
@@ -40,8 +40,8 @@ is installed, `/teleclaude setup` for the parts that don't need a terminal. It w
    No numeric ids to look up.
 4. **The plugin.** `claude plugin marketplace add zmij/teleclaude` and `claude plugin install
    teleclaude@teleclaude`, skipped when already installed.
-5. **The project.** Which folder, which variant (remote control, or the
-   [headless wrapper](headless-wrapper.md)), which permission mode (default `acceptEdits` with the
+5. **The project.** Which folder, which variant (Remote Control, or the
+   [runner](headless-wrapper.md)), which permission mode (default `acceptEdits` with the
    permission relay on). Trust the folder once: the script runs `claude` there and asks the person
    to accept the prompt.
 6. **The service.** Linux: a systemd user unit `teleclaude-<project>.service`, `daemon-reload`,
@@ -68,15 +68,15 @@ filesystem; the Telegram calls go through the existing fake `TelegramPort`.
 ## Phase
 
 [#201](https://github.com/zmij/teleclaude/issues/201): checks, bot, owner discovery, plugin, unit
-or agent, status/update/uninstall. Independent of the wrapper's phases; the setup offers the
-wrapper once it exists.
+or agent, status/update/uninstall. Independent of the runner's phases; the setup offers the
+runner once it exists.
 
 ## Decided questions
 
 1. **Setup's form:** a Node script shipped with releases (the owner's decision). It needs Node
    first, which the plugin needs anyway.
-2. **Several projects:** decided in [the wrapper's design](headless-wrapper.md#decided-questions):
-   one bot per wrapped session, so the setup makes one unit and one bot per project.
+2. **Several projects:** decided in [the runner's design](headless-wrapper.md#decided-questions):
+   one bot per runner session, so the setup makes one unit and one bot per project.
 
 ## Open questions
 

@@ -8,7 +8,7 @@ you.
 
 Telegram reports boosts only to bots that are **administrators** of the group: a `chat_boost`
 update when someone boosts it, and `removed_chat_boost` when a boost is taken away (a Premium
-user can move a boost to another chat after a cooldown). The sidecar asks for both. The group
+user can move a boost to another chat after a cooldown). The switchboard asks for both. The group
 also shows a "boosted the group" service message; the bot stores it in history as
 `[boosted the group]` (or `×N` for several at once) and never passes it to the session.
 
@@ -25,7 +25,7 @@ claimed yet has no booster).
 for example `• Boosts: 3 active (@ann ×2, @bob)`. Only boosts the bot has seen since it became an
 administrator are counted.
 
-The sidecar logs each boost at `info` as `chat.boost.added` and `chat.boost.removed` (with the
+The switchboard logs each boost at `info` as `chat.boost.added` and `chat.boost.removed` (with the
 group, the source, the booster's id and username, and the active count) and the service message
 as `chat.boost.message`. Display names are logged only with `include-names`.
 
@@ -51,7 +51,7 @@ telegram:
           thanks: off
 ```
 
-`thanks` is a fixed text (or `off`), written by the sidecar: `route: deterministic` in the shared
+`thanks` is a fixed text (or `off`), written by the switchboard: `route: deterministic` in the shared
 route vocabulary, the default and for now the only route. `route: agent` is refused, because the
 booster's name is someone else's text and thanks never reach the main session; `route: triage`
 and `route: delegate` (helper-written thanks) are not supported yet. The text may use these

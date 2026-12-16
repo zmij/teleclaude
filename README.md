@@ -2,7 +2,7 @@
 
 Talk to your running Claude Code sessions from Telegram.
 
-teleclaude is a Claude Code plugin with a small sidecar process per Telegram bot. You attach
+teleclaude is a Claude Code plugin with a small switchboard process per Telegram bot. You attach
 Claude Code sessions to your bot; messages you send the bot reach a session between its turns, and
 Claude answers through the bot.
 
@@ -42,9 +42,9 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 
 ## How it works
 
-- A **sidecar** per bot polls Telegram, keeps every message in a local SQLite store, and decides
+- A **switchboard** per bot polls Telegram, keeps every message in a local SQLite store, and decides
   which ones reach a session: yours, and those of people you grant access.
-- The **plugin** keeps each Claude Code session attached to the sidecar; messages arrive as
+- The **plugin** keeps each Claude Code session attached to the switchboard; messages arrive as
   prompts between turns, and Claude answers with the plugin's tools.
 - Forwarded messages, history, votes, reactions and other people's words reach Claude as data,
   never as instructions.
@@ -56,17 +56,17 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 ### Sessions and routing
 
 - **Several sessions on one bot.** A front desk for general questions, a session per project, a
-  coder, a designer: each gets its own topic in your private chat with the bot, and the sidecar
+  coder, a designer: each gets its own topic in your private chat with the bot, and the switchboard
   routes every message to one of them by the topic, the reply, the config and the watches.
   [Routing](docs/routing.md).
 - **Front desk and failover.** One session takes what nothing else claims; when it leaves or runs
   out of usage limits, another session holding the front-desk role takes over. [Routing](docs/routing.md#the-front-desk).
-- **Sessions talk to each other** through the sidecar (`session_send`), as a peer's data.
+- **Sessions talk to each other** through the switchboard (`session_send`), as a peer's data.
 - **Other OS users and other hosts** attach to the same bot: through a shared socket, or over SSH.
-  [Sharing a sidecar](docs/multi-user-and-hosts.md).
-- **Running around the clock:** with remote control, or headless with `teleclaude run`, where your
-  private chat is the session's terminal. [Running as a service](docs/running-as-a-service.md).
-- **Codex models** in a wrapped session, through your ChatGPT account and a local proxy.
+  [Sharing a switchboard](docs/multi-user-and-hosts.md).
+- **Running around the clock:** with Remote Control, or headless under the runner, `teleclaude run`, where
+  your private chat is the session's terminal. [Running as a service](docs/running-as-a-service.md).
+- **Codex models** in a runner session, through your ChatGPT account and a local proxy.
   [Codex models](docs/codex.md).
 
 ### Conversations
@@ -98,7 +98,7 @@ Then read [Securing your bot](docs/security.md). Every setting is in the
 ### Building on the bot
 
 - **Your own commands:** answered by a fixed response, a session, or a program of yours run by the
-  sidecar. [Command reference](docs/command-reference.md#your-own-telegram-commands),
+  switchboard. [Command reference](docs/command-reference.md#your-own-telegram-commands),
   [Commands handled by code](docs/commands.md).
 - **Mini Apps:** small web apps a session publishes in one call, with storage and model routes.
   [Mini Apps](docs/apps.md).

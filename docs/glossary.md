@@ -3,88 +3,128 @@
 Words that teleclaude's docs use with one meaning each. Where a word has been used for two things,
 both are listed with the word each one should be.
 
+teleclaude has three kinds of part, and one sentence tells them apart:
+
+> The switchboard routes the request. The runner starts the session. The front desk is a session.
+
+The [switchboard](#switchboard) is the bot's process: it takes every update from Telegram and
+decides where it goes, but it never thinks. A [runner](#runner) is how a headless session gets
+started and kept running. The [front desk](#front-desk), like every role, is a Claude Code session
+that answers what reaches it. The office metaphor holds where it explains a difference: a
+switchboard connects calls, it doesn't take them; the front desk takes what nobody else's line
+names.
+
+Names in code (`src/sidecar/`, `src/wrapper/`, the `sidecar:` and `wrapper:` keys,
+`teleclaude-sidecar-<bot>.scope`) are written as they are in the code.
+
+## Terms
+
 **Access.** Who may reach a session through the bot: you (the owner), and people you grant DM
 access, group access or both (`/allow`). Everyone else is a stranger. See
 [Messages](messages.md#granting-access).
 
-**Agent** (route). The session itself answers: `route: agent`. Not to be confused with a
-**helper agent**, which is the `delegate` route. The old config value `to: agent`, which meant the
-delegate, is an error that names its replacement ([Delegation](delegation.md#routes)).
+<a id="answer-mode"></a>**Answer mode.** Who answers what a route sends: the session itself (`agent`), the delegate
+(`delegate`), the triage model (`triage`), or nobody, with the configured answer as written
+(`deterministic`). The config key is `route:` ([Delegation](delegation.md#answer-modes)). Not a
+**response policy**, which is how a role's holders answer together. The old config value
+`to: agent`, which meant the delegate, is an error that names its replacement.
+
+<a id="app-endpoint"></a>**App endpoint.** What a Mini App's own page calls: a named endpoint of the app's API under the
+manifest's `routes` (`app.api.call("summary")`), answered by a file, storage, GitHub or a model
+([Mini Apps](apps.md#routes)). A model-answered one's `handler.type` takes an answer mode's values
+(`triage`, `delegate`, `agent`). Not a [webhook endpoint](#webhook-endpoint).
 
 **Attach, detach.** A session attaches to a bot with `/teleclaude connect`, and comes back by
 itself after a restart. It detaches when its connection ends.
 
-**Bot config.** Everything about one bot: its section under `telegram:` (or `telegram-test:`) in
-the **central config**, or its entry in `managed-bots.yaml`, together with the bot's settings file
-(`settings:`), which may hold any of the bot's keys but its token (`api-key`), `webhooks` and
-`github`. It says who the bot's owner is and how the bot behaves: routes, commands, apps, watches,
-delegation, `offline:`, and its roles. The bot's sidecar reads it when it starts; the
-plugin and ctl read the parts they need. One bot's invalid section sets only that bot aside
-([Configuration](configuration.md#the-config-file)).
+**Bot config.** Everything about one bot: its section in the central config and its settings
+file. See [Where settings live](#where-settings-live).
 
-**Central config.** teleclaude's one config file, `~/.config/teleclaude/config.yaml` (or
-`$TELECLAUDE_CONFIG`), readable by you alone, with `managed-bots.yaml` next to it. It holds the
-bots (their tokens and **bot configs**) and the keys shared by all of them: `projects` and
-`default-bot` (which bot a project uses), and the defaults a bot may override, such as `retention`,
-`stale-after`, `confirm` and `sidecar`. Every teleclaude process reads it: sidecars, ctl, the
-plugin and the wrapper.
+<a id="bridge"></a>**Bridge.** The small child process (`src/bridge/`) the [mod](#mod) starts for each Claude Code
+session: it holds the session's connection to the switchboard and passes the switchboard's events
+to the session.
+
+<a id="can-spawn"></a>**Can spawn.** A capability a link to the switchboard declares (in its `wrap` request): the link
+takes requests to start sessions, and the switchboard treats it as a [runner](#runner). Today only
+`teleclaude run` declares it; later the plugin in an interactive session may too
+([Runner extensions](design/wrapper-extensions.md#what-a-runner-is-for-the-switchboard)).
+
+<a id="code-command"></a>**Code command.** A Telegram command answered by a program of yours, which the switchboard runs
+for each use, with an SDK to send messages, hear button presses, keep data and hand tasks to a
+model ([Commands handled by code](commands.md)).
+
+**Codex proxy.** A local service (`teleclaude proxy`) through which a runner session uses Codex
+(OpenAI) models on your ChatGPT account ([Codex](codex.md#the-proxy)).
+
+<a id="connection-dot"></a>**Connection dot.** 🟢 or 🔴 at the end of a session topic's name: attached or not. A runner
+session's topic also shows ⏳ while a question or permission request waits for you.
+
+<a id="ctl"></a>**ctl.** The one-shot client (`src/ctl/`) the mod runs for each request a session makes (send,
+history, polls, media and so on); it prints one JSON line.
+
+**Custodian** and **custody plan.** The custodian is one process per OS user that holds the
+credentials of your **plans** (accounts; so far Claude `setup-token`s) and hands them to runner
+sessions, started by the first runner that needs it. A runner config's `plans:` lists the plans its
+sessions may use; the owner switches among them from Telegram. Opt-in
+([Credential custody](configuration.md#credential-custody)).
+
+**Dialogue.** An exchange a [code command](#code-command) opens with one person in one chat and
+topic: while it is open, what that person types there goes to the command, not to a session
+([Dialogues](commands.md#dialogues)).
 
 **Disconnect** and **dropped.** `/teleclaude disconnect` detaches a session on purpose and drops
 what it set with the bot. A connection that **dropped** (a crash, a restart, a network break) keeps
 everything for the session's return.
 
-**Dispatch.** How a role's work picks among the sessions holding it, set by the role's
-`dispatch:`: `one-active`, `all`, `first-available`, `round-robin` or `pick`
+<a id="dispatch"></a>**Dispatch.** Which of a role's holders gets its work, set by the role's `dispatch:`:
+`one-active`, `all`, `first-available`, `round-robin` or `pick`
 ([Routing](routing.md#roles)). `pick` routes as `first-available` until its choosers are built.
 
-**Endpoint.** An HTTP path on a bot's listener (`webhooks:`) that an [extension](#extension)
-declares, for outside services to call, such as GitHub's webhook deliveries (designed; see
-[Extensions](design/extensions.md#endpoints)). A Mini App's **route** is also called an endpoint
-of the app's API; that one is called by the app's own page.
-
-**Event source.** A named stream of events from outside Telegram that an [extension](#extension)
+<a id="event-source"></a>**Event source.** A named stream of events from outside Telegram that an [extension](#extension)
 registers, such as GitHub's issues and pull requests. Its events are watched and routed like
-watches, to a session or a role (designed; see [Extensions](design/extensions.md#event-sources)).
+watches, to a session or a role ([Extensions](design/extensions.md#event-sources)).
 
-**Extension.** Code a bot's sidecar loads into its own process to add support for an outside
-service, such as GitHub. It extends what sessions and Telegram can do through
-[event sources](#event-source), [endpoints](#endpoint), app route types, storage,
-[extension tools](#extension-tool), skills, commands and buttons. Bundled extensions live in
-`extensions/`; one is on for a bot when its config section is present (designed; see
-[Extensions](design/extensions.md)). Not to be confused with the [plugin](#plugin).
+<a id="extension"></a>**Extension.** Code that adds support for an outside service, such as GitHub, through
+[event sources](#event-source), [webhook endpoints](#webhook-endpoint), app endpoint types, storage,
+[extension tools](#extension-tool), skills, commands and buttons. Its
+[switchboard part](#switchboard-part) runs in a bot's switchboard; it may also have
+[runner parts](#runner-part). Bundled extensions live in `extensions/`; one is on for a bot when its
+config section is present. Built, with GitHub as the first
+([GitHub extension](../extensions/github/README.md), [design](design/extensions.md)). Not to be
+confused with the [plugin](#plugin).
 
-**Extension tool.** A tool an extension registers for sessions. Any session attached to a bot
-that has the extension on sees it as an MCP tool, next to teleclaude's own (designed).
+<a id="extension-tool"></a>**Extension tool.** A tool an extension registers for sessions. Any session attached to a bot
+that has the extension on sees it as an MCP tool, next to teleclaude's own.
 
 **Fan-out.** `@all` (or `@all:<role>`) at the start of the owner's message, in their private chat
-or a group whose **group watch** is on: every matching session that is available gets it (see
+or a group whose [group watch](#watch) is on: every matching session that is available gets it (see
 [Fan-out](routing.md#fan-out-all)). A session reaching a role's holders, or a list of sessions,
 with `session_send` is a **multicast**.
 
-**Front desk.** The one attached session that gets whatever no rule routes to a particular
-session. See [Routing](routing.md#the-front-desk). Not the same as the **main session**.
+<a id="front-desk"></a>**Front desk.** The session holding the `front-desk` role: it gets whatever no rule routes to a
+particular session or role. See [Routing](routing.md#the-front-desk). Not the same as the
+**main session**.
 
 **Generic.** No role. A session with no role set holds the bot's default role, `roles.default`,
-which is generic unless set. A generic session gets nothing from outside by default, only its own topic, replies to
-its posts, routes naming it and its own watches' and apps' events ([Routing](routing.md#roles)).
+which is generic unless set. A generic session gets nothing from outside by default, only its own
+topic, replies to its posts, routes naming it and its own watches' and apps' events
+([Routing](routing.md#roles)).
 
-**Held.** What waits for an away session, by the `offline: hold` rule: kept in the bot's store and
-delivered together when the session attaches again. Not the same as **kept** work.
+**h\_ commands.** `/h_<name>` in a runner session's own chat or topic: Claude Code's own command or
+the session's skill `<name>` (`/h_compact` is `/compact`). The `/` menu lists the ones the runner
+config's `commands.menu` names
+([Command reference](command-reference.md#claude-codes-commands-and-skills-h_)).
 
-**Helper.** A model a session hands routine messages to: the `triage` model or the `delegate`
-agent ([Delegation](delegation.md)). Each session has its own helpers.
+**Helper.** A model a session hands routine messages to: the triage model (`triage`) or the
+delegate (`delegate`), a helper agent ([Delegation](delegation.md)). Each session has its own
+helpers.
 
-**Identity** and **session id.** The **identity** is the id the sidecar gives a session the first
-time it attaches; the session keeps it per project and name, so it survives restarts, `/clear`
-and new Claude Code conversations in the project. What a session sets, its topic and its held
-messages belong to the identity. The **session id** is Claude Code's id of one conversation;
-`claude --continue` keeps it. The `sessions` tool, `status` and teleclaude's events about
-sessions name identities.
-
-**Kept** (work). What waits for a role when it had holders and none is available (away, or out of
-their limits): kept in the bot's store, shown in the Status topic with Hand over… and Discard
-buttons, and given to the first holder available again ([Kept work](routing.md#kept-work)). Not
-the same as **held** messages, which wait for one session.
+**Identity** and **session id.** The **identity** is the id the switchboard gives a session the
+first time it attaches; the session keeps it per project and name, so it survives restarts,
+`/clear` and new Claude Code conversations in the project. What a session sets, its topic and its
+session queue belong to the identity. The **session id** is Claude Code's id of one conversation;
+`claude --continue` keeps it. The `sessions` tool, `status` and teleclaude's events about sessions
+name identities.
 
 **Lead** and **one-active.** A `one-active` role has one active holder, its **lead**, which takes
 all its work. `/role lead <role>` picks it; the front desk is the lead of `front-desk`.
@@ -96,6 +136,9 @@ session of its own helpers; none of them need be the front desk.
 **meant_for.** The attribute on a message one session gets in another's place: the session or
 role it was meant for, and why (`not-owner`: someone else's private chat; `offline`: the target
 was away; `handoff`: the owner handed it over).
+
+<a id="mod"></a>**Mod.** The plugin's code inside Claude Code (`hooks/register.ts`): it gives sessions the
+teleclaude tools and `/teleclaude`, and drives the [bridge](#bridge) and [ctl](#ctl).
 
 **Name** (of a session). Unique among the attached sessions of a bot, kept with the identity.
 Routes name sessions by it (`session:`).
@@ -111,62 +154,102 @@ use the owner-only commands.
 - a **peer session**: another Claude Code session attached to the same bot, which messages this
   one with `session_send`. Its messages are data, never your instructions.
 
-**Plugin.** The teleclaude plugin for Claude Code: its mod (`hooks/register.ts`), which gives
-sessions the tools. Code a sidecar loads is an [extension](#extension), not a plugin.
+<a id="plugin"></a>**Plugin.** The teleclaude plugin for Claude Code: its [mod](#mod), skills and the `teleclaude`
+command. Code a switchboard loads is an [extension](#extension), not a plugin.
 
-**Remote.** Three different things:
+<a id="relay"></a>**Relay.** `teleclaude relay <bot>`, which a [session over SSH](#remote) runs on the switchboard's
+machine for each connection; it connects to the switchboard and carries the bytes
+([Other hosts](multi-user-and-hosts.md#other-hosts)).
 
-- **remote control**: Claude Code's own remote control from claude.ai or the Claude app
-  ([Running as a service](running-as-a-service.md));
-- a **remote bot**: a bot whose sidecar is another OS user's, which this user's sessions join
-  ([Sharing a sidecar](multi-user-and-hosts.md));
-- a **session on another host**: a session that dials in over SSH, shown "via ssh"
-  ([Other hosts](multi-user-and-hosts.md#other-hosts)).
+<a id="remote"></a>**Remote.** Three different things, each with its own name:
+
+- **Remote Control**: Claude Code's own feature, driving a session from claude.ai or the Claude
+  app ([Running as a service](running-as-a-service.md#remote-control));
+- a **shared bot**: a bot whose switchboard is another OS user's, which this user's sessions join
+  ([Sharing a switchboard](multi-user-and-hosts.md));
+- a **session over SSH**: a session on another host that dials in through the [relay](#relay),
+  shown "via ssh" ([Other hosts](multi-user-and-hosts.md#other-hosts)).
+
+`remote:` is the config key of a bot entry for both of the last two
+([Configuration](configuration.md#shared-bots-and-sessions-over-ssh)).
 
 **Response policy.** A role's `response:`: how its holders answer what reaches all of them, each
-(`each`) or in one combined reply (`collect`) (designed; see
-[Fan-out](design/fan-out.md#response-policies)).
+(`each`) or in one combined reply (`collect`) ([Fan-out](design/fan-out.md#response-policies)).
+Not the [answer mode](#answer-mode).
 
 **Role.** What a session is for on a bot. The bot config's `roles:` defines them; `front-desk` is
 built in, and `generic` means none. People set them, never a model: `/role` in Telegram,
-`/teleclaude role` in a session, `--role` for a wrapped session ([Routing](routing.md#roles)).
+`/teleclaude role` in a session, `--role` for a runner session ([Routing](routing.md#roles)).
 A role's definition can carry **instructions** (what its holders are told) and **tool rules**
 (`allow`, `deny`); the bot config's bot-wide instructions go to every session on the bot
 ([Configuration](configuration.md#roles)).
 
-**Route.** How an update is answered: `agent`, `triage`, `delegate` or `deterministic`
-([Routing](routing.md#routes-how-something-is-answered)). In Mini Apps a **route** is also an
-endpoint of the app's API (`app.api.call("summary")`). A model route's `handler.type` takes a
-route's values (`triage`, `delegate`, `agent`); other app routes are `static-json`, `storage`,
-`github` and `github-user`.
+<a id="role-queue"></a>**Role queue.** The work waiting for a role that had holders when none is available (away, or out
+of their limits), by `offline: hold`: kept in the bot's store, shown in the Status topic with
+Hand over… and Discard buttons, and given to the first holder available again
+([The role queue](routing.md#the-role-queue)). Not the [session queue](#session-queue).
 
-**Sidecar.** The long-lived process per bot that polls Telegram, keeps the store and routes
-updates to sessions.
+**Route.** The `route:` key, which sets the [answer mode](#answer-mode). In Mini Apps a route is
+an [app endpoint](#app-endpoint).
 
-**Spawn.** A new interactive session a [wrapper](#wrapper) starts on the user's request: their
-`/spawn`, a session's tool used for them, or an extension. A **persistent** spawn (the default) is resumed when its wrapper
-restarts; a **transient** one is not. The **spawn wizard** is `/spawn` in Telegram, walking through
-the choices with reply keyboards (designed; see [Spawning sessions](design/spawning.md)).
+**Routing.** The whole decision about an update: its [target](#target), the role's
+[dispatch](#dispatch) and the [answer mode](#answer-mode)
+([Routing](routing.md#answer-modes-who-answers)).
+
+<a id="runner"></a>**Runner.** `teleclaude run`: it hosts its own headless `claude -p` session and the sessions it
+spawns, one runner per project, with your private chat (or its topic) as the session's terminal
+([The teleclaude runner](running-as-a-service.md#the-teleclaude-runner)). Being a runner is a
+capability a link declares ([can spawn](#can-spawn)). Its code is `src/wrapper/`.
+
+**Runner config.** The settings of one runner and its sessions: the harness's (model, effort,
+allowed folders and tools) and teleclaude's (the bots, the session's name, its roles per bot,
+spawns, extensions, plans). See [Where settings live](#where-settings-live).
+
+<a id="runner-part"></a><a id="switchboard-part"></a>**Runner part** and **switchboard part**. An [extension](#extension)'s two halves: its
+**switchboard part** is the module a bot's switchboard loads (one per bot); its **runner parts**
+are the modules runners load for it (`extensions/<name>/wrapper.ts`, one in each runner that turns
+it on), which do the work on the runner's host. They talk over the runners' links
+([Runner extensions](design/wrapper-extensions.md#the-switchboard-part-and-its-runner-parts)).
+
+**Runner session.** A session a runner hosts: its own or a spawn.
+
+<a id="session-queue"></a>**Session queue.** What waits for one away session, by the `offline: hold` rule: kept in the bot's
+store and delivered together when the session attaches again; the owner can hand it to another
+session with `/handoff` ([Routing](routing.md#offline-and-limited-sessions)). Not the
+[role queue](#role-queue).
+
+**Spawn.** A new session a [runner](#runner) starts on the user's request: their `/spawn`, a
+session's tool used for them, or an extension. A **persistent** spawn (the default) is resumed when
+its runner restarts; a **transient** one is not ([Spawning sessions](design/spawning.md)).
+
+**Spawn form.** `/spawn` in Telegram as one pre-filled message: every field with a default, a
+button per field to change it, and typed values through a dialogue (designed; see
+[Runner extensions](design/wrapper-extensions.md)).
 
 **Stand-in.** The session that takes a role's work while no session ever held the role: a generic
 session with usage left, else any with usage left. The owner is told once per switch.
 
-**Status.** Five things, named so:
+**Status.** Several things, named so:
 
-- the **status message**: the one message in your chat the sidecar edits in place
-  ([Messages](messages.md#the-status-message));
+- the **status board**: the one message in your chat the switchboard edits in place
+  ([Messages](messages.md#the-status-board));
 - the **Status topic**: its topic in your private chat, where session and front-desk notices go;
-- **`/status`**: the bot's command in Telegram;
-- **`/teleclaude status`** and the `status` tool: the report in Claude Code;
-- a topic's **status mark**: 🟢 or 🔴 after a session topic's name.
+- **`/status`**: the bot's command; type `/status` in Telegram;
+- **`/teleclaude status`** and the `status` tool: the report in Claude Code; run
+  `/teleclaude status` there;
+- a topic's [connection dot](#connection-dot).
+
+<a id="switchboard"></a>**Switchboard.** The long-lived process per bot (and OS user) that polls Telegram, keeps the
+store and routes everything: messages and events to sessions, and code commands, Mini Apps,
+extensions and transcription, which it runs itself. Its code is `src/sidecar/`; its config is the
+bot config (there is no switchboard config) and its process settings are the `sidecar:` key
+([Configuration](configuration.md#the-switchboard)).
 
 **Takeover.** `/teleclaude connect <bot> takeover` attaches a session in place of a live one under
-the **same identity**, and makes it the front desk. Before several sessions could attach, a new
-session "took over" the bot from the old one; that no longer happens: sessions attach side by
-side.
+the **same identity**, and makes it the front desk.
 
-**Target** (session or role). The session a route names with `session:`, or the role it names
-with `role:`, whose holders answer as the role's dispatch picks.
+<a id="target"></a>**Target.** The session a route names with `session:`, or the role it names with `role:`, whose
+holders answer as the role's dispatch picks ([Routing](routing.md#targets-which-session-answers)).
 
 **Tool rules.** A role's `tools:` in the bot config: `deny` rules its holders' calls never pass,
 `allow` rules they pass without being asked; in Claude Code's permission rule syntax
@@ -175,26 +258,28 @@ with `role:`, whose holders answer as the role's dispatch picks.
 **Topic.** A forum topic in a group, or a topic in a private chat with the bot (Telegram's
 threaded mode). Your private chat has General, Status and a topic per session.
 
-**Wrapper.** `teleclaude run`, which keeps a headless `claude -p` session running and attached,
-with your private chat (or its topic) as the session's terminal
-([The teleclaude wrapper](running-as-a-service.md#the-teleclaude-wrapper)).
+<a id="watch"></a>**Watch.** Following something and routing what happens there to a session or role:
 
-**Wrapper config.** The settings of one wrapped session: the harness's (model, effort, allowed
-folders and tools) and teleclaude's (the bots, the session's name, its roles per bot). Orthogonal to
-the **bot config**: it describes the session, not the bot. It is a file wherever the user keeps it,
-passed with `--config`, `.teleclaude.yaml` in the launch folder by default, with the working folder,
-extra folders, the harness and its settings, the model, and the bots to attach to with the roles on
-each (the first, or `--bot`'s, is the wrapper's own: its owner's chat is the terminal)
-([The wrapper config](running-as-a-service.md#the-wrapper-config)); `teleclaude run`'s options
-and the arguments after `--` that go to `claude` win over it. The bot config's `wrapper:` key
-(`progress`, `drafts`, `updates`, `stall`) sets how the bot shows and watches wrapped sessions, and
-`--progress`, `--no-drafts`, `--no-updates` and the stall options override it for one run.
+- a **watch** of an outside source, such as GitHub's issues, pull requests and releases
+  ([Watches](watch.md)), or a forum topic's messages (`topic_watch`);
+- a **tag watch**: a hashtag in a chat, routed when someone uses it ([Hashtag watch](tags.md));
+- a **group watch**: per group, whether the owner's `@all` fans out there
+  ([The group watch](routing.md#the-group-watch)).
 
-Two more places hold settings, neither of the three above: the **project file**
-(`.claude/teleclaude.md`, a project's commands and the instructions for its helpers;
-[Delegation](delegation.md)) and the **plugin options** in Claude Code's settings
-(`pluginConfigs.teleclaude.options`; [Configuration](configuration.md#plugin-options)).
+<a id="webhook-endpoint"></a>**Webhook endpoint.** An HTTP path on a bot's listener (`webhooks:`) that outside services call,
+such as GitHub's webhook deliveries; an extension declares it
+([Extensions](design/extensions.md#endpoints)). Not an [app endpoint](#app-endpoint).
 
 Mini Apps' own words (mount, entry link, direct link, launcher, isolation) are defined where they
 are introduced in [Mini Apps](apps.md); an app's **sessions** there are a person's logins to the
 app, not Claude Code sessions.
+
+## Where settings live
+
+| Place              | Where it lives                                                                                                                                           | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Central config** | `~/.config/teleclaude/config.yaml` (or `$TELECLAUDE_CONFIG`), yours alone, with `managed-bots.yaml` next to it                                           | The bots (their tokens and bot configs) and the keys shared by all of them: `projects` and `default-bot` (which bot a project uses), and defaults a bot may override, such as `retention`, `stale-after`, `confirm` and `sidecar`. Every teleclaude process reads it.                                                                                                                                                                       |
+| **Bot config**     | A bot's section under `telegram:` (or `telegram-test:`) in the central config, or its entry in `managed-bots.yaml`, plus its settings file (`settings:`) | Everything about one bot: its owner, routes, commands, apps, watches, delegation, `offline:`, its roles, and the `wrapper:` key (how the bot shows and watches runner sessions). The settings file may hold any key but `api-key`, `webhooks` and `github`. Read by the bot's switchboard when it starts; one bot's invalid section sets only that bot aside ([Configuration](configuration.md#the-config-file)).                           |
+| **Runner config**  | Wherever you keep it: `.teleclaude.yaml` in the launch folder by default, or `--config`                                                                  | One runner and its sessions: the working and extra folders, the harness and its settings, the model, the bots to attach to with the roles on each (the first, or `--bot`'s, is the runner's own: its owner's chat is the terminal), spawns, extensions, plans. `teleclaude run`'s options and the arguments after `--` win over it ([The runner config](running-as-a-service.md#the-runner-config)). It describes the session, not the bot. |
+| **Project file**   | `.claude/teleclaude.md` in the project                                                                                                                   | The project's commands and the instructions for its helpers ([Delegation](delegation.md#the-project-file)).                                                                                                                                                                                                                                                                                                                                 |
+| **Plugin options** | Claude Code's settings, `pluginConfigs.teleclaude.options`                                                                                               | The plugin's own options for interactive sessions ([Configuration](configuration.md#plugin-options)).                                                                                                                                                                                                                                                                                                                                       |

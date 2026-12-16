@@ -17,7 +17,7 @@ Every request that puts something in Telegram (`send`, `reply`, `edit`, `forward
 since the previous metered request, per model, as input, output, cache-read and cache-write
 tokens. The pool is emptied when the meter goes out, so several messages in one turn add up to
 the turn's usage and nothing is counted twice. What a turn spends after its last message (its
-closing words, say) goes to the sidecar on its own at the end of the turn, without a message.
+closing words, say) goes to the switchboard on its own at the end of the turn, without a message.
 
 A turn is metered to the bot it sent through, else to the bot whose message started it. A turn
 that never touched Telegram (you typing in the terminal) is not metered. Triage's tokens for a
@@ -25,7 +25,7 @@ message it passed on are reported when it hands the message over.
 
 ## Where it goes
 
-The sidecar checks each meter (a known route, at most 16 models, whole token counts) and:
+The switchboard checks each meter (a known route, at most 16 models, whole token counts) and:
 
 - adds it to a **daily roll-up** in the bot's store: one row per UTC day, session, model and
   route, with the tokens and the number of metered messages (each message counted once, under the
@@ -82,7 +82,7 @@ With traces on, the `ipc <type>` span of a metered request carries `gen_ai.provi
 ## Gaps
 
 - Tokens in flight are lost when the plugin reloads (Claude Code restarts) or when a request
-  cannot reach the sidecar and the session ends before the next one.
+  cannot reach the switchboard and the session ends before the next one.
 - Work in a turn that neither a Telegram message started nor sent anything to Telegram is not
   counted, even when it was about an earlier Telegram conversation.
 - A background subagent's steps that land between turns are counted with the next message or turn

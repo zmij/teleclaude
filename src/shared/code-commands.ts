@@ -230,7 +230,7 @@ export const WIRE_CALLS = [
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 
-/** Who answers a push, in the shared route vocabulary (docs/delegation.md#routes). */
+/** Who answers a push, in the shared route vocabulary (docs/delegation.md#answer-modes). */
 export type PushTarget = "triage" | "delegate" | "agent";
 export const PUSH_TARGETS: readonly PushTarget[] = ["triage", "delegate", "agent"];
 

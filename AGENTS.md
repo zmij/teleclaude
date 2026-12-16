@@ -7,14 +7,14 @@ skill, [`skills/telegram/SKILL.md`](skills/telegram/SKILL.md); keep it in step w
 
 ## Project
 
-**teleclaude** is a plugin for the Claude Code harness with a sidecar Telegram bot that
-talks to one of the running Claude sessions, so a user can drive that session from Telegram.
+**teleclaude** is a plugin for the Claude Code harness with a per-bot Telegram switchboard
+that routes messages to the running Claude sessions, so a user can drive that session from Telegram.
 
 The design is documented in [`docs/design/`](docs/design/), one document per area (multi-session,
-the headless wrapper, roles, spawning, credential custody, extensions and so on); read the ones
+the runner, roles, spawning, credential custody, extensions and so on); read the ones
 your change touches before changing the architecture.
 [Issue #2](https://github.com/zmij/teleclaude/issues/2) holds the original brief. In short: a Claude Code mod spawns a per-session `bridge`, which connects over a
-Unix socket to a per-bot `sidecar` that polls Telegram and keeps a SQLite store; one-shot `ctl`
+Unix socket to a per-bot switchboard (`src/sidecar/`) that polls Telegram and keeps a SQLite store; one-shot `ctl`
 processes carry every other request (attach, send, history, polls, media, reactions, transcription
 and so on).
 
@@ -44,24 +44,24 @@ and report the real results.
 
 ## Layout
 
-- `src/sidecar/` — the shared, long-lived Telegram sidecar (one per bot per OS user): routing
+- `src/sidecar/` — the shared, long-lived Telegram switchboard (one per bot per OS user): routing
   (`routing.ts`), the store (`store.ts`), the Telegram adapter (`telegram.ts`), the IPC server
   (`server.ts`) and the wiring (`app.ts`), plus feature modules (polls, media, reactions,
   transcription).
-- `src/bridge/` — per-session child spawned by the mod; streams sidecar events to stdout.
+- `src/bridge/` — per-session child spawned by the mod; streams switchboard events to stdout.
 - `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
-- `src/wrapper/` — the headless wrapper, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
+- `src/wrapper/` — the runner, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
   (`bin/teleclaude`, which Claude Code puts on `PATH` in sessions; `/teleclaude install-cli` writes
   a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`. It also
   installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
   `docs/codex.md`.
 - `src/custodian/` — the custodian of an OS user's plans (credential custody), run as
-  `teleclaude custodian run` from the wrapper's bundle and started on demand by the wrapper
+  `teleclaude custodian run` from the runner's bundle and started on demand by the runner
   (`src/wrapper/custody.ts`); see `docs/design/credential-custody.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
-- `src/wrapper-sdk/` — the SDK of extensions' wrapper parts (`extensions/<name>/wrapper.ts`,
-  bundled into the wrapper through `src/wrapper/parts.ts`); see `docs/design/wrapper-extensions.md`.
+- `src/wrapper-sdk/` — the SDK of extensions' runner parts (`extensions/<name>/wrapper.ts`,
+  bundled into the runner through `src/wrapper/parts.ts`); see `docs/design/wrapper-extensions.md`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,
   the managed transcription environment).
 - `test/` — integration tests spanning several modules.
@@ -93,11 +93,11 @@ The design documents are in `docs/design/`.
   new request that acts for the owner goes in `OWNER_ONLY_REQUESTS` (trusted users,
   `share.trusted`, pass those; untrusted ones also never take the front desk by themselves); one
   that names a file is checked there by `src/sidecar/peer-paths.ts` (the user may read it by mode
-  bits, and so may the sidecar) or takes its contents (`upload`, `download` with `contents`); the
-  sidecar never writes into another user's folders, for trusted users too. Sessions on other hosts come through `teleclaude relay`
+  bits, and so may the switchboard) or takes its contents (`upload`, `download` with `contents`); the
+  switchboard never writes into another user's folders, for trusted users too. Sessions on other hosts come through `teleclaude relay`
   over ssh and name their user with `auth-remote` (handled in `#gate`); they are that user, as
   if local, but name no paths: files go as contents (`target.bot.remote.ssh` in ctl). Their
-  clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the sidecar.
+  clients (`connectToBot` in `src/shared/sidecar.ts`) never start, restart or upgrade the switchboard.
 - **The store:** one SQLite database per bot (`node:sqlite`, no native dependency). Its schema is
   a **baseline** (`src/sidecar/store-baseline.ts`: the whole schema at `BASELINE_VERSION`) plus
   the migration steps after it, in `MessageStore.open` (`src/sidecar/store.ts`). A new database is

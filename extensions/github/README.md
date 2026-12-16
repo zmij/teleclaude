@@ -1,6 +1,6 @@
 # The GitHub extension
 
-teleclaude's GitHub support, as an extension of the sidecar ([the design of
+teleclaude's GitHub support, as an extension of the switchboard ([the design of
 extensions](../../docs/design/extensions.md)): repository watches, the webhook endpoint
 `<base-path>/webhooks/github`, the `github` and `github-user` app route types, the Approve button,
 and GitHub access for sessions.
@@ -43,16 +43,16 @@ as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs
   Its answer carries the token as data too, which `teleclaude git-credential`, `teleclaude
   github-token` and `ctl github-token` read. It is there whenever the bot has `extensions.github`.
 
-## The wrapper part
+## The runner part
 
-`wrapper.ts` is the extension's wrapper part ([Wrapper extensions](../../docs/design/wrapper-extensions.md)):
-bundled into the wrapper, not the sidecar, and on when a wrapper config has `extensions.github`
-(`repo`, `checkout`, `branch`, `bot`; that section is the wrapper config's, not the bot config's).
+`wrapper.ts` is the extension's runner part ([Runner extensions](../../docs/design/wrapper-extensions.md)):
+bundled into the runner, not the switchboard, and on when a runner config has `extensions.github`
+(`repo`, `checkout`, `branch`, `bot`; that section is the runner config's, not the bot config's).
 It offers the "worktree" folder kind for spawned sessions (`worktrees.ts`: ongoing work, an issue
 or a pull request by number, a new branch, an existing worktree), and judges root folders the
-wrapper made that are Git work trees of their own, at cleanup. It imports none of the head's
-modules: Git only (`git.ts`, through `execFile`), as the wrapper's user. The guide is
-[Wrapper extensions](../../docs/running-as-a-service.md#wrapper-extensions).
+runner made that are Git work trees of their own, at cleanup. It imports none of the switchboard part's
+modules: Git only (`git.ts`, through `execFile`), as the runner's user. The guide is
+[Runner extensions](../../docs/running-as-a-service.md#runner-extensions).
 
 ## Apps and identity
 
@@ -86,7 +86,7 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
 The extension creates an App through GitHub's
 [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
 (built: `app-manifest.ts`, `app-create.ts`, `config-edit.ts`, `app-commands.ts`). The whole flow
-runs in the extension, in the sidecar, with no session and no model in the loop:
+runs in the extension, in the switchboard, with no session and no model in the loop:
 
 1. The extension builds the App's manifest: its name, the permissions of the presets asked for,
    the webhook (URL and events) when the bot's listener has a public URL, the redirect back to
@@ -106,7 +106,7 @@ runs in the extension, in the sidecar, with no session and no model in the loop:
    the App's webhook secret becomes `webhooks.github.secret-file`.
 6. It tells the owner in Telegram: the App's name, id and key path, the install button
    (`https://github.com/apps/<slug>/installations/new`), the bot's `repos` to install it on, and
-   those a private App can't be installed on (another account's). The sidecar must restart to load
+   those a private App can't be installed on (another account's). The switchboard must restart to load
    the new App.
 
 The secrets never reach a log, a reply, the store or a session: the tool, the command and the CLI
@@ -123,7 +123,7 @@ say only the App's name, id, key path and install link.
 - **manual**, when nothing can reach teleclaude back (a headless or remote teleclaude, and the
   owner's browser elsewhere): the bot sends the owner the form as a file. The owner creates the App,
   generates a private key on its GitHub page and sends the `.pem` to the bot in their private
-  chat, with the App's ID as the caption. The sidecar takes that document before anything else
+  chat, with the App's ID as the caption. The switchboard takes that document before anything else
   sees it: it deletes the owner's message from Telegram at once, never stores it, never passes it
   to a session, reads it through a private temporary folder, and checks it with GitHub (`GET /app`
   with a JWT the key signs). **This is the poor way**: the key travels through Telegram's servers.
@@ -144,7 +144,7 @@ the App's permissions allow them. The App is private (`public: false`).
 
 - Telegram, in the owner's private chat: `/github_app <name> [preset ...] [org:<org>]
   [mode:exposed|local|manual] [apps:<id>,...]`.
-- A session: the `github_app_create` tool, only for the owner's own sessions (the sidecar's own
+- A session: the `github_app_create` tool, only for the owner's own sessions (the switchboard's own
   OS user, or one in `share.trusted`); with `flow`, it tells where a started flow is.
 - The CLI: `teleclaude github-app create --name=<name> [--bot=<bot>] [--preset=a,b] [--org=<org>]
   [--mode=<mode>] [--sign-in-apps=<ids>]`, run in the owner's session; it follows the flow until
@@ -161,7 +161,7 @@ writes only `managed-bots.yaml`). It goes carefully:
 - the file is edited as a YAML document (the `yaml` library), so its comments and layout stay;
 - an App whose name the bot already has is refused, before anything is created on GitHub and again
   when writing;
-- the new text is checked as the sidecar would load it (the bot's section, and its GitHub section
+- the new text is checked as the switchboard would load it (the bot's section, and its GitHub section
   as the extension parses it) before anything is written;
 - a backup, `config.yaml.bak-<YYYYMMDD-HHMMSS>` (mode 600, never replacing one), is written first;
 - the new file goes in through a private temporary file and a rename, keeping the file's mode;
@@ -169,7 +169,7 @@ writes only `managed-bots.yaml`). It goes carefully:
 
 The App goes where the bot's GitHub access is: `extensions.github`, or the older bot-level
 `github:` when the section still has it. A bot from `managed-bots.yaml` is refused: add the App by
-hand there. There is no reload: restart the sidecar.
+hand there. There is no reload: restart the switchboard.
 
 ### Whom sessions act as
 

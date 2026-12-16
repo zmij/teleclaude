@@ -218,7 +218,7 @@ once, in BotFather:
    App**.
 2. Set the URL to the launcher, `<public-url>/_tc/launch`, such as
    `https://example.com/tlc/_tc/launch`. Fullscreen is fine.
-3. In the bot's settings, under `apps:`, add `direct-link: main-app`, then restart the sidecar.
+3. In the bot's settings, under `apps:`, add `direct-link: main-app`, then restart the switchboard.
 
 That's all. **Every app goes through this one main Mini App**: links are
 `t.me/<bot>?startapp=<app>`, and new apps never need BotFather again. Opened with no app (from the

@@ -1,6 +1,6 @@
 # Messages, access and history
 
-The sidecar stores every message the bot receives and decides which ones reach a Claude session.
+The switchboard stores every message the bot receives and decides which ones reach a Claude session.
 This guide covers who may reach one, forwarded messages, history and access. With several sessions
 attached, which session gets a message is explained in [Routing](routing.md).
 
@@ -55,16 +55,16 @@ replied to sees it is meant. In a private chat it is, when other messages came i
 holds for `send`, `send_media`, `poll` and `widget_create`.
 
 - **The default (groups, forum topics included):** a post replies to the latest message the
-  sidecar handed to that session in the same chat and thread, while that message is the one being
+  switchboard handed to that session in the same chat and thread, while that message is the one being
   answered: it came within the last 10 minutes, and the session has not posted there since. So the
   first post after a message replies to it and later ones don't; a post to another chat or thread,
   or to one where nothing was handed to the session, is a plain message.
 - **Private chats** (yours, a session's topic in yours, and other people's) follow the same rule,
   but reply only when the conversation interleaved: the bot's store holds another message of that
   chat and thread newer than the one being answered, from anyone (the person, the bot itself,
-  another session or the wrapper). An answer that follows its message directly stays a plain
+  another session or the runner). An answer that follows its message directly stays a plain
   message, where it is clear what it answers.
-- Posts the headless wrapper makes by itself (queue and status notices, and the session text it
+- Posts the runner makes by itself (queue and status notices, and the session text it
   relays) never reply by default and leave the default to the session's answer.
 - **`reply_to`** on those tools changes it, in any chat: a message id of the target chat replies to that
   message (anyone's, a peer bot's too; in a forum the post goes in the topic it is sent to);
@@ -97,22 +97,22 @@ fixing…") instead of only "typing…". Claude's answer replaces the draft.
   answer. If the turn ends without an answer, or you interrupt it, the draft disappears by itself
   about 30 seconds later.
 - **Nothing is stored:** drafts are not kept in history; the answer is.
-- **Under `teleclaude run`** the wrapper streams the session's answers as drafts in your chat
+- **Under `teleclaude run`** the runner streams the session's answers as drafts in your chat
   whatever `stream-drafts` says, with a Stop button that interrupts the turn (see
-  [Running as a service](running-as-a-service.md#the-teleclaude-wrapper)).
+  [Running as a service](running-as-a-service.md#the-teleclaude-runner)).
 - **Mind what it shows:** working text can contain file paths, code and command names. Turn it
   on only for bots whose private chats are yours (or people you'd show your terminal to).
-- The setting is read when the sidecar starts: after changing it, restart the sidecar
+- The setting is read when the switchboard starts: after changing it, restart the switchboard
   (`/teleclaude restart`); the session picks it up when it reconnects.
 
 ## The bot's own notices
 
-### The status message
+### The status board
 
-Each bot keeps **one status message** in your private chat and edits it whenever something changes,
-instead of sending a message per event. It shows:
+Each bot keeps **one status board** in your private chat: a message it edits whenever something
+changes, instead of sending a message per event. It shows:
 
-- the sidecar's build and when it started;
+- the switchboard's build and when it started;
 - whether it polls Telegram;
 - the connected session and since when, with its delegation mode;
 - voice transcription;
@@ -121,18 +121,18 @@ instead of sending a message per event. It shows:
   end of each [alert](observability.md#alerts).
 
 Edits never notify, so a release no longer leaves a trail of messages per bot. The message is sent
-once, silently, and kept past the bot's retention, so a restarted sidecar finds it and carries on
+once, silently, and kept past the bot's retention, so a restarted switchboard finds it and carries on
 editing it. If Telegram won't edit it any more (you deleted it, or it is too old), a new one is
 sent silently. `/status` refreshes it.
 
-The status message is pinned (silently) in your chat, so it stays at the top. A message that was
+The status board is pinned (silently) in your chat, so it stays at the top. A message that was
 there before pinning was turned on gets pinned at the next update. When a new one replaces it, the
-old pin is dropped. If Telegram refuses the pin, the sidecar logs it once and stops trying until it
+old pin is dropped. If Telegram refuses the pin, the switchboard logs it once and stops trying until it
 restarts. `pin: false` leaves it unpinned.
 
 A session that disconnects (its connection dropped, not a deliberate detach) and doesn't come back
 within 10 minutes gets one silent line of its own, so a dead session is still noticed. The same
-goes for a session that was connected when the sidecar restarted and doesn't reconnect.
+goes for a session that was connected when the switchboard restarted and doesn't reconnect.
 
 ```yaml
 telegram:
@@ -146,8 +146,8 @@ telegram:
 
 ### Per-event notices
 
-With the status message off, the sidecar tells you, in your private chat, when a session attaches ("Attached to …", or
-"(reconnected)" after a restart), detaches, disconnects, and when the sidecar restarts on request;
+With the status board off, the switchboard tells you, in your private chat, when a session attaches ("Attached to …", or
+"(reconnected)" after a restart), detaches, disconnects, and when the switchboard restarts on request;
 it also notes an offline backlog in the chat it came from (see below). These go **silently** by
 default: they are housekeeping you caused or can do nothing about, and a restart alone used to buzz
 once for "Restarting" and again for every session that reattached. Set `quiet-notices: false` on
@@ -156,12 +156,12 @@ the bot to hear them again.
 These keep their sound, whatever the setting: an admin action waiting for your confirmation, an
 admin action that failed, someone else adding the bot to a group, and every direct answer to a
 person (no session attached, the refusal to strangers, setup mode, command answers and button
-replies). So do [alerts](observability.md#alerts) about the sidecar being in trouble; the "back to
+replies). So do [alerts](observability.md#alerts) about the switchboard being in trouble; the "back to
 normal" message after one follows `quiet-notices`.
 
 ## Messages that arrive late
 
-Telegram keeps a bot's updates for up to 24 hours while nothing is polling, so when a sidecar
+Telegram keeps a bot's updates for up to 24 hours while nothing is polling, so when a switchboard
 starts after a while offline it can receive a backlog: requests sent hours ago. Acting on them as
 if they were new would be wrong (a queued "deploy now" from the afternoon would run at night), so:
 
@@ -171,7 +171,7 @@ if they were new would be wrong (a queued "deploy now" from the afternoon would 
   messages, sent between which times, and their ids to read with history. The chat is told: "I was
   offline; N earlier messages are kept for the session, but not acted on automatically." Without
   an attached session, the chat gets one "no session attached" notice instead.
-- Commands the sidecar answers (its own, such as `/status` and `/help`, and configured responses)
+- Commands the switchboard answers (its own, such as `/status` and `/help`, and configured responses)
   are still answered, once each,
   for the newest.
 - A message that took over a minute to arrive but is not stale is delivered as usual, marked with
@@ -283,7 +283,7 @@ choices: "Deploy now? Yes / No", "Which branch?", a link to a pull request, or a
   text that is split into several messages gets them under its last part. One file can carry
   buttons, an album can't (Telegram's rule).
 - **The label stays private:** Telegram only ever sees a short id for each callback button. The
-  sidecar maps it back to Claude's label, and only for that button under that message, so a
+  switchboard maps it back to Claude's label, and only for that button under that message, so a
   press can't hand Claude text it didn't write.
 - **Who can press:** every press is answered at once, so the button stops spinning, with a short
   notice if Claude set one. Presses by you and by people with access reach Claude as data: who
@@ -320,7 +320,7 @@ Claude's texts and captions are plain unless it asks for a format (`format` on `
   `tg-spoiler`, `span class="tg-spoiler"`, `a href`, `code`, `pre` (with
   `<code class="language-…">`) and `blockquote`, with the usual `&lt;` and `&amp;`. Anything else
   is refused.
-- **Never broken:** the sidecar turns the text into plain text plus Telegram's formatting entities
+- **Never broken:** the switchboard turns the text into plain text plus Telegram's formatting entities
   itself, so a stray character can't make Telegram refuse the message. Long texts are split into
   several messages with the formatting cut at the same places. If the formatting isn't valid, or
   Telegram refuses it anyway, the text goes out plain and the result tells Claude why.
@@ -332,7 +332,7 @@ Claude's texts and captions are plain unless it asks for a format (`format` on `
 
 ## Editing and deleting the bot's messages
 
-Claude can change only messages the bot sent, never anyone else's; the sidecar checks its own
+Claude can change only messages the bot sent, never anyone else's; the switchboard checks its own
 record of what it sent.
 
 - **`edit`:** a new text (or caption, for a file), new buttons or none (`remove_buttons`), with
@@ -437,7 +437,7 @@ it as a peer instead).
 
 A person without access who addresses the bot (a private message; in a group, a mention, a reply to
 the bot or a command for it) never reaches the session, and no model reads what they wrote. The
-sidecar answers them itself, from the bot's `strangers:` settings:
+switchboard answers them itself, from the bot's `strangers:` settings:
 
 - **The refusal** is a fixed text (`refusal:`, or the default "Sorry, this is a private bot…"). In
   a group it is ephemeral: only that person sees it. Telegram allows that when the bot is an
@@ -471,7 +471,7 @@ strangers:
       route: ignore # silent in this group
 ```
 
-`refuse` and `ignore` are outcomes, not [routes](delegation.md#routes): strangers never reach the
+`refuse` and `ignore` are outcomes, not [answer modes](delegation.md#answer-modes): strangers never reach the
 main session, so `route: agent` is refused, and answering them through a helper here
 (`triage`, `delegate`, `deterministic`) is not offered yet. A watched hashtag can give strangers'
 tagged messages a triage helper of their own: see [Hashtag watch](tags.md#people-without-access).
@@ -482,18 +482,18 @@ The same `rate-per-hour` limits how often that helper answers each person.
 In groups with topics (forum supergroups) and in the bot's own private chats with topics (BotFather's
 "Threaded Mode"), every message carries its topic, and answers go back to the same topic.
 
-- **Standing topics.** When the bot's private chats have topics, the sidecar keeps a **General**
+- **Standing topics.** When the bot's private chats have topics, the switchboard keeps a **General**
   topic in the private chat of everyone with DM access, and a **Status** topic in yours.
   - They are created when a person first writes to the bot, or, for chats from before, on the
     first message the bot sends there. If someone deletes one, it is created again on the next
     send.
   - A message to a private chat that names no topic goes to General, so it never lands outside
     every topic, where buttons can't be used.
-  - The status message lives in your Status topic. A status message from before is replaced by a
+  - The status board lives in your Status topic. A status board from before is replaced by a
     new one there, and the old one is unpinned.
   - Chats of people without DM access are left alone. `dm-topics: false` in the bot's settings
     turns all of this off.
-- In your private chat with topics, the sidecar's own messages go to the topic you last wrote in, so
+- In your private chat with topics, the switchboard's own messages go to the topic you last wrote in, so
   you see them there and can use their buttons. That covers alerts, access and peer-bot requests,
   join-request and other notices, and confirmations. Before you have written in any topic, they go
   to General. Notices about sessions and the front desk (attached, detached, the front desk moved)

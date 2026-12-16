@@ -10,7 +10,7 @@ The bot answers join requests in two cases:
 
 - **The group made the bot its guard** (Bot API 10.1, "AI Guardians for Groups"). Telegram then
   sends every join request with a query that the bot must answer within **10 seconds**: approve,
-  decline, or queue ("leave it to the other administrators"). The sidecar answers every guard
+  decline, or queue ("leave it to the other administrators"). The switchboard answers every guard
   query, even in a group the bot's `guard:` settings don't cover; such a group gets `queue`.
 - **The bot is an administrator with the "invite users" right** (`can_invite_users`) in a group
   the `guard:` settings cover. It then sees the group's join requests (for invite links that need
@@ -70,7 +70,7 @@ The notice says who asked, through which link, and the start of their bio (marke
 For triage it also gives the model's short reason. Once someone decides, the notice changes to the
 outcome: through its buttons, by someone else approving the request in Telegram (the person joins),
 or because the request is gone (withdrawn, or declined elsewhere). The buttons keep working across
-sidecar restarts.
+switchboard restarts.
 
 The session also hears of queued requests, as before, and can approve or decline them with
 `manage_members` (`approve_join` / `decline_join`). Requests the guard approved or declined only

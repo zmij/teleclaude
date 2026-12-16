@@ -44,16 +44,17 @@ telegram:
 
 Each definition takes `instructions` or `instructions-file`, and `model`; all are optional.
 
-## Routes
+## Answer modes
 
-Every routing setting in teleclaude uses one vocabulary for where something goes:
+Every routing setting in teleclaude uses one vocabulary for who answers, the **answer mode** (the
+`route:` key):
 
-| Route           | Meaning                                                   |
-| --------------- | --------------------------------------------------------- |
-| `agent`         | the session itself (not a helper)                         |
-| `delegate`      | a helper sub-agent, with its own instructions and model   |
-| `triage`        | a small, cheap model, with its own instructions and model |
-| `deterministic` | no model: the configured answer as written                |
+| Answer mode (`route:`) | Who answers                                                           |
+| ---------------------- | --------------------------------------------------------------------- |
+| `agent`                | the session itself, not a helper                                      |
+| `delegate`             | the delegate: a helper sub-agent, with its own instructions and model |
+| `triage`               | the triage model: a small, cheap model, with its own instructions     |
+| `deterministic`        | no model: the configured answer as written                            |
 
 It is used by [tags](tags.md) (`route:`), topic and GitHub [watches](watch.md), [widget
 handlers](widgets.md) (`route:`), Mini App model routes (`handler.type`), delegation modes (above),
@@ -61,7 +62,7 @@ handlers](widgets.md) (`route:`), Mini App model routes (`handler.type`), delega
 tag routes. Which session answers is a separate key, `session:` (or `role:`)
 ([Routing](routing.md#targets-which-session-answers)). Where a setting takes `triage` or
 `delegate`, each may have its own definition under `triage:` / `delegate:`, so switching `route`
-alone picks the right one. Not every setting takes every route: people without access never reach
+alone picks the right one. Not every setting takes every answer mode: people without access never reach
 `agent`. The older names are configuration errors that name their replacement:
 
 | Old                                             | New                                                                  |
@@ -164,8 +165,8 @@ tags:
 - Relative paths in the settings file resolve against its own folder; in `config.yaml`, paths stay
   absolute or `~/…`, and a relative `settings:` resolves against `config.yaml`'s folder.
 - An `instructions-file` (a tag's, a widget handler's, a delegation helper's) is read when the
-  sidecar starts. Only `config.yaml` and settings files may name one; a session's `tag_watch`
+  switchboard starts. Only `config.yaml` and settings files may name one; a session's `tag_watch`
   request cannot.
-- The sidecar reads the files when it starts: after changing them, restart it
-  (`/teleclaude restart`). A mistake in them stops the sidecar with an error naming the file, as a
+- The switchboard reads the files when it starts: after changing them, restart it
+  (`/teleclaude restart`). A mistake in them stops the switchboard with an error naming the file, as a
   mistake in `config.yaml` does.

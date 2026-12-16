@@ -4,9 +4,9 @@ Status: phase 1 (sign-in) and phase 2 (approve, from apps and from [Approve butt
 How to use what is built: [GitHub sign-in](../apps.md#github-sign-in).
 
 Apps can already read a repository through the bot's token (the `github` route,
-[GitHub routes](../apps.md#github-routes)). This document adds a sidecar feature any app of the bot
+[GitHub routes](../apps.md#github-routes)). This document adds a switchboard feature any app of the bot
 may use: a person **signs in to GitHub as themselves** inside the Mini App, and the app can then
-ask the sidecar to perform a short allowlist of **write actions in their name**, starting with
+ask the switchboard to perform a short allowlist of **write actions in their name**, starting with
 approving a pull request. The first user is a private board of pull requests and issues; how it
 looks is that app's business, not this document's.
 
@@ -89,7 +89,7 @@ refused. Public apps can't have one, as with `github` routes.
 
 1. The page (signed in to the app with Telegram's launch data, as today) calls `start` on its
    `github-user` route (`X-Teleclaude: 1`, the app session), on a tap of its own sign-in control.
-2. The sidecar creates a **sign-in state**: 32 random bytes, a PKCE verifier, the
+2. The switchboard creates a **sign-in state**: 32 random bytes, a PKCE verifier, the
    Telegram user id, the app, the app session's id and the page's return path (inside the mount).
    It lives 10 minutes, in memory, and is used once. The answer is GitHub's authorize URL with
    `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`
@@ -101,7 +101,7 @@ refused. Public apps can't have one, as with `github` routes.
    page of ours (no session check, `Referrer-Policy: no-referrer`) that takes the code out of the
    address and posts the code and state to `<mount>_tc/github/finish` from our origin, with
    `X-Teleclaude: 1`. That request carries the app's session cookie, even a `SameSite=Strict` one
-   from an entry link, which a cross-site redirect wouldn't. The sidecar takes the state (once),
+   from an entry link, which a cross-site redirect wouldn't. The switchboard takes the state (once),
    checks that the session is the one that started it, redeems the code with the client secret
    and the verifier, reads `GET /user` (id, login, avatar), and stores the link (section 5).
 5. The page goes on to the saved return path, on its own origin, with its cookie; `me` now
@@ -225,7 +225,7 @@ A person's link is deleted when they lose access to the bot, and when they sign 
 - **Refresh.** An access token lasts 8 hours; the refresh token 6 months, and using it returns a
   new pair and ends the old one
   ([refreshing user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).
-  The sidecar refreshes on demand, when a request finds the token within 5 minutes of expiry, under
+  The switchboard refreshes on demand, when a request finds the token within 5 minutes of expiry, under
   a per-person lock so two requests can't spend the same refresh token. A `bad_refresh_token`
   marks the link **expired** (`me` says so), and the person has to sign in again.
 - **Sign-out** deletes the link and revokes the grant on GitHub, `DELETE
@@ -236,7 +236,7 @@ A person's link is deleted when they lose access to the bot, and when they sign 
 
 ## 7. Approve
 
-`POST pulls/<n>/approve` with `{ sha }`, the head commit the page showed. The sidecar:
+`POST pulls/<n>/approve` with `{ sha }`, the head commit the page showed. The switchboard:
 
 1. checks the person's link is active (refreshing it if due) and `approve` in `actions`;
 2. limits it to 10 writes a minute per person;
@@ -248,7 +248,7 @@ A person's link is deleted when they lose access to the bot, and when they sign 
 6. writes the audit row and an `info` log line (person, login, pull request, outcome).
 
 An app should ask the person first (Telegram's `showConfirm`, naming the pull request and the GitHub
-login). The sidecar can't see that dialog; what protects the write server-side is the app session, `X-Teleclaude: 1` (which a
+login). The switchboard can't see that dialog; what protects the write server-side is the app session, `X-Teleclaude: 1` (which a
 cross-site page can't send without a preflight our origin refuses), and the checks above.
 
 Whether anyone is told of approvals is an app setting (section 9).

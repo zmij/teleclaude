@@ -1,5 +1,5 @@
 /**
- * The wrapper config (docs/design/roles.md#wrapper-config): the settings of one wrapped
+ * The wrapper config (docs/design/roles.md#runner-config): the settings of one wrapped
  * session, the harness's and teleclaude's, in a file that lives wherever its user wants.
  * `teleclaude run --config <path>` names it; without it `.teleclaude.yaml` in the launch
  * folder is read when there is one. Parsed and checked here without side effects; the
