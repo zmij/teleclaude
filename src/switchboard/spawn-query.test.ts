@@ -18,7 +18,7 @@ function link(connection: number, name: string, overrides: Partial<QueryLink> = 
     name,
     host: "box",
     user: "me",
-    spawnProtocol: 2,
+    spawnProtocol: 3,
     ...overrides,
   };
 }
@@ -150,7 +150,7 @@ describe("SpawnQueries", () => {
         link(2, "mac"),
         link(3, "elsewhere"),
         link(4, "silent"),
-        link(5, "old", { spawnProtocol: 1 }),
+        link(5, "old", { spawnProtocol: 2 }),
       ],
       "github",
       "worktree",

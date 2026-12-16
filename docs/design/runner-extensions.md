@@ -767,7 +767,9 @@ with step 3, which makes it the bot's `/spawn` at once rather than behind a name
 - **`helpers.ask`** is a code command's waiting push to `triage`, in the owner's private chat and
   named after the extension (`CodeCommands.ask`); `timeoutMs` from 1 to 60 s.
 - **The choices exchange** (`src/shared/spawn-query.ts`, `src/switchboard/spawn-query.ts`,
-  `src/runner/spawn-query.ts`): `spawn-query` and `spawn-query-answer` as designed. The runner clips
+  `src/runner/spawn-query.ts`): `spawn-query` and `spawn-query-answer` as designed. A runner that
+  answers them declares `spawnProtocol: 3`, since step 1's runners declare 2 and would never
+  answer; the extended request still needs 2. The runner clips
   its providers' answers to the bounds (a long title costs nothing but its tail); the switchboard
   refuses an answer past them. `options.models` is the discovered list by provider
   (`ProviderModels[]`), and `options.model` the runner config's `model.name` (absent when it names

@@ -18,7 +18,7 @@ export type SpawnFolder =
   /**
    * A folder an extension's runner part makes or picks (docs/design/runner-extensions.md):
    * `spec` is opaque to the switchboard and the runner's core, and checked by the provider.
-   * Only to a runner that declared {@link SPAWN_PROTOCOL}.
+   * Only to a runner that declared {@link SPAWN_EXTENDED_PROTOCOL}.
    */
   | { kind: "extension"; extension: string; spec: unknown };
 
@@ -32,11 +32,15 @@ export const MAX_FOLDER_SPEC = 4096;
 export const SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 
 /**
- * The spawn protocol a runner declares in `runner` when it takes the extended
- * request (an extension's folder, a model). The switchboard sends neither to a
- * runner without it.
+ * The spawn protocol a runner declares in `runner`: 2 takes the extended
+ * request (an extension's folder, a model), 3 also answers the spawn form's
+ * queries (`spawn-query`). The switchboard sends neither to a runner without it.
  */
-export const SPAWN_PROTOCOL = 2;
+export const SPAWN_PROTOCOL = 3;
+/** The protocol that takes the extended request: an extension's folder and a model. */
+export const SPAWN_EXTENDED_PROTOCOL = 2;
+/** The protocol that answers `spawn-query`. */
+export const SPAWN_QUERY_PROTOCOL = 3;
 
 export const SPAWN_LIFETIMES = ["persistent", "transient"] as const;
 /** Persistent: revived when its runner restarts, until ended. Transient: not revived. */
@@ -215,7 +219,7 @@ export function parseSpawnSpec(value: unknown): SpawnSpec {
   };
 }
 
-/** Whether a spec needs a runner that declared {@link SPAWN_PROTOCOL}: an extension's folder or a model. */
+/** Whether a spec needs a runner that declared {@link SPAWN_EXTENDED_PROTOCOL}: an extension's folder or a model. */
 export function needsSpawnProtocol(spec: SpawnSpec): boolean {
   return spec.folder.kind === "extension" || spec.model !== undefined;
 }

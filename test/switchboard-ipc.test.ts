@@ -1594,9 +1594,9 @@ describe("switchboard IPC with several sessions", () => {
             });
           }
         });
-        await hosted.request({ type: "runner", sessionId: "q", name: "front", spawnProtocol: 2 });
+        await hosted.request({ type: "runner", sessionId: "q", name: "front", spawnProtocol: 3 });
         const [link] = server.spawnQueryLinks();
-        expect(link).toMatchObject({ hosted: "q", name: "front", spawnProtocol: 2 });
+        expect(link).toMatchObject({ hosted: "q", name: "front", spawnProtocol: 3 });
         if (link === undefined) {
           return;
         }

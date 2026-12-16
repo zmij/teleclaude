@@ -138,8 +138,8 @@ import {
   type ProviderModels,
   type RunnerExtensionInfo,
   SPAWN_ANSWER_MS,
+  SPAWN_EXTENDED_PROTOCOL,
   SPAWN_EXTENSION_ANSWER_MS,
-  SPAWN_PROTOCOL,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
@@ -8112,7 +8112,7 @@ export class SwitchboardServer {
     via: string,
   ): Promise<{ ok: true; spawn: SpawnResult } | { ok: false; reason: string }> {
     // An older runner's parser drops a model and refuses an extension's folder: neither goes to it.
-    if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_PROTOCOL) {
+    if (needsSpawnProtocol(spec) && (target.spawnProtocol ?? 1) < SPAWN_EXTENDED_PROTOCOL) {
       return {
         ok: false,
         reason: `${target.name}'s runner is older and takes no ${spec.folder.kind === "extension" ? "extension's folder" : "model"} in a spawn; update teleclaude there`,

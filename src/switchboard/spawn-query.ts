@@ -13,6 +13,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ChoiceItem, ChoicePage, Resolved } from "../runner-sdk/index.js";
+import { SPAWN_QUERY_PROTOCOL } from "../shared/spawn.js";
 import {
   parseChoicePage,
   parseResolved,
@@ -33,7 +34,7 @@ export interface QueryLink {
   name: string;
   host: string;
   user: string;
-  /** The spawn protocol it takes: the exchange needs 2. */
+  /** The spawn protocol it takes: the exchange needs SPAWN_QUERY_PROTOCOL. */
   spawnProtocol?: number;
 }
 
@@ -157,7 +158,7 @@ export class SpawnQueries {
 
   /** Asks a runner; resolves its raw answer, rejects with why there is none. */
   async #ask(link: QueryLink, query: SpawnQuery, waitMs: number): Promise<unknown> {
-    if ((link.spawnProtocol ?? 1) < 2) {
+    if ((link.spawnProtocol ?? 1) < SPAWN_QUERY_PROTOCOL) {
       throw new Error(`${link.name}'s runner is older and answers no spawn queries`);
     }
     const request = `q${randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -252,7 +253,8 @@ export class SpawnQueries {
       return [target];
     }
     const candidates = others.filter(
-      (link) => linkKey(link) !== linkKey(target) && (link.spawnProtocol ?? 1) >= 2,
+      (link) =>
+        linkKey(link) !== linkKey(target) && (link.spawnProtocol ?? 1) >= SPAWN_QUERY_PROTOCOL,
     );
     const scopes = await Promise.all(
       candidates.map(async (link) => {
