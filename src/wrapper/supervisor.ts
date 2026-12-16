@@ -5,6 +5,7 @@
  * the state file sit behind {@link SupervisorDeps}, so the logic is tested with
  * fakes (see docs/design/headless-wrapper.md).
  */
+import type { Secret } from "../shared/config.js";
 
 /** A running `claude`, as the supervisor needs it. */
 export interface ClaudeProcess {
@@ -26,6 +27,11 @@ export interface SpawnRequest {
   cwd: string;
   /** Variables to add to (or, with undefined, remove from) the wrapper's environment. */
   env: Record<string, string | undefined>;
+  /**
+   * Variables whose values are secrets (a plan's token): revealed only into the child's
+   * environment, over `env`'s.
+   */
+  secretEnv?: Readonly<Record<string, Secret>>;
 }
 
 /** What the wrapper keeps between runs, per project. */
@@ -80,6 +86,13 @@ export interface SupervisorOptions {
   shell?: string;
   /** More of claude's environment (undefined removes a variable): Codex's (docs/codex.md). */
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The credentials of this launch, asked for at each start (a plan's token from the custodian;
+   * docs/design/credential-custody.md): variables for claude's environment, kept secret. When
+   * it rejects, claude isn't started (never on another login): the supervisor tries again
+   * after the back-off.
+   */
+  credentials?: () => Promise<Readonly<Record<string, Secret>>>;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
@@ -206,9 +219,23 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let backoff: number | undefined;
   let failedResumes = 0;
   while (!options.signal.aborted) {
+    let secretEnv: Readonly<Record<string, Secret>> | undefined;
+    if (options.credentials !== undefined) {
+      try {
+        secretEnv = await options.credentials();
+      } catch (error) {
+        // Not a failed resume: the stored session stays.
+        backoff = nextBackoff(backoff, 0);
+        deps.log(
+          `claude can't start: no credentials: ${(error as Error).message}; trying again in ${Math.round(backoff / 1000)} s`,
+        );
+        await deps.sleep(backoff, options.signal);
+        continue;
+      }
+    }
     const state = await deps.readState();
     const resume = state.sessionId;
-    const run = await runOnce(options, deps, resume);
+    const run = await runOnce(options, deps, resume, secretEnv);
     if (options.signal.aborted) {
       return;
     }
@@ -243,6 +270,7 @@ async function runOnce(
   options: SupervisorOptions,
   deps: SupervisorDeps,
   resume: string | undefined,
+  secretEnv: Readonly<Record<string, Secret>> | undefined,
 ): Promise<RunOutcome> {
   const startedAt = deps.now();
   const env: Record<string, string | undefined> = { ...options.env };
@@ -261,7 +289,12 @@ async function runOnce(
   }
   // The plugin and the skill can tell the session runs under the wrapper.
   env.TELECLAUDE_WRAPPED = "1";
-  const child = deps.spawn({ argv: claudeArgs(options, resume), cwd: options.cwd, env });
+  const child = deps.spawn({
+    argv: claudeArgs(options, resume),
+    cwd: options.cwd,
+    env,
+    ...(secretEnv !== undefined && { secretEnv }),
+  });
   deps.log(resume === undefined ? "started a new claude session" : `resuming session ${resume}`);
   // The session attaches itself to the bot, fresh or resumed: a resumed `-p`
   // session prints nothing (not even its init) until its first input, so the

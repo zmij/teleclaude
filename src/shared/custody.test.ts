@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import {
+  CustodyError,
+  custodianPaths,
+  custodyPaths,
+  parseCustodianReply,
+  parseCustodianRequest,
+  parseCustody,
+  setupTokenFile,
+} from "./custody.js";
+
+const FILE = "/home/u/.config/teleclaude/custody.yaml";
+
+describe("custodyPaths", () => {
+  it("puts custody next to the central config", () => {
+    expect(custodyPaths("/home/u", {})).toEqual({
+      file: "/home/u/.config/teleclaude/custody.yaml",
+      dir: "/home/u/.config/teleclaude/custody",
+    });
+    const paths = custodyPaths("/home/u", { XDG_CONFIG_HOME: "/cfg" });
+    expect(paths.file).toBe("/cfg/teleclaude/custody.yaml");
+    expect(setupTokenFile(paths, "sfp")).toBe("/cfg/teleclaude/custody/sfp/setup-token");
+    expect(custodianPaths("/run/user/1/teleclaude").socket).toBe(
+      "/run/user/1/teleclaude/custodian.sock",
+    );
+  });
+});
+
+describe("parseCustody", () => {
+  it("reads the plans as the file has them, created as written", () => {
+    const custody = parseCustody(
+      `plans:
+  sfp:
+    provider: claude
+    kind: setup-token        # custody/sfp/setup-token
+    created: 2026-12-16
+  later:
+    provider: codex
+    kind: proxy
+`,
+      FILE,
+    );
+    expect([...custody.plans.values()]).toEqual([
+      { name: "sfp", provider: "claude", kind: "setup-token", created: "2026-12-16" },
+      { name: "later", provider: "codex", kind: "proxy" },
+    ]);
+    expect(custody.warnings).toEqual([]);
+  });
+
+  it("takes an empty file, and ignores keys it doesn't know with a warning", () => {
+    expect(parseCustody("", FILE).plans.size).toBe(0);
+    const custody = parseCustody(
+      "poll: 10m\nplans:\n  a: { provider: claude, kind: setup-token, note: x }\n",
+      FILE,
+    );
+    expect(custody.plans.has("a")).toBe(true);
+    expect(custody.warnings).toEqual([
+      `${FILE}: unknown key poll, ignored`,
+      `${FILE}: unknown key plans.a.note, ignored`,
+    ]);
+  });
+
+  it("refuses what is wrong, naming the file and the key", () => {
+    const bad = (text: string) => () => parseCustody(text, FILE);
+    expect(bad("plans: [a]")).toThrow(CustodyError);
+    expect(bad("plans:\n  ../x: { provider: claude, kind: setup-token }")).toThrow(
+      /plans\.\.\.\/x: "\.\.\/x" is not a plan name/,
+    );
+    expect(bad("plans:\n  a: { provider: gemini, kind: key }")).toThrow(
+      /plans\.a\.provider takes claude, codex/,
+    );
+    expect(bad("plans:\n  a: { provider: claude, kind: login }")).toThrow(
+      /a claude plan is a setup-token/,
+    );
+    expect(bad("plans:\n  a: { provider: claude, kind: setup-token, created: [1] }")).toThrow(
+      /plans\.a\.created must be a date/,
+    );
+    expect(bad("plans: {")).toThrow(/not valid YAML/);
+  });
+});
+
+describe("the protocol", () => {
+  it("takes only well-formed requests", () => {
+    expect(parseCustodianRequest({ id: 1, type: "credentials", plan: "sfp" })).toEqual({
+      id: 1,
+      type: "credentials",
+      plan: "sfp",
+    });
+    expect(parseCustodianRequest({ id: 2, type: "plans" })).toEqual({ id: 2, type: "plans" });
+    expect(parseCustodianRequest({ id: 1, type: "credentials", plan: "../x" })).toBeUndefined();
+    expect(parseCustodianRequest({ type: "plans" })).toBeUndefined();
+    expect(parseCustodianRequest({ id: 1, type: "delete" })).toBeUndefined();
+    expect(parseCustodianRequest("plans")).toBeUndefined();
+  });
+
+  it("takes only well-formed replies", () => {
+    expect(
+      parseCustodianReply({
+        id: 1,
+        ok: true,
+        type: "credentials",
+        plan: "sfp",
+        provider: "claude",
+        token: "fake-token",
+      }),
+    ).toMatchObject({ ok: true, token: "fake-token" });
+    expect(
+      parseCustodianReply({
+        id: 1,
+        ok: true,
+        type: "credentials",
+        plan: "sfp",
+        provider: "claude",
+      }),
+    ).toBeUndefined();
+    expect(parseCustodianReply({ id: 1, ok: false, error: "no" })).toEqual({
+      id: 1,
+      ok: false,
+      error: "no",
+    });
+    expect(
+      parseCustodianReply({
+        id: 3,
+        ok: true,
+        type: "plans",
+        plans: [{ name: "a", provider: "claude", kind: "setup-token" }, { name: 1 }],
+      }),
+    ).toEqual({
+      id: 3,
+      ok: true,
+      type: "plans",
+      plans: [{ name: "a", provider: "claude", kind: "setup-token" }],
+      warnings: [],
+    });
+  });
+});

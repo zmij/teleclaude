@@ -8,10 +8,12 @@
 import path from "node:path";
 import { parse } from "yaml";
 import { BOT_NAME } from "../shared/config.js";
+import { PLAN_NAME } from "../shared/custody.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
 import { parseCapabilities } from "../shared/session-facts.js";
 import { SPAWN_LIFETIMES, type SpawnLifetime } from "../shared/spawn.js";
 import type { RunArgs } from "./args.js";
+import type { CustodyChoice } from "./custody.js";
 import { flagNames, ownedFlag, withoutFlags } from "./harness-args.js";
 import { TELECLAUDE_TOOLS } from "./supervisor.js";
 
@@ -75,6 +77,11 @@ export interface WrapperConfig {
    * docs/design/session-metadata.md), reported with the session's facts.
    */
   capabilities?: string[];
+  /**
+   * `custody`: the plans its sessions run on (docs/design/credential-custody.md), with a
+   * session's own list by its name; undefined: no custody, the harness's own login.
+   */
+  custody?: CustodyChoice;
 }
 
 export class WrapperConfigError extends Error {}
@@ -88,6 +95,7 @@ const TOP_KEYS = [
   "spawn",
   "teleclaude",
   "capabilities",
+  "custody",
 ];
 
 /** Parses a wrapper config's text; paths are taken relative to the file's folder. */
@@ -234,6 +242,35 @@ export function parseWrapperConfig(text: string, file: string, home: string): Wr
       config.spawnDefault = lifetime as SpawnLifetime;
     }
   }
+  if (top.custody !== undefined) {
+    const custody = top.custody === null ? {} : mapping(top.custody, "custody", fail);
+    known(custody, ["plans", "sessions"], "custody.", fail);
+    const plans = (value: unknown, where: string): string[] => {
+      const names: string[] = [];
+      for (const [index, item] of (value === null ? [] : list(value, where, fail)).entries()) {
+        const plan = text_(item, `${where}[${index}]`, fail);
+        if (!PLAN_NAME.test(plan)) {
+          fail(`${where}: "${plan}" is not a plan name (letters, digits, _ and -)`);
+        }
+        if (!names.includes(plan)) {
+          names.push(plan);
+        }
+      }
+      return names;
+    };
+    const choice: CustodyChoice = {
+      plans: custody.plans === undefined ? [] : plans(custody.plans, "custody.plans"),
+      sessions: new Map(),
+    };
+    if (custody.sessions !== undefined && custody.sessions !== null) {
+      for (const [session, value] of Object.entries(
+        mapping(custody.sessions, "custody.sessions", fail),
+      )) {
+        choice.sessions.set(session, plans(value, `custody.sessions.${session}`));
+      }
+    }
+    config.custody = choice;
+  }
   if (top.teleclaude !== undefined) {
     const teleclaude = mapping(top.teleclaude, "teleclaude", fail);
     known(teleclaude, ["bots"], "teleclaude.", fail);
@@ -326,6 +363,8 @@ export interface EffectiveRun {
   tiers?: ModelTiers;
   /** `capabilities`: reported with the session's facts (TELECLAUDE_CAPABILITIES). */
   capabilities?: string[];
+  /** `custody`: the plans the sessions run on; undefined: no custody. */
+  custody?: CustodyChoice;
 }
 
 /**
@@ -395,6 +434,7 @@ export function effectiveRun(
     ...(config?.model !== undefined && { model: config.model }),
     ...(config?.tiers !== undefined && { tiers: config.tiers }),
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
+    ...(config?.custody !== undefined && { custody: config.custody }),
   };
 }
 

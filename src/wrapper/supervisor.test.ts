@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Secret } from "../shared/config.js";
 import {
   type ClaudeProcess,
   claudeArgs,
@@ -479,6 +480,71 @@ describe("supervise", () => {
     await h.settle();
     expect(seen.at(-1)).toBe("session fresh");
     expect(h.state()).toEqual({ sessionId: "fresh" });
+    controller.abort();
+    child.exit(0);
+    await done;
+  });
+
+  it("asks for the launch's credentials at each start and hands them over as secrets", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    let asked = 0;
+    const done = supervise(
+      {
+        ...base,
+        env: { KEEP: "1" },
+        credentials: async () => {
+          asked += 1;
+          return { CLAUDE_CODE_OAUTH_TOKEN: new Secret(`fake-token-${asked}`) };
+        },
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    const first = await h.nextChild();
+    expect(first.request.secretEnv?.CLAUDE_CODE_OAUTH_TOKEN?.reveal()).toBe("fake-token-1");
+    // Never among the plain variables, nor in what is logged.
+    expect(JSON.stringify(first.request)).not.toContain("fake-token");
+    expect(first.request.env.KEEP).toBe("1");
+    first.exit(1);
+    await h.settle();
+    await h.advance(h.sleeps.at(-1)?.ms ?? 0);
+    const second = await h.childAt(1);
+    // A new launch takes the plan's token as it is now.
+    expect(second.request.secretEnv?.CLAUDE_CODE_OAUTH_TOKEN?.reveal()).toBe("fake-token-2");
+    expect([...h.logs, ...h.debugs].join("\n")).not.toContain("fake-token");
+    controller.abort();
+    second.exit(0);
+    await done;
+  });
+
+  it("starts no claude without its credentials, and keeps the stored session meanwhile", async () => {
+    const h = harness({ sessionId: "kept" });
+    const controller = new AbortController();
+    let failures = MAX_FAILED_RESUMES + 1;
+    const done = supervise(
+      {
+        ...base,
+        credentials: async () => {
+          if (failures > 0) {
+            failures -= 1;
+            throw new Error("there is no plan sfp");
+          }
+          return { CLAUDE_CODE_OAUTH_TOKEN: new Secret("fake-token") };
+        },
+        signal: controller.signal,
+      },
+      h.deps,
+    );
+    for (let attempt = 0; attempt <= MAX_FAILED_RESUMES; attempt++) {
+      await h.settle();
+      expect(h.children).toHaveLength(0);
+      await h.advance(h.sleeps.at(-1)?.ms ?? 0);
+    }
+    const child = await h.childAt(0);
+    expect(child.request.argv.slice(-2)).toEqual(["--resume", "kept"]);
+    expect(h.logs.some((line) => line.includes("no credentials: there is no plan sfp"))).toBe(true);
+    expect(h.logs.some((line) => line.includes("did not resume"))).toBe(false);
     controller.abort();
     child.exit(0);
     await done;

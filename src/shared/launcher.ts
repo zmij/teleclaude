@@ -39,6 +39,8 @@ export interface LaunchOptions<C> {
    */
   scopeUnit?: string;
   spawn?: SpawnFn;
+  /** What is started, in messages (default "the sidecar"). */
+  what?: string;
 }
 
 interface Exit {
@@ -58,6 +60,7 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
     throw new Error("no sidecar command given");
   }
   const spawn = options.spawn ?? (nodeSpawn as unknown as SpawnFn);
+  const what = options.what ?? "the sidecar";
 
   const start = async (argv: readonly string[]): Promise<{ exited?: Exit }> => {
     const [executable, ...args] = argv as [string, ...string[]];
@@ -95,9 +98,7 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
   );
   const fallBack = async (why: string) => {
     scoped = false;
-    await note(
-      `could not start the sidecar in ${options.scopeUnit} (${why}); starting it directly`,
-    );
+    await note(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
     current = await start(options.command);
   };
 
@@ -129,15 +130,15 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
       // A clean exit means another sidecar won the lock; keep waiting for it.
       if (!existing) {
         throw new Error(
-          `the sidecar exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`,
+          `${what} exited (${exited.signal ?? exited.spawnError ?? `code ${exited.code}`}); see ${options.logPath}`,
         );
       }
     }
     if (Date.now() > deadline) {
       throw new Error(
         existing
-          ? `the sidecar in ${options.scopeUnit} did not answer in time; see ${options.logPath}`
-          : `the sidecar did not start in time; see ${options.logPath}`,
+          ? `${what} in ${options.scopeUnit} did not answer in time; see ${options.logPath}`
+          : `${what} did not start in time; see ${options.logPath}`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, wait));

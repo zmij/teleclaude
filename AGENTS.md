@@ -54,6 +54,9 @@ and report the real results.
   a launcher to `~/.local/bin` on request). See `docs/design/headless-wrapper.md`. It also
   installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
   `docs/codex.md`.
+- `src/custodian/` — the custodian of an OS user's plans (credential custody), run as
+  `teleclaude custodian run` from the wrapper's bundle and started on demand by the wrapper
+  (`src/wrapper/custody.ts`); see `docs/design/credential-custody.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,

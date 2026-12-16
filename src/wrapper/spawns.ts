@@ -5,6 +5,7 @@
  * sit behind {@link SpawnFiles}, so the logic is tested with fakes.
  */
 import path from "node:path";
+import { PLAN_NAME } from "../shared/custody.js";
 import {
   SPAWN_LIFETIMES,
   SPAWN_NAME,
@@ -21,6 +22,11 @@ export interface SpawnRecord {
   lifetime: SpawnLifetime;
   /** Its roles on the wrapper's own bot, when the request set them. */
   roles?: string[];
+  /**
+   * The custody plans it runs on, inherited from the session it was spawned from
+   * (docs/design/credential-custody.md); absent without custody.
+   */
+  plans?: string[];
   /** Whether the wrapper made its folder (under the root): only those are ever removed. */
   created: boolean;
   /** When it was spawned (ISO). */
@@ -83,7 +89,7 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
     }
     const raw = item as Record<string, unknown>;
     // Records of 0.1.195 also carry `by` (the session that asked): ignored.
-    const { name, cwd, lifetime, roles, created, at } = raw;
+    const { name, cwd, lifetime, roles, plans, created, at } = raw;
     if (
       typeof name !== "string" ||
       !SPAWN_NAME.test(name) ||
@@ -99,6 +105,10 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       lifetime: lifetime as SpawnLifetime,
       ...(Array.isArray(roles) &&
         roles.every((role) => typeof role === "string") && { roles: roles as string[] }),
+      ...(Array.isArray(plans) &&
+        plans.every((plan) => typeof plan === "string" && PLAN_NAME.test(plan)) && {
+          plans: plans as string[],
+        }),
       created: created === true,
       at: typeof at === "string" ? at : "",
     });
