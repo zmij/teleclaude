@@ -9684,7 +9684,8 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
-  "budget_alert"
+  "budget_alert",
+  "settings"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -9878,9 +9879,9 @@ function parseConfigBody(text2, source, managed, options) {
         if (!BOT_NAME.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
         }
-        const settings = withSettings(expectMap2(value, where), where, source, readSettings);
-        const bot = settings.bot;
-        const baseOf = /* @__PURE__ */ __name((key) => settings.keys.has(key) ? settings.dir : void 0, "baseOf");
+        const settings2 = withSettings(expectMap2(value, where), where, source, readSettings);
+        const bot = settings2.bot;
+        const baseOf = /* @__PURE__ */ __name((key) => settings2.keys.has(key) ? settings2.dir : void 0, "baseOf");
         if (bot.delegate !== void 0) {
           throw new ConfigError(
             `${where}: delegate: is now delegation: (mode, and a delegate: and triage: definition each)`
@@ -9924,6 +9925,7 @@ function parseConfigBody(text2, source, managed, options) {
             "stream-drafts",
             "permission-relay",
             "permission-relay-timeout",
+            "budget-alert",
             "sidecar",
             "alerts",
             "tags",
@@ -10031,6 +10033,10 @@ function parseConfigBody(text2, source, managed, options) {
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
         }
+        const budgetAlert = bot["budget-alert"] ?? false;
+        if (typeof budgetAlert !== "boolean") {
+          throw new ConfigError(`${where}: budget-alert must be true or false`);
+        }
         const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
           bot["permission-relay-timeout"],
           `${where}: permission-relay-timeout`
@@ -10125,6 +10131,7 @@ function parseConfigBody(text2, source, managed, options) {
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
+          ...budgetAlert && { budgetAlert: true },
           // A bot's own sidecar section overrides the top-level one.
           sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
           alerts,
@@ -12507,16 +12514,16 @@ function readSettingsFile(file) {
 }
 __name(readSettingsFile, "readSettingsFile");
 function withSettings(entry, where, source, read) {
-  const { settings, ...own } = entry;
-  if (settings === void 0) {
+  const { settings: settings2, ...own } = entry;
+  if (settings2 === void 0) {
     return { bot: own, keys: /* @__PURE__ */ new Set() };
   }
   const at = `${where}.settings`;
-  if (typeof settings !== "string" || settings.trim() === "") {
+  if (typeof settings2 !== "string" || settings2.trim() === "") {
     throw new ConfigError(`${at} must be the path of a settings file`);
   }
   const file = resolvePath(
-    settings,
+    settings2,
     at,
     path3.isAbsolute(source) ? path3.dirname(source) : void 0
   );
@@ -12674,6 +12681,37 @@ function parseCapabilities(value, where = "capabilities") {
   return names;
 }
 __name(parseCapabilities, "parseCapabilities");
+
+// src/shared/settings.ts
+function formatOverrides(overrides) {
+  return overrides.map((override) => {
+    const title = override.title === void 0 ? "" : ` (${override.title})`;
+    return `${override.setting}${title}: config ${override.config}, now ${override.runtime} (${override.by})`;
+  });
+}
+__name(formatOverrides, "formatOverrides");
+function formatSettingsReport(report, save) {
+  if (report.saved !== void 0) {
+    if (report.saved.files.length === 0) {
+      return "Nothing to save: no runtime settings override the config.";
+    }
+    const backups = report.saved.backups.length > 0 ? ` (backup: ${report.saved.backups.join(", ")})` : "";
+    return `Saved to ${report.saved.files.join(" and ")}${backups}. The runtime settings are cleared: the config alone decides.`;
+  }
+  if (report.overrides.length === 0) {
+    return "No runtime settings override the config: it alone decides.";
+  }
+  const lines = [
+    "Runtime settings that override the config:",
+    ...formatOverrides(report.overrides).map((line) => `- ${line}`)
+  ];
+  const files = report.files.join(" and ");
+  lines.push(
+    report.cannotSave !== void 0 ? `They can't be saved into the config here: ${report.cannotSave}.` : save !== void 0 ? `${save} writes them to ${files} (a backup first) and clears them here.` : `Write them to ${files} (a backup first) and clear them here, so the config alone decides?`
+  );
+  return lines.join("\n");
+}
+__name(formatSettingsReport, "formatSettingsReport");
 
 // src/shared/spawn.ts
 var SPAWN_LIFETIMES = ["persistent", "transient"];
@@ -12884,6 +12922,9 @@ var SidecarConnection = class _SidecarConnection {
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
         ...message.allWatch !== void 0 && { allWatch: message.allWatch },
+        ...message.runtimeSettings !== void 0 && {
+          runtimeSettings: message.runtimeSettings
+        },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -14277,10 +14318,10 @@ function codexModels(model, tiers) {
   };
 }
 __name(codexModels, "codexModels");
-function codexEnv(settings, models) {
+function codexEnv(settings2, models) {
   return {
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${settings.port}`,
-    ANTHROPIC_AUTH_TOKEN: settings.key,
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${settings2.port}`,
+    ANTHROPIC_AUTH_TOKEN: settings2.key,
     ANTHROPIC_API_KEY: void 0,
     ANTHROPIC_MODEL: models.main,
     ANTHROPIC_DEFAULT_OPUS_MODEL: models.opus,
@@ -14318,11 +14359,11 @@ async function readProxySettings(deps, paths) {
 }
 __name(readProxySettings, "readProxySettings");
 async function proxyHealth(deps, paths) {
-  const settings = await readProxySettings(deps, paths);
-  if (settings === void 0) {
+  const settings2 = await readProxySettings(deps, paths);
+  if (settings2 === void 0) {
     return { state: "not-installed" };
   }
-  const probe = await deps.probe(settings.port, settings.key);
+  const probe = await deps.probe(settings2.port, settings2.key);
   if (!probe.ok) {
     return { state: "down", why: probe.why };
   }
@@ -14451,7 +14492,7 @@ async function installProxy(deps, dryRun) {
     return false;
   }
   const previous = await readProxySettings(deps, paths);
-  const settings = {
+  const settings2 = {
     binary,
     port: previous?.port ?? PROXY_PORT,
     key: previous?.key ?? deps.randomKey()
@@ -14462,8 +14503,8 @@ async function installProxy(deps, dryRun) {
   } else {
     await deps.makePrivateDir(paths.dir);
     await deps.makePrivateDir(paths.auth);
-    await deps.writePrivate(paths.config, proxyConfigText({ ...settings, auth: paths.auth }));
-    await deps.writePrivate(paths.settings, `${JSON.stringify(settings, null, 2)}
+    await deps.writePrivate(paths.config, proxyConfigText({ ...settings2, auth: paths.auth }));
+    await deps.writePrivate(paths.settings, `${JSON.stringify(settings2, null, 2)}
 `);
     deps.out(`wrote ${paths.config} and ${paths.settings}
 `);
@@ -14476,24 +14517,24 @@ async function installProxy(deps, dryRun) {
     return true;
   }
   for (let attempt = 0; attempt < UP_TRIES; attempt++) {
-    const probe = await deps.probe(settings.port, settings.key);
+    const probe = await deps.probe(settings2.port, settings2.key);
     if (probe.ok) {
-      deps.out(`the Codex proxy answers on 127.0.0.1:${settings.port}
+      deps.out(`the Codex proxy answers on 127.0.0.1:${settings2.port}
 `);
       return true;
     }
     await deps.sleep(UP_PAUSE_MS);
   }
   deps.err(
-    `teleclaude proxy: the service started, but nothing answers on 127.0.0.1:${settings.port} yet; \`teleclaude proxy status\` shows its logs`
+    `teleclaude proxy: the service started, but nothing answers on 127.0.0.1:${settings2.port} yet; \`teleclaude proxy status\` shows its logs`
   );
   return false;
 }
 __name(installProxy, "installProxy");
 async function signInCodex(deps, progress, signal) {
   const paths = proxyPaths(deps.home);
-  const settings = await readProxySettings(deps, paths);
-  if (settings === void 0) {
+  const settings2 = await readProxySettings(deps, paths);
+  if (settings2 === void 0) {
     return { ok: false, why: "the Codex proxy isn't installed (teleclaude proxy install)" };
   }
   let url;
@@ -14504,7 +14545,7 @@ async function signInCodex(deps, progress, signal) {
   let exit;
   try {
     exit = await deps.login(
-      settings.binary,
+      settings2.binary,
       paths.config,
       (line) => {
         const parsed = parseLoginLine(line);
@@ -14612,15 +14653,15 @@ async function loginOnTerminal(deps, again = false) {
 __name(loginOnTerminal, "loginOnTerminal");
 async function proxyStatus(deps) {
   const paths = proxyPaths(deps.home);
-  const settings = await readProxySettings(deps, paths);
-  if (settings === void 0) {
+  const settings2 = await readProxySettings(deps, paths);
+  if (settings2 === void 0) {
     deps.out(`the Codex proxy isn't installed (no ${paths.settings}): teleclaude proxy install
 `);
     return 1;
   }
-  deps.out(`CLIProxyAPI: ${settings.binary}
+  deps.out(`CLIProxyAPI: ${settings2.binary}
 `);
-  deps.out(`address: http://127.0.0.1:${settings.port}
+  deps.out(`address: http://127.0.0.1:${settings2.port}
 `);
   deps.out(`config: ${paths.config}
 `);
@@ -14688,6 +14729,11 @@ var USAGE = `Usage:
       tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
+  teleclaude settings [save] [--bot <name>] [--yes]
+      The bot's runtime settings (set by its tools and Telegram commands) that
+      override its config, next to what the config says; save writes them into
+      the config (comments kept, a backup first) and clears them, after asking
+      (--yes: without asking).
   teleclaude service install|list|status|restart|uninstall ...
       Run a session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS); teleclaude service --help tells more.
@@ -14876,6 +14922,41 @@ function parseGithubAppArgs(rest) {
   return { kind: "github-app", githubApp: args };
 }
 __name(parseGithubAppArgs, "parseGithubAppArgs");
+function parseSettingsArgs(rest) {
+  const args = { action: "list" };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (arg === "save" && index === 0) {
+      args.action = "save";
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--yes" || arg === "-y") {
+      args.yes = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return {
+        kind: "error",
+        message: arg.startsWith("-") ? `settings: unknown option "${arg}"` : `settings: unexpected "${arg}" (settings takes save, or nothing)`
+      };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: "settings: --bot needs a value" };
+    }
+    args.bot = value;
+  }
+  if (args.yes === true && args.action !== "save") {
+    return { kind: "error", message: "settings: --yes is save's" };
+  }
+  return { kind: "settings", settings: args };
+}
+__name(parseSettingsArgs, "parseSettingsArgs");
 function parseServiceArgs(rest) {
   const [action, ...more] = rest;
   const help = /* @__PURE__ */ __name((arg) => arg === "--help" || arg === "-h" || arg === "help", "help");
@@ -15028,6 +15109,9 @@ function parseArgs(argv) {
   }
   if (command === "github-app") {
     return parseGithubAppArgs(rest);
+  }
+  if (command === "settings") {
+    return parseSettingsArgs(rest);
   }
   if (command === "proxy") {
     return parseProxyArgs(rest);
@@ -17169,8 +17253,8 @@ var StallTracker = class {
   #reported = /* @__PURE__ */ new Map();
   /** Stalls the owner chose to wait out: not reported again. */
   #waived = /* @__PURE__ */ new Set();
-  constructor(settings) {
-    this.#settings = settings;
+  constructor(settings2) {
+    this.#settings = settings2;
   }
   get settings() {
     return this.#settings;
@@ -20084,6 +20168,45 @@ function pipeBoth(stdin, stdout, socket) {
 }
 __name(pipeBoth, "pipeBoth");
 
+// src/wrapper/settings.ts
+async function settings(args, deps) {
+  let report;
+  try {
+    report = await deps.request(args.bot, { action: "list" });
+  } catch (error) {
+    deps.err(`teleclaude settings: ${error.message}`);
+    return 1;
+  }
+  if (args.action === "list" || report.overrides.length === 0) {
+    deps.out(formatSettingsReport(report, "teleclaude settings save"));
+    return 0;
+  }
+  if (report.cannotSave !== void 0) {
+    deps.out(formatSettingsReport(report));
+    return 1;
+  }
+  deps.out(formatSettingsReport(report));
+  if (args.yes !== true) {
+    if (deps.ask === void 0) {
+      deps.err("teleclaude settings save: not a terminal; add --yes to save without asking");
+      return 1;
+    }
+    if (!await deps.ask("Save? [y/N] ")) {
+      deps.out("Not saved.");
+      return 1;
+    }
+  }
+  try {
+    const saved = await deps.request(args.bot, { action: "save", expect: report.fingerprint });
+    deps.out(formatSettingsReport(saved));
+    return 0;
+  } catch (error) {
+    deps.err(`teleclaude settings save: not saved: ${error.message}`);
+    return 1;
+  }
+}
+__name(settings, "settings");
+
 // src/wrapper/share.ts
 var import_yaml3 = __toESM(require_dist(), 1);
 import { chmod as chmod3, chown, mkdir as mkdir3, open as open3, stat as stat3 } from "node:fs/promises";
@@ -21350,14 +21473,14 @@ async function runWrapper(run3) {
   const { cwd, bot, roles, others } = effective;
   let codexEnvironment;
   if (effective.provider === "codex") {
-    const settings = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir2()));
-    if (settings === void 0) {
+    const settings2 = await readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir2()));
+    if (settings2 === void 0) {
       process.stderr.write(
         "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n"
       );
       return 2;
     }
-    codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
+    codexEnvironment = codexEnv(settings2, codexModels(effective.model, effective.tiers));
   }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
@@ -21729,6 +21852,15 @@ ${parsed.usage ?? USAGE}
         ask: callExtensionTool,
         sleep: /* @__PURE__ */ __name((ms) => new Promise((resolve) => setTimeout(resolve, ms)), "sleep")
       });
+    case "settings":
+      return settings(parsed.settings, {
+        request: askRuntimeSettings,
+        ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
+        out: /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
+`), "out"),
+        err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
+`), "err")
+      });
     case "service":
       return service(parsed.service, serviceDeps());
     case "proxy":
@@ -22017,6 +22149,32 @@ async function callExtensionTool(bot, sessionId, tool, input) {
   }
 }
 __name(callExtensionTool, "callExtensionTool");
+async function askRuntimeSettings(bot, ask) {
+  const target = await resolveTarget(void 0, bot);
+  let connection;
+  try {
+    connection = await connectToBot(target.bot);
+  } catch (error) {
+    if (error instanceof SidecarError) {
+      throw error;
+    }
+    throw new Error(`no sidecar is running for bot ${target.bot.name}`);
+  }
+  try {
+    const reply = await connection.request({
+      type: "runtime-settings",
+      sessionId: "ctl",
+      ...ask
+    });
+    if (reply.runtimeSettings === void 0) {
+      throw new Error("the sidecar gave no answer (an older version? restart it)");
+    }
+    return reply.runtimeSettings;
+  } finally {
+    connection.close();
+  }
+}
+__name(askRuntimeSettings, "askRuntimeSettings");
 async function shareDeps() {
   const configFile = defaultConfigPath();
   return {

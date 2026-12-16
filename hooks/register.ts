@@ -52,6 +52,7 @@ import {
   roleGuidanceLine,
   roleLeadEvent,
   type SourceItem,
+  sessionFilesNotReceivedEvent,
   sessionMessageEvent,
   sessionMessageFailedEvent,
   sourceBacklogEvent,
@@ -325,6 +326,18 @@ type SessionEvent =
       excerpt: string;
       resetsAt?: number;
       until: string;
+    }
+  /**
+   * teleclaude's notice: a message this session sent with files, held while
+   * its recipient was away, reached it without them (its plugin can't receive files).
+   */
+  | {
+      type: "session-files-not-received";
+      to: { identity?: string; name: string };
+      reason: string;
+      files: string[];
+      sentAt: number;
+      excerpt: string;
     }
   | { type: "detached"; reason: string; by?: string }
   /** This session became the front desk, or stopped being it (#225, step 5). */
@@ -939,6 +952,8 @@ interface CtlResult {
     replyTo?: string;
     /** `collected`: the collection's count so far. */
     collected?: string;
+    /** The session got the text but not the files, and why (its plugin can't receive them). */
+    filesNotReceived?: { to: { identity?: string; name: string }; reason: string };
   };
   /** A hand-off's files, with paths this session can open (fetched here from another host). */
   handOff?: { id: string; files: HandOffFile[] };
@@ -4947,10 +4962,21 @@ export const register: Register = (on, options) => {
       sent.replyTo === undefined
         ? ""
         : ` (an answer to ${sent.replyTo}: it goes to its sender only${list !== undefined || single?.startsWith("role:") === true ? ", not multicast again" : ""})`;
+    if (sent.filesNotReceived !== undefined) {
+      return {
+        result:
+          `Delivered the text to ${named}${answering} via ${bot}, but NOT the ${files?.length ?? 0} ` +
+          `file(s): ${sent.filesNotReceived.reason}. It was told files came with the message; ` +
+          "send them again once its plugin is updated.",
+      };
+    }
     return {
       result:
         sent.status === "held"
-          ? `${named} is away: the message${withFiles}${answering} is held and reaches it when it attaches again.`
+          ? `${named} is away: the message${withFiles}${answering} is held and reaches it when it attaches again.` +
+            (files === undefined
+              ? ""
+              : " If its plugin can't receive files then, you are told when it gets the message.")
           : `Delivered to ${named}${withFiles}${answering} via ${bot}.`,
     };
   }).catch((_$, e, next) => (next.called ? next(e) : { deny: "teleclaude: session_send failed" }));
@@ -7259,6 +7285,19 @@ function handleEvent($: EngineInterface, bot: string, event: SessionEvent): void
       void $.prompt.submit({ text });
       return;
     }
+    case "session-files-not-received": {
+      $.ui.toast(
+        `teleclaude · ${bot} · session ${event.to.name} got your message without its files`,
+      );
+      const text = present(
+        sessionFilesNotReceivedEvent(bot, event),
+        "agent",
+        formatSessionFilesNotReceived(bot, event),
+      );
+      meterPrompt(bot, text);
+      void $.prompt.submit({ text });
+      return;
+    }
     case "front-desk": {
       $.ui.toast(
         event.front
@@ -8014,6 +8053,23 @@ function formatSessionMessageFailed(
     `before it answered your message sent ${new Date(event.sentAt).toISOString()} ` +
     `("${event.excerpt}"): it can't answer it. Don't wait for its answer: ask another session, ` +
     "or send it again once its limits reset (nothing is retried or held by itself). " +
+    "Nothing to answer here."
+  );
+}
+
+/**
+ * A message this session sent with files, held while its recipient was away,
+ * reached it without them, in prose: teleclaude's notice, not a message.
+ */
+function formatSessionFilesNotReceived(
+  bot: string,
+  event: Extract<SessionEvent, { type: "session-files-not-received" }>,
+): string {
+  return (
+    `teleclaude: session "${event.to.name}" on ${botLabel(bot)} got the message you sent it ` +
+    `${new Date(event.sentAt).toISOString()} while it was away ("${event.excerpt}"), but not ` +
+    `its ${event.files.length} file(s) (${event.files.join(", ")}): ${event.reason}. It was told ` +
+    "files came with it. Send them again once its plugin is updated; nothing is retried by itself. " +
     "Nothing to answer here."
   );
 }

@@ -25364,7 +25364,8 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
-  "budget_alert"
+  "budget_alert",
+  "settings"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -25605,6 +25606,7 @@ function parseConfigBody(text4, source, managed, options2) {
             "stream-drafts",
             "permission-relay",
             "permission-relay-timeout",
+            "budget-alert",
             "sidecar",
             "alerts",
             "tags",
@@ -25712,6 +25714,10 @@ function parseConfigBody(text4, source, managed, options2) {
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
         }
+        const budgetAlert = bot["budget-alert"] ?? false;
+        if (typeof budgetAlert !== "boolean") {
+          throw new ConfigError(`${where}: budget-alert must be true or false`);
+        }
         const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
           bot["permission-relay-timeout"],
           `${where}: permission-relay-timeout`
@@ -25806,6 +25812,7 @@ function parseConfigBody(text4, source, managed, options2) {
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
+          ...budgetAlert && { budgetAlert: true },
           // A bot's own sidecar section overrides the top-level one.
           sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
           alerts,
@@ -30174,6 +30181,7 @@ function optionalInteger2(record2, name) {
   return value;
 }
 __name(optionalInteger2, "optionalInteger");
+var SESSION_FEATURES = ["hand-offs"];
 
 // src/shared/client.ts
 var SidecarError = class extends Error {
@@ -30327,6 +30335,9 @@ var SidecarConnection = class _SidecarConnection {
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
         ...message.allWatch !== void 0 && { allWatch: message.allWatch },
+        ...message.runtimeSettings !== void 0 && {
+          runtimeSettings: message.runtimeSettings
+        },
         ...message.widget !== void 0 && { widget: message.widget },
         ...message.own !== void 0 && { own: message.own },
         ...message.permission !== void 0 && { permission: message.permission },
@@ -32964,7 +32975,9 @@ async function request(verb, sessionId) {
         ...attachRoles(),
         ...values["was-front"] === true && { wasFront: true },
         ...values.leads !== void 0 && values.leads !== "" && { leads: parseRoleList(values.leads) },
-        ...values.model !== void 0 && values.model !== "" && { model: values.model }
+        ...values.model !== void 0 && values.model !== "" && { model: values.model },
+        // What this build's plugin does with the sidecar's events (it receives hand-offs).
+        features: [...SESSION_FEATURES]
       };
     case "session-model":
       if (values.model === void 0 || values.model === "") {

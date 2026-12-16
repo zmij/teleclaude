@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument2(source, options = {}) {
+    function parseDocument3(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7436,7 +7436,7 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument2, "parseDocument");
+    __name(parseDocument3, "parseDocument");
     function parse2(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
@@ -7444,7 +7444,7 @@ var require_public_api = __commonJS({
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument2(src, options);
+      const doc = parseDocument3(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7482,7 +7482,7 @@ var require_public_api = __commonJS({
     __name(stringify, "stringify");
     exports.parse = parse2;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument2;
+    exports.parseDocument = parseDocument3;
     exports.stringify = stringify;
   }
 });
@@ -8424,10 +8424,8 @@ function resultPage(title, lines, link) {
 __name(resultPage, "resultPage");
 
 // extensions/github/config-edit.ts
-var import_yaml2 = __toESM(require_dist(), 1);
-import { randomBytes } from "node:crypto";
-import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
-import path2 from "node:path";
+var import_yaml3 = __toESM(require_dist(), 1);
+import { readFile as readFile2 } from "node:fs/promises";
 
 // src/shared/config.ts
 import { readFileSync, statSync } from "node:fs";
@@ -10206,7 +10204,8 @@ var RESERVED_COMMANDS = [
   "handoff",
   "role",
   "spawn",
-  "budget_alert"
+  "budget_alert",
+  "settings"
 ];
 function isReservedCommand(name) {
   return RESERVED_COMMANDS.includes(name);
@@ -10376,6 +10375,7 @@ function parseConfigBody(text3, source, managed, options) {
             "stream-drafts",
             "permission-relay",
             "permission-relay-timeout",
+            "budget-alert",
             "sidecar",
             "alerts",
             "tags",
@@ -10483,6 +10483,10 @@ function parseConfigBody(text3, source, managed, options) {
         if (typeof permissionRelay !== "boolean") {
           throw new ConfigError(`${where}: permission-relay must be true or false`);
         }
+        const budgetAlert = bot["budget-alert"] ?? false;
+        if (typeof budgetAlert !== "boolean") {
+          throw new ConfigError(`${where}: budget-alert must be true or false`);
+        }
         const permissionRelayTimeoutMs = bot["permission-relay-timeout"] === void 0 ? DEFAULT_PERMISSION_RELAY_TIMEOUT_MS : parseShortDuration(
           bot["permission-relay-timeout"],
           `${where}: permission-relay-timeout`
@@ -10577,6 +10581,7 @@ function parseConfigBody(text3, source, managed, options) {
           ...roles !== void 0 && { roles },
           permissionRelay,
           permissionRelayTimeoutMs,
+          ...budgetAlert && { budgetAlert: true },
           // A bot's own sidecar section overrides the top-level one.
           sidecarScope: bot.sidecar === void 0 ? defaultSidecarScope : parseSidecar(bot.sidecar, defaultSidecarScope, `${where}.sidecar`),
           alerts,
@@ -12983,68 +12988,20 @@ function checkRouteRoles(bot, where) {
 }
 __name(checkRouteRoles, "checkRouteRoles");
 
-// extensions/github/config-edit.ts
+// src/shared/config-edit.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+import { randomBytes } from "node:crypto";
+import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
+import path2 from "node:path";
 var ConfigEditError = class extends Error {
   static {
     __name(this, "ConfigEditError");
   }
 };
-async function configuredAppNames(file, section) {
-  const doc = (0, import_yaml2.parseDocument)(await readFile(file, "utf8"));
-  const access = accessPath(doc.getIn(section, true), section);
-  const apps = doc.getIn([...access, "apps"], true);
-  return (0, import_yaml2.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
-}
-__name(configuredAppNames, "configuredAppNames");
-function nameOf(item) {
-  if (!(0, import_yaml2.isMap)(item)) {
-    return [];
-  }
-  const name = item.get("name");
-  return typeof name === "string" ? [name] : [];
-}
-__name(nameOf, "nameOf");
-function accessPath(bot, section) {
-  if (!(0, import_yaml2.isMap)(bot)) {
-    throw new ConfigEditError(
-      `${section.join(".")} isn't in the config file (a bot from managed-bots.yaml can't take Apps)`
-    );
-  }
-  const legacy = bot.get("github", true);
-  if (legacy !== void 0 && legacy !== null && !((0, import_yaml2.isScalar)(legacy) && legacy.value === null)) {
-    return [...section, "github"];
-  }
-  return [...section, "extensions", "github"];
-}
-__name(accessPath, "accessPath");
-function stamp(ms) {
+function backupStamp(ms) {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "").replaceAll("-", "").replaceAll(":", "").replace("T", "-");
 }
-__name(stamp, "stamp");
-function check(text3, file, section) {
-  let bots;
-  try {
-    bots = parseConfig(text3, file);
-  } catch (error) {
-    throw new ConfigEditError(`the config wouldn't load: ${error.message}`);
-  }
-  const canonical = section[0] === "telegram-test" ? `test:${section[1]}` : section[1];
-  const invalid = bots.invalidBots?.get(canonical);
-  if (invalid !== void 0) {
-    throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
-  }
-  const doc = (0, import_yaml2.parseDocument)(text3);
-  const at = accessPath(doc.getIn(section, true), section);
-  const node = doc.getIn(at, true);
-  try {
-    parseGithubAccess((0, import_yaml2.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
-  } catch (error) {
-    throw new ConfigEditError(
-      `the bot's GitHub section wouldn't load: ${error.message}`
-    );
-  }
-}
-__name(check, "check");
+__name(backupStamp, "backupStamp");
 async function replaceFile(file, text3, mode) {
   const temp = path2.join(
     path2.dirname(file),
@@ -13076,24 +13033,109 @@ async function writeExclusive(file, text3) {
   }
 }
 __name(writeExclusive, "writeExclusive");
-async function addGithubApp(input) {
-  const { file, section, entry } = input;
+async function readConfigDocument(file) {
   const original = await readFile(file, "utf8");
   const info = await stat(file);
   const doc = (0, import_yaml2.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
+  return { original, mode: info.mode, doc };
+}
+__name(readConfigDocument, "readConfigDocument");
+function documentText(doc) {
+  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+}
+__name(documentText, "documentText");
+async function writeConfigEdit(input) {
+  const { file, original, mode, text: text3 } = input;
+  const backup = `${file}.bak-${backupStamp((input.now ?? Date.now)())}`;
+  try {
+    await writeExclusive(backup, original);
+  } catch (error) {
+    throw new ConfigEditError(
+      `couldn't write the backup ${backup}: ${error.code ?? error.message}`
+    );
+  }
+  await replaceFile(file, text3, mode);
+  try {
+    input.check(await (input.readBack ?? ((f) => readFile(f, "utf8")))(file));
+  } catch (error) {
+    await replaceFile(file, original, mode);
+    throw new ConfigEditError(
+      `${error.message}; the config was put back from ${backup}`
+    );
+  }
+  return backup;
+}
+__name(writeConfigEdit, "writeConfigEdit");
+
+// extensions/github/config-edit.ts
+async function configuredAppNames(file, section) {
+  const doc = (0, import_yaml3.parseDocument)(await readFile2(file, "utf8"));
+  const access = accessPath(doc.getIn(section, true), section);
+  const apps = doc.getIn([...access, "apps"], true);
+  return (0, import_yaml3.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
+}
+__name(configuredAppNames, "configuredAppNames");
+function nameOf(item) {
+  if (!(0, import_yaml3.isMap)(item)) {
+    return [];
+  }
+  const name = item.get("name");
+  return typeof name === "string" ? [name] : [];
+}
+__name(nameOf, "nameOf");
+function accessPath(bot, section) {
+  if (!(0, import_yaml3.isMap)(bot)) {
+    throw new ConfigEditError(
+      `${section.join(".")} isn't in the config file (a bot from managed-bots.yaml can't take Apps)`
+    );
+  }
+  const legacy = bot.get("github", true);
+  if (legacy !== void 0 && legacy !== null && !((0, import_yaml3.isScalar)(legacy) && legacy.value === null)) {
+    return [...section, "github"];
+  }
+  return [...section, "extensions", "github"];
+}
+__name(accessPath, "accessPath");
+function check(text3, file, section) {
+  let bots;
+  try {
+    bots = parseConfig(text3, file);
+  } catch (error) {
+    throw new ConfigEditError(`the config wouldn't load: ${error.message}`);
+  }
+  const canonical = section[0] === "telegram-test" ? `test:${section[1]}` : section[1];
+  const invalid = bots.invalidBots?.get(canonical);
+  if (invalid !== void 0) {
+    throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
+  }
+  const doc = (0, import_yaml3.parseDocument)(text3);
+  const at = accessPath(doc.getIn(section, true), section);
+  const node = doc.getIn(at, true);
+  try {
+    parseGithubAccess((0, import_yaml3.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
+  } catch (error) {
+    throw new ConfigEditError(
+      `the bot's GitHub section wouldn't load: ${error.message}`
+    );
+  }
+}
+__name(check, "check");
+async function addGithubApp(input) {
+  const { file, section, entry } = input;
+  const { original, mode, doc } = await readConfigDocument(file);
   const access = accessPath(doc.getIn(section, true), section);
   const accessNode = doc.getIn(access, true);
-  if (accessNode !== void 0 && !(0, import_yaml2.isMap)(accessNode)) {
+  if (accessNode !== void 0 && !(0, import_yaml3.isMap)(accessNode)) {
     doc.setIn(access, doc.createNode({}));
   }
   const apps = doc.getIn([...access, "apps"], true);
-  if (apps !== void 0 && apps !== null && !(0, import_yaml2.isSeq)(apps)) {
+  if (apps !== void 0 && apps !== null && !(0, import_yaml3.isSeq)(apps)) {
     throw new ConfigEditError(`${[...access, "apps"].join(".")} isn't a list; fix it first`);
   }
-  if ((0, import_yaml2.isSeq)(apps)) {
+  if ((0, import_yaml3.isSeq)(apps)) {
     if (apps.items.some((item) => nameOf(item).includes(entry.name))) {
       throw new ConfigEditError(`the bot already has a GitHub App named ${entry.name}`);
     }
@@ -13104,9 +13146,9 @@ async function addGithubApp(input) {
   let webhookSecret = "none";
   if (input.webhookSecretFile !== void 0) {
     const webhooks = doc.getIn([...section, "webhooks"], true);
-    if ((0, import_yaml2.isMap)(webhooks)) {
+    if ((0, import_yaml3.isMap)(webhooks)) {
       const github = webhooks.get("github", true);
-      if (github === void 0 || github === null || (0, import_yaml2.isScalar)(github) && github.value === null) {
+      if (github === void 0 || github === null || (0, import_yaml3.isScalar)(github) && github.value === null) {
         doc.setIn(
           [...section, "webhooks", "github"],
           doc.createNode({ "secret-file": input.webhookSecretFile })
@@ -13117,32 +13159,24 @@ async function addGithubApp(input) {
       }
     }
   }
-  const text3 = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  const text3 = documentText(doc);
   check(text3, file, section);
-  const backup = `${file}.bak-${stamp((input.now ?? Date.now)())}`;
-  try {
-    await writeExclusive(backup, original);
-  } catch (error) {
-    throw new ConfigEditError(
-      `couldn't write the backup ${backup}: ${error.code ?? error.message}`
-    );
-  }
-  await replaceFile(file, text3, info.mode);
-  try {
-    check(await (input.readBack ?? ((f) => readFile(f, "utf8")))(file), file, section);
-  } catch (error) {
-    await replaceFile(file, original, info.mode);
-    throw new ConfigEditError(
-      `${error.message}; the config was put back from ${backup}`
-    );
-  }
+  const backup = await writeConfigEdit({
+    file,
+    original,
+    mode,
+    text: text3,
+    check: /* @__PURE__ */ __name((written) => check(written, file, section), "check"),
+    ...input.now !== void 0 && { now: input.now },
+    ...input.readBack !== void 0 && { readBack: input.readBack }
+  });
   return { backup, webhookSecret };
 }
 __name(addGithubApp, "addGithubApp");
 
 // extensions/github/proxy.ts
 import { execFile as execFile2 } from "node:child_process";
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 var GITHUB_API2 = "https://api.github.com";
 var FRESH_MS = 3e4;
 var MAX_CACHED = 200;
@@ -13382,7 +13416,7 @@ var GithubProxy = class {
       if (source.kind === "env") {
         raw = (this.#deps.env ?? process.env)[source.name];
       } else if (source.kind === "file") {
-        raw = await (this.#deps.readFile ?? ((file) => readFile2(file, "utf8")))(source.path);
+        raw = await (this.#deps.readFile ?? ((file) => readFile3(file, "utf8")))(source.path);
       } else {
         raw = await (this.#deps.runCommand ?? runTokenCommand)(source.argv);
       }
@@ -13489,7 +13523,7 @@ __name(runTokenCommand, "runTokenCommand");
 
 // extensions/github/session-tokens.ts
 import { createPrivateKey, createSign } from "node:crypto";
-import { readFile as readFile3, stat as stat2 } from "node:fs/promises";
+import { readFile as readFile4, stat as stat2 } from "node:fs/promises";
 function configuredSource(token) {
   return token.kind === "env" ? "token-env" : token.kind === "file" ? "token-file" : "token-command";
 }
@@ -13826,7 +13860,7 @@ async function readPrivateKey(file) {
     throw new Error(`${file} may be read by others; chmod 600 it`);
   }
   try {
-    return createPrivateKey(await readFile3(file));
+    return createPrivateKey(await readFile4(file));
   } catch {
     throw new Error(`${file} is not a PEM private key`);
   }
@@ -15808,7 +15842,7 @@ import {
   randomBytes as randomBytes5,
   timingSafeEqual
 } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile5, writeFile } from "node:fs/promises";
 import path5 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API3 = "https://api.github.com";
@@ -16462,7 +16496,7 @@ var GithubUsers = class {
       return cached.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile4)(app.clientSecretFile)).toString("utf8").trim();
+      const raw = (await (this.#deps.readFile ?? readFile5)(app.clientSecretFile)).toString("utf8").trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
@@ -16489,7 +16523,7 @@ var GithubUsers = class {
   }
   async #loadKey() {
     const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile4;
+    const read = this.#deps.readFile ?? readFile5;
     try {
       const key2 = await read(file);
       if (key2.length !== KEY_BYTES) {
@@ -16574,7 +16608,7 @@ __name(createKeyFile, "createKeyFile");
 
 // extensions/github/webhook.ts
 import { createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFile as readFile5, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile6, stat as stat3 } from "node:fs/promises";
 var REMEMBERED_DELIVERIES = 1e3;
 var GithubWebhook = class {
   static {
@@ -16619,7 +16653,7 @@ var GithubWebhook = class {
       if ((info.mode & 63) !== 0) {
         throw new Error("group or others can read it; chmod 600 it");
       }
-      const value2 = (await readFile5(file, "utf8")).trim();
+      const value2 = (await readFile6(file, "utf8")).trim();
       if (value2.length < 16) {
         throw new Error("it holds no secret of at least 16 characters");
       }
