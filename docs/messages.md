@@ -25,8 +25,8 @@ Messages reach the session between turns, never in the middle of one.
 
 ## Answers
 
-- Claude answers in the chat, and the thread or forum topic, the message came from, as a reply to
-  that message (see [Replies](#replies)).
+- Claude answers in the chat, and the thread or forum topic, the message came from; in a group, as
+  a reply to that message (see [Replies](#replies)).
 - Sessions can send only to your private chat and to chats where an allowed user has addressed the
   bot.
 - Answers are plain text unless Claude asks for formatting (see [Formatting, link previews and
@@ -49,18 +49,20 @@ pinning](#formatting-link-previews-and-pinning)), and Claude can edit or delete 
 
 ### Replies
 
-A session's answer is sent as a Telegram reply to the message it answers, so in a busy group or
-topic everyone sees what it answers, and a peer bot that only reacts when mentioned or replied to
-sees it is meant. This holds for `send`, `send_media`, `poll` and `widget_create`.
+In a group, a session's answer is sent as a Telegram reply to the message it answers, so in a busy
+group or topic everyone sees what it answers, and a peer bot that only reacts when mentioned or
+replied to sees it is meant. This holds for `send`, `send_media`, `poll` and `widget_create`.
 
-- **The default:** a post replies to the latest message the sidecar handed to that session in the
-  same chat and thread, while that message is the one being answered: it came within the last
-  10 minutes, and the session has not posted there since. So the first post after a message
-  replies to it and later ones don't; a post to another chat or thread, or to one where nothing
-  was handed to the session, is a plain message. Posts the headless wrapper makes by itself
-  (queue and status notices) never reply by default and leave the default to the session's
-  answer.
-- **`reply_to`** on those tools changes it: a message id of the target chat replies to that
+- **The default (groups, forum topics included):** a post replies to the latest message the
+  sidecar handed to that session in the same chat and thread, while that message is the one being
+  answered: it came within the last 10 minutes, and the session has not posted there since. So the
+  first post after a message replies to it and later ones don't; a post to another chat or thread,
+  or to one where nothing was handed to the session, is a plain message.
+- **Private chats** (yours, a session's topic in yours, and other people's) get no reply by
+  default: there it is clear what an answer answers.
+- Posts the headless wrapper makes by itself (queue and status notices, and the session text it
+  relays) never reply by default and leave the default to the session's answer.
+- **`reply_to`** on those tools changes it, in any chat: a message id of the target chat replies to that
   message (anyone's, a peer bot's too; in a forum the post goes in the topic it is sent to);
   `true` replies to the latest message handed to the session there even when the default would
   not (refused when there is none); `false` sends a plain message (a new topic, a status post).

@@ -3338,19 +3338,14 @@ lines.on("line", async (line) => {
 
   it("forwards private messages from users granted DM access, and lets the session reply", async () => {
     const events = await attachedSession("a");
-    const hello = dm(PEN_PAL, "hello");
-    await telegram.receive(hello);
+    await telegram.receive(dm(PEN_PAL, "hello"));
 
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({ type: "message", chat: { id: PEN_PAL } }),
     );
     await request({ type: "send", sessionId: "a", text: "hi back", chatId: PEN_PAL });
-    // An answer replies to the message it answers (docs/messages.md#replies).
-    expect(telegram.sent.at(-1)).toEqual({
-      chatId: PEN_PAL,
-      text: "hi back",
-      replyTo: hello.message_id,
-    });
+    // A private chat's answer is no reply by default (docs/messages.md#replies).
+    expect(telegram.sent.at(-1)).toEqual({ chatId: PEN_PAL, text: "hi back" });
   });
 
   it("applies access granted while running", async () => {
@@ -3367,8 +3362,11 @@ lines.on("line", async (line) => {
 
   it("keeps the thread of a private-chat thread message and replies into it", async () => {
     const events = await attachedSession("a");
-    const question = { ...dm(OWNER, "in a thread"), message_thread_id: 42, is_topic_message: true };
-    await telegram.receive(question);
+    await telegram.receive({
+      ...dm(OWNER, "in a thread"),
+      message_thread_id: 42,
+      is_topic_message: true,
+    });
 
     await vi.waitFor(() =>
       expect(events.at(-1)).toMatchObject({
@@ -3383,12 +3381,7 @@ lines.on("line", async (line) => {
       chatId: OWNER,
       threadId: 42,
     });
-    expect(telegram.sent.at(-1)).toEqual({
-      chatId: OWNER,
-      text: "threaded reply",
-      threadId: 42,
-      replyTo: question.message_id,
-    });
+    expect(telegram.sent.at(-1)).toEqual({ chatId: OWNER, text: "threaded reply", threadId: 42 });
   });
 
   it("ignores a thread id on messages that are not topic messages", async () => {
@@ -3524,6 +3517,28 @@ lines.on("line", async (line) => {
       }
       expect(telegram.sent.at(-1)).toMatchObject({ threadId: 42 });
       expect(telegram.sent.at(-1)).not.toHaveProperty("replyTo");
+    });
+
+    it("never replies by default in a private chat, its topics included, but does when asked", async () => {
+      const question = { ...dm(OWNER, "in a topic"), message_thread_id: 7, is_topic_message: true };
+      await delivered(question);
+      const dmSend = (extra: Record<string, unknown> = {}) =>
+        request({
+          type: "send",
+          sessionId: "a",
+          text: "answer",
+          chatId: OWNER,
+          threadId: 7,
+          ...extra,
+        } as Parameters<SidecarConnection["request"]>[0]);
+      const plain = await dmSend();
+      expect(telegram.sent.at(-1)).toEqual({ chatId: OWNER, text: "answer", threadId: 7 });
+      expect(plain.sent).not.toHaveProperty("repliedTo");
+      // An explicit reply works there too, after posts that used nothing up.
+      await dmSend({ reply: "latest" });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: question.message_id });
+      await dmSend({ reply: 5 });
+      expect(telegram.sent.at(-1)).toMatchObject({ threadId: 7, replyTo: 5 });
     });
 
     it("replies as asked: a message id (a peer bot's too), the latest one, or none", async () => {

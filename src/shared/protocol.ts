@@ -1690,9 +1690,10 @@ export interface EphemeralTarget {
 /**
  * Which message a session's post replies to (docs/messages.md#replies): a
  * message id of the target chat, `latest` (the latest message delivered to
- * the session in that chat and thread), or `none`. Absent: the default, a
- * reply to the latest message delivered there while it is the one being
- * answered (recent, and no post of the session's there since).
+ * the session in that chat and thread), or `none`. Absent: the default, in a
+ * group a reply to the latest message delivered there while it is the one
+ * being answered (recent, and no post of the session's there since); in a
+ * private chat none.
  */
 export type ReplyChoice = number | "latest" | "none";
 

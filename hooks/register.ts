@@ -627,9 +627,10 @@ interface ButtonPress {
 const REPLY_TO_SCHEMA = {
   oneOf: [{ type: "integer" }, { type: "boolean" }],
   description:
-    "The message this replies to. By default an answer replies to the message you are " +
-    "answering: the latest one delivered to you in that chat (and thread), while it is recent " +
-    "(10 minutes) and you have not posted there since. A message id of the target chat replies " +
+    "The message this replies to. By default, in groups (forum topics too), an answer replies " +
+    "to the message you are answering: the latest one delivered to you in that chat (and " +
+    "thread), while it is recent (10 minutes) and you have not posted there since; in private " +
+    "chats it replies to nothing by default. A message id of the target chat replies " +
     "to that one (any sender, peer bots too; the topic is kept); true, to the latest delivered " +
     "one even when the default would not; false, to none (a new topic, a status post). A " +
     "message that is gone is no error: it goes without the reply link, and the result says so.",

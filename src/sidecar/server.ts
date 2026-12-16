@@ -3999,8 +3999,8 @@ export class SidecarServer {
   /**
    * The message a session's post in a place replies to (docs/messages.md#replies):
    * the one it names, the latest handed to the session there (`latest`, or by
-   * default while that one is being answered: within REPLY_WINDOW_MS and no
-   * post of the session's there since), or none. An error when `latest` has
+   * default in a group while that one is being answered: within
+   * REPLY_WINDOW_MS and no post of the session's there since), or none. An error when `latest` has
    * nothing to reply to.
    */
   #replyFor(
@@ -4030,7 +4030,10 @@ export class SidecarServer {
       }
       return { replyTo: latest.messageId };
     }
+    // The default is for groups (forum topics too), where several people and
+    // bots talk: a private chat (and a session's topic there) needs no reply.
     if (
+      chatId > 0 ||
       latest === undefined ||
       latest.messageId === undefined ||
       latest.posted ||
@@ -4041,8 +4044,14 @@ export class SidecarServer {
     return { replyTo: latest.messageId };
   }
 
-  /** Notes a public post of a session's in a place: the default reply there is used up. */
+  /**
+   * Notes a public post of a session's in a group: the default reply there is
+   * used up. Posts in private chats leave it (there is none there).
+   */
   #notePosted(sessionId: string, chatId: number, threadId: number | undefined): void {
+    if (chatId > 0) {
+      return;
+    }
     const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
     if (latest !== undefined) {
       latest.posted = true;
