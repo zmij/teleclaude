@@ -234,7 +234,13 @@ next reading fills it in). Only an attached session may report.
   limit)" with ▶️ Resume now and ✖ Cancel. The owner's messages queue meanwhile (each gets a short
   "Queued" note); at the reset (30 s after, for clock skew) claude is told to continue, then the
   queue goes on. Resume now does that at once; Cancel (or `/stop`) drops the "continue" and lets
-  the queue go. A `rate_limit` error with no usage limit is a plain 429: it is retried like an
+  the queue go. The pause also ends early ("▶️ Usage is available again: going on.") on a reading
+  taken after it started that shows usage available: a `rate_limit_event` that is not `rejected`,
+  or the account's budget (the bridges' shared `/usage` reading, src/bridge/budget.ts), which the
+  wrapper looks at every minute while paused and which has no full window. A reading from before
+  the pause never ends it. If the limit stops the turn that went on early, the readings were
+  wrong: that pause waits for the reset (or the owner), until a turn goes through again. A
+  `rate_limit` error with no usage limit is a plain 429: it is retried like an
   overloaded error (5 s doubling, 5 tries).
 - **Mod:** `session.measure` gives the windows when they move; a window at 100% is a usage limit
   until its reset. A `StopFailure` with `rate_limit` while a window is full keeps the session

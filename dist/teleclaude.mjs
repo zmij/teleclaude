@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path14) {
-      const ctrl = callVisitor(key, node, visitor, path14);
+    function visit_(key, node, visitor, path15) {
+      const ctrl = callVisitor(key, node, visitor, path15);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path14, ctrl);
-        return visit_(key, ctrl, visitor, path14);
+        replaceNode(key, path15, ctrl);
+        return visit_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path14 = Object.freeze(path14.concat(node));
+          path15 = Object.freeze(path15.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path14);
+            const ci = visit_(i, node.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path14 = Object.freeze(path14.concat(node));
-          const ck = visit_("key", node.key, visitor, path14);
+          path15 = Object.freeze(path15.concat(node));
+          const ck = visit_("key", node.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path14);
+          const cv = visit_("value", node.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path14) {
-      const ctrl = await callVisitor(key, node, visitor, path14);
+    async function visitAsync_(key, node, visitor, path15) {
+      const ctrl = await callVisitor(key, node, visitor, path15);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path14, ctrl);
-        return visitAsync_(key, ctrl, visitor, path14);
+        replaceNode(key, path15, ctrl);
+        return visitAsync_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path14 = Object.freeze(path14.concat(node));
+          path15 = Object.freeze(path15.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path14);
+            const ci = await visitAsync_(i, node.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path14 = Object.freeze(path14.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path14);
+          path15 = Object.freeze(path15.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path14);
+          const cv = await visitAsync_("value", node.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path14) {
+    function callVisitor(key, node, visitor, path15) {
       if (typeof visitor === "function")
-        return visitor(key, node, path14);
+        return visitor(key, node, path15);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path14);
+        return visitor.Map?.(key, node, path15);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path14);
+        return visitor.Seq?.(key, node, path15);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path14);
+        return visitor.Pair?.(key, node, path15);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path14);
+        return visitor.Scalar?.(key, node, path15);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path14);
+        return visitor.Alias?.(key, node, path15);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path14, node) {
-      const parent = path14[path14.length - 1];
+    function replaceNode(key, path15, node) {
+      const parent = path15[path15.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -625,8 +625,8 @@ var require_Node = __commonJS({
         };
         const res = toJS.toJS(this, "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
     };
@@ -737,13 +737,13 @@ var require_Alias = __commonJS({
         const anchor = anchors2 && source && anchors2.get(source);
         return anchor ? anchor.count * anchor.aliasCount : 0;
       } else if (identity.isCollection(node)) {
-        let count = 0;
+        let count2 = 0;
         for (const item of node.items) {
           const c = getAliasCount(doc, item, anchors2);
-          if (c > count)
-            count = c;
+          if (c > count2)
+            count2 = c;
         }
-        return count;
+        return count2;
       } else if (identity.isPair(node)) {
         const kc = getAliasCount(doc, node.key, anchors2);
         const vc = getAliasCount(doc, node.value, anchors2);
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path14, value) {
+    function collectionFromPath(schema, path15, value) {
       let v = value;
-      for (let i = path14.length - 1; i >= 0; --i) {
-        const k = path14[i];
+      for (let i = path15.length - 1; i >= 0; --i) {
+        const k = path15[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path14) => path14 == null || typeof path14 === "object" && !!path14[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path15) => path15 == null || typeof path15 === "object" && !!path15[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path14, value) {
-        if (isEmptyPath(path14))
+      addIn(path15, value) {
+        if (isEmptyPath(path15))
           this.add(value);
         else {
-          const [key, ...rest] = path14;
+          const [key, ...rest] = path15;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path14) {
-        const [key, ...rest] = path14;
+      deleteIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path14, keepScalar) {
-        const [key, ...rest] = path14;
+      getIn(path15, keepScalar) {
+        const [key, ...rest] = path15;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path14) {
-        const [key, ...rest] = path14;
+      hasIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path14, value) {
-        const [key, ...rest] = path14;
+      setIn(path15, value) {
+        const [key, ...rest] = path15;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text2, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text3, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text2;
+        return text3;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent2.length);
-      if (text2.length <= endStep)
-        return text2;
+      if (text3.length <= endStep)
+        return text3;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent2.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text2, i, indent2.length);
+        i = consumeMoreIndentedLines(text3, i, indent2.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text2[i += 1]; ) {
+      for (let ch; ch = text3[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text2[i + 1]) {
+          switch (text3[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text2, i, indent2.length);
+            i = consumeMoreIndentedLines(text3, i, indent2.length);
           end = i + indent2.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text2[i + 1];
+            const next = text3[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text2[i += 1];
+                ch = text3[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text2;
+                return text3;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text2;
+        return text3;
       if (onFold)
         onFold();
-      let res = text2.slice(0, folds[0]);
+      let res = text3.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text2.length;
+        const end2 = folds[i2 + 1] || text3.length;
         if (fold === 0)
           res = `
-${indent2}${text2.slice(0, end2)}`;
+${indent2}${text3.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text2[fold]}\\`;
+            res += `${text3[fold]}\\`;
           res += `
-${indent2}${text2.slice(fold + 1, end2)}`;
+${indent2}${text3.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text2, i, indent2) {
+    function consumeMoreIndentedLines(text3, i, indent2) {
       let end = i;
       let start = i + 1;
-      let ch = text2[start];
+      let ch = text3[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent2) {
-          ch = text2[++i];
+          ch = text3[++i];
         } else {
           do {
-            ch = text2[++i];
+            ch = text3[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text2[start];
+          ch = text3[start];
         }
       }
       return end;
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path14, value) {
+      addIn(path15, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path14, value);
+          this.contents.addIn(path15, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path14) {
-        if (Collection.isEmptyPath(path14)) {
+      deleteIn(path15) {
+        if (Collection.isEmptyPath(path15)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path14) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path15) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path14, keepScalar) {
-        if (Collection.isEmptyPath(path14))
+      getIn(path15, keepScalar) {
+        if (Collection.isEmptyPath(path15))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path14, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path15, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path14) {
-        if (Collection.isEmptyPath(path14))
+      hasIn(path15) {
+        if (Collection.isEmptyPath(path15))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path14) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path15) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path14, value) {
-        if (Collection.isEmptyPath(path14)) {
+      setIn(path15, value) {
+        if (Collection.isEmptyPath(path15)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path14), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path15), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path14, value);
+          this.contents.setIn(path15, value);
         }
       }
       /**
@@ -3768,8 +3768,8 @@ var require_Document = __commonJS({
         };
         const res = toJS.toJS(this.contents, jsonArg ?? "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
       /**
@@ -3856,12 +3856,12 @@ var require_errors = __commonJS({
         lineStr = prev + lineStr;
       }
       if (/[^ ]/.test(lineStr)) {
-        let count = 1;
+        let count2 = 1;
         const end = error.linePos[1];
         if (end?.line === line && end.col > col) {
-          count = Math.max(1, Math.min(end.col - col, 80 - ci));
+          count2 = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count);
+        const pointer = " ".repeat(ci) + "^".repeat(count2);
         error.message += `:
 
 ${lineStr}
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path14) => {
+    visit.itemAtPath = (cst, path15) => {
       let item = cst;
-      for (const [field, index] of path14) {
+      for (const [field, index] of path15) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path14) => {
-      const parent = visit.itemAtPath(cst, path14.slice(0, -1));
-      const field = path14[path14.length - 1][0];
+    visit.parentCollection = (cst, path15) => {
+      const parent = visit.itemAtPath(cst, path15.slice(0, -1));
+      const field = path15[path15.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path14, item, visitor) {
-      let ctrl = visitor(item, path14);
+    function _visit(path15, item, visitor) {
+      let ctrl = visitor(item, path15);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path14.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path15.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path14);
+            ctrl = ctrl(item, path15);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path14) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path15) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -7540,26 +7540,651 @@ var require_dist = __commonJS({
 });
 
 // src/wrapper/main.ts
-import { execFile as execFile4, spawn as spawn2 } from "node:child_process";
-import { createHash as createHash2, randomBytes } from "node:crypto";
+import { execFile as execFile5, spawn as spawn3 } from "node:child_process";
+import { createHash as createHash3, randomBytes } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
 import {
   chmod as chmod4,
   lstat as lstat3,
   mkdir as mkdir4,
-  open as open4,
+  open as open5,
   readdir as readdir2,
-  readFile as readFile4,
-  rename,
+  readFile as readFile5,
+  rename as rename2,
   rm as rm4,
-  stat as stat4,
-  writeFile as writeFile2
+  stat as stat5,
+  writeFile as writeFile3
 } from "node:fs/promises";
 import { homedir as homedir2, hostname as hostname2, userInfo as userInfo2 } from "node:os";
-import path13 from "node:path";
-import { createInterface } from "node:readline";
+import path14 from "node:path";
+import { createInterface as createInterface2 } from "node:readline";
 import { setTimeout as delay2 } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/bridge/budget.ts
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { createInterface } from "node:readline";
+
+// src/shared/clock.ts
+function clockText(at, now, timeZone) {
+  const zone = timeZone === void 0 ? {} : { timeZone };
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...zone
+  }).format(at);
+  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...zone
+  }).format(ms), "day");
+  if (day(at) === day(now)) {
+    return time;
+  }
+  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
+    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
+    return `${weekday} ${time}`;
+  }
+  return `${day(at)} ${time}`;
+}
+__name(clockText, "clockText");
+
+// src/shared/budget.ts
+var BUDGET_SOURCES = ["claude", "codex"];
+var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
+var MAX_WINDOWS = 16;
+var MAX_TEXT = 40;
+function parseBudgetFact(value, where = "budget") {
+  const record = objectOf(value, where);
+  const source = record.source;
+  if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
+    throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
+  }
+  if (!Array.isArray(record.windows) || record.windows.length > MAX_WINDOWS) {
+    throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
+  }
+  const windows = record.windows.map(
+    (item, index) => parseWindow(item, `${where}.windows[${index}]`)
+  );
+  if (typeof record.limited !== "boolean") {
+    throw new Error(`${where}.limited must be true or false`);
+  }
+  const fact = {
+    source,
+    windows,
+    limited: record.limited,
+    at: count(record.at, `${where}.at`)
+  };
+  if (record.resetsAt !== void 0) {
+    fact.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  }
+  if (record.credits !== void 0) {
+    fact.credits = parseCredits(record.credits, `${where}.credits`);
+  }
+  return fact;
+}
+__name(parseBudgetFact, "parseBudgetFact");
+function parseWindow(value, where) {
+  const record = objectOf(value, where);
+  const window = {
+    kind: text(record.kind, `${where}.kind`),
+    percent: percent(record.percent, `${where}.percent`)
+  };
+  if (record.label !== void 0) {
+    window.label = text(record.label, `${where}.label`);
+  }
+  if (record.resetsAt !== void 0) {
+    window.resetsAt = count(record.resetsAt, `${where}.resetsAt`);
+  }
+  if (record.severity !== void 0) {
+    if (!BUDGET_SEVERITIES.includes(record.severity)) {
+      throw new Error(`${where}.severity must be one of ${BUDGET_SEVERITIES.join(", ")}`);
+    }
+    window.severity = record.severity;
+  }
+  return window;
+}
+__name(parseWindow, "parseWindow");
+function parseCredits(value, where) {
+  const record = objectOf(value, where);
+  const credits = {};
+  if (record.usedMinor !== void 0) {
+    credits.usedMinor = count(record.usedMinor, `${where}.usedMinor`);
+  }
+  if (record.limitMinor !== void 0) {
+    credits.limitMinor = count(record.limitMinor, `${where}.limitMinor`);
+  }
+  if (record.currency !== void 0) {
+    credits.currency = text(record.currency, `${where}.currency`);
+  }
+  if (record.balance !== void 0) {
+    credits.balance = text(record.balance, `${where}.balance`);
+  }
+  for (const key of ["enabled", "unlimited"]) {
+    const flag2 = record[key];
+    if (flag2 !== void 0) {
+      if (typeof flag2 !== "boolean") {
+        throw new Error(`${where}.${key} must be true or false`);
+      }
+      credits[key] = flag2;
+    }
+  }
+  return credits;
+}
+__name(parseCredits, "parseCredits");
+function budgetFromUsageOutput(output, at) {
+  for (const line of output.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) {
+      continue;
+    }
+    let record;
+    try {
+      record = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const report = usageReportOf(record);
+    if (report !== void 0) {
+      return budgetFromUsageReport(report, at);
+    }
+  }
+  return void 0;
+}
+__name(budgetFromUsageOutput, "budgetFromUsageOutput");
+function usageReportOf(record) {
+  if (!isObject(record)) {
+    return void 0;
+  }
+  if (isObject(record.usage_report)) {
+    return record.usage_report;
+  }
+  if (isObject(record.message) && isObject(record.message.usage_report)) {
+    return record.message.usage_report;
+  }
+  return void 0;
+}
+__name(usageReportOf, "usageReportOf");
+function budgetFromUsageReport(report, at) {
+  if (!isObject(report) || !isObject(report.rate_limits)) {
+    return void 0;
+  }
+  const rateLimits = report.rate_limits;
+  const rows = Array.isArray(rateLimits.limits) ? rateLimits.limits : [];
+  const windows = [];
+  for (const row of rows) {
+    if (!isObject(row) || typeof row.percent !== "number" || !Number.isFinite(row.percent)) {
+      continue;
+    }
+    const named = claudeWindowKind(row);
+    if (named === void 0 || windows.some((window) => window.kind === named.kind)) {
+      continue;
+    }
+    const resetsAt2 = isoMs(row.resets_at);
+    const severity = BUDGET_SEVERITIES.includes(row.severity) ? row.severity : void 0;
+    windows.push({
+      ...named,
+      percent: clampPercent(row.percent),
+      ...resetsAt2 !== void 0 && { resetsAt: resetsAt2 },
+      ...severity !== void 0 && { severity }
+    });
+    if (windows.length === MAX_WINDOWS) {
+      break;
+    }
+  }
+  const extra = isObject(rateLimits.extra_usage) ? rateLimits.extra_usage : isObject(report.extra_usage) ? report.extra_usage : void 0;
+  const credits = extra === void 0 ? void 0 : claudeCredits(extra);
+  if (windows.length === 0 && credits === void 0) {
+    return void 0;
+  }
+  const full = windows.filter((window) => window.percent >= 100);
+  const resetsAt = latest(full.map((window) => window.resetsAt));
+  return {
+    source: "claude",
+    windows,
+    limited: full.length > 0,
+    ...resetsAt !== void 0 && { resetsAt },
+    ...credits !== void 0 && { credits },
+    at
+  };
+}
+__name(budgetFromUsageReport, "budgetFromUsageReport");
+function claudeWindowKind(row) {
+  switch (row.kind) {
+    case "session":
+      return { kind: "five_hour" };
+    case "weekly_all":
+      return { kind: "seven_day" };
+    case "weekly_scoped": {
+      const scope2 = isObject(row.scope) ? row.scope : {};
+      const name = (isObject(scope2.model) && typeof scope2.model.display_name === "string" ? scope2.model.display_name : void 0) ?? (isObject(scope2.surface) && typeof scope2.surface.display_name === "string" ? scope2.surface.display_name : void 0);
+      if (name === void 0 || name.trim() === "") {
+        return void 0;
+      }
+      const label = name.trim().slice(0, MAX_TEXT);
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      return { kind: `seven_day:${slug}`.slice(0, MAX_TEXT), label };
+    }
+    default:
+      return typeof row.kind === "string" && row.kind !== "" ? { kind: row.kind.slice(0, MAX_TEXT) } : void 0;
+  }
+}
+__name(claudeWindowKind, "claudeWindowKind");
+function claudeCredits(extra) {
+  const used = extra.used_credits;
+  if (typeof used !== "number" || !Number.isFinite(used)) {
+    return void 0;
+  }
+  const limit = extra.monthly_limit;
+  return {
+    usedMinor: Math.max(0, Math.round(used)),
+    ...typeof limit === "number" && Number.isFinite(limit) && { limitMinor: Math.max(0, Math.round(limit)) },
+    ...typeof extra.currency === "string" && extra.currency !== "" && { currency: extra.currency.slice(0, MAX_TEXT) },
+    ...typeof extra.is_enabled === "boolean" && { enabled: extra.is_enabled }
+  };
+}
+__name(claudeCredits, "claudeCredits");
+function budgetFromCodex(result, at) {
+  if (!isObject(result) || !isObject(result.rateLimits)) {
+    return void 0;
+  }
+  const limits = result.rateLimits;
+  const windows = [];
+  for (const slot of [limits.primary, limits.secondary]) {
+    if (!isObject(slot) || typeof slot.usedPercent !== "number") {
+      continue;
+    }
+    if (!Number.isFinite(slot.usedPercent)) {
+      continue;
+    }
+    const kind = codexWindowKind(slot.windowDurationMins);
+    if (windows.some((window) => window.kind === kind)) {
+      continue;
+    }
+    const resetsAt2 = secondsMs(slot.resetsAt);
+    windows.push({
+      kind,
+      percent: clampPercent(slot.usedPercent),
+      ...resetsAt2 !== void 0 && { resetsAt: resetsAt2 }
+    });
+  }
+  let credits;
+  if (isObject(limits.credits)) {
+    const { balance, unlimited, hasCredits } = limits.credits;
+    if (unlimited === true) {
+      credits = { unlimited: true };
+    } else if (typeof balance === "string" || typeof balance === "number") {
+      credits = { balance: String(balance).slice(0, MAX_TEXT) };
+    } else if (hasCredits === false) {
+      credits = { balance: "0" };
+    }
+  }
+  const reached = typeof limits.rateLimitReachedType === "string" && limits.rateLimitReachedType !== "" || limits.spendControlReached === true || result.ordinaryUsageAllowed === false;
+  const full = windows.filter((window) => window.percent >= 100);
+  const limited = reached || full.length > 0;
+  if (windows.length === 0 && credits === void 0 && !limited) {
+    return void 0;
+  }
+  const resetsAt = limited ? latest((full.length > 0 ? full : windows).map((window) => window.resetsAt)) : void 0;
+  return {
+    source: "codex",
+    windows,
+    limited,
+    ...resetsAt !== void 0 && { resetsAt },
+    ...credits !== void 0 && { credits },
+    at
+  };
+}
+__name(budgetFromCodex, "budgetFromCodex");
+function codexWindowKind(minutes) {
+  if (minutes === 300) {
+    return "five_hour";
+  }
+  if (minutes === 10080) {
+    return "seven_day";
+  }
+  return typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes > 0 ? `${minutes}_min` : "window";
+}
+__name(codexWindowKind, "codexWindowKind");
+function objectOf(value, where) {
+  if (!isObject(value)) {
+    throw new Error(`${where} must be an object`);
+  }
+  return value;
+}
+__name(objectOf, "objectOf");
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isObject, "isObject");
+function text(value, where) {
+  if (typeof value !== "string" || value.trim() === "" || value.length > MAX_TEXT) {
+    throw new Error(`${where} must be 1-${MAX_TEXT} characters`);
+  }
+  return value;
+}
+__name(text, "text");
+function percent(value, where) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1e3) {
+    throw new Error(`${where} must be a number from 0 to 1000`);
+  }
+  return value;
+}
+__name(percent, "percent");
+function count(value, where) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${where} must be a whole number, 0 or more`);
+  }
+  return value;
+}
+__name(count, "count");
+function clampPercent(value) {
+  return Math.min(1e3, Math.max(0, Math.round(value * 10) / 10));
+}
+__name(clampPercent, "clampPercent");
+function isoMs(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : void 0;
+}
+__name(isoMs, "isoMs");
+function secondsMs(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value * 1e3) : void 0;
+}
+__name(secondsMs, "secondsMs");
+function latest(values) {
+  let found;
+  for (const value of values) {
+    if (value !== void 0) {
+      found = Math.max(found ?? 0, value);
+    }
+  }
+  return found;
+}
+__name(latest, "latest");
+
+// src/bridge/budget.ts
+var BUDGET_RUN_TIMEOUT_MS = 6e4;
+var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
+var BudgetPoller = class {
+  static {
+    __name(this, "BudgetPoller");
+  }
+  #options;
+  #clock;
+  #cache;
+  #lock;
+  /** Set when the CLI isn't installed: told once, then no more polls. */
+  #missing = false;
+  constructor(options) {
+    this.#options = options;
+    this.#clock = options.clock ?? Date.now;
+    const account = createHash("sha256").update(options.account ?? "").digest("hex").slice(0, 12);
+    const base = path.join(options.dir, `budget-${options.source}-${account}`);
+    this.#cache = `${base}.json`;
+    this.#lock = `${base}.lock`;
+  }
+  /**
+   * The account's budget: the cached reading while it is fresh (another
+   * bridge's, or this one's), else a new one. Undefined when the CLI has
+   * none (or another bridge is polling and nothing is cached yet).
+   */
+  async read() {
+    if (this.#missing) {
+      return void 0;
+    }
+    const now = this.#clock();
+    const cached = await this.#readCache();
+    if (cached !== void 0 && now - cached.at < this.#options.everyMs * 0.9) {
+      return cached.fact;
+    }
+    if (!await this.#takeLock(now)) {
+      return cached?.fact;
+    }
+    try {
+      let fact;
+      try {
+        fact = await this.#poll();
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          this.#missing = true;
+          this.#options.log(`no ${this.#options.source} CLI on PATH: the budget is not polled`);
+          return void 0;
+        }
+        this.#options.log(
+          `reading the ${this.#options.source} budget failed: ${error.message}`
+        );
+      }
+      await this.#writeCache({ at: this.#clock(), ...fact !== void 0 && { fact } });
+      return fact;
+    } finally {
+      await unlink(this.#lock).catch(() => void 0);
+    }
+  }
+  async #poll() {
+    if (this.#options.source === "claude") {
+      const run3 = this.#options.runClaude ?? runClaude;
+      const output = await run3(
+        [
+          "-p",
+          "--safe-mode",
+          "--no-session-persistence",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "/usage"
+        ],
+        BUDGET_RUN_TIMEOUT_MS
+      );
+      return budgetFromUsageOutput(output, this.#clock());
+    }
+    const result = await readCodexRateLimits(
+      this.#options.spawnCodex ?? spawnCodex,
+      BUDGET_RUN_TIMEOUT_MS
+    );
+    return budgetFromCodex(result, this.#clock());
+  }
+  async #readCache() {
+    let text3;
+    try {
+      text3 = await readFile(this.#cache, "utf8");
+    } catch {
+      return void 0;
+    }
+    try {
+      const value = JSON.parse(text3);
+      if (typeof value.at !== "number" || !Number.isFinite(value.at)) {
+        return void 0;
+      }
+      return {
+        at: value.at,
+        ...value.fact !== void 0 && { fact: parseBudgetFact(value.fact) }
+      };
+    } catch {
+      return void 0;
+    }
+  }
+  async #writeCache(entry) {
+    const temporary = `${this.#cache}.${process.pid}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(entry), { mode: 384 });
+      await rename(temporary, this.#cache);
+    } catch (error) {
+      this.#options.log(`keeping the budget reading failed: ${error.message}`);
+      await unlink(temporary).catch(() => void 0);
+    }
+  }
+  /** Takes the lock, or says another bridge holds it (one left by a dead bridge goes). */
+  async #takeLock(now) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const handle = await open(this.#lock, "wx", 384);
+        await handle.close();
+        return true;
+      } catch (error) {
+        if (error.code !== "EEXIST") {
+          this.#options.log(`locking the budget poll failed: ${error.message}`);
+          return false;
+        }
+      }
+      const info = await stat(this.#lock).catch(() => void 0);
+      if (info !== void 0 && now - info.mtimeMs < STALE_LOCK_MS) {
+        return false;
+      }
+      await unlink(this.#lock).catch(() => void 0);
+    }
+    return false;
+  }
+};
+var runClaude = /* @__PURE__ */ __name((args, timeoutMs) => new Promise((resolve, reject) => {
+  execFile(
+    "claude",
+    args,
+    { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+    (error, stdout) => {
+      if (error !== null) {
+        reject(
+          Object.assign(new Error(`claude /usage: ${error.message.split("\n")[0]}`), {
+            code: error.code
+          })
+        );
+        return;
+      }
+      resolve(stdout);
+    }
+  );
+}), "runClaude");
+function spawnCodex() {
+  const child = spawn("codex", ["app-server"], {
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true
+  });
+  let exited = false;
+  const exitListeners = [];
+  const exit = /* @__PURE__ */ __name((error) => {
+    if (exited) {
+      return;
+    }
+    exited = true;
+    for (const listener of exitListeners) {
+      listener(error);
+    }
+  }, "exit");
+  child.once("error", (error) => exit(error));
+  child.once("exit", () => exit());
+  child.stdin?.on("error", () => void 0);
+  const lines = child.stdout === null ? void 0 : createInterface({ input: child.stdout });
+  return {
+    write: /* @__PURE__ */ __name((line) => {
+      child.stdin?.write(`${line}
+`);
+    }, "write"),
+    onLine: /* @__PURE__ */ __name((listener) => {
+      lines?.on("line", listener);
+    }, "onLine"),
+    onExit: /* @__PURE__ */ __name((listener) => {
+      exitListeners.push(listener);
+    }, "onExit"),
+    kill: /* @__PURE__ */ __name(() => {
+      child.kill();
+    }, "kill")
+  };
+}
+__name(spawnCodex, "spawnCodex");
+function readCodexRateLimits(start, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const codex = start();
+    let done = false;
+    const finish = /* @__PURE__ */ __name((error, result) => {
+      if (done) {
+        return;
+      }
+      done = true;
+      clearTimeout(timer);
+      codex.kill();
+      if (error !== void 0) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    }, "finish");
+    const timer = setTimeout(
+      () => finish(new Error("codex app-server did not answer in time")),
+      timeoutMs
+    );
+    timer.unref?.();
+    codex.onExit(
+      (error) => finish(
+        Object.assign(
+          new Error(`codex app-server ended${error === void 0 ? "" : `: ${error.message}`}`),
+          { code: error?.code }
+        )
+      )
+    );
+    codex.onLine((line) => {
+      let message;
+      try {
+        const value = JSON.parse(line);
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          return;
+        }
+        message = value;
+      } catch {
+        return;
+      }
+      if (message.id === 0) {
+        if (message.error !== void 0) {
+          finish(new Error(`codex app-server refused initialize: ${errorText(message.error)}`));
+          return;
+        }
+        codex.write(JSON.stringify({ method: "initialized" }));
+        codex.write(JSON.stringify({ id: 1, method: "account/rateLimits/read" }));
+      } else if (message.id === 1) {
+        if (message.error !== void 0) {
+          finish(new Error(`codex app-server: ${errorText(message.error)}`));
+          return;
+        }
+        finish(void 0, message.result);
+      }
+    });
+    codex.write(
+      JSON.stringify({
+        id: 0,
+        method: "initialize",
+        params: { clientInfo: { name: "teleclaude", version: "1" } }
+      })
+    );
+  });
+}
+__name(readCodexRateLimits, "readCodexRateLimits");
+function errorText(error) {
+  if (error !== null && typeof error === "object" && "message" in error) {
+    return String(error.message).slice(0, 200);
+  }
+  return "an error";
+}
+__name(errorText, "errorText");
+function budgetSourceOf(env) {
+  if (env.TELECLAUDE_PROVIDER === "codex") {
+    return "codex";
+  }
+  if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
+    return void 0;
+  }
+  return "claude";
+}
+__name(budgetSourceOf, "budgetSourceOf");
+function budgetAccountOf(source, env) {
+  return (source === "codex" ? env.CODEX_HOME : env.CLAUDE_CONFIG_DIR) ?? "";
+}
+__name(budgetAccountOf, "budgetAccountOf");
 
 // src/shared/cli-launcher.ts
 import {
@@ -7567,12 +8192,12 @@ import {
   chmod,
   constants,
   mkdir,
-  readFile,
+  readFile as readFile2,
   realpath,
   rm,
-  writeFile
+  writeFile as writeFile2
 } from "node:fs/promises";
-import path from "node:path";
+import path2 from "node:path";
 var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
 var RESOLVER = [
   'const fs = require("fs"), p = require("path"), os = require("os");',
@@ -7596,7 +8221,7 @@ var RESOLVER = [
   "console.log(found);"
 ].join("\n");
 function isTransientDir(dir) {
-  const normal = path.resolve(dir);
+  const normal = path2.resolve(dir);
   const under = /* @__PURE__ */ __name((root) => normal === root || normal.startsWith(`${root}/`), "under");
   return normal.split("/").includes("fnm_multishells") || ["/run", "/var/run", "/private/var/run", "/tmp", "/private/tmp", "/var/folders"].some(under) || ["/private/var/folders", "/System/Volumes/Preboot/Cryptexes"].some(under);
 }
@@ -7604,15 +8229,15 @@ __name(isTransientDir, "isTransientDir");
 function wellKnownNodeDirs(home, env = {}) {
   const fnm = [
     env.FNM_DIR,
-    path.join(home, ".local", "share", "fnm"),
-    path.join(home, "Library", "Application Support", "fnm"),
-    path.join(home, ".fnm")
+    path2.join(home, ".local", "share", "fnm"),
+    path2.join(home, "Library", "Application Support", "fnm"),
+    path2.join(home, ".fnm")
   ].filter((dir) => dir !== void 0 && dir !== "");
   return [
-    ...fnm.map((dir) => path.join(dir, "aliases", "default", "bin")),
+    ...fnm.map((dir) => path2.join(dir, "aliases", "default", "bin")),
     "/opt/homebrew/bin",
     "/usr/local/bin",
-    path.join(home, ".local", "bin"),
+    path2.join(home, ".local", "bin"),
     "/usr/bin"
   ];
 }
@@ -7625,10 +8250,10 @@ async function stableNodePath(execPath, pathList, resolve = realpath, executable
     return execPath;
   }
   for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
-    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
+    if (dir === "" || !path2.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
-    const candidate = path.join(dir, "node");
+    const candidate = path2.join(dir, "node");
     if (candidate === target) {
       continue;
     }
@@ -7651,10 +8276,10 @@ async function reexecNodePath(execPath, pathList, extraDirs = [], resolve = real
   } catch {
   }
   for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
-    if (dir === "" || !path.isAbsolute(dir) || isTransientDir(dir)) {
+    if (dir === "" || !path2.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
-    const candidate = path.join(dir, "node");
+    const candidate = path2.join(dir, "node");
     try {
       await executable(candidate);
       return { node: candidate, replaced: true };
@@ -7665,7 +8290,7 @@ async function reexecNodePath(execPath, pathList, extraDirs = [], resolve = real
 }
 __name(reexecNodePath, "reexecNodePath");
 function launcherPath(home) {
-  return path.join(home, ".local", "bin", "teleclaude");
+  return path2.join(home, ".local", "bin", "teleclaude");
 }
 __name(launcherPath, "launcherPath");
 
@@ -7736,9 +8361,9 @@ __name(parseLine, "parseLine");
 // src/shared/config.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
-import { readFile as readFile2, stat } from "node:fs/promises";
+import { readFile as readFile3, stat as stat2 } from "node:fs/promises";
 import { homedir } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/identity.ts
@@ -8009,11 +8634,11 @@ function parseFlatDefinition(map, where, options) {
   }
   let instructions;
   if (map["instructions-file"] !== void 0) {
-    const text2 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text2.trim() === "") {
+    const text3 = options.readInstructions(map["instructions-file"], `${where}.instructions-file`);
+    if (text3.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text2.trim();
+    instructions = text3.trim();
   } else if (map.instructions !== void 0) {
     if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
@@ -8553,17 +9178,17 @@ function parseHtml(source) {
     i = end + 1;
     if (tag.startsWith("/")) {
       const name2 = tag.slice(1).trim().toLowerCase();
-      const open5 = stack.pop();
-      if (open5 === void 0 || open5.name !== name2) {
+      const open6 = stack.pop();
+      if (open6 === void 0 || open6.name !== name2) {
         throw new FormatError(`</${name2}> does not close the open tag`);
       }
-      if (open5.type === "") {
+      if (open6.type === "") {
         continue;
       }
-      if (!(open5.name === "code" && stack.at(-1)?.name === "pre" && open5.extra.language)) {
-        out.add(open5.type, open5.start, open5.extra);
+      if (!(open6.name === "code" && stack.at(-1)?.name === "pre" && open6.extra.language)) {
+        out.add(open6.type, open6.start, open6.extra);
       } else {
-        stack.at(-1).extra.language = open5.extra.language;
+        stack.at(-1).extra.language = open6.extra.language;
       }
       continue;
     }
@@ -8586,7 +9211,7 @@ function parseHtml(source) {
     }
     stack.push(opened);
   }
-  const unclosed = stack.filter((open5) => open5.type !== "");
+  const unclosed = stack.filter((open6) => open6.type !== "");
   if (unclosed.length > 0) {
     throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
   }
@@ -8813,9 +9438,9 @@ __name(parseHandler, "parseHandler");
 function parseResult(value, where) {
   const map = expectMap(value, where);
   rejectUnknown(map, RESULT_KEYS, where);
-  const title = text(map.title, `${where}.title`, MAX_TITLE);
-  const description = map.description === void 0 ? void 0 : text(map.description, `${where}.description`, MAX_TITLE);
-  const source = text(map.text, `${where}.text`, MAX_MESSAGE);
+  const title = text2(map.title, `${where}.title`, MAX_TITLE);
+  const description = map.description === void 0 ? void 0 : text2(map.description, `${where}.description`, MAX_TITLE);
+  const source = text2(map.text, `${where}.text`, MAX_MESSAGE);
   const format = map.format ?? "plain";
   if (!TEXT_FORMATS.includes(format)) {
     throw new Error(`${where}.format must be one of ${TEXT_FORMATS.join(", ")}`);
@@ -8831,7 +9456,7 @@ function parseResult(value, where) {
   }
   const url = map.url === void 0 ? void 0 : linkUrl(map.url, `${where}.url`);
   const thumbnail = map.thumbnail === void 0 ? void 0 : linkUrl(map.thumbnail, `${where}.thumbnail`);
-  const button = map.button === void 0 ? void 0 : text(map.button, `${where}.button`, 64);
+  const button = map.button === void 0 ? void 0 : text2(map.button, `${where}.button`, 64);
   if (button !== void 0 && url === void 0) {
     throw new Error(`${where}.button needs url`);
   }
@@ -8878,13 +9503,13 @@ function flag(value, where) {
   return value;
 }
 __name(flag, "flag");
-function text(value, where, max) {
+function text2(value, where, max) {
   if (typeof value !== "string" || value.trim() === "" || value.length > max) {
     throw new Error(`${where} must be text of 1-${max} characters`);
   }
   return value;
 }
-__name(text, "text");
+__name(text2, "text");
 function linkUrl(value, where) {
   if (typeof value === "string") {
     try {
@@ -9019,11 +9644,11 @@ var VALUE = /^[^\s=,|]{1,64}$/;
 var MAX_CONDITIONS = 16;
 function parseFilter(value, where) {
   const parts = [];
-  const add = /* @__PURE__ */ __name((text2, at) => {
-    if (typeof text2 !== "string") {
+  const add = /* @__PURE__ */ __name((text3, at) => {
+    if (typeof text3 !== "string") {
       throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
     }
-    parts.push(...text2.split(","));
+    parts.push(...text3.split(","));
   }, "add");
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -9067,11 +9692,11 @@ function parseFilter(value, where) {
 __name(parseFilter, "parseFilter");
 
 // src/shared/share.ts
-import { execFile } from "node:child_process";
-import { lstat, open, rm as rm2 } from "node:fs/promises";
-import path2 from "node:path";
+import { execFile as execFile2 } from "node:child_process";
+import { lstat, open as open2, rm as rm2 } from "node:fs/promises";
+import path3 from "node:path";
 import { promisify } from "node:util";
-var run = promisify(execFile);
+var run = promisify(execFile2);
 var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
 function globMatches(pattern, value, flags = "") {
   const source = pattern.split("*").map((part) => part.replace(/[.\-\\^$+?()[\]{}|]/g, "\\$&")).join(".*");
@@ -9117,7 +9742,7 @@ function sshArgs(ssh, bot) {
 }
 __name(sshArgs, "sshArgs");
 function proofPath(socket, nonce) {
-  return path2.join(path2.dirname(socket), `.proof-${nonce}`);
+  return path3.join(path3.dirname(socket), `.proof-${nonce}`);
 }
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
@@ -9125,7 +9750,7 @@ async function writeProof(socket, nonce) {
     throw new Error("the sidecar sent an invalid challenge");
   }
   const file = proofPath(socket, nonce);
-  const handle = await open(file, "wx", 384);
+  const handle = await open2(file, "wx", 384);
   await handle.close();
   return file;
 }
@@ -9617,7 +10242,7 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
     const dir = expandHome(map.dir.trim());
-    if (!path3.isAbsolute(dir)) {
+    if (!path4.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
@@ -9706,23 +10331,23 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path3.join(homedir(), ".config");
-  return path3.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path4.join(homedir(), ".config");
+  return path4.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path3.join(path3.dirname(configFile), "managed-bots.yaml");
+  return path4.join(path4.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
   try {
-    const info = await stat(file);
+    const info = await stat2(file);
     if (process.platform !== "win32" && (info.mode & 63) !== 0) {
       throw new ConfigError(
         `${file} is accessible by other users; restrict it with: chmod 600 ${file}`
       );
     }
-    return await readFile2(file, "utf8");
+    return await readFile3(file, "utf8");
   } catch (error) {
     if (error instanceof ConfigError) {
       throw error;
@@ -9735,11 +10360,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text2 = await readPrivate(file, false);
+  const text3 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text2,
+    text3,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -9748,7 +10373,7 @@ __name(loadConfig, "loadConfig");
 async function loadClientConfig(file = defaultConfigPath(), env = process.env) {
   if (env.TELECLAUDE_SOCKET) {
     try {
-      await stat(file);
+      await stat2(file);
     } catch {
       return withRemoteFromEnv(void 0, env);
     }
@@ -9814,18 +10439,18 @@ function warningsFor(config, botName) {
   return all.filter((warning) => !others.has(warning));
 }
 __name(warningsFor, "warningsFor");
-function parseConfig(text2, source = "config", managed, options = {}) {
+function parseConfig(text3, source = "config", managed, options = {}) {
   const { value, warnings, scoped } = collectUnknownKeys(
-    () => parseConfigBody(text2, source, managed, options)
+    () => parseConfigBody(text3, source, managed, options)
   );
   return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
-function parseConfigBody(text2, source, managed, options) {
+function parseConfigBody(text3, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text2);
+    raw = (0, import_yaml.parse)(text3);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -10216,10 +10841,10 @@ function resolveBot(config, options = {}) {
     return choose(env.TELECLAUDE_BOT, "TELECLAUDE_BOT");
   }
   if (projectDir !== void 0) {
-    const dir = path3.resolve(projectDir);
+    const dir = path4.resolve(projectDir);
     let best;
     for (const candidate of config.projects.keys()) {
-      const contains = dir === candidate || dir.startsWith(candidate + path3.sep);
+      const contains = dir === candidate || dir.startsWith(candidate + path4.sep);
       if (contains && (best === void 0 || candidate.length > best.length)) {
         best = candidate;
       }
@@ -10342,10 +10967,10 @@ function checkHandlerFiles(dir, run3, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run3 !== "string" || run3.trim() === "" || path3.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
+  if (typeof run3 !== "string" || run3.trim() === "" || path4.isAbsolute(run3) || run3.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path3.join(dir, run3.trim());
+  const file = path4.join(dir, run3.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -10389,10 +11014,10 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path3.isAbsolute(expanded)) {
+  if (path4.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path3.resolve(baseDir, expanded);
+    dir = path4.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
@@ -10439,7 +11064,7 @@ function checkCodeSpec(value, at) {
   rejectUnknownKeys(map, ["handler", "access", "limits"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path3.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path4.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run3 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
@@ -10470,14 +11095,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path3.isAbsolute(expanded)) {
+  if (path4.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path3.resolve(baseDir, expanded);
+    file = path4.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path3.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path4.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info;
@@ -11042,7 +11667,7 @@ function parsePeerLimits(value, where) {
   }
   const map = expectMap2(value, where);
   rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
-  const count = /* @__PURE__ */ __name((key, fallback) => {
+  const count2 = /* @__PURE__ */ __name((key, fallback) => {
     const n = map[key];
     if (n === void 0) {
       return fallback;
@@ -11053,8 +11678,8 @@ function parsePeerLimits(value, where) {
     return n;
   }, "count");
   return {
-    ratePerMinute: count("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
-    maxChain: count("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+    ratePerMinute: count2("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count2("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 __name(parsePeerLimits, "parsePeerLimits");
@@ -11471,7 +12096,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
   rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
   const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
   const spec = parseWelcomeRoute(map, where, baseDir);
-  let text2;
+  let text3;
   if (map.text !== void 0) {
     if (typeof map.text !== "string" || map.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
@@ -11481,7 +12106,7 @@ function parseWelcomeAnswer(value, where, baseDir) {
       const known2 = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
       throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
     }
-    text2 = map.text.trim();
+    text3 = map.text.trim();
   }
   const format = map.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
@@ -11495,13 +12120,13 @@ function parseWelcomeAnswer(value, where, baseDir) {
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text2 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text3 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
   const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text2 !== void 0 && { text: text2 },
+    ...text3 !== void 0 && { text: text3 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -11846,11 +12471,11 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text2 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text2 !== "string" || text2.trim() === "") {
+  const text3 = map.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text3 !== "string" || text3.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text2, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text3, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
     const known2 = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
     throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
@@ -11889,7 +12514,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text2.trim(),
+    text: text3.trim(),
     ...format !== void 0 && { format },
     ...approveButton !== void 0 && { approveButton },
     ...byEvent !== void 0 && { byEvent }
@@ -12247,7 +12872,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path3.join(homedir(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path4.join(homedir(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, invalidBots, where) {
@@ -12261,13 +12886,13 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path3.isAbsolute(expanded)) {
-    return path3.resolve(expanded);
+  if (path4.isAbsolute(expanded)) {
+    return path4.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path3.resolve(baseDir, expanded);
+  return path4.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 var WRAPPER_PROGRESS = ["none", "line", "each"];
@@ -12373,9 +12998,9 @@ function parseRoles(value, where, baseDir) {
 }
 __name(parseRoles, "parseRoles");
 function parseInstructionsSource(map, where, baseDir) {
-  const text2 = map.instructions;
+  const text3 = map.instructions;
   const file = map["instructions-file"];
-  if (text2 !== void 0 && text2 !== null && file !== void 0 && file !== null) {
+  if (text3 !== void 0 && text3 !== null && file !== void 0 && file !== null) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
@@ -12383,15 +13008,15 @@ function parseInstructionsSource(map, where, baseDir) {
     readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
     return { file: resolved };
   }
-  if (text2 === void 0 || text2 === null) {
+  if (text3 === void 0 || text3 === null) {
     return void 0;
   }
-  if (typeof text2 !== "string" || text2.trim() === "") {
+  if (typeof text3 !== "string" || text3.trim() === "") {
     throw new ConfigError(
       `${where}.instructions must be text (or use instructions-file for a path)`
     );
   }
-  return { text: text2.trim() };
+  return { text: text3.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
 function parseRoleTools(value, where) {
@@ -12525,17 +13150,17 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings2,
     at,
-    path3.isAbsolute(source) ? path3.dirname(source) : void 0
+    path4.isAbsolute(source) ? path4.dirname(source) : void 0
   );
-  let text2;
+  let text3;
   try {
-    text2 = read(file);
+    text3 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text2);
+    raw = (0, import_yaml.parse)(text3);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -12557,16 +13182,16 @@ function withSettings(entry, where, source, read) {
   return {
     bot: { ...own, ...values },
     keys: new Set(Object.keys(values)),
-    dir: path3.dirname(file)
+    dir: path4.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path3.join(homedir(), dir.slice(1)) : dir;
-  if (!path3.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path4.join(homedir(), dir.slice(1)) : dir;
+  if (!path4.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path3.resolve(expanded);
+  return path4.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 function botList(config) {
@@ -12618,32 +13243,6 @@ __name(checkRouteRoles, "checkRouteRoles");
 // src/shared/chat-actions.ts
 var CHAT_ACTION_DEFAULT_MS = 60 * 1e3;
 var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
-
-// src/shared/clock.ts
-function clockText(at, now, timeZone) {
-  const zone = timeZone === void 0 ? {} : { timeZone };
-  const time = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    ...zone
-  }).format(at);
-  const day = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    ...zone
-  }).format(ms), "day");
-  if (day(at) === day(now)) {
-    return time;
-  }
-  if (at - now < 6 * 24 * 60 * 60 * 1e3) {
-    const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
-    return `${weekday} ${time}`;
-  }
-  return `${day(at)} ${time}`;
-}
-__name(clockText, "clockText");
 
 // src/shared/session-facts.ts
 var MAX_CAPABILITIES = 32;
@@ -12716,8 +13315,8 @@ __name(formatSettingsReport, "formatSettingsReport");
 // src/shared/spawn.ts
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-function slugOf(text2) {
-  const words = text2.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
+function slugOf(text3) {
+  const words = text3.normalize("NFKD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/[\s-]+/).filter((word) => word !== "");
   let slug = "";
   for (const word of words.slice(0, 5)) {
     const next = slug === "" ? word : `${slug}-${word}`;
@@ -12960,21 +13559,65 @@ var SidecarConnection = class _SidecarConnection {
   }
 };
 
+// src/shared/paths.ts
+import { createHash as createHash2 } from "node:crypto";
+import { chmod as chmod2, lstat as lstat2, mkdir as mkdir2 } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path5 from "node:path";
+var MAX_SOCKET_PATH = 100;
+function runtimeDir(env = process.env) {
+  if (env.XDG_RUNTIME_DIR) {
+    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
+  }
+  const uid = process.getuid?.() ?? "user";
+  return path5.join(tmpdir(), `teleclaude-${uid}`);
+}
+__name(runtimeDir, "runtimeDir");
+function botPaths(bot, dir = runtimeDir()) {
+  let socket = path5.join(dir, `${bot}.sock`);
+  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
+    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
+    socket = path5.join(dir, `${digest}.sock`);
+  }
+  return {
+    socket,
+    lock: path5.join(dir, `${bot}.lock`),
+    log: path5.join(dir, `${bot}.log`)
+  };
+}
+__name(botPaths, "botPaths");
+async function ensureRuntimeDir(dir = runtimeDir()) {
+  await mkdir2(dir, { recursive: true, mode: 448 });
+  const info = await lstat2(dir);
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  const uid = process.getuid?.();
+  if (uid !== void 0 && info.uid !== uid) {
+    throw new Error(`${dir} belongs to another user`);
+  }
+  if ((info.mode & 63) !== 0) {
+    await chmod2(dir, 448);
+  }
+  return dir;
+}
+__name(ensureRuntimeDir, "ensureRuntimeDir");
+
 // src/shared/sidecar.ts
 import { rm as rm3 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 // src/shared/launcher.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
+import { appendFile, open as open3, stat as stat3 } from "node:fs/promises";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path4 from "node:path";
+import path6 from "node:path";
 var SCOPE_PREFIX = "teleclaude-sidecar-";
-function escapeUnitName(text2) {
+function escapeUnitName(text3) {
   let out = "";
-  const bytes = Buffer.from(text2, "utf8");
+  const bytes = Buffer.from(text3, "utf8");
   for (let i = 0; i < bytes.length; i++) {
     const byte = bytes[i];
     const char = String.fromCharCode(byte);
@@ -13006,7 +13649,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path4.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path6.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -13044,13 +13687,13 @@ async function connectOrStart(options) {
   if (options.command[0] === void 0) {
     throw new Error("no sidecar command given");
   }
-  const spawn3 = options.spawn ?? nodeSpawn;
+  const spawn4 = options.spawn ?? nodeSpawn;
   const start = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
-    const log2 = await open2(options.logPath, "a", 384);
+    const log2 = await open3(options.logPath, "a", 384);
     try {
-      const child = spawn3(executable, args, {
+      const child = spawn4(executable, args, {
         detached: true,
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
@@ -13067,7 +13710,7 @@ async function connectOrStart(options) {
     }
     return state;
   }, "start");
-  const note2 = /* @__PURE__ */ __name((text2) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text2}
+  const note2 = /* @__PURE__ */ __name((text3) => appendFile(options.logPath, `[teleclaude launcher] ${(/* @__PURE__ */ new Date()).toISOString()} ${text3}
 `, {
     mode: 384
   }).catch(() => void 0), "note");
@@ -13124,7 +13767,7 @@ async function connectOrStart(options) {
 __name(connectOrStart, "connectOrStart");
 async function logSize(file) {
   try {
-    return (await stat2(file)).size;
+    return (await stat3(file)).size;
   } catch {
     return 0;
   }
@@ -13132,7 +13775,7 @@ async function logSize(file) {
 __name(logSize, "logSize");
 async function readFrom(file, offset) {
   try {
-    const handle = await open2(file, "r");
+    const handle = await open3(file, "r");
     try {
       const buffer = Buffer.alloc(64 * 1024);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
@@ -13145,50 +13788,6 @@ async function readFrom(file, offset) {
   }
 }
 __name(readFrom, "readFrom");
-
-// src/shared/paths.ts
-import { createHash } from "node:crypto";
-import { chmod as chmod2, lstat as lstat2, mkdir as mkdir2 } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path5 from "node:path";
-var MAX_SOCKET_PATH = 100;
-function runtimeDir(env = process.env) {
-  if (env.XDG_RUNTIME_DIR) {
-    return path5.join(env.XDG_RUNTIME_DIR, "teleclaude");
-  }
-  const uid = process.getuid?.() ?? "user";
-  return path5.join(tmpdir(), `teleclaude-${uid}`);
-}
-__name(runtimeDir, "runtimeDir");
-function botPaths(bot, dir = runtimeDir()) {
-  let socket = path5.join(dir, `${bot}.sock`);
-  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
-    const digest = createHash("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path5.join(dir, `${digest}.sock`);
-  }
-  return {
-    socket,
-    lock: path5.join(dir, `${bot}.lock`),
-    log: path5.join(dir, `${bot}.log`)
-  };
-}
-__name(botPaths, "botPaths");
-async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir2(dir, { recursive: true, mode: 448 });
-  const info = await lstat2(dir);
-  if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw new Error(`${dir} is not a directory`);
-  }
-  const uid = process.getuid?.();
-  if (uid !== void 0 && info.uid !== uid) {
-    throw new Error(`${dir} belongs to another user`);
-  }
-  if ((info.mode & 63) !== 0) {
-    await chmod2(dir, 448);
-  }
-  return dir;
-}
-__name(ensureRuntimeDir, "ensureRuntimeDir");
 
 // src/shared/project.ts
 var import_yaml2 = __toESM(require_dist(), 1);
@@ -13246,10 +13845,10 @@ function sidecarEnv(env = process.env) {
 __name(sidecarEnv, "sidecarEnv");
 
 // src/shared/ssh-relay.ts
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { hostname, userInfo } from "node:os";
 import { Duplex } from "node:stream";
-var defaultSpawner = /* @__PURE__ */ __name((args) => spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] }), "defaultSpawner");
+var defaultSpawner = /* @__PURE__ */ __name((args) => spawn2("ssh", args, { stdio: ["pipe", "pipe", "pipe"] }), "defaultSpawner");
 function localIdentity() {
   return { user: userInfo().username, host: thisHostName(hostname()) };
 }
@@ -13405,20 +14004,20 @@ __name(connectOrStartSidecar, "connectOrStartSidecar");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path6.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path7.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path6.dirname(fromFile);
+  let dir = path7.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path6.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path7.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path6.dirname(dir);
+    dir = path7.dirname(dir);
   }
   return void 0;
 }
@@ -13433,7 +14032,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path6.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path7.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -13512,10 +14111,10 @@ function withoutFlags(args, drop) {
 __name(withoutFlags, "withoutFlags");
 
 // src/wrapper/proxy.ts
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/wrapper/service.ts
-import path7 from "node:path";
+import path8 from "node:path";
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
 var PROXY_SERVICE_NAME = "proxy";
 var SERVICE_MARKER = "written by teleclaude service install";
@@ -13527,7 +14126,7 @@ function validServiceName(name) {
 }
 __name(validServiceName, "validServiceName");
 function serviceNameOf(folder) {
-  const base = path7.basename(path7.resolve(folder));
+  const base = path8.basename(path8.resolve(folder));
   const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
   return cleaned === "" ? "session" : cleaned;
 }
@@ -13537,7 +14136,7 @@ function systemdUnitName(name) {
 }
 __name(systemdUnitName, "systemdUnitName");
 function systemdUnitPath(home, name) {
-  return path7.join(home, ".config", "systemd", "user", systemdUnitName(name));
+  return path8.join(home, ".config", "systemd", "user", systemdUnitName(name));
 }
 __name(systemdUnitPath, "systemdUnitPath");
 function launchdLabel(name) {
@@ -13545,14 +14144,14 @@ function launchdLabel(name) {
 }
 __name(launchdLabel, "launchdLabel");
 function launchdPlistPath(home, name) {
-  return path7.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
+  return path8.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
 }
 __name(launchdPlistPath, "launchdPlistPath");
 function launchdLogs(home, name) {
-  const dir = path7.join(home, "Library", "Logs");
+  const dir = path8.join(home, "Library", "Logs");
   return {
-    out: path7.join(dir, `teleclaude-${name}.out.log`),
-    err: path7.join(dir, `teleclaude-${name}.err.log`)
+    out: path8.join(dir, `teleclaude-${name}.out.log`),
+    err: path8.join(dir, `teleclaude-${name}.err.log`)
   };
 }
 __name(launchdLogs, "launchdLogs");
@@ -13659,20 +14258,20 @@ function launchdPlist(spec) {
 }
 __name(launchdPlist, "launchdPlist");
 function servicePathCandidates(home, platform) {
-  const local = path7.join(home, ".local", "bin");
+  const local = path8.join(home, ".local", "bin");
   return platform === "darwin" ? [local, "/opt/homebrew/bin", "/usr/local/bin"] : [local, "/usr/local/bin"];
 }
 __name(servicePathCandidates, "servicePathCandidates");
 var SYSTEM_PATH_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 function servicePath(options) {
-  const pluginsDir = path7.join(options.home, ".claude", "plugins");
+  const pluginsDir = path8.join(options.home, ".claude", "plugins");
   const entries = [];
   const add = /* @__PURE__ */ __name((entry) => {
-    if (entry === void 0 || entry === "" || !path7.isAbsolute(entry)) {
+    if (entry === void 0 || entry === "" || !path8.isAbsolute(entry)) {
       return;
     }
-    const normal = path7.resolve(entry);
-    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path7.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
+    const normal = path8.resolve(entry);
+    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path8.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
       return;
     }
     entries.push(normal);
@@ -13701,7 +14300,7 @@ function teleclaudeCommandOf(options) {
   if (options.launcherText?.includes(LAUNCHER_MARKER)) {
     return { ok: true, argv: [launcher] };
   }
-  const parts = path7.resolve(options.script).split(path7.sep);
+  const parts = path8.resolve(options.script).split(path8.sep);
   const cache = parts.findIndex(
     (part, index) => part === "plugins" && parts[index + 1] === "cache"
   );
@@ -13711,7 +14310,7 @@ function teleclaudeCommandOf(options) {
       message: `run /teleclaude install-cli once in a Claude Code session first: it writes ${launcher}, which follows plugin updates; the plugin's own folder changes with each update`
     };
   }
-  return { ok: true, argv: [options.nodePath, path7.resolve(options.script)] };
+  return { ok: true, argv: [options.nodePath, path8.resolve(options.script)] };
 }
 __name(teleclaudeCommandOf, "teleclaudeCommandOf");
 function managerOf(platform) {
@@ -13734,12 +14333,12 @@ async function service(args, deps) {
     case "uninstall": {
       const name = args.name;
       const file = serviceFile(manager, deps.home, name);
-      const text2 = await deps.readFile(file);
-      if (text2 === void 0) {
+      const text3 = await deps.readFile(file);
+      if (text3 === void 0) {
         deps.err(`teleclaude service: there is no service ${name} (no ${file})`);
         return 1;
       }
-      if (!isOurs(manager, name, text2)) {
+      if (!isOurs(manager, name, text3)) {
         deps.err(`teleclaude service: ${notOurs(manager, name, file, deps.uid)}`);
         return 1;
       }
@@ -13758,8 +14357,8 @@ function unxml(value) {
   return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 __name(unxml, "unxml");
-function plistProgramArguments(text2) {
-  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text2)?.[1];
+function plistProgramArguments(text3) {
+  const array = /<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text3)?.[1];
   if (array === void 0) {
     return [];
   }
@@ -13768,23 +14367,23 @@ function plistProgramArguments(text2) {
   );
 }
 __name(plistProgramArguments, "plistProgramArguments");
-function isOurs(manager, name, text2) {
-  if (text2.includes(SERVICE_MARKER)) {
+function isOurs(manager, name, text3) {
+  if (text3.includes(SERVICE_MARKER)) {
     return true;
   }
   if (manager === "systemd") {
-    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text2);
+    return new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text3);
   }
-  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text2)) {
+  if (new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text3)) {
     return true;
   }
-  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text2)?.[1];
+  const label = /<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text3)?.[1];
   if (label === void 0 || unxml(label).trim() !== launchdLabel(name)) {
     return false;
   }
-  const argv = plistProgramArguments(text2);
-  const program = path7.basename(argv[0] ?? "");
-  return program === "teleclaude" && argv[1] === "run" || path7.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
+  const argv = plistProgramArguments(text3);
+  const program = path8.basename(argv[0] ?? "");
+  return program === "teleclaude" && argv[1] === "run" || path8.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
 }
 __name(isOurs, "isOurs");
 function notOurs(manager, name, file, uid) {
@@ -13811,7 +14410,7 @@ async function buildSpec(args, manager, deps) {
       home: deps.home,
       platform: deps.platform,
       nodeDir,
-      claudeDir: claude === void 0 ? void 0 : path7.dirname(claude),
+      claudeDir: claude === void 0 ? void 0 : path8.dirname(claude),
       exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
     });
   }
@@ -13828,7 +14427,7 @@ async function buildSpec(args, manager, deps) {
     if (args.config !== void 0) {
       return { ok: false, message: "--remote-control runs claude, not the wrapper: no --config" };
     }
-    workingDir = path7.resolve(deps.cwd, args.dir ?? ".");
+    workingDir = path8.resolve(deps.cwd, args.dir ?? ".");
     name ??= serviceNameOf(workingDir);
     const claude = await deps.claudePath();
     if (claude === void 0) {
@@ -13849,7 +14448,7 @@ async function buildSpec(args, manager, deps) {
         message: "install needs --config <wrapper config> (or --remote-control)"
       };
     }
-    const configFile = path7.resolve(deps.cwd, args.config);
+    const configFile = path8.resolve(deps.cwd, args.config);
     let configDir;
     try {
       const loaded = deps.loadConfig(configFile);
@@ -13858,8 +14457,8 @@ async function buildSpec(args, manager, deps) {
     } catch (error) {
       return { ok: false, message: error.message };
     }
-    workingDir = path7.resolve(deps.cwd, args.dir ?? configDir ?? path7.dirname(configFile));
-    name ??= serviceNameOf(path7.dirname(configFile));
+    workingDir = path8.resolve(deps.cwd, args.dir ?? configDir ?? path8.dirname(configFile));
+    name ??= serviceNameOf(path8.dirname(configFile));
     const teleclaude = await deps.teleclaudeCommand();
     if (!teleclaude.ok) {
       return { ok: false, message: teleclaude.message };
@@ -13958,14 +14557,14 @@ async function writeService(spec, manager, deps, dryRun) {
     );
     return false;
   }
-  const text2 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
+  const text3 = manager === "systemd" ? systemdUnit(spec) : launchdPlist(spec);
   if (dryRun) {
     deps.out(`would write ${file}:
 
-${text2}
+${text3}
 `);
   } else {
-    await deps.writeFile(file, text2);
+    await deps.writeFile(file, text3);
     deps.out(`wrote ${file}
 `);
   }
@@ -14027,7 +14626,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
   const domain = `gui/${deps.uid}`;
   const target = `${domain}/${launchdLabel(spec.name)}`;
   if (spec.logs !== void 0 && !dryRun) {
-    await deps.makeDir(path7.dirname(spec.logs.err));
+    await deps.makeDir(path8.dirname(spec.logs.err));
   }
   if (dryRun) {
     deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
@@ -14059,7 +14658,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
 }
 __name(installLaunchd, "installLaunchd");
 async function list(manager, deps) {
-  const dir = path7.dirname(serviceFile(manager, deps.home, "x"));
+  const dir = path8.dirname(serviceFile(manager, deps.home, "x"));
   const pattern = manager === "systemd" ? /^teleclaude-(.+)\.service$/ : /^com\.teleclaude\.(.+)\.plist$/;
   const names = [];
   for (const entry of (await deps.listDir(dir)).sort()) {
@@ -14067,8 +14666,8 @@ async function list(manager, deps) {
     if (match === null) {
       continue;
     }
-    const text2 = await deps.readFile(path7.join(dir, entry));
-    if (text2 !== void 0 && isOurs(manager, match[1], text2)) {
+    const text3 = await deps.readFile(path8.join(dir, entry));
+    if (text3 !== void 0 && isOurs(manager, match[1], text3)) {
       names.push(match[1]);
     }
   }
@@ -14231,20 +14830,20 @@ var CODEX_DEFAULTS = {
   haiku: "gpt-6-luna"
 };
 function proxyPaths(home) {
-  const dir = path8.join(home, ".config", "teleclaude", "proxy");
+  const dir = path9.join(home, ".config", "teleclaude", "proxy");
   return {
     dir,
-    config: path8.join(dir, "config.yaml"),
-    settings: path8.join(dir, "proxy.json"),
-    auth: path8.join(dir, "auth"),
-    install: path8.join(home, ".local", "share", "teleclaude", "proxy")
+    config: path9.join(dir, "config.yaml"),
+    settings: path9.join(dir, "proxy.json"),
+    auth: path9.join(dir, "auth"),
+    install: path9.join(home, ".local", "share", "teleclaude", "proxy")
   };
 }
 __name(proxyPaths, "proxyPaths");
-function parseProxySettings(text2) {
+function parseProxySettings(text3) {
   let value;
   try {
-    value = JSON.parse(text2);
+    value = JSON.parse(text3);
   } catch {
     return void 0;
   }
@@ -14252,7 +14851,7 @@ function parseProxySettings(text2) {
     return void 0;
   }
   const { binary, port, key } = value;
-  if (typeof binary !== "string" || !path8.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
+  if (typeof binary !== "string" || !path9.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
     return void 0;
   }
   return { binary, port, key };
@@ -14354,8 +14953,8 @@ function isCodexSignIn(file) {
 }
 __name(isCodexSignIn, "isCodexSignIn");
 async function readProxySettings(deps, paths) {
-  const text2 = await deps.readFile(paths.settings);
-  return text2 === void 0 ? void 0 : parseProxySettings(text2);
+  const text3 = await deps.readFile(paths.settings);
+  return text3 === void 0 ? void 0 : parseProxySettings(text3);
 }
 __name(readProxySettings, "readProxySettings");
 async function proxyHealth(deps, paths) {
@@ -14389,7 +14988,7 @@ async function ensureBinary(deps, paths, dryRun) {
     deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([brew, "install", BREW_BINARY])}
 `);
     if (dryRun) {
-      return path8.join(path8.dirname(brew), BREW_BINARY);
+      return path9.join(path9.dirname(brew), BREW_BINARY);
     }
     const result = await deps.runLong(brew, ["install", BREW_BINARY]);
     const installed = deps.findProgram(BREW_BINARY);
@@ -14406,8 +15005,8 @@ async function ensureBinary(deps, paths, dryRun) {
     );
     return void 0;
   }
-  const dir = path8.join(paths.install, PINNED_RELEASE.version);
-  const binary = path8.join(dir, RELEASE_BINARY);
+  const dir = path9.join(paths.install, PINNED_RELEASE.version);
+  const binary = path9.join(dir, RELEASE_BINARY);
   if (await deps.exists(binary)) {
     deps.out(`CLIProxyAPI: ${binary}
 `);
@@ -14419,7 +15018,7 @@ async function ensureBinary(deps, paths, dryRun) {
     return binary;
   }
   await deps.makeDir(dir);
-  const tarball = path8.join(dir, asset.name);
+  const tarball = path9.join(dir, asset.name);
   try {
     await deps.download(asset.url, tarball);
     const sum = await deps.sha256(tarball);
@@ -15418,9 +16017,9 @@ ${DEVICE_CODE_HINT}`,
     this.#deps.log(`the Codex sign-in failed: ${result.why}`);
     await this.#warn(`\u26A0 The Codex sign-in didn't complete: ${result.why}`);
   }
-  async #warn(text2) {
+  async #warn(text3) {
     this.#offer += 1;
-    await this.#deps.send(text2, {
+    await this.#deps.send(text3, {
       markdown: true,
       buttons: [[{ text: "Try again", label: `codex:${this.#offer}:retry` }]]
     });
@@ -15484,17 +16083,17 @@ function parseQuestions(input) {
 }
 __name(parseQuestions, "parseQuestions");
 var TYPE_HINT = "Or type your own answer.";
-function plain(text2) {
-  return text2.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+function plain(text3) {
+  return text3.replace(/[&<>]/g, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
 }
 __name(plain, "plain");
-function inCode(text2) {
-  const shown = text2.length > MAX_SHOWN_INPUT ? `${text2.slice(0, MAX_SHOWN_INPUT - 1)}\u2026` : text2;
+function inCode(text3) {
+  const shown = text3.length > MAX_SHOWN_INPUT ? `${text3.slice(0, MAX_SHOWN_INPUT - 1)}\u2026` : text3;
   return `<pre>${plain(shown)}</pre>`;
 }
 __name(inCode, "inCode");
-function buttonText(text2) {
-  const chars = Array.from(text2.replace(/\s+/g, " ").trim());
+function buttonText(text3) {
+  const chars = Array.from(text3.replace(/\s+/g, " ").trim());
   return chars.length <= BUTTON_TEXT_MAX ? chars.join("") : `${chars.slice(0, BUTTON_TEXT_MAX - 1).join("")}\u2026`;
 }
 __name(buttonText, "buttonText");
@@ -15679,14 +16278,14 @@ var Asks = class {
    * the question shown (the oldest one asked). Permission requests never take
    * text. Returns whether it was taken as an answer.
    */
-  takeText(text2) {
+  takeText(text3) {
     const pending = [...this.#pending.values()].find(
       (p) => p.questions !== void 0 && p.messageId !== void 0
     );
-    if (pending === void 0 || text2.trim() === "") {
+    if (pending === void 0 || text3.trim() === "") {
       return false;
     }
-    this.#answer(pending, text2.trim());
+    this.#answer(pending, text3.trim());
     return true;
   }
   #answer(pending, answer) {
@@ -15713,17 +16312,17 @@ var Asks = class {
   }
   /** Sends the request's message, or edits it to its current state. */
   #show(pending) {
-    const { text: text2, buttons } = this.#render(pending);
-    pending.text = text2;
+    const { text: text3, buttons } = this.#render(pending);
+    pending.text = text3;
     this.#deps.enqueue(async () => {
       if (!this.#pending.has(pending.key)) {
         return;
       }
       if (pending.messageId !== void 0) {
-        await this.#deps.out.edit(pending.messageId, text2, { html: true, buttons });
+        await this.#deps.out.edit(pending.messageId, text3, { html: true, buttons });
         return;
       }
-      const ids = await this.#deps.out.send(text2, { html: true, buttons });
+      const ids = await this.#deps.out.send(text3, { html: true, buttons });
       const messageId = ids?.[ids.length - 1];
       if (messageId === void 0) {
         this.#deps.log("a question for the owner could not be sent; denied");
@@ -15764,8 +16363,8 @@ var Asks = class {
       }
     }
     const header = question.header !== void 0 ? `${plain(question.header)}: ` : "";
-    const count = questions.length > 1 ? ` (${index + 1}/${questions.length})` : "";
-    lines.push(`\u2753 <b>${header}${plain(question.question)}</b>${count}`);
+    const count2 = questions.length > 1 ? ` (${index + 1}/${questions.length})` : "";
+    lines.push(`\u2753 <b>${header}${plain(question.question)}</b>${count2}`);
     for (const option of question.options) {
       if (option.description !== void 0) {
         lines.push(`\u2022 ${plain(option.label)}: ${plain(option.description)}`);
@@ -15794,25 +16393,25 @@ var Asks = class {
       return;
     }
     this.#changed();
-    let text2;
+    let text3;
     if (pending.questions !== void 0) {
       const lines = pending.questions.slice(0, pending.index).map((q) => answered(q, pending.answers));
-      const open5 = pending.questions[pending.index];
-      if (open5 !== void 0) {
-        lines.push(`\u2753 ${plain(open5.question)}`);
+      const open6 = pending.questions[pending.index];
+      if (open6 !== void 0) {
+        lines.push(`\u2753 ${plain(open6.question)}`);
       }
       if (outcome !== void 0) {
         lines.push(outcome);
       }
-      text2 = lines.join("\n");
+      text3 = lines.join("\n");
     } else {
-      text2 = `${pending.text}
+      text3 = `${pending.text}
 
 ${outcome ?? ""}`;
     }
     this.#deps.enqueue(async () => {
       if (pending.messageId !== void 0) {
-        await this.#deps.out.edit(pending.messageId, text2, { html: true, removeButtons: true });
+        await this.#deps.out.edit(pending.messageId, text3, { html: true, removeButtons: true });
       }
     });
   }
@@ -16148,8 +16747,8 @@ __name(listAvailable, "listAvailable");
 function searchAvailable(plugins, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return plugins.filter((plugin) => {
-    const text2 = `${plugin.id} ${plugin.description ?? ""}`.toLowerCase();
-    return words.every((word) => text2.includes(word));
+    const text3 = `${plugin.id} ${plugin.description ?? ""}`.toLowerCase();
+    return words.every((word) => text3.includes(word));
   });
 }
 __name(searchAvailable, "searchAvailable");
@@ -16306,16 +16905,16 @@ async function removeMarketplace(cli, name) {
   return { text: `\u2713 Marketplace ${market.name} removed.`, changed: true };
 }
 __name(removeMarketplace, "removeMarketplace");
-function parseJson(text2, what) {
+function parseJson(text3, what) {
   try {
-    return JSON.parse(text2);
+    return JSON.parse(text3);
   } catch {
     throw new Error(`${what} gave no list`);
   }
 }
 __name(parseJson, "parseJson");
-function firstLine(text2) {
-  return (text2.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
+function firstLine(text3) {
+  return (text3.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
 }
 __name(firstLine, "firstLine");
 function failure(what, result) {
@@ -16525,7 +17124,7 @@ var PluginMenu = class {
    * the caller deletes the message from the chat at once. Undefined when no
    * option waits (or it waited too long).
    */
-  takeText(text2) {
+  takeText(text3) {
     const asking = this.#asking;
     const option = asking === void 0 ? void 0 : this.#current(asking);
     if (asking === void 0 || option === void 0 || this.#messageId === void 0) {
@@ -16536,7 +17135,7 @@ var PluginMenu = class {
       return void 0;
     }
     void this.#serial(
-      () => this.#answer(asking, option, text2, true).catch(async (error) => {
+      () => this.#answer(asking, option, text3, true).catch(async (error) => {
         await this.#show(this.#failed(error), true);
       })
     );
@@ -17047,16 +17646,16 @@ The options apply once the session's plugins are reloaded.`
       };
     }
     const kept = marketplaceKept(market, await listPlugins(this.#deps.cli));
-    const count = offered(market.name);
+    const count2 = offered(market.name);
     const actions = [
-      ...count === 0 ? [] : [this.#button("Browse plugins", "browse", index)],
+      ...count2 === 0 ? [] : [this.#button("Browse plugins", "browse", index)],
       this.#button("Update", "mkt-up", index),
       ...kept === void 0 ? [this.#button("Remove", "mkt-rm", index)] : []
     ];
     const lines = [
       `${head}Marketplace ${market.name}`,
       ...market.from === void 0 ? [] : [`From: ${market.from}`],
-      `Plugins to install: ${count}`,
+      `Plugins to install: ${count2}`,
       ...kept === void 0 ? [] : [`(${kept}.)`]
     ];
     return {
@@ -17084,9 +17683,9 @@ The options apply once the session's plugins are reloaded.`
       ...at < pages - 1 ? [this.#button("Next \u203A", "page", at + 1)] : []
     ];
     const back = browse.market === void 0 ? this.#button("Back", "top") : this.#backToMarket(browse.market);
-    const text2 = browse.items.length === 0 ? `${head}${browse.title}: no plugins to install.` : `${head}${browse.title}: ${browse.items.length} to install${pages > 1 ? ` (page ${at + 1} of ${pages})` : ""}. Pick one to see it and install it.`;
+    const text3 = browse.items.length === 0 ? `${head}${browse.title}: no plugins to install.` : `${head}${browse.title}: ${browse.items.length} to install${pages > 1 ? ` (page ${at + 1} of ${pages})` : ""}. Pick one to see it and install it.`;
     return {
-      text: text2,
+      text: text3,
       buttons: [...rows, ...nav.length === 0 ? [] : [nav], [back]]
     };
   }
@@ -17210,9 +17809,9 @@ Now: ${current}`}`,
       buttons: [[this.#button("Back", "top"), this.#button("Close", "close")]]
     };
   }
-  #button(text2, action, index) {
+  #button(text3, action, index) {
     return {
-      text: text2,
+      text: text3,
       label: `${PLUGIN_MENU_PREFIX}${this.#n}:${action}${index === void 0 ? "" : `:${index}`}`
     };
   }
@@ -17541,7 +18140,7 @@ function rateLimitOf(record) {
   }
   const { status: status2, resetsAt, rateLimitType, isUsingOverage, utilization, unifiedWindows } = info;
   const ms = /* @__PURE__ */ __name((seconds) => typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1e3) : void 0, "ms");
-  const percent = /* @__PURE__ */ __name((fraction) => Math.round(Math.max(0, fraction) * 1e3) / 10, "percent");
+  const percent2 = /* @__PURE__ */ __name((fraction) => Math.round(Math.max(0, fraction) * 1e3) / 10, "percent");
   const windows = [];
   if (typeof unifiedWindows === "object" && unifiedWindows !== null) {
     for (const [kind, value] of Object.entries(unifiedWindows)) {
@@ -17555,7 +18154,7 @@ function rateLimitOf(record) {
       const at2 = ms(window.resetsAt);
       windows.push({
         kind: kind.slice(0, 40),
-        percentUsed: percent(window.utilization),
+        percentUsed: percent2(window.utilization),
         ...at2 !== void 0 && { resetsAt: at2 }
       });
     }
@@ -17564,7 +18163,7 @@ function rateLimitOf(record) {
     const at2 = ms(resetsAt);
     windows.push({
       kind: rateLimitType.slice(0, 40),
-      percentUsed: percent(utilization),
+      percentUsed: percent2(utilization),
       ...at2 !== void 0 && { resetsAt: at2 }
     });
   }
@@ -17582,17 +18181,22 @@ function usageLimitOf(record) {
     if (block.type !== "text" || typeof block.text !== "string") {
       continue;
     }
-    const text2 = block.text.trim();
-    if (!/usage limit reached|hit your (usage )?limit/i.test(text2)) {
+    const text3 = block.text.trim();
+    if (!/usage limit reached|hit your (usage )?limit/i.test(text3)) {
       continue;
     }
-    const epoch = /\|(\d{9,11})\b/.exec(text2);
+    const epoch = /\|(\d{9,11})\b/.exec(text3);
     return epoch === null ? {} : { resetsAt: Number(epoch[1]) * 1e3 };
   }
   return void 0;
 }
 __name(usageLimitOf, "usageLimitOf");
 var LIMIT_RESUME_SLACK_MS = 3e4;
+var LIMIT_CHECK_MS = 6e4;
+function usageAvailable(fact) {
+  return !fact.limited && fact.windows.length > 0;
+}
+__name(usageAvailable, "usageAvailable");
 function pauseButtons(pause) {
   return [
     [
@@ -17617,11 +18221,11 @@ var API_ERROR_HINTS = {
 };
 function restartPrompt(cut, background) {
   const why = cut === void 0 ? "The wrapper running this session restarted" : `The session's process ended (${cut})`;
-  let text2 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
+  let text3 = `${why} and cut off your previous turn. Continue where you left off; don't repeat what is already done.`;
   if (background.length > 0) {
-    text2 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
+    text3 += ` Background commands and agents you started before were stopped with it (${background.join("; ")}): start again those you still need.`;
   }
-  return text2;
+  return text3;
 }
 __name(restartPrompt, "restartPrompt");
 function conversationStateOf(value) {
@@ -17636,18 +18240,18 @@ function conversationStateOf(value) {
   };
   const turn = raw.turn;
   if (turn !== null && typeof turn === "object" && typeof turn.startedAt === "number") {
-    const count = /* @__PURE__ */ __name((key) => {
+    const count2 = /* @__PURE__ */ __name((key) => {
       const n = turn[key];
       return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : void 0;
     }, "count");
     const lines = strings(turn.lines).slice(-MAX_PROGRESS_LINES);
-    const progressId = count("progressId");
-    const offerId = count("offerId");
+    const progressId = count2("progressId");
+    const offerId = count2("offerId");
     out.turn = {
       startedAt: turn.startedAt,
-      tools: count("tools") ?? 0,
+      tools: count2("tools") ?? 0,
       lines,
-      total: Math.max(count("total") ?? 0, lines.length),
+      total: Math.max(count2("total") ?? 0, lines.length),
       ...progressId !== void 0 && { progressId },
       ...offerId !== void 0 && { offerId },
       ...typeof turn.prompt === "string" && { prompt: turn.prompt },
@@ -17684,8 +18288,8 @@ function apiErrorOf(record) {
   return void 0;
 }
 __name(apiErrorOf, "apiErrorOf");
-function userLine(text2) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text2 } });
+function userLine(text3) {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text3 } });
 }
 __name(userLine, "userLine");
 function interruptLine(requestId) {
@@ -17702,8 +18306,8 @@ function describeTool(name, input) {
     const value = args[key];
     return typeof value === "string" && value.trim() !== "" ? value.trim() : void 0;
   }, "str");
-  const short = /* @__PURE__ */ __name((text2) => {
-    const line = text2.split("\n")[0] ?? "";
+  const short = /* @__PURE__ */ __name((text3) => {
+    const line = text3.split("\n")[0] ?? "";
     return line.length > MAX_ARG ? `${line.slice(0, MAX_ARG - 1)}\u2026` : line;
   }, "short");
   const base = /* @__PURE__ */ __name((file) => file.split("/").filter(Boolean).pop() ?? file, "base");
@@ -17754,8 +18358,8 @@ function describeTool(name, input) {
   }
 }
 __name(describeTool, "describeTool");
-function escapeHtml(text2) {
-  return text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function escapeHtml(text3) {
+  return text3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 __name(escapeHtml, "escapeHtml");
 function entryLine(entry) {
@@ -17807,9 +18411,9 @@ function ownerPrompt(message, transcript) {
   const media = message.media;
   if (media !== void 0) {
     if (media.kind === "voice" || media.kind === "video_note") {
-      const text2 = transcript ?? media.transcript;
+      const text3 = transcript ?? media.transcript;
       parts.push(
-        text2 !== void 0 && text2 !== "" ? `[${media.kind === "voice" ? "voice message" : "video note"}, transcribed by machine] ${text2}` : `${media.description} (not transcribed${message.messageId === void 0 ? "" : `; message ${message.messageId}`})`
+        text3 !== void 0 && text3 !== "" ? `[${media.kind === "voice" ? "voice message" : "video note"}, transcribed by machine] ${text3}` : `${media.description} (not transcribed${message.messageId === void 0 ? "" : `; message ${message.messageId}`})`
       );
     } else {
       parts.push(
@@ -17833,8 +18437,8 @@ function ownerPrompt(message, transcript) {
   return parts.join("\n");
 }
 __name(ownerPrompt, "ownerPrompt");
-function draftTail(text2) {
-  const trimmed = text2.replace(/\s+$/, "");
+function draftTail(text3) {
+  const trimmed = text3.replace(/\s+$/, "");
   return trimmed.length <= DRAFT_MAX ? trimmed : `\u2026${trimmed.slice(-(DRAFT_MAX - 1))}`;
 }
 __name(draftTail, "draftTail");
@@ -17889,6 +18493,12 @@ var Conversation = class {
   /** Paused by a usage limit: nothing goes to claude until it lifts or the owner decides. */
   #pause;
   #nextPause = 1;
+  /**
+   * A reading ended the last pause early and no turn has gone through since:
+   * if the limit stops the next turn, the readings were wrong, and that pause
+   * waits for the reset (or the owner), so the two can't take turns.
+   */
+  #liftedEarly = false;
   #onLimits;
   constructor(deps, options) {
     this.#deps = deps;
@@ -17897,10 +18507,10 @@ var Conversation = class {
     if (cli !== void 0) {
       this.#pluginMenu = new PluginMenu({
         cli,
-        send: /* @__PURE__ */ __name(async (text2, buttons) => (await deps.out.send(text2, { silent: true, buttons }))?.[0], "send"),
-        edit: /* @__PURE__ */ __name((messageId, text2, buttons) => deps.out.edit(
+        send: /* @__PURE__ */ __name(async (text3, buttons) => (await deps.out.send(text3, { silent: true, buttons }))?.[0], "send"),
+        edit: /* @__PURE__ */ __name((messageId, text3, buttons) => deps.out.edit(
           messageId,
-          text2,
+          text3,
           buttons === void 0 ? { removeButtons: true } : { buttons }
         ), "edit"),
         reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload"),
@@ -18044,6 +18654,10 @@ var Conversation = class {
       if (reading !== void 0) {
         this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
         this.#onLimits?.(reading);
+        const pause = this.#pause;
+        if (pause?.early === true && !reading.limited) {
+          this.#endPause(pause, "available");
+        }
       }
       return;
     }
@@ -18298,48 +18912,48 @@ var Conversation = class {
       return;
     }
     this.#pluginOps = this.#pluginOps.then(async () => {
-      let text2;
+      let text3;
       let offerReload = false;
       try {
         switch (command.kind) {
           case "list":
-            text2 = pluginListText(await listPlugins(cli));
+            text3 = pluginListText(await listPlugins(cli));
             break;
           case "update": {
             const result = await updatePlugins(cli, command.name);
-            text2 = result.text;
+            text3 = result.text;
             offerReload = result.updated;
             break;
           }
           case "marketplaces":
-            text2 = marketplaceListText(await listMarketplaces(cli));
+            text3 = marketplaceListText(await listMarketplaces(cli));
             break;
           case "marketplace-add":
-            text2 = await addMarketplace(cli, command.source);
+            text3 = await addMarketplace(cli, command.source);
             break;
           case "marketplace-remove": {
             const result = await removeMarketplace(cli, command.name);
-            text2 = result.text;
+            text3 = result.text;
             offerReload = result.changed;
             break;
           }
           case "marketplace-update":
-            text2 = await updateMarketplaces(cli, command.name);
+            text3 = await updateMarketplaces(cli, command.name);
             break;
           default: {
             const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
-            text2 = result.text;
+            text3 = result.text;
             offerReload = result.changed;
           }
         }
       } catch (error) {
-        text2 = `\u26A0\uFE0F ${error.message}`;
+        text3 = `\u26A0\uFE0F ${error.message}`;
       }
       const buttons = offerReload ? [[{ text: "Reload plugins", label: "harness:reload-plugins" }]] : void 0;
       this.#enqueue(async () => {
         await this.#deps.out.send(
-          offerReload ? `${text2}
-The session sees the change once its plugins are reloaded.` : text2,
+          offerReload ? `${text3}
+The session sees the change once its plugins are reloaded.` : text3,
           { silent: true, ...buttons !== void 0 && { buttons } }
         );
       });
@@ -18418,7 +19032,7 @@ The session sees the change once its plugins are reloaded.` : text2,
     const restart2 = cut.cut === void 0;
     const waiting = this.#queue.length;
     const what = cut.prompt !== void 0 ? `\u26A0\uFE0F Your last message hadn't reached Claude when ${restart2 ? "the wrapper restarted" : "claude stopped"}.` : `\u26A0\uFE0F ${restart2 ? "A restart of the wrapper" : "Claude stopping"} cut off the last turn.`;
-    const text2 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
+    const text3 = `${what}${waiting > 0 ? ` ${waiting} more message(s) wait.` : ""} Go on, or drop it${waiting > 0 ? " and them" : ""}? Writing a message goes on too.`;
     this.#deps.log(
       `offering to go on with the cut turn${waiting > 0 ? ` (${waiting} waiting)` : ""}`
     );
@@ -18437,7 +19051,7 @@ The session sees the change once its plugins are reloaded.` : text2,
           removeButtons: true
         });
       }
-      const ids = await this.#deps.out.send(text2, { buttons: recoverButtons(offer) });
+      const ids = await this.#deps.out.send(text3, { buttons: recoverButtons(offer) });
       delete cut.progressId;
       const id = ids?.[ids.length - 1];
       if (id !== void 0) {
@@ -18489,7 +19103,7 @@ The session sees the change once its plugins are reloaded.` : text2,
     return this.#retryTimer !== void 0 && this.#turn === void 0 && !this.#submitted;
   }
   /** Doesn't go on after the API error after all; the status says why. */
-  #dropRetry(text2, why) {
+  #dropRetry(text3, why) {
     this.#retryTimer?.cancel();
     this.#retryTimer = void 0;
     this.#retries = 0;
@@ -18498,9 +19112,9 @@ The session sees the change once its plugins are reloaded.` : text2,
       const statusId = this.#retryStatusId;
       this.#retryStatusId = void 0;
       if (statusId !== void 0) {
-        await this.#deps.out.edit(statusId, text2);
+        await this.#deps.out.edit(statusId, text3);
       } else {
-        await this.#deps.out.send(text2, { silent: true });
+        await this.#deps.out.send(text3, { silent: true });
       }
     });
   }
@@ -18597,14 +19211,17 @@ The session sees the change once its plugins are reloaded.` : text2,
       } else {
         this.#recovered();
         if (failed) {
-          const text2 = turnErrorText(record, turn.lastText);
-          if (text2 !== void 0) {
+          const text3 = turnErrorText(record, turn.lastText);
+          if (text3 !== void 0) {
             this.#enqueue(async () => {
-              await this.#deps.out.send(text2, { silent: true });
+              await this.#deps.out.send(text3, { silent: true });
             });
           }
         }
       }
+    }
+    if (turn !== void 0 && turn.apiError === void 0 && !turn.interrupted) {
+      this.#liftedEarly = false;
     }
     this.#offerRecovery();
     this.#pump();
@@ -18637,12 +19254,12 @@ The session sees the change once its plugins are reloaded.` : text2,
       this.#retries = 0;
       this.#retryStatusId = void 0;
       this.#deps.log(`giving up after ${MAX_RETRIES} API errors in a row`);
-      const text3 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
+      const text4 = `\u26A0\uFE0F Claude's API kept failing (${MAX_RETRIES} attempts). Send a message to try again.`;
       this.#enqueue(async () => {
         if (statusId !== void 0) {
-          await this.#deps.out.edit(statusId, text3);
+          await this.#deps.out.edit(statusId, text4);
         } else {
-          await this.#deps.out.send(text3, { silent: true });
+          await this.#deps.out.send(text4, { silent: true });
         }
       });
       return;
@@ -18650,13 +19267,13 @@ The session sees the change once its plugins are reloaded.` : text2,
     this.#retries += 1;
     const wait = Math.min(FIRST_RETRY_MS * 2 ** (this.#retries - 1), MAX_RETRY_MS);
     const what = kind === "rate_limit" ? "Claude's API is rate limiting (a short limit, not the usage limit)" : "The connection to Claude's API failed";
-    const text2 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
+    const text3 = `\u26A0\uFE0F ${what}; going on in ${formatSpan(wait)} (attempt ${this.#retries} of ${MAX_RETRIES}). /stop to leave it.`;
     this.#deps.log(`going on after the API error in ${Math.round(wait / 1e3)} s`);
     this.#enqueue(async () => {
       if (this.#retryStatusId !== void 0) {
-        await this.#deps.out.edit(this.#retryStatusId, text2);
+        await this.#deps.out.edit(this.#retryStatusId, text3);
       } else {
-        const ids = await this.#deps.out.send(text2, { silent: true });
+        const ids = await this.#deps.out.send(text3, { silent: true });
         this.#retryStatusId = ids?.[ids.length - 1];
       }
     });
@@ -18681,15 +19298,20 @@ The session sees the change once its plugins are reloaded.` : text2,
     this.#retries = 0;
     this.#retryStatusId = void 0;
     this.#pause?.timer?.cancel();
-    const pause = { n: this.#nextPause++, until };
+    this.#pause?.check?.cancel();
+    const early = !this.#liftedEarly;
+    this.#liftedEarly = false;
+    const pause = { n: this.#nextPause++, until, startedAt: this.#deps.now(), early };
     this.#pause = pause;
     const when = this.#untilText(until);
+    const watched = early && this.#deps.readBudget !== void 0;
+    const by = until === void 0 ? watched ? " once usage is available again, or when you resume" : " when you resume" : watched ? " at the reset, or sooner once usage is available again" : " at the reset";
     this.#deps.log(
       `paused by a usage limit${until === void 0 ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`
     );
     this.#enqueue(async () => {
       const ids = await this.#deps.out.send(
-        `\u23F8 Paused${when} (usage limit). Your messages wait; Claude goes on by itself${until === void 0 ? " when you resume" : " at the reset"}.`,
+        `\u23F8 Paused${when} (usage limit). Your messages wait; Claude goes on by itself${by}.`,
         { silent: true, buttons: pauseButtons(pause.n) }
       );
       pause.statusId = ids?.[ids.length - 1];
@@ -18698,14 +19320,52 @@ The session sees the change once its plugins are reloaded.` : text2,
       const wait = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
       pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
     }
+    if (watched) {
+      this.#armBudgetCheck(pause);
+    }
   }
-  /** The pause ends: at the reset, on Resume now (both go on), or on Cancel (or /stop). */
+  #armBudgetCheck(pause) {
+    pause.check = this.#deps.setTimer(LIMIT_CHECK_MS, () => {
+      pause.check = void 0;
+      void this.#checkBudget(pause);
+    });
+  }
+  /**
+   * Looks at the account's budget while paused: a reading taken after the
+   * pause started that shows usage available ends it; otherwise it looks again.
+   */
+  async #checkBudget(pause) {
+    const read = this.#deps.readBudget;
+    if (read === void 0 || this.#pause !== pause) {
+      return;
+    }
+    let fact;
+    try {
+      fact = await read();
+    } catch (error) {
+      this.#deps.log(`reading the usage budget failed: ${error.message}`);
+    }
+    if (this.#pause !== pause) {
+      return;
+    }
+    if (fact !== void 0 && fact.at > pause.startedAt && usageAvailable(fact)) {
+      this.#endPause(pause, "available");
+      return;
+    }
+    this.#armBudgetCheck(pause);
+  }
+  /**
+   * The pause ends: at the reset, when a usage reading shows usage available,
+   * on Resume now (these go on), or on Cancel (or /stop).
+   */
   #endPause(pause, how) {
     if (this.#pause !== pause) {
       return;
     }
     this.#pause = void 0;
     pause.timer?.cancel();
+    pause.check?.cancel();
+    this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = void 0;
       this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
@@ -18713,13 +19373,13 @@ The session sees the change once its plugins are reloaded.` : text2,
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
     const waiting = this.#queue.length - (how === "cancel" ? 0 : 1);
-    const text2 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+    const text3 = how === "reset" ? "\u25B6\uFE0F The usage limit lifted: going on." : how === "available" ? "\u25B6\uFE0F Usage is available again: going on." : how === "resume" ? "\u25B6\uFE0F Resumed before the usage limit's reset." : `\u2716 Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       const statusId = pause.statusId;
       if (statusId !== void 0) {
-        await this.#deps.out.edit(statusId, text2, { removeButtons: true });
+        await this.#deps.out.edit(statusId, text3, { removeButtons: true });
       } else {
-        await this.#deps.out.send(text2, { silent: true });
+        await this.#deps.out.send(text3, { silent: true });
       }
     });
     this.#pump();
@@ -18742,12 +19402,12 @@ The session sees the change once its plugins are reloaded.` : text2,
       });
     }
   }
-  #sendText(text2) {
+  #sendText(text3) {
     if (this.#turn !== void 0) {
-      this.#turn.lastText = text2;
+      this.#turn.lastText = text3;
     }
     this.#enqueue(async () => {
-      await this.#deps.out.send(text2, { markdown: true });
+      await this.#deps.out.send(text3, { markdown: true });
       const turn = this.#turn;
       if (turn !== void 0 && !turn.muted) {
         await this.#alive(turn, true);
@@ -18820,12 +19480,12 @@ The session sees the change once its plugins are reloaded.` : text2,
       if (turn.draftsOff || this.#turn !== turn || this.#asks.waiting) {
         return;
       }
-      const text2 = draftTail(turn.streamText);
-      if (text2 === "") {
+      const text3 = draftTail(turn.streamText);
+      if (text3 === "") {
         return;
       }
       turn.draftAt = this.#deps.now();
-      const ok = await this.#deps.out.draft(turn.draftId, text2);
+      const ok = await this.#deps.out.draft(turn.draftId, text3);
       if (!ok) {
         this.#endDrafts(turn);
         this.#deps.debug("drafts refused: typing\u2026 for the rest of the turn");
@@ -18839,7 +19499,7 @@ The session sees the change once its plugins are reloaded.` : text2,
         turn.refreshTimer = void 0;
         this.#scheduleDraft(turn);
       });
-      if (draftTail(turn.streamText) !== text2) {
+      if (draftTail(turn.streamText) !== text3) {
         this.#scheduleDraft(turn);
       }
     });
@@ -18942,12 +19602,12 @@ The session sees the change once its plugins are reloaded.` : text2,
       const lines = turn.pending.splice(0);
       if (lines.length > 0) {
         const withStop = !final && turn.stopText === void 0;
-        const text3 = lines.join("\n");
+        const text4 = lines.join("\n");
         if (withStop) {
-          turn.stopText = text3;
+          turn.stopText = text4;
         }
         this.#enqueue(async () => {
-          const ids = await this.#deps.out.send(text3, {
+          const ids = await this.#deps.out.send(text4, {
             silent: true,
             ...withStop && { buttons: stopButtons(turn.draftId) }
           });
@@ -18961,11 +19621,11 @@ The session sees the change once its plugins are reloaded.` : text2,
       }
       return;
     }
-    const text2 = this.#progressText(turn);
+    const text3 = this.#progressText(turn);
     this.#save();
     this.#enqueue(async () => {
       if (turn.progressId !== void 0) {
-        await this.#deps.out.edit(turn.progressId, text2, {
+        await this.#deps.out.edit(turn.progressId, text3, {
           html: true,
           buttons: stopButtons(turn.draftId)
         });
@@ -19107,9 +19767,9 @@ The session sees the change once its plugins are reloaded.` : text2,
     const n = this.#nextStall++;
     const notice = { stall, acted: false };
     this.#stallNotices.set(n, notice);
-    const text2 = stallText(stall, now);
+    const text3 = stallText(stall, now);
     this.#enqueue(async () => {
-      const ids = await this.#deps.out.send(text2, {
+      const ids = await this.#deps.out.send(text3, {
         silent: true,
         buttons: stallButtons(n, stall)
       });
@@ -19117,12 +19777,12 @@ The session sees the change once its plugins are reloaded.` : text2,
     });
   }
   /** Edits a stall notice (in order with the rest), taking its buttons off. */
-  #editNotice(notice, text2, buttons) {
+  #editNotice(notice, text3, buttons) {
     this.#enqueue(async () => {
       if (notice.id !== void 0) {
         await this.#deps.out.edit(
           notice.id,
-          text2,
+          text3,
           buttons === void 0 ? { removeButtons: true } : { buttons }
         );
       }
@@ -19143,8 +19803,8 @@ The session sees the change once its plugins are reloaded.` : text2,
       }
       const now = this.#deps.now();
       const span = formatSpan(now - stall.since);
-      const text2 = ending !== void 0 ? stallTextWith(stall, now, ending) : stall.kind === "model" ? `\u2713 Claude went on after ${span}.` : stall.kind === "agent" ? `\u2713 ${stall.line} went on after ${span}.` : `\u2713 ${stall.line} finished after ${span}.`;
-      this.#editNotice(notice, text2);
+      const text3 = ending !== void 0 ? stallTextWith(stall, now, ending) : stall.kind === "model" ? `\u2713 Claude went on after ${span}.` : stall.kind === "agent" ? `\u2713 ${stall.line} went on after ${span}.` : `\u2713 ${stall.line} finished after ${span}.`;
+      this.#editNotice(notice, text3);
       return;
     }
   }
@@ -19292,9 +19952,9 @@ __name(turnErrorText, "turnErrorText");
 
 // src/wrapper/credential.ts
 var TOKEN_TOOL = "github_token";
-function parseCredentialInput(text2) {
+function parseCredentialInput(text3) {
   const attributes = /* @__PURE__ */ new Map();
-  for (const line of text2.split("\n")) {
+  for (const line of text3.split("\n")) {
     const eq = line.indexOf("=");
     if (eq > 0) {
       attributes.set(line.slice(0, eq), line.slice(eq + 1).replace(/\r$/, ""));
@@ -19303,12 +19963,12 @@ function parseCredentialInput(text2) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path14) {
-  if (path14 === void 0) {
+function repoOfPath(path15) {
+  if (path15 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path14
+    path15
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -19629,7 +20289,7 @@ var SidecarLink = class {
       await this.#deps.sleep(wait, signal);
     }
   }
-  async send(text2, options) {
+  async send(text3, options) {
     const format = formatOf(options);
     let waited = 0;
     for (let attempt = 0; ; attempt++) {
@@ -19642,7 +20302,7 @@ var SidecarLink = class {
         const reply = await wrapped.connection.request({
           type: "send",
           sessionId: wrapped.sessionId,
-          text: text2,
+          text: text3,
           chatId: wrapped.place.chatId,
           ...wrapped.place.threadId !== void 0 && { threadId: wrapped.place.threadId },
           ...format !== void 0 && { format },
@@ -19690,7 +20350,7 @@ var SidecarLink = class {
       return false;
     }
   }
-  async edit(messageId, text2, options = {}) {
+  async edit(messageId, text3, options = {}) {
     const wrapped = await this.#ready();
     if (wrapped === void 0) {
       return;
@@ -19702,7 +20362,7 @@ var SidecarLink = class {
         sessionId: wrapped.sessionId,
         chatId: wrapped.place.chatId,
         messageId,
-        text: text2,
+        text: text3,
         ...format !== void 0 && { format },
         ...options.buttons !== void 0 && { buttons: options.buttons, who: "owner" },
         ...options.removeButtons === true && { removeButtons: true }
@@ -19760,7 +20420,7 @@ var SidecarLink = class {
       this.#deps.debug(`setting the topic's status failed: ${error.message}`);
     }
   }
-  async draft(draftId, text2) {
+  async draft(draftId, text3) {
     const wrapped = this.#wrapped;
     if (wrapped === void 0) {
       return true;
@@ -19770,7 +20430,7 @@ var SidecarLink = class {
         type: "draft",
         sessionId: wrapped.sessionId,
         draftId,
-        text: text2,
+        text: text3,
         markdown: true,
         canStop: true
       });
@@ -19832,7 +20492,7 @@ var SidecarLink = class {
 };
 
 // src/wrapper/plugin-cli.ts
-import { execFile as execFile2 } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 var SESSION_MARKERS = [
   "CLAUDECODE",
   "CLAUDE_CODE_CHILD_SESSION",
@@ -19862,7 +20522,7 @@ function ownerToolEnv(env) {
   return out;
 }
 __name(ownerToolEnv, "ownerToolEnv");
-function pluginCli(claude, cwd, env, exec = execFile2) {
+function pluginCli(claude, cwd, env, exec = execFile3) {
   return {
     run: /* @__PURE__ */ __name((args, input) => new Promise((resolve) => {
       const child = exec(
@@ -19893,11 +20553,11 @@ function pluginCli(claude, cwd, env, exec = execFile2) {
 __name(pluginCli, "pluginCli");
 
 // src/wrapper/processes.ts
-import { execFile as execFile3 } from "node:child_process";
-import { readdir, readFile as readFile3 } from "node:fs/promises";
+import { execFile as execFile4 } from "node:child_process";
+import { readdir, readFile as readFile4 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
-function shellQuote(text2) {
-  return `'${text2.replace(/'/g, `'"'"'`)}'`;
+function shellQuote(text3) {
+  return `'${text3.replace(/'/g, `'"'"'`)}'`;
 }
 __name(shellQuote, "shellQuote");
 function descendants(procs, root) {
@@ -20033,12 +20693,12 @@ async function killTool(deps, claudePid, command) {
   return { kind: "killed", processes: targets.size, forced: left.length > 0 };
 }
 __name(killTool, "killTool");
-function parseProcStat(text2) {
-  const end = text2.lastIndexOf(")");
+function parseProcStat(text3) {
+  const end = text3.lastIndexOf(")");
   if (end === -1) {
     return void 0;
   }
-  const fields = text2.slice(end + 1).trim().split(/\s+/);
+  const fields = text3.slice(end + 1).trim().split(/\s+/);
   const ppid = Number(fields[1]);
   const pgid = Number(fields[2]);
   if (!Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgid)) {
@@ -20047,9 +20707,9 @@ function parseProcStat(text2) {
   return { ppid, pgid };
 }
 __name(parseProcStat, "parseProcStat");
-function parsePsList(text2) {
+function parsePsList(text3) {
   const out = [];
-  for (const line of text2.split("\n")) {
+  for (const line of text3.split("\n")) {
     const fields = line.trim().split(/\s+/);
     if (fields.length < 3) {
       continue;
@@ -20062,7 +20722,7 @@ function parsePsList(text2) {
   return out;
 }
 __name(parsePsList, "parsePsList");
-var run2 = promisify2(execFile3);
+var run2 = promisify2(execFile4);
 function systemProcessTable() {
   if (process.platform === "linux") {
     return {
@@ -20074,9 +20734,9 @@ function systemProcessTable() {
             continue;
           }
           try {
-            const stat5 = parseProcStat(await readFile3(`/proc/${pid}/stat`, "utf8"));
-            if (stat5 !== void 0) {
-              out.push({ pid, ...stat5 });
+            const stat6 = parseProcStat(await readFile4(`/proc/${pid}/stat`, "utf8"));
+            if (stat6 !== void 0) {
+              out.push({ pid, ...stat6 });
             }
           } catch {
           }
@@ -20085,7 +20745,7 @@ function systemProcessTable() {
       }, "list"),
       args: /* @__PURE__ */ __name(async (pid) => {
         try {
-          const raw = await readFile3(`/proc/${pid}/cmdline`, "utf8");
+          const raw = await readFile4(`/proc/${pid}/cmdline`, "utf8");
           return raw.replace(/\0+$/, "").split("\0").join(" ");
         } catch {
           return void 0;
@@ -20209,8 +20869,8 @@ __name(settings, "settings");
 
 // src/wrapper/share.ts
 var import_yaml3 = __toESM(require_dist(), 1);
-import { chmod as chmod3, chown, mkdir as mkdir3, open as open3, stat as stat3 } from "node:fs/promises";
-import path9 from "node:path";
+import { chmod as chmod3, chown, mkdir as mkdir3, open as open4, stat as stat4 } from "node:fs/promises";
+import path10 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -20240,8 +20900,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path9.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path9.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path10.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path10.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -20249,7 +20909,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path9.dirname(socket);
+  const dir = path10.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -20316,8 +20976,8 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path9.dirname(dir);
-  const parentInfo = await stat3(parent).catch(() => void 0);
+  const parent = path10.dirname(dir);
+  const parentInfo = await stat4(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
   }
@@ -20402,7 +21062,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path9.isAbsolute(args.socket)) {
+    if (!path10.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -20493,26 +21153,26 @@ function relayCommandFor(bot, command) {
   return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
 }
 __name(relayCommandFor, "relayCommandFor");
-async function writeNewConfig(file, text2) {
-  await mkdir3(path9.dirname(file), { recursive: true, mode: 448 });
-  const handle = await open3(file, "wx", 384);
+async function writeNewConfig(file, text3) {
+  await mkdir3(path10.dirname(file), { recursive: true, mode: 448 });
+  const handle = await open4(file, "wx", 384);
   try {
     await handle.writeFile(
       `# Written by teleclaude join: a bot whose sidecar another OS user runs.
-${text2}`
+${text3}`
     );
   } finally {
     await handle.close();
   }
 }
 __name(writeNewConfig, "writeNewConfig");
-function indent(text2) {
-  return text2.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
+function indent(text3) {
+  return text3.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
 }
 __name(indent, "indent");
 
 // src/wrapper/spawns.ts
-import path10 from "node:path";
+import path11 from "node:path";
 function spawnRecordsOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -20524,7 +21184,7 @@ function spawnRecordsOf(value) {
     }
     const raw = item;
     const { name, cwd, lifetime, roles, created, at } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path10.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path11.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -20567,7 +21227,7 @@ __name(spawnName, "spawnName");
 async function prepareSpawn(spec, context, running, files, now) {
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path10.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || spec.folder.kind === "root" && await files.exists(path11.join(context.root, candidate))
   );
   let cwd;
   let created = false;
@@ -20576,13 +21236,13 @@ async function prepareSpawn(spec, context, running, files, now) {
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path10.resolve(spec.folder.path);
+      cwd = path11.resolve(spec.folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       break;
     case "root":
-      cwd = path10.join(context.root, name);
+      cwd = path11.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -20654,8 +21314,8 @@ function claudeArgs(options, resume) {
   ];
 }
 __name(claudeArgs, "claudeArgs");
-function userMessage(text2) {
-  return JSON.stringify({ type: "user", message: { role: "user", content: text2 } });
+function userMessage(text3) {
+  return JSON.stringify({ type: "user", message: { role: "user", content: text3 } });
 }
 __name(userMessage, "userMessage");
 function rolesEnv(roles) {
@@ -20840,17 +21500,17 @@ async function stopAfterTimeout(child, options, deps) {
 __name(stopAfterTimeout, "stopAfterTimeout");
 
 // src/wrapper/upgrade.ts
-import path11 from "node:path";
+import path12 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_WRAPPER_UPDATED_FROM";
 function entryOf(root) {
-  return path11.join(root, "dist", "teleclaude.mjs");
+  return path12.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list3;
   try {
-    list3 = JSON.parse(files.read(path11.join(configDir, "plugins", "installed_plugins.json")));
+    list3 = JSON.parse(files.read(path12.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -20877,8 +21537,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path11.join(configDir, "plugins", "cache") + path11.sep;
-  return path11.resolve(ownRoot).startsWith(cache);
+  const cache = path12.join(configDir, "plugins", "cache") + path12.sep;
+  return path12.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -20886,7 +21546,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path11.resolve(installed) === path11.resolve(ownRoot)) {
+  if (installed === void 0 || path12.resolve(installed) === path12.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -20895,7 +21555,7 @@ __name(upgradeTarget, "upgradeTarget");
 
 // src/wrapper/wrapper-config.ts
 var import_yaml4 = __toESM(require_dist(), 1);
-import path12 from "node:path";
+import path13 from "node:path";
 var DEFAULT_WRAPPER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var MODEL_PROVIDERS = ["anthropic", "codex"];
@@ -20914,10 +21574,10 @@ var TOP_KEYS = [
   "teleclaude",
   "capabilities"
 ];
-function parseWrapperConfig(text2, file, home) {
+function parseWrapperConfig(text3, file, home) {
   let raw;
   try {
-    raw = (0, import_yaml4.parse)(text2);
+    raw = (0, import_yaml4.parse)(text3);
   } catch (error) {
     throw new WrapperConfigError(`${file}: not valid YAML: ${error.message}`);
   }
@@ -20938,7 +21598,7 @@ function parseWrapperConfig(text2, file, home) {
   }
   const top = mapping(raw, "the file", fail);
   known(top, TOP_KEYS, "", fail);
-  const base = path12.dirname(file);
+  const base = path13.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
@@ -21032,13 +21692,13 @@ function parseWrapperConfig(text2, file, home) {
     }
   }
   if (top.spawn !== void 0) {
-    const spawn3 = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
-    known(spawn3, ["root", "default"], "spawn.", fail);
-    if (spawn3.root !== void 0) {
-      config.spawnRoot = place(spawn3.root, "spawn.root");
+    const spawn4 = top.spawn === null ? {} : mapping(top.spawn, "spawn", fail);
+    known(spawn4, ["root", "default"], "spawn.", fail);
+    if (spawn4.root !== void 0) {
+      config.spawnRoot = place(spawn4.root, "spawn.root");
     }
-    if (spawn3.default !== void 0) {
-      const lifetime = text_(spawn3.default, "spawn.default", fail);
+    if (spawn4.default !== void 0) {
+      const lifetime = text_(spawn4.default, "spawn.default", fail);
       if (!SPAWN_LIFETIMES.includes(lifetime)) {
         fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
       }
@@ -21081,15 +21741,15 @@ __name(parseWrapperConfig, "parseWrapperConfig");
 function findWrapperConfig(given, launchDir, home, read) {
   if (given !== void 0) {
     const file2 = resolvePlace(given, launchDir, home);
-    const text3 = read(file2);
-    if (text3 === void 0) {
+    const text4 = read(file2);
+    if (text4 === void 0) {
       throw new WrapperConfigError(`--config: there is no ${file2}`);
     }
-    return parseWrapperConfig(text3, file2, home);
+    return parseWrapperConfig(text4, file2, home);
   }
-  const file = path12.join(launchDir, DEFAULT_WRAPPER_CONFIG);
-  const text2 = read(file);
-  return text2 === void 0 ? void 0 : parseWrapperConfig(text2, file, home);
+  const file = path13.join(launchDir, DEFAULT_WRAPPER_CONFIG);
+  const text3 = read(file);
+  return text3 === void 0 ? void 0 : parseWrapperConfig(text3, file, home);
 }
 __name(findWrapperConfig, "findWrapperConfig");
 function effectiveRun(run3, config, launchDir) {
@@ -21139,7 +21799,7 @@ function effectiveRun(run3, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path12.join(path12.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path13.join(path13.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent"
     },
     provider,
@@ -21151,9 +21811,9 @@ function effectiveRun(run3, config, launchDir) {
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path12.join(home, value.slice(1));
+    return path13.join(home, value.slice(1));
   }
-  return path12.resolve(base, value);
+  return path13.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping(value, where, fail) {
@@ -21220,7 +21880,7 @@ function spawnClaude(request) {
       env[name] = value;
     }
   }
-  const child = spawn2(command, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn3(command, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   const exited = new Promise((resolve) => {
     child.once("error", (error) => {
       log(`could not start ${command}: ${error.message}`);
@@ -21239,7 +21899,7 @@ function spawnClaude(request) {
     endInput: /* @__PURE__ */ __name(() => {
       child.stdin.end();
     }, "endInput"),
-    lines: createInterface({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY }),
+    lines: createInterface2({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY }),
     exited,
     kill: /* @__PURE__ */ __name((signal) => {
       child.kill(signal);
@@ -21248,6 +21908,24 @@ function spawnClaude(request) {
   };
 }
 __name(spawnClaude, "spawnClaude");
+function budgetReader(env, everyMs, log2) {
+  const source = budgetSourceOf(env);
+  if (source === void 0) {
+    return void 0;
+  }
+  let poller;
+  return async () => {
+    poller ??= ensureRuntimeDir().then(
+      (dir) => new BudgetPoller({ source, dir, account: budgetAccountOf(source, env), everyMs, log: log2 }),
+      (error) => {
+        poller = void 0;
+        throw error;
+      }
+    );
+    return (await poller).read();
+  };
+}
+__name(budgetReader, "budgetReader");
 function claudeProcesses() {
   const table = systemProcessTable();
   return {
@@ -21290,14 +21968,14 @@ __name(stallSettings, "stallSettings");
 function stateFile(cwd, spawned) {
   const key = projectKey(
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
-    (text2) => createHash2("sha256").update(text2).digest("hex")
+    (text3) => createHash3("sha256").update(text3).digest("hex")
   );
-  return path13.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
+  return path14.join(homedir2(), ".local", "state", "teleclaude", `wrapper-${key}.json`);
 }
 __name(stateFile, "stateFile");
 function git(dir, args) {
   return new Promise((resolve) => {
-    execFile4(
+    execFile5(
       "git",
       ["-C", dir, ...args],
       { timeout: 3e4 },
@@ -21320,7 +21998,7 @@ async function folderState(dir) {
     return "empty";
   }
   const top = (await git(dir, ["rev-parse", "--show-toplevel"]))?.trim();
-  if (top === void 0 || path13.resolve(top) !== path13.resolve(dir)) {
+  if (top === void 0 || path14.resolve(top) !== path14.resolve(dir)) {
     return "bare";
   }
   const status2 = await git(dir, ["status", "--porcelain"]);
@@ -21333,7 +22011,7 @@ async function folderState(dir) {
 }
 __name(folderState, "folderState");
 var spawnFiles = {
-  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat4(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat5(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
   exists: /* @__PURE__ */ __name(async (file) => await lstat3(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
     await mkdir4(dir, { recursive: true });
@@ -21356,7 +22034,7 @@ var StateFile = class {
   /** Reads the file once, at start; missing or unreadable: empty. */
   async load() {
     try {
-      const value = JSON.parse(await readFile4(this.#file, "utf8"));
+      const value = JSON.parse(await readFile5(this.#file, "utf8"));
       if (value !== null && typeof value === "object" && !Array.isArray(value)) {
         this.#data = value;
       }
@@ -21377,13 +22055,13 @@ var StateFile = class {
         this.#data[key] = value;
       }
     }
-    const text2 = `${JSON.stringify(
+    const text3 = `${JSON.stringify(
       { ...this.#data, project: this.#cwd, updatedAt: (/* @__PURE__ */ new Date()).toISOString() },
       null,
       2
     )}
 `;
-    this.#writing = this.#writing.then(() => this.#write(text2)).catch((error) => {
+    this.#writing = this.#writing.then(() => this.#write(text3)).catch((error) => {
       log(`writing ${this.#file} failed: ${error.message}`);
     });
     return this.#writing;
@@ -21392,11 +22070,11 @@ var StateFile = class {
   flushed() {
     return this.#writing;
   }
-  async #write(text2) {
-    await mkdir4(path13.dirname(this.#file), { recursive: true, mode: 448 });
+  async #write(text3) {
+    await mkdir4(path14.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
-    await writeFile2(temp, text2, { mode: 384 });
-    await rename(temp, this.#file);
+    await writeFile3(temp, text3, { mode: 384 });
+    await rename2(temp, this.#file);
   }
 };
 function conversationField(state) {
@@ -21405,7 +22083,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path13.join(homedir2(), ".claude");
+  return given !== void 0 && given !== "" ? given : path14.join(homedir2(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -21427,7 +22105,7 @@ async function restartOn(root) {
       log(`could not run ${entry} in place: ${error.message}; running it as a child`);
     }
   }
-  const child = spawn2(node, args, { env, stdio: "inherit" });
+  const child = spawn3(node, args, { env, stdio: "inherit" });
   const pass = /* @__PURE__ */ __name((signal) => () => child.kill(signal), "pass");
   process.on("SIGTERM", pass("SIGTERM"));
   process.on("SIGINT", pass("SIGINT"));
@@ -21444,7 +22122,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path13.join(homedir2(), ".local", "bin", "claude");
+  const local = path14.join(homedir2(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -21499,7 +22177,7 @@ async function runWrapper(run3) {
   const shell = resolveShell(run3);
   const claude = resolveClaude(effective.claude);
   const target = await resolveTarget(cwd, bot);
-  const name = run3.name ?? (path13.basename(cwd) || "session");
+  const name = run3.name ?? (path14.basename(cwd) || "session");
   const sleep = /* @__PURE__ */ __name((ms, signal) => delay2(ms, void 0, { signal }).catch(() => void 0), "sleep");
   const updates = run3.updates ?? target.bot.wrapper?.updates ?? true;
   const debug = run3.debug ? log : () => {
@@ -21604,7 +22282,7 @@ async function runWrapper(run3) {
     codex = new CodexSignIn({
       health: /* @__PURE__ */ __name(() => proxyHealth(deps, proxyPaths(deps.home)), "health"),
       signIn: /* @__PURE__ */ __name((onCode) => signInCodex(deps, { onCode }, controller.signal), "signIn"),
-      send: /* @__PURE__ */ __name((text2, options) => own.link.send(text2, options), "send"),
+      send: /* @__PURE__ */ __name((text3, options) => own.link.send(text3, options), "send"),
       log
     });
     void codex.check();
@@ -21640,7 +22318,7 @@ async function runWrapper(run3) {
     records = revived;
     void keepRecords();
   }
-  const ownRoot = path13.resolve(path13.dirname(fileURLToPath3(import.meta.url)), "..");
+  const ownRoot = path14.resolve(path14.dirname(fileURLToPath3(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   let upgradeTo;
   let checking;
@@ -21715,6 +22393,11 @@ function startSession(common, spec) {
       harness: true
     }
   );
+  const readBudget = budgetReader(
+    { ...process.env, ...common.env },
+    (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
+    log2
+  );
   const talk = new Conversation(
     {
       out: link,
@@ -21727,7 +22410,8 @@ function startSession(common, spec) {
       debug,
       persist: /* @__PURE__ */ __name((value) => void state.update({ conversation: conversationField(value) }), "persist"),
       processes: claudeProcesses(),
-      plugins: pluginCli(common.claude, spec.cwd, common.env)
+      plugins: pluginCli(common.claude, spec.cwd, common.env),
+      ...readBudget !== void 0 && { readBudget }
     },
     {
       progress: common.progress,
@@ -21901,7 +22585,7 @@ function serviceDeps() {
   const home = homedir2();
   const readText = /* @__PURE__ */ __name(async (file) => {
     try {
-      return await readFile4(file, "utf8");
+      return await readFile5(file, "utf8");
     } catch (error) {
       if (error.code === "ENOENT") {
         return void 0;
@@ -21926,15 +22610,15 @@ function serviceDeps() {
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
       try {
-        await stat4(file);
+        await stat5(file);
         return true;
       } catch {
         return false;
       }
     }, "exists"),
-    writeFile: /* @__PURE__ */ __name(async (file, text2) => {
-      await mkdir4(path13.dirname(file), { recursive: true });
-      await writeFile2(file, text2, { mode: 420 });
+    writeFile: /* @__PURE__ */ __name(async (file, text3) => {
+      await mkdir4(path14.dirname(file), { recursive: true });
+      await writeFile3(file, text3, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
       await mkdir4(dir, { recursive: true });
@@ -21951,7 +22635,7 @@ function serviceDeps() {
       }
     }, "listDir"),
     run: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      execFile4(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
+      execFile5(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
         resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
       });
@@ -21964,10 +22648,10 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path13.join(home, ".local", "bin", "claude");
+      const local = path14.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path13.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path14.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findWrapperConfig(file, process.cwd(), home, readIfFile);
       return {
@@ -21977,14 +22661,14 @@ function serviceDeps() {
     }, "loadConfig"),
     ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
     setUpCodex: /* @__PURE__ */ __name((dryRun) => setUpCodex(proxyDeps(), dryRun), "setUpCodex"),
-    out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
+    out: /* @__PURE__ */ __name((text3) => process.stdout.write(text3), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
   };
 }
 __name(serviceDeps, "serviceDeps");
 async function askYesNo(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const rl = createInterface2({ input: process.stdin, output: process.stdout });
   try {
     const answer = await new Promise((resolve) => rl.question(question, resolve));
     return /^\s*y(es)?\s*$/i.test(answer);
@@ -21995,7 +22679,7 @@ async function askYesNo(question) {
 __name(askYesNo, "askYesNo");
 async function readIfMissing(file) {
   try {
-    return await readFile4(file, "utf8");
+    return await readFile5(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -22018,7 +22702,7 @@ function proxyDeps() {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path13.join(dir, name);
+        const candidate = path14.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -22026,7 +22710,7 @@ function proxyDeps() {
       return void 0;
     }, "findProgram"),
     runLong: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      const child = spawn2(program, args, { stdio: "inherit" });
+      const child = spawn3(program, args, { stdio: "inherit" });
       child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
       child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
     }), "runLong"),
@@ -22035,12 +22719,12 @@ function proxyDeps() {
       if (!response.ok) {
         throw new Error(`${url}: HTTP ${response.status}`);
       }
-      await writeFile2(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
+      await writeFile3(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
     }, "download"),
-    sha256: /* @__PURE__ */ __name(async (file) => createHash2("sha256").update(await readFile4(file)).digest("hex"), "sha256"),
-    writePrivate: /* @__PURE__ */ __name(async (file, text2) => {
-      await mkdir4(path13.dirname(file), { recursive: true, mode: 448 });
-      await writeFile2(file, text2, { mode: 384 });
+    sha256: /* @__PURE__ */ __name(async (file) => createHash3("sha256").update(await readFile5(file)).digest("hex"), "sha256"),
+    writePrivate: /* @__PURE__ */ __name(async (file, text3) => {
+      await mkdir4(path14.dirname(file), { recursive: true, mode: 448 });
+      await writeFile3(file, text3, { mode: 384 });
       await chmod4(file, 384);
     }, "writePrivate"),
     makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
@@ -22063,14 +22747,14 @@ function proxyDeps() {
       }
     }, "probe"),
     login: /* @__PURE__ */ __name((binary, config, onLine, signal) => new Promise((resolve, reject) => {
-      const child = spawn2(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
+      const child = spawn3(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
         cwd: home,
         stdio: ["ignore", "pipe", "pipe"],
         ...signal !== void 0 && { signal }
       });
       const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
       for (const stream of [child.stdout, child.stderr]) {
-        createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
+        createInterface2({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
           "line",
           onLine
         );
@@ -22090,7 +22774,7 @@ __name(proxyDeps, "proxyDeps");
 async function tailLines(file, lines) {
   let handle;
   try {
-    handle = await open4(file, "r");
+    handle = await open5(file, "r");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -22102,8 +22786,8 @@ async function tailLines(file, lines) {
     const length = Math.min(size, 64 * 1024);
     const buffer = Buffer.alloc(length);
     await handle.read(buffer, 0, length, size - length);
-    const text2 = buffer.toString("utf8").replace(/\n$/, "");
-    const all = text2.split("\n");
+    const text3 = buffer.toString("utf8").replace(/\n$/, "");
+    const all = text3.split("\n");
     return (length < size ? all.slice(1) : all).slice(-lines);
   } finally {
     await handle.close();
@@ -22123,7 +22807,7 @@ function credentialDeps() {
       }
       return Buffer.concat(chunks).toString("utf8");
     }, "readStdin"),
-    out: /* @__PURE__ */ __name((text2) => process.stdout.write(text2), "out"),
+    out: /* @__PURE__ */ __name((text3) => process.stdout.write(text3), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err"),
     ask: /* @__PURE__ */ __name((bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input), "ask")
@@ -22181,7 +22865,7 @@ async function shareDeps() {
     configFile,
     loadConfig: /* @__PURE__ */ __name(async () => {
       try {
-        await stat4(configFile);
+        await stat5(configFile);
       } catch {
         return void 0;
       }
