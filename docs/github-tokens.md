@@ -2,13 +2,13 @@
 
 Sessions attached to a bot can get GitHub tokens from it, so they can push and open pull requests
 without keys of their own. That includes sessions of other OS users through a
-[shared sidecar](multi-user-and-hosts.md) and sessions on other hosts over SSH. The bot's GitHub
+[shared switchboard](multi-user-and-hosts.md) and sessions on other hosts over SSH. The bot's GitHub
 extension hands them out in one of two ways:
 
 - **With GitHub Apps** (`extensions.github.apps`): an installation token of one of the bot's Apps,
   narrowed to that one repository, with every permission the installation grants. The extension
   mints it itself from the App's key. The session acts as the App's bot (`my-app[bot]`) on GitHub.
-  Tokens last an hour; the sidecar mints one per repository and hands it out until five minutes
+  Tokens last an hour; the switchboard mints one per repository and hands it out until five minutes
   before it expires.
 - **Without an App:** the bot's configured token (`token-file`, `token-env` or `token-command`), as
   it is. Whose token that is, teleclaude can't know: the session acts on GitHub as whoever it
@@ -45,7 +45,7 @@ saves the App's key (mode 600), adds the App to the bot's `extensions.github.app
 
 The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to start). Then
 install the App where the bot tells you, list the repositories in `extensions.github.repos`, and
-restart the sidecar. The modes (a page the bot serves when it has a public URL, a local file and a
+restart the switchboard. The modes (a page the bot serves when it has a public URL, a local file and a
 127.0.0.1 listener, or, as a last resort, sending the bot the key), the permission presets and how
 the config is edited are in [the extension's README](../extensions/github/README.md#creating-an-app).
 
@@ -78,7 +78,7 @@ the config is edited are in [the extension's README](../extensions/github/README
    No `token-command` is needed: the extension mints the App's tokens itself. The same entry takes
    `client-id` and `client-secret-file` when people [sign in](apps.md#github-sign-in) through it.
 
-5. **Restart the sidecar.** `/teleclaude status` shows a line saying the sessions act as the App.
+5. **Restart the switchboard.** `/teleclaude status` shows a line saying the sessions act as the App.
 
 ## Using it in a session
 

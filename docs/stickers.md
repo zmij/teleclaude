@@ -33,7 +33,7 @@ clip is longer it is cut to 3 seconds, and if it's still too big the bitrate is 
 step until it fits.
 
 Video stickers need **ffmpeg** with libvpx-vp9 on this machine. The plugin ships no encoder. If
-ffmpeg isn't on the `PATH`, set `TELECLAUDE_FFMPEG` to its full path in the sidecar's environment.
+ffmpeg isn't on the `PATH`, set `TELECLAUDE_FFMPEG` to its full path in the switchboard's environment.
 Without it, the tool says so and static stickers still work.
 
 The picture can be a local file (`path`) or a message's photo, file or GIF (`message_id`, with
@@ -81,14 +81,14 @@ them. The stickers themselves stay with Telegram.
 
 ## For code commands and apps
 
-Every operation goes through one function in the sidecar, `StickerService.run(action, actor)` in
+Every operation goes through one function in the switchboard, `StickerService.run(action, actor)` in
 `src/sidecar/stickers.ts`. Its actions are defined and validated in `src/shared/stickers.ts`
 (`StickersAction`, `parseStickersAction`). Sessions reach it through the `stickers` request, and
 code commands ([#165](https://github.com/zmij/teleclaude/issues/165)) call the same function.
 
 - **Who:** `actor` is `{userId, owner}`; deleting a set needs `owner`.
 - **Where:** the caller checks which chats a send or a source message may come from. For
-  sessions the sidecar does it; a code command keeps to its own chat.
+  sessions the switchboard does it; a code command keeps to its own chat.
 - **Errors:** the reason is thrown as an `Error`.
 - **Outcomes** never contain Telegram file ids.
 

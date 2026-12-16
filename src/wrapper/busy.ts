@@ -1,7 +1,7 @@
 /**
  * The folders the wrapper's sessions run in, and those of the other wrappers
  * of its OS user on its host, as the sidecar passes them on
- * (docs/design/wrapper-extensions.md#busy-folders-across-wrappers). Folders
+ * (docs/design/wrapper-extensions.md#busy-folders-across-runners). Folders
  * are kept resolved through symbolic links, so one folder is one string.
  */
 import type { BusyReport, OtherBusyFolder } from "../shared/spawn.js";

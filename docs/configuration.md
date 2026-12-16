@@ -6,14 +6,14 @@ guides in this folder explain each feature in depth. Commands are listed in the
 [Routing](routing.md).
 
 - [The config file](#the-config-file)
-- [Bots](#bots): names, the test server, projects, settings files, managed bots, remote bots
+- [Bots](#bots): names, the test server, projects, settings files, managed bots, shared bots
 - [Messages and storage](#messages-and-storage)
-- [Sessions](#sessions): topics, offline sessions, drafts, the status message, the wrapper, the
+- [Sessions](#sessions): topics, offline sessions, drafts, the status board, the runner, the
   permission relay
-- [The sidecar](#the-sidecar): how it starts, sharing it with other OS users, alerts, telemetry
+- [The switchboard](#the-switchboard): how it starts, sharing it with other OS users, alerts, telemetry
 - [People without access](#people-without-access)
 - [Target sessions](#target-sessions): `session:`, the session a route goes to; `dms:`; handing
-  held messages over
+  a session queue over
 - [Groups](#groups): welcome messages, boosts, the guard
 - [Watches, webhooks and Mini Apps](#watches-webhooks-and-mini-apps)
 - [Inline mode](#inline-mode)
@@ -23,17 +23,17 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Voice transcription](#voice-transcription)
 - [Plugin options](#plugin-options)
 - [Claude Code's commands in the menu](#claude-codes-commands-in-the-menu): the `/h_` entries a
-  wrapped session offers, `commands:`
-- [Credential custody](#credential-custody): plans for wrapped sessions, `custody.yaml`
+  runner session offers, `commands:`
+- [Credential custody](#credential-custody): plans for runner sessions, `custody.yaml`
 
 ## The config file
 
 Three words name where settings live (see the [glossary](glossary.md)): the **central config** is
 the file below, the **bot config** is one bot's section of it plus its settings file, and the
-**wrapper config** is a wrapped session's own settings: a file of its own and `teleclaude run`'s
-options ([the wrapper config](running-as-a-service.md#the-wrapper-config)). A wrapper config has an
-`extensions:` key of its own, for the extensions' wrapper parts (the GitHub extension's worktrees
-for spawned sessions: [wrapper extensions](running-as-a-service.md#wrapper-extensions)); it is not
+**runner config** is a runner session's own settings: a file of its own and `teleclaude run`'s
+options ([the runner config](running-as-a-service.md#the-runner-config)). A runner config has an
+`extensions:` key of its own, for the extensions' runner parts (the GitHub extension's worktrees
+for spawned sessions: [runner extensions](running-as-a-service.md#runner-extensions)); it is not
 the bot config's `extensions:`, and neither reads the other.
 
 teleclaude reads `~/.config/teleclaude/config.yaml` (or `$XDG_CONFIG_HOME/teleclaude/config.yaml`,
@@ -41,11 +41,11 @@ or the path in `$TELECLAUDE_CONFIG`). It must be readable by you alone; teleclau
 otherwise. Unknown keys (in the config, a bot's settings file, `managed-bots.yaml` and the project
 file's frontmatter) are ignored with a warning, so a config written for a newer teleclaude still
 works on an older one. The warning names the key, and a likely one for a typo; it shows in
-`/teleclaude status`, `/teleclaude doctor` and the sidecar's log. A bad value for a known key is
+`/teleclaude status`, `/teleclaude doctor` and the switchboard's log. A bad value for a known key is
 still an error.
 
 An error in one bot's own section sets only that bot aside: the other bots load and run, their
-sidecars note it in their log and `/teleclaude status`, `/teleclaude doctor` and
+switchboards note it in their log and `/teleclaude status`, `/teleclaude doctor` and
 `/teleclaude bots` name it, and using the bot itself fails with its error. An error in the shared,
 top-level keys (or in a check across bots, such as two bots' webhook listeners) still refuses the
 whole file, and so does a file whose every bot is invalid.
@@ -67,8 +67,8 @@ telegram: # one entry per bot; the name: letters, digits, _ and -
   `test:my_bot` everywhere (commands, tools, `projects`, `default-bot`, `TELECLAUDE_BOT`). A plain
   name always means production.
 - **Setup mode:** a bot without `owner-id` only answers private messages with the sender's own id;
-  sessions can't attach until you set `owner-id` and restart its sidecar.
-- Each bot gets its own sidecar, so several bots can run side by side.
+  sessions can't attach until you set `owner-id` and restart its switchboard.
+- Each bot gets its own switchboard, so several bots can run side by side.
 
 ### Test-server bots, projects and the default bot
 
@@ -94,7 +94,7 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
   `photo` and `handler.dir`, `transcribe.venv`) against the settings file's own folder. A key may be set in
   `config.yaml` or in the settings file, not both. The file needs no `chmod 600`, as it holds no
-  secrets; it is read when the sidecar starts, so restart the sidecar after changing it. See
+  secrets; it is read when the switchboard starts, so restart the switchboard after changing it. See
   [Delegating](delegation.md#keeping-settings-in-a-repository).
 
 ### Saving runtime settings
@@ -114,12 +114,12 @@ handlers) is the session's, not the bot's, and stays out of this.
 `/settings` in your private chat with the bot (or `teleclaude settings --bot=<bot>` in a
 terminal) lists the runtime settings next to what the config says. `/settings save` (or
 `teleclaude settings save --bot=<bot>`) shows the same and asks: on your Save (`--yes`, or `y` at
-the terminal's question), the sidecar writes them into the bot's section of `config.yaml`, or
+the terminal's question), the switchboard writes them into the bot's section of `config.yaml`, or
 into its settings file for a key kept there, keeping the files' comments and layout. It writes a
 backup first (`config.yaml.bak-<time>`, readable by you only), reads the file back, and puts the
 backup back when it doesn't load or doesn't say what was saved. Then it drops the runtime
 settings from the store and takes the written values as the config in force: the config alone
-decides, and nothing changes in what the bot does. Only the config of the OS user the sidecar
+decides, and nothing changes in what the bot does. Only the config of the OS user the switchboard
 runs as is written; sessions of other OS users can't ask for it unless they are trusted
 (`share.trusted`). A bot from `managed-bots.yaml` has no section to write to; move its entry into
 `config.yaml` first. When the runtime settings change between the list and your Save, nothing is
@@ -133,13 +133,16 @@ written: look again.
   in `config.yaml`; a bot of the same name in `config.yaml` wins. To change one's settings beyond
   that, move its entry into `config.yaml`. See [Managed bots](managed-bots.md).
 
-### Remote bots
+### Shared bots and sessions over SSH
 
-- **A bot whose sidecar another OS user runs** has only `remote:` (and optionally `wrapper:`) in
+A bot entry with `remote:` names a switchboard that isn't yours to run.
+
+- **A shared bot**, whose switchboard another OS user runs, has only `remote:` (and optionally `wrapper:`) in
   your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
   `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
-  `TELECLAUDE_BOT` name one. See [Sharing a sidecar](multi-user-and-hosts.md).
-- **A bot whose sidecar runs on another host** names it for ssh instead of a socket:
+  `TELECLAUDE_BOT` name one. See [Sharing a switchboard](multi-user-and-hosts.md).
+- **A bot whose switchboard runs on another host** names it for ssh instead of a socket, and its
+  sessions are **sessions over SSH**, dialling in through the relay:
   `my_bot: { remote: { ssh: you@your-host } }`. `ssh` is ssh's destination (`[user@]host`, or a
   `Host` alias from `~/.ssh/config`); `command` is how to run teleclaude there (default
   `~/.local/bin/teleclaude`, what `/teleclaude install-cli` writes), to which `relay <bot>` is
@@ -178,15 +181,15 @@ confirm: destructive # optional: admin actions that wait for your OK in Telegram
 ```yaml
 telegram:
   my_bot:
-    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status message's home); default true; see docs/messages.md#topics
+    dm-topics: true # optional: in private chats with topics, a General topic for everyone with DM access and a Status topic for you (the status board's home); default true; see docs/messages.md#topics
     offline: hold # optional: with several sessions attached, what happens to a message for a session that is away: hold (keep it until it attaches again) or front-desk (give it to the front desk, marked); a session's /teleclaude offline wins; presses and votes are always held; default hold
     stream-drafts: false # optional: show the session's working text as a live draft in the private chat it answers; default false; see docs/messages.md#live-drafts
-    status-message: true # optional: one status message in your chat, edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-message
-    wrapper: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the wrapper restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-wrapper
+    status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
+    wrapper: { progress: line, drafts: true, updates: true, stall: { model: 2m, tool: 10m } } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off); see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
-    facts: { every: 5m, dir-size-every: 30m, dir-size-budget: 1m, budget-every: 15m } # optional: how often each session measures its periodic facts (the load and the free disk: every; the size of its directory: dir-size-every; its account's subscription budget, read from its CLI once per account and machine: budget-every) and how long one count of the directory may take before it stops at a lower bound (dir-size-budget): s, m, h; the defaults shown; also for remote bots; see docs/routing.md#session-facts
+    facts: { every: 5m, dir-size-every: 30m, dir-size-budget: 1m, budget-every: 15m } # optional: how often each session measures its periodic facts (the load and the free disk: every; the size of its directory: dir-size-every; its account's subscription budget, read from its CLI once per account and machine: budget-every) and how long one count of the directory may take before it stops at a lower bound (dir-size-budget): s, m, h; the defaults shown; also for shared bots and sessions over SSH; see docs/routing.md#session-facts
 ```
 
 ### Roles
@@ -234,12 +237,12 @@ role until one attaches, `front-desk` gives it to the front desk, marked; unset,
 `deterministic` (a program you write, a `handler:` run as a
 [code command's](commands.md#choosing-a-roles-holder) is) or `triage` (a model with
 `instructions` and an optional `model`, as a triage route, run in an available session's plugin).
-Without `pick:`, or with `deterministic` and no `handler:`, you are told when the sidecar starts,
+Without `pick:`, or with `deterministic` and no `handler:`, you are told when the switchboard starts,
 and it routes as `first-available`; a chooser that fails tells you once and routes the same way.
 
 `response:` says how a role's holders answer what reaches all of them: a message its `all`
 dispatch gives every holder, your `@all:<role>` naming it alone, and a multicast to it alone.
-`each` (the default): every holder answers on its own. `collect`: the sidecar keeps their answers
+`each` (the default): every holder answers on its own. `collect`: the switchboard keeps their answers
 and posts one combined reply where the message came from (for a multicast, the sender gets one
 message, by the multicast's deadline: five minutes unless its sender gives one), each answer
 under its session's name, with a last line counting who answered
@@ -250,9 +253,9 @@ claim) is designed, not built: it is refused.
 [facts](routing.md#session-facts) and capabilities, `key=value` with `key` one of `os`, `arch`,
 `harness` (its name, `claude-code`, or with its version), `mode`, `service`, `model` and
 `capability`; alternatives separated by `|` (`os=linux|darwin`), several conditions in a list or
-separated by commas (all of them count). The sidecar checks each holder whenever its roles, facts
+separated by commas (all of them count). The switchboard checks each holder whenever its roles, facts
 or model change, without a model. One that doesn't meet a `require:` is a warning to you in
-Telegram, once per session, role and condition, kept in the bot's store so a sidecar restart
+Telegram, once per session, role and condition, kept in the bot's store so a switchboard restart
 doesn't repeat it: you are told again only when something changes (it met the condition in
 between, the `require:` changed, or its facts leave another condition unmet). An unmet `prefer:`
 is never sent to Telegram. Both show as a `⚠` line under the session in `sessions` and
@@ -268,14 +271,14 @@ the bot is told the bot-wide `instructions` (a key of the bot, beside `roles:`),
 roles' `instructions`, in the order it holds them; a `generic` session gets only the bot-wide
 ones, and `front-desk` has built-in instructions unless you give it your own. Each is short text
 (`instructions`) or a file (`instructions-file`: absolute or `~/` in this file, relative to a
-settings file's folder there), never both; a file must be readable when the sidecar starts, and
+settings file's folder there), never both; a file must be readable when the switchboard starts, and
 is read again each time it is sent. The repository's own `CLAUDE.md` or `AGENTS.md` wins where
-they disagree. Whatever a role routes to a session (messages, events, watch events, work kept for the role and
+they disagree. Whatever a role routes to a session (messages, events, watch events, work from the role's queue
 released later, the front desk's catch-all) says so (`as_role` on its envelope), and points at the
 heading its instructions are under. A session that gets a role's work without holding the role (a
 stand-in, or work you handed over to it) gets the role's instructions with it, once, and keeps
 them; not the role's `tools:` rules, which apply only to its holders.
-When you change a session's roles, or edit an instruction file (the sidecar looks every 30
+When you change a session's roles, or edit an instruction file (the switchboard looks every 30
 seconds), the session gets the new instructions once its current turn ends, never in the middle
 of one. `tools:` rules use Claude Code's permission rule syntax (`Read`, `mcp__teleclaude__*`,
 `Bash(git push:*)`, `Edit(/src/*)`): a `deny` rule refuses the call; an `allow` rule lets it run
@@ -284,13 +287,13 @@ managed policy). The rules of all the roles a session holds count together, on e
 attached to, and a `deny` wins over an `allow`. A shell command line is split on `&&`, `||`, `;`,
 `|` and newlines: one denied part refuses it, and an allow covers it only when every part matches.
 
-## The sidecar
+## The switchboard
 
 ```yaml
 telegram:
   my_bot:
     sidecar: { scope: true } # optional: overrides the top-level sidecar section for this bot
-    share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's sidecar, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
+    share: { socket: /srv/teleclaude/my_bot.sock, group: teleclaude, users: [alice] } # optional: let sessions of other OS users on this host use this bot's switchboard, through a socket in a folder of the group's (users: only these, besides you); off by default; set up with teleclaude share my_bot; see docs/multi-user-and-hosts.md
 ```
 
 - `share.users` (optional): only these users' sessions get in, besides yours. Each entry is
@@ -306,13 +309,13 @@ telegram:
   names them, in the same forms as `users:` (`dave@laptop`, `*@lab`; an entry without `*` must be
   let in by `users:` when it is set); `trusted: "*"` (or `["*"]`) trusts
   everyone the share lets in, and can't be mixed with names. Files are the same for every
-  other user, trusted or not: the sidecar runs as you, so it opens a path only when that user could
+  other user, trusted or not: the switchboard runs as you, so it opens a path only when that user could
   read it by its mode bits (see docs/multi-user-and-hosts.md), and downloads come back as contents. Without
   it, other users' sessions never take the front desk by themselves; your `/frontdesk` gives it.
   `teleclaude share my_bot --trusted alice` (or `--trusted='*'`) prints the line.
 
 ```yaml
-sidecar: # optional: how the sidecar process starts, see docs/troubleshooting.md
+sidecar: # optional: how the switchboard process starts, see docs/troubleshooting.md
   scope: true # Linux with systemd: its own transient scope, so service restarts don't stop it; false: start it directly
 ```
 
@@ -321,7 +324,7 @@ sidecar: # optional: how the sidecar process starts, see docs/troubleshooting.md
 ```yaml
 telegram:
   my_bot:
-    alerts: # optional: tell you in Telegram when the sidecar is in trouble; false turns every alert off; see docs/observability.md#alerts
+    alerts: # optional: tell you in Telegram when the switchboard is in trouble; false turns every alert off; see docs/observability.md#alerts
       cooldown: 30m # optional: at most one alert of a kind this often: s, m, h; default 30m
       polling: true # optional: polling stopped (conflict, refused token, error); default true
       telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
@@ -332,7 +335,7 @@ telegram:
 ### Telemetry
 
 ```yaml
-telemetry: # optional: the sidecar's OpenTelemetry files (never sent anywhere), see docs/observability.md
+telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywhere), see docs/observability.md
   dir: ~/.local/state/teleclaude/otel # default (macOS: ~/Library/Logs/teleclaude/otel)
   log-level: info # debug | info | warn | error (or TELECLAUDE_LOG_LEVEL); detail, not content
   include-names: false # log people's display names (usernames and group names are always logged)
@@ -398,11 +401,11 @@ telegram:
   types, the `widgets: default:` route).
 - `dms:` takes a route too, for everyone and per user: `agent` (the session itself, past any
   `delegation:`), `triage` or `delegate` with their instructions and model, or `deterministic`
-  with a `response` and/or `photo` (as a command's), which the sidecar sends without delivering
+  with a `response` and/or `photo` (as a command's), which the switchboard sends without delivering
   the message. Without `route:` they are handled as any message. A user's own `session:` and
   `route:` each replace everyone's. Telegram commands keep their own handling; a command's own
   `session:` beats the user's entry, which beats everyone's.
-- It applies to the agent, triage and delegate routes. A deterministic route runs on the sidecar,
+- It applies to the agent, triage and delegate routes. A deterministic route runs on the switchboard,
   and so does a command it answers itself (`response`, `photo`, `app`, `handler`): there
   `session:` is ignored.
 - A tag's or topic's `stranger:` route goes to the tag's session unless it names its own.
@@ -410,14 +413,14 @@ telegram:
   `role` too, except `widget_handler` so far.
 - Rule order: a message in a session's own topic, or a reply to a session's message, goes to that
   session first; then the route's `session:`; then the maker of a widget, poll or button.
-- A session that is away gets the bot's offline rule (`offline:`): its messages and events are
-  held until it attaches again, or given to the front desk, marked, with `offline: front-desk`.
+- A session that is away gets the bot's offline rule (`offline:`): its messages and events wait
+  in its session queue until it attaches again, or given to the front desk, marked, with `offline: front-desk`.
   What waits only moments (widget requests, join requests for the guard, welcomes) goes to the
   front desk at once.
-- Held messages reach a session together, in one turn, when it attaches again: those its route
+- A session queue reaches the session together, in one turn, when it attaches again: those its route
   gives triage still run one by one; the rest go as one batch to the session (agent) or its
   delegate. They may contradict or cancel each other, so the session reads them as a whole.
-- The owner can hand what is held for an away session to another: `/handoff <to>` in that
+- The owner can hand an away session's queue to another session: `/handoff <to>` in that
   session's own topic, `/handoff <from> <to>` (or `<from> -> <to>` for names with spaces) in the
   private chat with the bot, or the `sessions` tool's `handoff`. The target gets them at once, as
   one batch, or when it attaches again.
@@ -562,7 +565,7 @@ Creating an App from teleclaude (`/github_app`, the `github_app_create` tool or
 adds its entry to `apps` itself: it edits `config.yaml` as a YAML document, keeping its comments,
 after writing a backup next to it (`config.yaml.bak-<YYYYMMDD-HHMMSS>`); if the result wouldn't load,
 nothing is written, or the backup goes back. It may also set `webhooks.github.secret-file` to the
-App's webhook secret, when the bot has `webhooks:` without one. Restart the sidecar to load it.
+App's webhook secret, when the bot has `webhooks:` without one. Restart the switchboard to load it.
 
 There is no top-level `github:`: a config that has one is refused, with an error pointing to
 `extensions.github.apps`. `client-id` and `client-secret-file` written under `user-auth` (the older
@@ -617,7 +620,7 @@ telegram:
         route: agent
         stranger: { route: triage, instructions: "Thank them for the idea." } # optional, config only: people without access go to triage (never agent) or off
         chats: [-1001234567890]
-        actions: # optional, config only (needs chats): what the sidecar itself does
+        actions: # optional, config only (needs chats): what the switchboard itself does
           move-to-topic: 3 # forward tagged messages into this forum topic and delete the original (needs the delete right)
           moved-note: ephemeral # optional: ephemeral (default), public or none
     widgets: # optional: who answers widget requests (route: agent, triage or delegate); see docs/widgets.md
@@ -638,7 +641,7 @@ telegram:
       plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
       board: { description: "Open the board", app: board } # sends an entry link to the app (needs apps:); see docs/apps.md
-      dice: # answered by your program, run by the sidecar; see docs/commands.md
+      dice: # answered by your program, run by the switchboard; see docs/commands.md
         description: "Roll a die"
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
         access: access # optional: access (default), owner, or a list of user ids
@@ -648,11 +651,11 @@ telegram:
 ```
 
 - `session:` sends a command that goes to a session to the one it names (see
-  [Target sessions](#target-sessions)); on a command the sidecar answers (`response`, `photo`,
+  [Target sessions](#target-sessions)); on a command the switchboard answers (`response`, `photo`,
   `app`, `handler`) it is ignored.
 - `/start` is always in the bot's menu; without a `response` it goes to a session.
   [teleclaude's own commands](command-reference.md#in-telegram-the-bots-own-commands), which the
-  sidecar answers itself, cannot be redefined: `help`, `status`, `allow`, `revoke`, `users`,
+  switchboard answers itself, cannot be redefined: `help`, `status`, `allow`, `revoke`, `users`,
   `info`, `usage`, `inline`, `frontdesk`, `role`, `rename` and `handoff` are refused here.
 - Without `session:`, a command a session answers goes to the session whose topic it is typed in
   (or whose message it replies to), else to the front desk; see
@@ -712,7 +715,7 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
 - The plugin's `capabilities` option: what this machine and user have at hand, names separated by
   commas (`codex, xcode`), reported with each session's [facts](routing.md#session-facts) and
   checked against roles' `require:` and `prefer:`. Put it in the user's settings for every session
-  there; never a secret or a path to one. A wrapper adds its config's `capabilities:`.
+  there; never a secret or a path to one. A runner adds its config's `capabilities:`.
 - The plugin's `promptFormat` option (`envelope` by default) hands every event (messages, button
   presses, polls, reactions, app and command requests, widget requests, GitHub events, messages
   from other sessions, ...) to the session, helper agents and triage models alike as a structured
@@ -721,15 +724,15 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
 
 ## Claude Code's commands in the menu
 
-A wrapped session's Claude Code commands and skills work typed as `/h_<name>` in its chat or topic
+A runner session's Claude Code commands and skills work typed as `/h_<name>` in its chat or topic
 ([command reference](command-reference.md#claude-codes-commands-and-skills-h_)). Which of them your
 `/` menu offers is curated in the session's
-[wrapper config](running-as-a-service.md#the-wrapper-config), by the names Claude Code gives them:
+[runner config](running-as-a-service.md#the-runner-config), by the names Claude Code gives them:
 
 ```yaml
 commands:
   menu: [compact, code-review, teleclaude:telegram] # the menu's h_ entries, in this order
-  sessions: # a session's own list, by its name (the wrapper's session, or a spawn's)
+  sessions: # a session's own list, by its name (the runner's session, or a spawn's)
     research: [compact, usage] # replaces menu: for this session; lists don't merge
     quiet: [] # none in the menu
 ```
@@ -738,18 +741,18 @@ commands:
   the same. Every command and skill still works typed, listed or not.
 - Names are Claude Code's own (`compact`, `code-review`, `teleclaude:telegram`), without the `/`,
   not their `h_` forms or aliases. A name repeated counts once. The file is checked when the
-  wrapper starts: a value that isn't a list of names, a name with a `/` or a space, one too long
+  runner starts: a value that isn't a list of names, a name with a `/` or a space, one too long
   for Telegram's menu (`h_` and 30 characters) or an unknown key stops it, naming the key.
-- A listed name the session doesn't have is just not offered; the wrapper's log says so once, as
+- A listed name the session doesn't have is just not offered; the runner's log says so once, as
   it does for one that two of the session's commands share (`my-skill`, `my_skill`) and for the
-  commands the wrapper handles itself (`reload-plugins`, `reload-skills`, `plugin`, `plugins`),
+  commands the runner handles itself (`reload-plugins`, `reload-skills`, `plugin`, `plugins`),
   whose `/h_` twins are never offered.
 - A session takes its own list under `commands.sessions`, else `commands.menu`. Telegram's menu
   holds 100 commands in all: when they don't fit, the last `/h_` entries are left out.
 
 ## Credential custody
 
-Opt-in: wrapped sessions run on **plans**, accounts of yours whose credentials a **custodian**
+Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a **custodian**
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
 Without it, sessions start on their own login as always. So far a plan is a Claude
 `setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
@@ -780,27 +783,27 @@ by another user: `custody.yaml` and `custody/` must be yours and writable by you
 `chmod` to run. Keys the file doesn't know are ignored with a warning. Edits count at once: the
 custodian reads the files when asked, and keeps no token in memory between requests.
 
-**A wrapper's plans** are in its [wrapper config](running-as-a-service.md#the-wrapper-config):
+**A runner's plans** are in its [runner config](running-as-a-service.md#the-runner-config):
 
 ```yaml
 custody:
-  plans: [sfp, work] # the plans the wrapper's sessions may use, in order: they start on the first
-  sessions: # a session's own list, by its name (the wrapper's session, or a spawn's)
+  plans: [sfp, work] # the plans the runner's sessions may use, in order: they start on the first
+  sessions: # a session's own list, by its name (the runner's session, or a spawn's)
     research: [work]
     mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
 ```
 
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
 from (the topic `/spawn` was sent in), else `custody.plans`; a spawn keeps the list it was given
-when the wrapper restarts. An empty list runs the session without custody. Without a `custody:` key
-the wrapper never asks the custodian. A session on Codex models (`model.provider: codex`,
-`--codex`) can't have Claude plans: the wrapper refuses a config that gives it any.
+when the runner restarts. An empty list runs the session without custody. Without a `custody:` key
+the runner never asks the custodian. A session on Codex models (`model.provider: codex`,
+`--codex`) can't have Claude plans: the runner refuses a config that gives it any.
 
-At each start of `claude` (the first, and every restart and `--resume`) the wrapper asks the
+At each start of `claude` (the first, and every restart and `--resume`) the runner asks the
 custodian for the session's plan and starts `claude` with the token in `CLAUDE_CODE_OAUTH_TOKEN`,
 in that process's environment only; the token goes into no log, state file, message or reply.
 When the custodian can't give it (no such plan, a file with a loose mode, ...), `claude` is not
-started on another login: the wrapper logs why and tries again after the usual back-off, keeping
+started on another login: the runner logs why and tries again after the usual back-off, keeping
 the session to resume. On a plan a session goes without claude.ai connectors, Remote Control and
 the account's details in `/status` (a `setup-token` can only run models). Its `claude` gets the
 plan's name in `TELECLAUDE_PLAN` (no secret).
@@ -808,47 +811,47 @@ plan's name in `TELECLAUDE_PLAN` (no secret).
 A session on a plan has no account budget fact: the budget poll (`claude -p /usage`) can't read a
 `setup-token`'s usage, and its cached reading would be the account-wide login's, so the session's
 bridge doesn't poll (nor for any session started with `CLAUDE_CODE_OAUTH_TOKEN`). The usage its own
-turns report (`rate_limit_event`) still reaches the sidecar, as for every wrapped session; plan usage
+turns report (`rate_limit_event`) still reaches the switchboard, as for every runner session; plan usage
 from the custodian comes later. For the same reason a usage-limit pause on a plan doesn't end early
 on the budget reading, only on a reading of the session's own, at the reset, on Resume now, or on a
 switch.
 
 `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` win over `CLAUDE_CODE_OAUTH_TOKEN` in Claude Code.
-The wrapper leaves them alone, but when a session on a plan would start with either set in the
-wrapper's environment (its service's, or the shell that started it), it tells you in your private
+The runner leaves them alone, but when a session on a plan would start with either set in the
+runner's environment (its service's, or the shell that started it), it tells you in your private
 chat with the bot, once: a setup warning naming the plan and the variables, never their values.
 It warns again only when the plan or the variables change.
 
-**The custodian** is one process per OS user, started by the first wrapper that needs it, in the
-background (in a systemd scope of its own on Linux, `teleclaude-custodian.scope`, so a wrapper's
+**The custodian** is one process per OS user, started by the first runner that needs it, in the
+background (in a systemd scope of its own on Linux, `teleclaude-custodian.scope`, so a runner's
 service restarting doesn't take it along). It listens on `custodian.sock` in the user's runtime
 folder (`$XDG_RUNTIME_DIR/teleclaude`, else `$TMPDIR/teleclaude-<uid>`), mode 600 in a folder only
 you can enter, and logs to `custodian.log` there (plan names, never a token).
 `teleclaude custodian status` shows whether it runs and each plan, ready or what is wrong with it;
-`teleclaude custodian stop` stops it (the next wrapper that needs it starts it again);
-`teleclaude custodian run` runs it in the foreground. A wrapper asks the custodian's plugin
+`teleclaude custodian stop` stops it (the next runner that needs it starts it again);
+`teleclaude custodian run` runs it in the foreground. A runner asks the custodian's plugin
 version before its first request; a custodian of another version (after a plugin update) is
-stopped and the wrapper's own started in its place. The old one answers the stop once no
-request of any wrapper is in flight, and refuses new ones meanwhile. Each wrapper does this once,
-so two wrappers of different versions don't take turns restarting it.
+stopped and the runner's own started in its place. The old one answers the stop once no
+request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
+so two runners of different versions don't take turns restarting it.
 
 ### Switching plans
 
 A switch restarts the session's `claude` with `--resume` on another plan's token, between turns,
 never in one: a running turn ends first, and what you send meanwhile waits. Only the plans in the
 session's own list may be picked, and only one the custodian can serve now (otherwise you're told
-why, and the session stays). The choice is kept in the session's wrapper state file (under
-`~/.local/state/teleclaude/`), so it survives restarts of the wrapper while the plan is still in
-the list; `custody.yaml` and the wrapper config aren't touched. A session not yet switched runs on the first plan of its
+why, and the session stays). The choice is kept in the session's runner state file (under
+`~/.local/state/teleclaude/`), so it survives restarts of the runner while the plan is still in
+the list; `custody.yaml` and the runner config aren't touched. A session not yet switched runs on the first plan of its
 list.
 
 - **`/plans`** in the session's topic (or your private chat with the bot) shows the plan it is on
   and its list, with a button per other plan; **`/plans <name>`** switches to one. They are the
-  wrapper's commands, only in sessions on plans: in others `/plans` goes to the session as before.
+  runner's commands, only in sessions on plans: in others `/plans` goes to the session as before.
   `/plan` is Claude Code's own (plan mode) and always goes to the session.
 - **When a plan runs out**, the "⏸ Paused … (usage limit on plan sfp)" notice has a
   🔀 Switch to _next_ button beside Resume now and Cancel: the next plan of the session's list after
   the one that ran out (going round to the start). Your press switches the session, and every other
-  session of the same wrapper on that plan whose list has the new plan too; each goes on where it
-  left off on the new plan. Only your press counts. Sessions in other wrappers aren't switched yet.
+  session of the same runner on that plan whose list has the new plan too; each goes on where it
+  left off on the new plan. Only your press counts. Sessions in other runners aren't switched yet.
 - The session tells you "🔀 On plan _name_ now." once it runs there.

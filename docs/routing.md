@@ -1,7 +1,7 @@
 # Where messages go: routing
 
 One bot can have several Claude Code sessions attached: a front desk for general questions, a
-design session, a coder, a session per project. This document explains how the sidecar decides
+design session, a coder, a session per project. This document explains how the switchboard decides
 which session, or which helper, gets each Telegram update, and how you steer it, in the config
 and at runtime. The words used here are defined in the [glossary](glossary.md).
 
@@ -15,21 +15,21 @@ The design and its reasons are in [design/multi-session.md](design/multi-session
 ### Sessions, identities and names
 
 A **session** is a Claude Code session attached to the bot, through the plugin or the
-[headless wrapper](running-as-a-service.md#the-teleclaude-wrapper). The sidecar gives each one an
+[runner](running-as-a-service.md#the-teleclaude-runner). The switchboard gives each one an
 **identity** the first time it attaches. The harness keeps it per project and name and presents it
 again on every reattach, so a restart, a crash or `/clear` comes back as the same session, with
 everything it set.
 
 Each session has a **name**, unique among the attached ones: the project folder's (or the
-wrapper's `--name`). When it is taken, the name says where the session runs: `name@host` for your
+runner's `--name`). When it is taken, the name says where the session runs: `name@host` for your
 own OS user on another host, `name@user` for another OS user, then `name@user@host`; else `-2`,
 `-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
 renames it, and the name stays with the identity. Routes name sessions by this name.
 
 Sessions message each other with `session_send`, and **files** can go with a message (`files`:
-1 to 10 absolute paths, at most 50 MB each; tar a folder first). The sidecar copies them when the
+1 to 10 absolute paths, at most 50 MB each; tar a folder first). The switchboard copies them when the
 message is sent, so the sender may change or delete its own; the recipient's message lists a path
-it can open: the copy on the sidecar's host, or, for a session on another host, the copy fetched
+it can open: the copy on the switchboard's host, or, for a session on another host, the copy fetched
 into its project's `.teleclaude/inbox/<id>/` (the inbox has a `.gitignore` of its own, so received files stay out of git). A copy is kept a week, or until a session on another
 host has fetched it. For a bot shared with other OS users, every member of the share group can
 read the copies ([details](multi-user-and-hosts.md)).
@@ -47,7 +47,7 @@ the files, the sender, when attached, gets teleclaude's notice (a `session-files
 event: which session, the message's time and first words, and the files). Nothing is refused or
 retried: send the files again once that session's plugin is updated.
 
-**A session out of usage limits can't answer.** A `session_send` to one session that the sidecar
+**A session out of usage limits can't answer.** A `session_send` to one session that the switchboard
 knows is out of its usage limits (it reported them) fails with `session-send-failed`, naming the
 session and when its limits reset (`tcld-dev-mac is out of usage limits until Fri 02:00; it can't
 answer`); the message is not delivered, nor held, whatever `hold` says. And when a session runs out
@@ -56,7 +56,7 @@ teleclaude's notice (a `session-message-failed` event): which session, the messa
 first words, and when its limits reset. Any `session_send` from the recipient that reaches the
 sender counts as its answer (to the sender by name or identity, a multicast that includes it, or
 an answer to the sender's multicast), and answers every message the sender had waiting with it.
-A message waits for its answer for a day at most (the newest 20 per recipient), and the sidecar
+A message waits for its answer for a day at most (the newest 20 per recipient), and the switchboard
 keeps them in memory. Nothing is retried or sent elsewhere: the sender decides. Multicasts are
 not tracked this way: a collected one already counts a holder that runs out of usage as skipped
 in its collected answers, and the recipients line says who was out of usage when it was sent.
@@ -73,7 +73,7 @@ Each copy carries the multicast's id (`mc-…`), what it was sent to, who else g
 held for; one role named, its holders get it as that role. Files go with it as one copy for all of
 them, the held recipients included, kept until each has fetched it (or the week is up). A
 recipient answers with `reply_to` set to the id: the answer goes to the multicast's sender only
-(held while it is away), whatever `to` says, so answers are never multicast again. The sidecar
+(held while it is away), whatever `to` says, so answers are never multicast again. The switchboard
 keeps multicasts in memory for a week (the newest 1000): after a restart, or for a held recipient
 that gets it later than that, an answer names the sender instead. `sessions` with `role` lists a role's holders
 (`generic`: the sessions with no role), each marked when it is out of usage.
@@ -81,12 +81,12 @@ that gets it later than that, an answer names the sender instead. `sessions` wit
 ### Session facts
 
 Each session reports what it is and where it runs when it attaches: its OS, arch and OS version,
-its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under the wrapper, or
+its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under the runner, or
 `remote-control`), the service manager running it (`systemd` or `launchd`, which
 `teleclaude service` writes into the unit), and its model (as [attribution](design/fan-out.md#attribution)
-knows it). The sidecar adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
+knows it). The switchboard adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
 them; each attach replaces the last report. With them comes what the instance declares it has at
-hand, its **capabilities** (`codex`, `xcode`): the plugin's `capabilities` option and the wrapper
+hand, its **capabilities** (`codex`, `xcode`): the plugin's `capabilities` option and the runner
 config's `capabilities:` ([configuration](configuration.md#plugin-options)), never probed.
 
 Its bridge also measures **periodic facts** on the session's host, each kept with when it was
@@ -102,7 +102,7 @@ The **budget** is the account's subscription usage: each window its CLI reports 
 hours, the week, a model's week; never zeros for one it doesn't), with how much is used, when it
 resets and how close to its limit it is; whether the account is out of usage now; and Claude's
 usage credits this month, or Codex's credit balance. It comes from the usage reports the plugin
-and the wrapper already send (to choose a session with headroom), and from the bridge's own poll
+and the runner already send (to choose a session with headroom), and from the bridge's own poll
 when the session attaches and every 15 minutes (`budget-every`), at no cost in tokens: `claude -p
 /usage`, or, for a session on Codex models with the `codex` CLI installed, `codex app-server`.
 The poll runs once per account on a machine: the sessions of one OS user share its reading. A
@@ -114,7 +114,7 @@ account's window reaches warning and critical (or `budget-alert: true` in the bo
 
 The facts are shown in the `sessions` tool and `/teleclaude status` (each session's on one line),
 in `/teleclaude info` run in a session (that session's, with how old each periodic one is), and
-in `/info` sent in a session's own topic. The sidecar stores the latest per identity. They are
+in `/info` sent in a session's own topic. The switchboard stores the latest per identity. They are
 metadata, never authentication: a session could misreport them.
 
 ### The front desk
@@ -123,27 +123,27 @@ The **front desk** is the one session that gets everything not routed to a parti
 the General topic of your private chat, groups and topics nobody claimed, commands without a
 target, and other people's private chats.
 
-- **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The sidecar picks
+- **Who may hold it:** the sessions holding the `front-desk` [role](#roles). The switchboard picks
   among them, those with usage left first and the least used of them. Sessions of other OS users
   don't take the role by themselves unless that user is trusted ([sharing](multi-user-and-hosts.md)).
-- **With none holding it:** while no session ever held the role (the sidecar records it, across
+- **With none holding it:** while no session ever held the role (the switchboard records it, across
   restarts), a session **stands in**: a generic one with usage left first, then any with usage
   left, the oldest among equals. Every switch is noted in your Status topic. Once sessions held
   the role and none holding it is available (all away, or out of their limits), nobody stands in:
-  messages for the front desk are **kept** (see [Kept work](#kept-work)). A bot with one session
+  messages for the front desk wait in its **role queue** (see [The role queue](#the-role-queue)). A bot with one session
   ignores roles: the lone session is the front desk.
-- **When it moves:** the sidecar picks again when the front desk leaves or runs out of its usage
+- **When it moves:** the switchboard picks again when the front desk leaves or runs out of its usage
   limits. The role never switches back by itself.
 - **By hand:** `/frontdesk` (or `/role lead front-desk`) in a session's own topic moves the role
   there, giving that session the `front-desk` role if it did not hold it. Your choice outlives a
-  reconnect: when that session comes back by itself (a sidecar restart, its own restart), it gets
+  reconnect: when that session comes back by itself (a switchboard restart, its own restart), it gets
   the role back. The choice is forgotten when you choose another session, when the chosen one
   disconnects or forgets its identity, and when the role moves away from it while it is attached
   (its limits ran out, or it no longer holds the front-desk role). Choosing a session that is out
   of its limits works, with a warning until when: messages for the front desk wait until then. A deliberate
   `/teleclaude connect` neither restores nor forgets the choice.
 - **Who is told:** every move is noted in your Status topic, and the old and new front desk are
-  each told once (`front-desk-changed`). A session that held the role before a sidecar restart and
+  each told once (`front-desk-changed`). A session that held the role before a switchboard restart and
   comes back without it is told too. A session reads the notice once it is idle; one that is no
   longer true by then (the role moved again while it was busy or restarting) is dropped.
 
@@ -164,11 +164,11 @@ changes who gets the work.
   its roles, `/role add <role>` and `/role remove <role>` change them, and `/role lead <role>`
   makes it the active holder of a one-active role; `/frontdesk` is `/role lead front-desk`. In
   any session (yours or a shared one), a person's `/teleclaude role add|remove|lead <role>` does
-  the same; the model has no tool for it. A wrapped session starts with
+  the same; the model has no tool for it. A runner session starts with
   `teleclaude run --role <role>` (repeatable). Clearing a session's roles gives it the bot's
   default role.
 - **Which wins:** a person's command beats `--role`, and the latest command wins. The session's
-  plugin keeps what a command set and sends it on every attach; the sidecar keeps a copy with the
+  plugin keeps what a command set and sends it on every attach; the switchboard keeps a copy with the
   session's identity.
 - **What they do:** holding `front-desk` makes a session eligible for the front desk, and a
   route can name a role instead of a session (`role:`, see [Targets](#targets-which-session-answers)):
@@ -187,9 +187,9 @@ changes who gets the work.
     code-handled [commands](commands.md#choosing-a-roles-holder) run) or `triage` (a side model
     call with the pick's instructions, in the plugin of an available session, a holder first; it
     runs mid-turn). It chooses for messages and for watch events routed to the role; other work
-    (requests, welcomes, kept work) goes `first-available`. A message waits for its pick, after
+    (requests, welcomes, work from the role queue) goes `first-available`. A message waits for its pick, after
     the earlier messages for the role in the same chat and thread, so they keep their order. With
-    no chooser configured you are told when the sidecar starts; a chooser that fails (no answer
+    no chooser configured you are told when the switchboard starts; a chooser that fails (no answer
     in time, a name that is no holder) tells you once, until it works again. Either way the work
     goes `first-available`.
 - **Lead changes:** when a one-active role's lead moves (your `/role lead`, the lead leaving or
@@ -198,7 +198,7 @@ changes who gets the work.
 - **No holder available:** a role nobody ever held has a stand-in take its work (a generic
   session with usage left, else any with usage left; you are told once per switch). A role that
   had holders, none attached or all out of their limits, follows its `offline:` (else the bot's
-  `offline:`): `hold` keeps the work for the role ([Kept work](#kept-work)) and gives it,
+  `offline:`): `hold` keeps the work in the role queue ([The role queue](#the-role-queue)) and gives it,
   together, to the first holder available again; `front-desk` is the opt-out: the front desk gets
   it, marked as meant for the role. A role with `offline: front-desk` has no stand-in either.
 - **Generic sessions** get nothing from outside by default: only what reaches them through their
@@ -209,29 +209,31 @@ changes who gets the work.
 
 ### Topics in your private chat
 
-With two or more sessions attached, the sidecar turns on topics in the bot's private chats (unless
+With two or more sessions attached, the switchboard turns on topics in the bot's private chats (unless
 `dm-topics: false`) and your private chat gets:
 
 - **General:** belongs to the front-desk role, whoever holds it.
-- **Status:** the sidecar's own topic: the status board, and notices about sessions and the
+- **Status:** the switchboard's own topic: the status board, and notices about sessions and the
   front desk. What you write there goes to the front desk.
 - **A topic per session,** named after it: what you write there goes to that session, and its
-  messages to you land there. A detached session's topic shows 🔴, and 🟢 again when it
-  reattaches.
+  messages to you land there. Its name ends with a connection dot: 🔴 while the session is
+  detached, 🟢 again when it reattaches.
 
 The topic you write in is the strongest routing signal you have: it beats everything else.
 
-### Routes: how something is answered
+### Answer modes: who answers
 
-Where a setting says how an update is handled, it uses one vocabulary
-([Delegation: routes](delegation.md#routes)):
+**Routing** is the whole decision about an update: its **target** (which session or role, below),
+the role's **dispatch** (which of its holders, [Roles](#roles)) and its **answer mode** (who
+answers). Where a setting says who answers, it uses one vocabulary, the `route:` key
+([Delegation: answer modes](delegation.md#answer-modes)):
 
-| Route           | Who answers                                                               |
-| --------------- | ------------------------------------------------------------------------- |
-| `agent`         | the session itself                                                        |
-| `delegate`      | a helper agent of that session, with its own instructions and model       |
-| `triage`        | a small model of that session, with its own instructions and model        |
-| `deterministic` | nobody: the sidecar sends the configured answer as written, with no model |
+| Answer mode (`route:`) | Who answers                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `agent`                | the session itself                                                                |
+| `delegate`             | the delegate: a helper agent of that session, with its own instructions and model |
+| `triage`               | the triage model: a small model of that session, with its own instructions        |
+| `deterministic`        | nobody: the switchboard sends the configured answer as written, with no model     |
 
 ### Targets: which session answers
 
@@ -242,7 +244,7 @@ routes, welcome messages, guard answers and other people's private chats (`dms:`
 the front desk answers, except for a watch a session set itself, which stays with that session,
 and a Mini App's model route, which goes to the session that published the app (the
 Creator rule in [How an update is routed](#how-an-update-is-routed)).
-A deterministic route, and a command the sidecar answers itself, run on the sidecar, so they mean
+A deterministic route, and a command the switchboard answers itself, run on the switchboard, so they mean
 nothing there.
 
 A route names a session or a role, never both: the config and the tools refuse both. A `role:`
@@ -262,9 +264,9 @@ From an update arriving to a session or helper getting it:
    In groups, only what addresses the bot (a mention, a reply, a command for it) goes on, plus
    messages carrying a [watched hashtag](tags.md) or posted in a [watched topic](watch.md#topics).
    Forwarded messages are kept as data and never delivered. People without access get the
-   sidecar's answer ([People without access](messages.md#people-without-access)) and never reach a
+   switchboard's answer ([People without access](messages.md#people-without-access)) and never reach a
    session. Bots are ignored unless they are [peers](peers.md).
-2. **What the sidecar answers itself.** [Its own commands](command-reference.md#in-telegram-the-bots-own-commands),
+2. **What the switchboard answers itself.** [Its own commands](command-reference.md#in-telegram-the-bots-own-commands),
    and your commands that have a `response`, `photo`, `app` or `handler`, are answered without a
    session. So is another person's private message when `dms:` gives it the `deterministic`
    route. [Inline queries](inline.md) never reach a session either.
@@ -282,7 +284,7 @@ From an update arriving to a session or helper getting it:
    6. **Front desk:** everything else.
 
    So a message in a session's topic that replies to another session's message goes to the topic's
-   session. For a session under the [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper),
+   session. For a session under the [runner](running-as-a-service.md#the-teleclaude-runner),
    your messages in its own topic (or in your private chat, when it has no topics) reach it as
    typed input, its terminal; everything else, General included when it is the front desk, reaches
    it as teleclaude events.
@@ -326,8 +328,8 @@ its own handling.
 
 A Telegram command is one of three kinds ([Command reference](command-reference.md)):
 
-- **The sidecar's own** (`/help`, `/status`, `/frontdesk`, ...): the sidecar answers.
-- **Yours, answered without a session** (`response`, `photo`, `app`, `handler`): the sidecar
+- **The switchboard's own** (`/help`, `/status`, `/frontdesk`, ...): the switchboard answers.
+- **Yours, answered without a session** (`response`, `photo`, `app`, `handler`): the switchboard
   answers.
 - **Yours, answered by a session:** the command reaches a session marked as a Telegram command
   (never a Claude Code command). The session is:
@@ -377,11 +379,11 @@ the build number and the URL.
 Routing comes from three places. The config is the baseline; sessions change their own part of it
 at runtime; you steer from Telegram.
 
-| Where                                                        | What                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, a permanent app's `manifest:` overrides under `apps:` (model routes included), `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the sidecar starts: restart it after a change. |
-| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                                                                                   |
-| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                                                           |
+| Where                                                        | What                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The config** (`config.yaml`, settings files)               | `tags:`, `watch:` (topics and GitHub repositories), `commands:`, `widgets:`, a permanent app's `manifest:` overrides under `apps:` (model routes included), `welcome:`, `guard:`, `dms:`, `strangers:`, `delegation:` defaults, `offline:`. Read when the switchboard starts: restart it after a change. |
+| **A session, at runtime**                                    | `tag_watch` and `topic_watch` (and `manage_topics` create with a route), `delegate`, `widget_handler`, its Mini Apps' routes (`app.json`), its project file's commands, `/teleclaude offline`, `/teleclaude name`.                                                                                       |
+| **You, from Telegram** (and `/teleclaude role` in a session) | `/role`, `/frontdesk`, `/rename`, `/handoff`, the topic you write in, what you reply to, and access (`/allow`, `/revoke`).                                                                                                                                                                               |
 
 How they combine:
 
@@ -398,45 +400,47 @@ How they combine:
 
 ## Offline and limited sessions
 
-A session can be away: restarting, crashed, a wrapper that is down. What happens to what is
+A session can be away: restarting, crashed, a runner that is down. What happens to what is
 routed to it is the bot's `offline:` setting, which a session can override for itself with
 `/teleclaude offline`:
 
-- `hold` (the default): held, and delivered when the session attaches again.
+- `hold` (the default): it waits in the session's **session queue**, in the bot's store, and is
+  delivered when the session attaches again.
 - `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
   front desk may acknowledge or queue it; it does not act for that project.
 
 Button presses, poll votes and app events for an away creator (an app's publisher included) are
-always held: the front desk can't answer for what it doesn't own. A session a route names
+always queued for it: the front desk can't answer for what it doesn't own. A session a route names
 explicitly with `session:` follows the offline rule instead, for events too. Deadlines you can tune
-for held routes are planned ([#269](https://github.com/zmij/teleclaude/issues/269)). What waits only moments (widget requests, join requests for
+for queued routes are planned ([#269](https://github.com/zmij/teleclaude/issues/269)). What waits only moments (widget requests, join requests for
 the guard, welcomes) goes to the front desk at once.
 
-Held messages reach the session together when it comes back: those whose route is triage one by
-one, the rest in one go, so the session can read them as a whole. They may contradict or cancel
-each other. You can hand what is held for an away session to another with `/handoff`.
+A session queue reaches the session together when it comes back: messages whose route is triage
+one by one, the rest in one go, so the session can read them as a whole. They may contradict or
+cancel each other. You can hand an away session's queue to another session with `/handoff`.
 
 **Limits.** When the front desk runs out of its usage limits, the role moves to another holder of
 the front-desk role with usage left, and its unanswered messages move with it. With no such
-session, messages for the front desk are kept until one has room again
-([Kept work](#kept-work)).
+session, messages for the front desk wait in the front-desk role's **role queue** until one has
+room again ([The role queue](#the-role-queue)).
 
 **No front desk.** When only other OS users' (untrusted) sessions are attached, there is no front
-desk: messages for it are kept until one of yours attaches.
+desk: messages for it wait in its role queue until one of yours attaches.
 
-### Kept work
+### The role queue
 
-What a role's holders can't take now (the front desk's included) is **kept**: when the role had
-holders and none is available (away, or out of their limits). For each role with kept messages
+What a role's holders can't take now (the front desk's included) waits in the role's **role
+queue**: when the role had holders and none is available (away, or out of their limits). For each
+role with queued messages
 you get one action message in the Status topic of your private chat, with the count, edited as it
 changes, and two buttons (yours only):
 
-- **Hand over…** lists the attached sessions; the one you pick gets the kept messages together,
+- **Hand over…** lists the attached sessions; the one you pick gets the queued messages together,
   marked as meant for the role.
 - **Discard** drops them.
 
-Kept messages also go by themselves, together, to the first holder that is available again.
-They are kept in the bot's store, so a restart keeps them.
+Queued messages also go by themselves, together, to the first holder that is available again.
+The role queue is in the bot's store, so a restart keeps it.
 
 ## Fan-out: `@all`
 
@@ -456,7 +460,7 @@ at once ([design](design/fan-out.md)):
   (nothing after it) does nothing.
 - The sessions get the text without the prefix, with who else got it, who was skipped and the
   fan-out's id. One role named: they get it as that role (`as_role`). A session under the
-  [headless wrapper](running-as-a-service.md#the-teleclaude-wrapper) gets it as a teleclaude
+  [runner](running-as-a-service.md#the-teleclaude-runner) gets it as a teleclaude
   event, like the others, even when you wrote it in its own topic.
 - Sessions that are away or out of their usage limits are **skipped**, not held: a fan-out is
   about now. A role the bot doesn't define fans out to nobody.
@@ -464,7 +468,7 @@ at once ([design](design/fan-out.md)):
   review (away), qa (out of usage until 14:00).`
 - **Answers** come as replies to your `@all`, where you wrote it (the chat and topic), unless your
   text asks for them elsewhere. They are ordinary messages from the bot, never fanned out again.
-  The sidecar keeps each fan-out once, in its store, for the bot's retention, so answers find
+  The switchboard keeps each fan-out once, in its store, for the bot's retention, so answers find
   their way back after a restart too. `@all:<role>` naming one role with `response: collect`
   gets one combined reply instead ([collected answers](#collected-answers)).
 
@@ -518,7 +522,7 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
 ([design](design/fan-out.md#response-policies)).
 
 - Each holder gets the message with a fan-out id (`fan_out`, or the multicast's id) and is told
-  the role collects. It answers by sending to that id; the sidecar keeps the answer instead of
+  the role collects. It answers by sending to that id; the switchboard keeps the answer instead of
   posting it. An empty answer is a pass: the holder has nothing to add, and the others' answers
   aren't kept waiting on it.
 - The first answer posts the combined reply where the message came from, as a reply to it; each
@@ -546,8 +550,8 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
   copied when the answer comes, go to the sender as one hand-off with the combined answer, and are
   listed under the session's entry. A multicast to a role that does not collect, or to a list,
   may carry a deadline too: its recipients are told, nothing else.
-- The collections are kept in memory (a week, at most 1000 of each kind). A sidecar restart ends
-  them: the combined reply keeps what it had, and an answer naming a fan-out the sidecar no longer
+- The collections are kept in memory (a week, at most 1000 of each kind). A switchboard restart ends
+  them: the combined reply keeps what it had, and an answer naming a fan-out the switchboard no longer
   collects is posted on its own, where the message came from, with its attribution.
 - Bare `@all`, `@all:<a>,<b>` (several roles) and a multicast to a list of sessions answer as
   `each`: there is no one role whose policy applies. A message an `all` role gives one holder only,
@@ -555,7 +559,7 @@ every holder (two or more), your `@all:<role>` naming it alone, and a multicast 
 
 ### Who wrote it
 
-With several sessions posting in your private chat, the sidecar starts each post a session makes
+With several sessions posting in your private chat, the switchboard starts each post a session makes
 outside its own topic (in General, another session's topic, Status) with an italic line naming
 the session and its model: _design · opus reply_ for a post that answers a message (an `@all`, or
 a message the session was handed there), _design · opus_ for one that answers nothing. Posts in a
@@ -580,7 +584,7 @@ telegram:
           42: { session: coder } # its "Bugs" topic: every message there goes to the coder
     commands:
       plan: { description: "Plan a feature", session: design }
-      hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # the sidecar answers
+      hours: { description: "Office hours", response: "Usually 10 to 18 CET." } # the switchboard answers
 ```
 
 - `#design` anywhere the bot watches goes to `design`; a reply to `design`'s answer stays there.

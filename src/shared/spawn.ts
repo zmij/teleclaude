@@ -253,7 +253,7 @@ export interface BusyFolder {
 
 /**
  * What one wrapper process reports of its busy folders, on each of its links
- * (docs/design/wrapper-extensions.md#busy-folders-across-wrappers): `instance`
+ * (docs/design/wrapper-extensions.md#busy-folders-across-runners): `instance`
  * tells its links apart from another wrapper's, `seq` orders its reports.
  */
 export interface BusyReport {

@@ -17,8 +17,8 @@ Two things, in either order:
    private chat (or have the attached session use the `inline` tool). `/inline off` turns it off;
    `/inline` shows whether it is on, the placeholder, and the configured keywords. BotFather isn't
    needed (Bot API 10.5 `setMySettings`).
-2. **The `inline:` block** in the bot's config or settings file, then restart its sidecar
-   (`/teleclaude restart`). With it, the sidecar asks Telegram for inline queries; without it,
+2. **The `inline:` block** in the bot's config or settings file, then restart its switchboard
+   (`/teleclaude restart`). With it, the switchboard asks Telegram for inline queries; without it,
    `@your_bot` shows nothing even with inline mode on.
 
 ```yaml
@@ -48,10 +48,10 @@ inline:
   sticker-stash: owner # or a chat id: where code commands' stashed stickers and photos are posted for file ids
 ```
 
-`placeholder` and `feedback`, when given, are applied when the sidecar starts and win over what
+`placeholder` and `feedback`, when given, are applied when the switchboard starts and win over what
 `/inline on <placeholder>` set; `/inline on|off` stays the switch.
 
-Every sidecar that reads a settings file must know `inline:` before you add it there: an older
+Every switchboard that reads a settings file must know `inline:` before you add it there: an older
 version refuses the whole file.
 
 ## Who gets results
@@ -135,13 +135,13 @@ posted from a cache. Those runs count against the command's `rate`, and name no 
 **Stickers and photos** need a Telegram file id before a query comes, so a command stashes them
 ahead: `tc.stickers({kind: "stash", op: "add", source: {path}})` makes the picture a sticker (as
 for a pack: PNG/JPEG to 512 px, GIF/video to WebM, which needs ffmpeg), hands it to Telegram and
-returns an opaque `id`; the file id stays in the sidecar. Answer with `{type: "sticker", stash:
+returns an opaque `id`; the file id stays in the switchboard. Answer with `{type: "sticker", stash:
 id}`. With `as: "photo"` the file (JPEG, PNG or WebP, up to 10 MB) is kept as it is, as a photo:
 answer with `{type: "photo", stash: id, caption?, format?, title?, description?}`. `op: "drop"`
 forgets one, `op: "list"` lists them (a photo's `format` is `photo`); a command keeps up to 50 of
 both together.
 
-To get the file id, the sidecar posts the sticker or photo to a chat, silently, and deletes it at
+To get the file id, the switchboard posts the sticker or photo to a chat, silently, and deletes it at
 once: by default the owner's chat with the bot, or the chat `sticker-stash` names (a private group
 or channel of yours with the bot in it). An `uploadStickerFile` id does not do here: Telegram
 takes it for sticker sets only and refuses it in inline answers (`STICKER_DOCUMENT_INVALID`), so
@@ -163,5 +163,5 @@ stays empty and typing feels like a mention. The placeholder hints at the keywor
   time taken, never the query; at `debug` its first 32 characters. Queries from people without
   access are only counted.
 - Nothing is stored per query. `/inline` lists the keywords; the `inline` tool's `status` shows the
-  handlers and counts since the sidecar started: answers and chosen results per handler (chosen only with
+  handlers and counts since the switchboard started: answers and chosen results per handler (chosen only with
   `feedback`), how many people queried, and how many queries came from people without access.

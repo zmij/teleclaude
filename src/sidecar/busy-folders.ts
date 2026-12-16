@@ -1,5 +1,5 @@
 /**
- * Busy folders across wrappers (docs/design/wrapper-extensions.md#busy-folders-across-wrappers):
+ * Busy folders across wrappers (docs/design/wrapper-extensions.md#busy-folders-across-runners):
  * each wrapper reports the folders its sessions run in, and the sidecar passes
  * on to every wrapper the folders of the others in its group, the wrappers of
  * the same OS user on the same host. The folders are labels: nothing here

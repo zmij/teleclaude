@@ -217,7 +217,7 @@ export async function spawnName(
  * under the root must not; an extension's folder is its provider's to make.
  * `running` are the names of the wrapper's sessions (its own and its
  * spawns'). A folder another wrapper of this user runs a session in is
- * refused (docs/design/wrapper-extensions.md#busy-folders-across-wrappers).
+ * refused (docs/design/wrapper-extensions.md#busy-folders-across-runners).
  */
 export async function prepareSpawn(
   spec: SpawnSpec,

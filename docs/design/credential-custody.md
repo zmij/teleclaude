@@ -1,10 +1,10 @@
 # LLM provider credential custody: design
 
-Status: steps 2 and 3 built (the custodian, `custody.yaml`, the wrapper's launch on a plan,
+Status: steps 2 and 3 built (the custodian, `custody.yaml`, the runner's launch on a plan,
 switching; see [Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
-[Open questions](#open-questions). Builds on [the headless wrapper](headless-wrapper.md),
+[Open questions](#open-questions). Builds on [the runner](headless-wrapper.md),
 [spawning](spawning.md), [Codex models](../codex.md) and the
 [budget fact](session-metadata.md#the-budget).
 
@@ -14,8 +14,8 @@ its auth folder. One OS user has one account per provider, and a session out of 
 the window resets.
 
 **Credential custody** (opt-in) gives each OS user a **custodian**: its own process, outside the
-sidecar and the wrappers, that holds that user's **plans** (accounts) and runs a Codex proxy per
-Codex plan. A Claude plan is a **`setup-token`**: the wrapper gets it from the custodian and starts
+switchboard and the runners, that holds that user's **plans** (accounts) and runs a Codex proxy per
+Codex plan. A Claude plan is a **`setup-token`**: the runner gets it from the custodian and starts
 its harness with it. Switching a session to another plan is a restart with `--resume` and the other
 plan's token, confirmed by the owner in Telegram. The user's own `/login` and interactive sessions
 are untouched.
@@ -25,16 +25,16 @@ are untouched.
 Goals:
 
 - Each OS user's plans held by that user's custodian.
-- Wrapped sessions run on a plan's credentials, which the wrapper gets from the custodian at
-  launch; a wrapper may run sessions on different plans.
+- Runner sessions run on a plan's credentials, which the runner gets from the custodian at
+  launch; a runner may run sessions on different plans.
 - The user's own login (`~/.claude`) and interactive sessions untouched.
 - Switching: all of a plan's sessions when it runs out, or one session at any time, on a turn
   boundary; confirmed in Telegram.
-- Usage and limits as plan facts in the sidecar.
-- Secrets never pass through the sidecar, its store, logs, a session or the model.
+- Usage and limits as plan facts in the switchboard.
+- Secrets never pass through the switchboard, its store, logs, a session or the model.
 
-Non-goals: the [follow-ups](#follow-ups); providers other than Anthropic and OpenAI; unwrapped
-sessions.
+Non-goals: the [follow-ups](#follow-ups); providers other than Anthropic and OpenAI; sessions
+without a runner.
 
 ## What the providers offer
 
@@ -83,7 +83,7 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   "representative claim" (the window that binds)
   ([#12829](https://github.com/anthropics/claude-code/issues/12829)); undocumented by Anthropic.
   They come with model requests, so they work for any token that can make them.
-- **`rate_limit_event`:** a headless session reports them in its stream, and the wrapper already
+- **`rate_limit_event`:** a headless session reports them in its stream, and the runner already
   reads it (`src/wrapper/conversion.ts`): `status` (`allowed`, `allowed_warning`, `rejected`),
   `rateLimitType`, `utilization`, `resetsAt`, `isUsingOverage`, and `unifiedWindows` with each
   window's utilisation, reset and status.
@@ -152,30 +152,30 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   - **Version:** the release pin (8.1.27) is Linux-only; on macOS `teleclaude proxy install` takes
     Homebrew's version (8.1.25 there), so the proxy's version isn't pinned on macOS.
 
-## What wrapped sessions lose on a `setup-token`
+## What runner sessions lose on a `setup-token`
 
-- **Remote Control:** not used by wrapped sessions; it is the other service variant
+- **Remote Control:** not used by runner sessions; it is the other service variant
   (`teleclaude service install --remote-control`), which keeps the user's own login.
 - **claude.ai connectors:** MCP servers a user adds in claude.ai's settings (Connectors: Gmail,
   Google Drive, Calendar, Sentry and the like). Claude Code loads them into sessions signed in with
   that claude.ai account, where they appear as `claude.ai <name>` MCP servers
   ([MCP](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claude-ai)). A `setup-token`'s
-  inference-only scope can't fetch them, so a wrapped session on a plan goes without them; sessions
-  on Codex already do. Custody is opt-in: a wrapped session that needs them runs without custody, on
+  inference-only scope can't fetch them, so a runner session on a plan goes without them; sessions
+  on Codex already do. Custody is opt-in: a runner session that needs them runs without custody, on
   the account-wide login, and has them as now. MCP servers configured locally (in Claude Code's own settings or a project)
   and plugins, teleclaude among them, still work.
 - **Account details** in `/status` and `claude auth status`: no e-mail or plan.
 - **The bridge's budget poll** (`claude -p "/usage"` per config folder): no windows with the token;
   under custody the plan's facts replace it ([below](#usage-and-limits)).
-- Nothing in the wrapper (`src/wrapper/`) reads the account or uses Remote Control or connectors.
+- Nothing in the runner (`src/wrapper/`) reads the account or uses Remote Control or connectors.
 
 ## The model
 
 - **The custodian:** one process per OS user and host, `user@host`, run as that user's service,
   opt-in. Each OS user has its own plans; the custodian is reachable only by its own user (a socket
-  in the user's runtime folder). It connects to the sidecar of every bot the user's config names as
+  in the user's runtime folder). It connects to the switchboard of every bot the user's config names as
   a client (as the bridge does), to report plan facts and to talk to the owner; no custody logic
-  runs in the sidecar.
+  runs in the switchboard.
 - **Plans:** the owner's own accounts: a Claude `setup-token`, or a Codex subscription behind its
   proxy, each with a name.
 - **Custody files**, mode 600 in a folder of mode 700, YAML for teleclaude's own:
@@ -183,10 +183,10 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
     editable by hand (the owner edits in vim) and by the custodian, which keeps comments and layout;
   - `~/.config/teleclaude/custody/<plan>/`: a plan's secret: `setup-token` for a Claude plan (the
     token alone), a Codex plan's proxy auth folder (CLIProxyAPI's own format).
-- **A wrapper's plans:** its YAML config lists the plans its sessions may use, with optional
+- **A runner's plans:** its YAML config lists the plans its sessions may use, with optional
   per-session overrides. A spawned session inherits the plans of the session it was spawned from
-  (the topic it was asked in), or the wrapper's when spawned outside a session.
-- **Sessions keep their config folder** (`~/.claude`, or the one the wrapper config names), as
+  (the topic it was asked in), or the runner's when spawned outside a session.
+- **Sessions keep their config folder** (`~/.claude`, or the one the runner config names), as
   today: nothing of custody is written there, and the token in the environment wins over its stored
   login.
 
@@ -195,44 +195,44 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 ```
         Telegram (owner)
              │
-        ┌────┴─────┐  routes: plan facts, the owner's commands, prompts and replies
-        │ sidecar  │◄──── a client connection per bot in the user's config ────┐
-        └──────────┘                                                         │
+      ┌──────┴──────┐  routes: plan facts, the owner's commands, prompts and replies
+      │ switchboard │◄── a client connection per bot in the user's config ───┐
+      └─────────────┘                                                        │
    host A, user alice                                                        │
    ┌─────────────────────────────────────────────────────────────────────────┴┐
    │ custodian alice@A ── custody.yaml, custody/<plan>/                          │
    │    │  runs: claude setup-token (adding), one CLIProxyAPI per Codex plan     │
    │    │ socket in alice's runtime folder                                       │
-   │ wrapper ── claude with CLAUDE_CODE_OAUTH_TOKEN, or with the plan's proxy    │
+   │ runner ── claude with CLAUDE_CODE_OAUTH_TOKEN, or with the plan's proxy     │
    └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Wrapper ↔ custodian:** at each launch the wrapper asks for a session's plan credentials: a
+- **Runner ↔ custodian:** at each launch the runner asks for a session's plan credentials: a
   Claude `setup-token`, or a Codex proxy's address and local key. It starts claude with them in
   the harness's environment (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_BASE_URL` and the proxy key as
   today), and reports each session's plan and its `rate_limit_event` readings.
-- **Custodian ↔ sidecars:** plan facts, and the owner's commands, prompts and replies, routed by
-  the sidecar like any client's. The sidecar never holds a credential.
+- **Custodian ↔ switchboards:** plan facts, and the owner's commands, prompts and replies, routed by
+  the switchboard like any client's. The switchboard never holds a credential.
 - **Proxies:** one CLIProxyAPI per Codex plan, run by the custodian, with that plan's sign-in
   alone, on its own loopback port and key. This replaces the user-wide `proxy` service.
 
 ## Lifetimes
 
 - **Claude:** a `setup-token` lasts a year, with no refresh and no restarts for it. The custodian
-  warns the owner ahead of the end and offers to make a new one; the wrapper takes the new token at
+  warns the owner ahead of the end and offers to make a new one; the runner takes the new token at
   each session's next launch.
 - **Codex:** the plan's proxy refreshes; the custodian keeps it running.
 
 ## Switching
 
-- A switch is the wrapper restarting a session with `--resume` and the other plan's credentials, at
+- A switch is the runner restarting a session with `--resume` and the other plan's credentials, at
   a turn boundary.
-- **A plan runs out** (the wrapper sees it in `rate_limit_event` and the turn's error): the owner
+- **A plan runs out** (the runner sees it in `rate_limit_event` and the turn's error): the owner
   confirms in Telegram, and **every session on the plan** switches; each then continues.
 - **Any session, any time:** the owner picks another plan for a session from Telegram; it switches
   at its next turn boundary.
 - Which plans the prompt offers, and when, is a [follow-up](#follow-ups); the switch comes first.
-- Built (step 3) for the sessions of one wrapper; sessions of the same plan in other wrappers
+- Built (step 3) for the sessions of one runner; sessions of the same plan in other runners
   are a [follow-up](#follow-ups).
 
 ## Adding plans
@@ -255,10 +255,10 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 ## Usage and limits
 
-- The sidecar knows each plan exists and its usage and limits: **plan facts**, reported by the
+- The switchboard knows each plan exists and its usage and limits: **plan facts**, reported by the
   custodian. A session reports the plan it uses; its budget comes from that plan's facts.
 - **Turns first:** usage and limits a turn brings (`rate_limit_event`) are recorded as the plan's
-  facts; the wrapper passes them to the custodian, and the newest reading wins.
+  facts; the runner passes them to the custodian, and the newest reading wins.
 - **Polls for the rest:** a plan no turn has read within the interval is polled, on one
   configurable interval for all plans, whether or not a session of this user is on it: the account
   may be in use elsewhere.
@@ -276,11 +276,11 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 
 - **Never leaves the user's account and host:** `setup-token`s, the proxies' sign-ins. They live in
   the custody files; a session gets only its token (or a proxy key) in its harness's environment.
-- **The sidecar sees:** custodians, plan names and their facts; while adding a plan, the URL it
+- **The switchboard sees:** custodians, plan names and their facts; while adding a plan, the URL it
   shows the owner, and the owner's reply with a code in transit, deleted from Telegram at once.
 - **The model sees:** at most a plan's name and facts.
 - **The limit:** a session's tools run as the same OS user and can read the harness's environment
-  and the custody files. Custody keeps credentials out of Telegram, logs, the sidecar and other
+  and the custody files. Custody keeps credentials out of Telegram, logs, the switchboard and other
   hosts.
 
 ## Steps
@@ -294,33 +294,33 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    refresh token. On macOS a session started with only `CLAUDE_CODE_OAUTH_TOKEN` (fake token) wrote
    no Keychain item and no credentials file. Left: a real `setup-token` turn on macOS; Codex usage
    with an expired access token; the conversion on the Linux-pinned CLIProxyAPI (8.1.27).
-2. **The custodian:** opt-in service, `custody.yaml`, the wrapper's launch with a plan's token,
-   plans in the wrapper config. Built: `teleclaude custodian` (`src/custodian/`), started on
-   demand by the first wrapper that needs it, as clients start the sidecar (detached, in a
+2. **The custodian:** opt-in service, `custody.yaml`, the runner's launch with a plan's token,
+   plans in the runner config. Built: `teleclaude custodian` (`src/custodian/`), started on
+   demand by the first runner that needs it, as clients start the switchboard (detached, in a
    systemd scope of its own where there is one, one per user by a lock in the runtime folder),
    rather than installed as a service: custody then needs nothing beyond its files, and a
    service unit can run `teleclaude custodian run` later if polling (step 4) wants it up without
-   wrappers. It reads `custody.yaml` and the plan's `custody/<plan>/setup-token` at each request
+   runners. It reads `custody.yaml` and the plan's `custody/<plan>/setup-token` at each request
    (hand edits count at once, no token stays in its memory) and refuses files other users could
-   read or change. The wrapper config's `custody:` gives the wrapper's plans and a session's own
+   read or change. The runner config's `custody:` gives the runner's plans and a session's own
    by name; a spawn inherits the list of the session whose topic asked for it, kept in its
-   record. A session runs on the first plan of its list; the wrapper asks at every launch of
+   record. A session runs on the first plan of its list; the runner asks at every launch of
    `claude` (so a resume takes a replaced token) and sets `CLAUDE_CODE_OAUTH_TOKEN` in that
    process's environment only; without the token it doesn't start `claude` and retries after
-   the back-off. The wrapper asks the custodian's plugin version first and restarts one of another
-   version (once per wrapper; the custodian stops once no request is in flight). A session on a
+   the back-off. The runner asks the custodian's plugin version first and restarts one of another
+   version (once per runner; the custodian stops once no request is in flight). A session on a
    plan whose launch would carry `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (which win over the
    plan's token) gets the owner a setup warning in the session's chat, once per plan and set of
    keys; the keys are left as they are. Seams for later: the request names a plan (switching picks another), the
-   protocol has room for Codex credentials, and the wrapper knows each session's plan to report.
+   protocol has room for Codex credentials, and the runner knows each session's plan to report.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
-   Built, in the wrapper:
-   - **The switch:** the wrapper ends the running `claude`'s input between turns (no turn runs, no
+   Built, in the runner:
+   - **The switch:** the runner ends the running `claude`'s input between turns (no turn runs, no
      question waits), and the supervisor starts it again at once, `--resume`d, asking the
      custodian for the plan chosen by then (a back-off waiting on missing credentials is cut
      short). The owner's messages meanwhile wait for the new process. `claude` gets the plan's
      name in `TELECLAUDE_PLAN`.
-   - **Any session, any time:** `/plans` in the session's topic (the wrapper's command, only in a
+   - **Any session, any time:** `/plans` in the session's topic (the runner's command, only in a
      session on plans; elsewhere it goes to the session) shows the plan and a button per other plan
      of the session's list; `/plans <name>` or a button switches. Only plans in the session's own
      list, and only one the custodian lists as ready (its `plans` answer, no secret); otherwise the
@@ -328,16 +328,16 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    - **A plan runs out:** the usage-limit pause names the plan and offers 🔀 Switch to the next
      plan of the session's list after it (going round), beside Resume now and Cancel. The owner's
      press (only the owner's counts) ends the pause, switches the session, and every other session
-     of the same wrapper on that plan that has the new plan in its list; each goes on with the
+     of the same runner on that plan that has the new plan in its list; each goes on with the
      usage-limit continue prompt (worded for a switch). A switch asked during a turn that then hits
      the limit goes on on the new plan with no pause.
-   - **Persistence:** the chosen plan is kept in the session's wrapper state (`plan`), used while it
-     is still in the list; `custody.yaml` and the wrapper config are never written.
+   - **Persistence:** the chosen plan is kept in the session's runner state (`plan`), used while it
+     is still in the list; `custody.yaml` and the runner config are never written.
    - **Budget on a plan:** the bridge's `/usage` poll is skipped for a session with
      `TELECLAUDE_PLAN` or `CLAUDE_CODE_OAUTH_TOKEN` (its reading, cached per config folder, was the
      account-wide login's), and a plan's pause never ends early on it; the session's own
-     `rate_limit_event` readings still go to the sidecar and can end the pause.
-4. **Plan facts** in the sidecar, from the sessions' readings; sessions report their plan.
+     `rate_limit_event` readings still go to the switchboard and can end the pause.
+4. **Plan facts** in the switchboard, from the sessions' readings; sessions report their plan.
 5. **Adding Claude plans** through Telegram.
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.
@@ -346,32 +346,32 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 ## Decided
 
 The brief: a private per-user configuration of plans, mode 600, maintained automatically; a plan
-is stored credentials for an account; wrapped sessions get a list of plans they can use and switch
-among; a custodian per user (`user@host`), outside the wrappers, reporting usage and limits to the
-sidecar, the rendezvous; the wrapper gets credentials from it to start or restart harnesses;
+is stored credentials for an account; runner sessions get a list of plans they can use and switch
+among; a custodian per user (`user@host`), outside the runners, reporting usage and limits to the
+switchboard, the rendezvous; the runner gets credentials from it to start or restart harnesses;
 running the proxy for each proxied plan is the custodian's job; login through Telegram; adding a
 plan chooses the custodian, the provider and the confirmation method.
 
 The owner's answers:
 
-1. **Custody of the credentials wrapped sessions use**; complying with a subscription's terms is
+1. **Custody of the credentials runner sessions use**; complying with a subscription's terms is
    the user's responsibility.
-2. **Claude plans for wrapped sessions are `setup-token`s**, stored by the custodian and given at
+2. **Claude plans for runner sessions are `setup-token`s**, stored by the custodian and given at
    session start: cleaner than taking `/login` from under interactive sessions.
 3. **Switching** among the user's own subscriptions, confirmed in Telegram: an exhausted plan
    switches all its sessions; any session can switch at any time, on a turn boundary.
-4. **One custodian process per OS user**, outside the sidecar, shared by the bots' sidecars and the
-   user's wrapped sessions; each OS user has its own plans; not reachable by other accounts.
-5. **The wrapper owns the harness's launch** and gets the credentials from the custodian; no
+4. **One custodian process per OS user**, outside the switchboard, shared by the bots' switchboards and the
+   user's runner sessions; each OS user has its own plans; not reachable by other accounts.
+5. **The runner owns the harness's launch** and gets the credentials from the custodian; no
    environment variables pass between unrelated processes.
-6. **The user-wide login stays independent** of wrapped sessions.
-7. **Plans in the wrapper's config**, for all its sessions, with per-session overrides; spawned
-   sessions inherit from the session they were spawned from, or from the wrapper.
+6. **The user-wide login stays independent** of runner sessions.
+7. **Plans in the runner's config**, for all its sessions, with per-session overrides; spawned
+   sessions inherit from the session they were spawned from, or from the runner.
 8. **Codex:** proxy and custodian, one proxy per plan.
 9. **Other OS users** are the owner's service accounts with his subscriptions: he can add plans to
    their custodians; managing plans outside Telegram, in an editable config, is welcome.
 10. **Opt-in:** without custody, sessions start on the existing auth, as now.
-11. **Plan facts:** the sidecar knows plans exist and their usage and limits; a session reports its
+11. **Plan facts:** the switchboard knows plans exist and their usage and limits; a session reports its
     plan, and its usage and limits derive from it.
 12. **YAML** for teleclaude's own files; JSON only where outside software requires it.
 13. **The custodian polls every plan's usage periodically**, used here or not: the account may be
@@ -381,7 +381,7 @@ The owner's answers:
     `account/rateLimits/read`).
 15. **An existing Codex sign-in:** converted into the proxy's format where possible; otherwise the
     device login.
-16. **claude.ai connectors:** wrapped sessions on a plan go without them; a session that needs them
+16. **claude.ai connectors:** runner sessions on a plan go without them; a session that needs them
     runs without custody, on the account-wide login, as now. No `/login` plan kind.
 17. **Usage readings:** usage and limits a turn brings (`rate_limit_event`) are recorded as the
     plan's facts; plans with no turn reading them are polled, all on one configurable interval.
@@ -389,20 +389,20 @@ The owner's answers:
 ## Follow-ups
 
 - The switch offer: which plans, when, across providers (after the switch itself).
-- Switching the sessions of other wrappers of the same OS user when a plan runs out (step 3
-  switches the sessions of the wrapper whose notice the owner pressed). A small way: the custodian
-  records "plan X ran out, the owner chose Y" with a time, and each wrapper asks for it at its own
+- Switching the sessions of other runners of the same OS user when a plan runs out (step 3
+  switches the sessions of the runner whose notice the owner pressed). A small way: the custodian
+  records "plan X ran out, the owner chose Y" with a time, and each runner asks for it at its own
   sessions' next pause on X (or polls while one is paused).
-- `/plans` in the chat's command menu: the menu is the sidecar's, one list for every wrapped
+- `/plans` in the chat's command menu: the menu is the switchboard's, one list for every runner
   session, and `/plans` means something only in sessions on plans.
-- Logins through the sidecar (callback, paste page).
+- Logins through the switchboard (callback, paste page).
 - Codex sign-in through Telegram.
 - API-key plans.
 - Logins started by sessions.
 - Moving and sharing plans between custodians.
 - macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
   fake token); pinning the proxy's version there.
-- Unwrapped sessions.
+- Sessions without a runner.
 
 ## Assumptions for review
 
@@ -412,18 +412,18 @@ The owner's answers:
    `$XDG_CONFIG_HOME/teleclaude/`); a Claude plan's token in `custody/<plan>/setup-token`.
 3. The custodian rewrites `custody.yaml` keeping comments (as the GitHub extension edits
    `config.yaml`) and reloads it when the owner edits it.
-4. It runs as a process of the user, started on demand by the wrapper like the sidecar (step 2);
+4. It runs as a process of the user, started on demand by the runner like the switchboard (step 2);
    a service unit may come with the polls.
-5. The wrapper talks to it over a socket in the user's runtime folder.
+5. The runner talks to it over a socket in the user's runtime folder.
 6. The custodian runs `claude setup-token` in a throwaway config folder, so nothing touches
    `~/.claude`.
 7. A switch prompt names the plan that ran out; one press switches all its sessions (step 3: those
-   of the same wrapper).
+   of the same runner).
 8. The owner sees and picks a session's plan from its topic with `/plans` (built in step 3; not
    `/plan`, which is Claude Code's plan mode and still goes to the session).
-9. The custodian's Telegram traffic (commands, prompts, replies) goes through the sidecar like any
+9. The custodian's Telegram traffic (commands, prompts, replies) goes through the switchboard like any
    client's; the owner's reply with a code is deleted at once.
-10. The wrapper passes each turn's `rate_limit_event` reading to the custodian; a plan's next poll
+10. The runner passes each turn's `rate_limit_event` reading to the custodian; a plan's next poll
     is due an interval after its newest reading, so busy plans aren't polled. The newest reading
     wins. The bridge's budget poll is skipped for sessions on a plan.
 11. The custodian warns a few weeks before a `setup-token`'s year ends.

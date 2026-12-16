@@ -1,7 +1,7 @@
 # Polls
 
 Claude can ask a question in Telegram as a native poll, through the `poll` tool (the main session
-and the delegate agent). The sidecar builds the Telegram call and owns the poll from then on.
+and the delegate agent). The switchboard builds the Telegram call and owns the poll from then on.
 
 ## Settings
 
@@ -29,11 +29,11 @@ channel-only settings are not supported yet.
 
 ## What happens
 
-- The sidecar stores every vote and every change of vote, retractions included.
+- The switchboard stores every vote and every change of vote, retractions included.
 - It closes the poll after `close_after`, once `min_answers` people have voted, or when Claude calls
-  `poll_close`. Open polls survive a sidecar restart.
+  `poll_close`. Open polls survive a switchboard restart.
 - If the poll's chat can no longer be reached (the bot was removed, or the group became a
-  supergroup under a new id), the sidecar closes the poll on its side with the votes it recorded,
+  supergroup under a new id), the switchboard closes the poll on its side with the votes it recorded,
   instead of retrying forever; the result says so, and the poll may stay open in Telegram.
 - The final result goes to the session, or to the delegate agent while delegation is on; each vote
   goes there too only with `notify_votes`.

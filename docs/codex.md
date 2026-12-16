@@ -1,6 +1,6 @@
-# Codex models in a wrapped session
+# Codex models in a runner session
 
-A session under the wrapper (`teleclaude run`) can use OpenAI's Codex models instead of
+A session under the runner (`teleclaude run`) can use OpenAI's Codex models instead of
 Anthropic's, through your ChatGPT account. It is still Claude Code: its tools, hooks, plugins,
 skills, subagents, permission modes and teleclaude all work as usual. Only the model answering it
 changes.
@@ -61,7 +61,7 @@ You can sign in three ways:
 - **During install:** `teleclaude service install` and `teleclaude proxy install` sign in on the
   terminal, when there is one.
 - **In Telegram:** a session using Codex checks the proxy when it starts. When it isn't signed in,
-  the wrapper starts the sign-in itself and sends the URL and the code to your private chat (the
+  the runner starts the sign-in itself and sends the URL and the code to your private chat (the
   session's topic). It tells you when it worked. When it didn't (a code expires after 15 minutes),
   or the proxy is missing or doesn't answer, you get a warning with a **Try again** button.
 - **By hand:** `teleclaude proxy login`, also to sign in again or with another account.
@@ -84,7 +84,7 @@ service may be named `proxy`.
 
 ## The session
 
-`teleclaude run --codex`, or in the [wrapper config](running-as-a-service.md#the-wrapper-config):
+`teleclaude run --codex`, or in the [runner config](running-as-a-service.md#the-runner-config):
 
 ```yaml
 model:
@@ -98,16 +98,16 @@ model:
 
 The models are Codex's own names, not aliases: claude's opus, sonnet and haiku are mapped to
 them, so subagents, auto mode's permission classifier and claude's background calls use Codex
-too. The wrapper gives claude the proxy's address and key in its environment and takes away an
+too. The runner gives claude the proxy's address and key in its environment and takes away an
 `ANTHROPIC_API_KEY` it may have inherited, so that key never reaches the proxy. `--codex` wins
 over the config.
 
 ## Spawned sessions
 
-A wrapper offers spawned sessions the proxy's models (its `/v1/models`, asked at start and about
+A runner offers spawned sessions the proxy's models (its `/v1/models`, asked at start and about
 once a day) while the proxy is installed, answering and signed in, filtered by `spawn.models.codex`
 ([running as a service](running-as-a-service.md#models-for-spawned-sessions)). A spawn that names
-one of them runs on Codex through the proxy even when its wrapper runs on Anthropic, without
+one of them runs on Codex through the proxy even when its runner runs on Anthropic, without
 custody plans.
 
 ## What to expect

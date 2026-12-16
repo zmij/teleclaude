@@ -8,7 +8,7 @@ with a welcome a helper writes, chosen by the newcomer's standing with the bot.
 Welcomes are sent only where Telegram lets the bot send them: the bot must be an administrator
 of the group with the **send welcome messages** right (`can_send_welcome_messages`, Bot API
 10.3), switched on in the group's administrator settings. Without it the bot's `welcome:`
-settings do nothing in that group; the sidecar logs that once, and `info` for the group (or
+settings do nothing in that group; the switchboard logs that once, and `info` for the group (or
 `/teleclaude info <chat>`) says whether welcomes are on there and why not.
 
 The bot learns its rights from Telegram's membership updates (and asks Telegram the first time it
@@ -43,7 +43,7 @@ Telegram says how each person came in, and the bot records it with the group's m
 `owner-invited`. Each standing can welcome each source differently, so the owner's guests can get a
 warmer welcome than someone who walked in from search (see [per source](#per-source)).
 
-`info` for a group lists the latest few joins with their source, and the sidecar logs each join's
+`info` for a group lists the latest few joins with their source, and the switchboard logs each join's
 source (ids and usernames; display names only with `include-names`). A guard against spam joins
 can use the same records.
 
@@ -101,7 +101,7 @@ Per group (or as the default):
 | `topic`          | Forum topic to post in.                                                                                                                                       | General   |
 | `visibility`     | `public`, or `ephemeral` (only the newcomer sees it; Telegram has no ephemeral albums, so one picture).                                                       | `public`  |
 | `retention`      | Delete public welcomes after this: `90s`, `10m`, `1h`, `1d`, at most 48 hours (Telegram's limit for bots), or `forever`. Ephemeral ones expire by themselves. | keep them |
-| `max-per-minute` | At most this many welcomes a minute in the group; joins beyond it (a link going round) are not welcomed, and the sidecar logs it.                             | 5         |
+| `max-per-minute` | At most this many welcomes a minute in the group; joins beyond it (a link going round) are not welcomed, and the switchboard logs it.                         | 5         |
 
 ### Per source
 
@@ -136,7 +136,7 @@ relative paths (pictures, instruction files) resolve against the settings file's
 `config.yaml` they must be absolute or start with `~/`.
 
 Pending deletions are kept in the bot's store, so a welcome is still deleted on time after a
-sidecar restart.
+switchboard restart.
 
 ## Routes
 
@@ -164,7 +164,7 @@ is applied: a name can never add bold, links or other markup to the welcome.
 
 ## Written by a helper
 
-With `route: triage` or `route: delegate`, the sidecar hands the join to the target session's
+With `route: triage` or `route: delegate`, the switchboard hands the join to the target session's
 helpers; with `route: agent`, to that session itself. The writer gets:
 
 - the group (title and chat id);
@@ -182,6 +182,6 @@ text (or a skip); a delegate, or the session on `route: agent`, posts with the `
 tool, which only teleclaude's welcome helpers and the session a welcome request came to may use,
 once per join, where the settings say.
 
-When no session is attached, or the helper writes nothing within two minutes, the sidecar posts
+When no session is attached, or the helper writes nothing within two minutes, the switchboard posts
 the standing's `text` instead (filled in like a deterministic welcome); without a `text`, nothing
 is posted.
