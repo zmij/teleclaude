@@ -1032,6 +1032,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     // A session's post outside its own place starts with who wrote it (docs/design/fan-out.md).
     const styled = { ...plain, formatted: withAttribution(plain.formatted, extras?.attribution) };
     let formatFallback = styled.fallback;
+    const replyFallbacks: string[] = [];
+    let replyLinked = true;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = (ephemeral: EphemeralSend | undefined): Promise<number[]> =>
       withButtons(chatId, extras, ephemeral !== undefined, (keyboard) =>
@@ -1046,7 +1048,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               linkPreview,
               silent: extras?.silent,
               ...(ephemeral === undefined &&
-                extras?.replyTo !== undefined && { replyTo: extras.replyTo }),
+                extras?.replyTo !== undefined && {
+                  replyTo: extras.replyTo,
+                  ...(extras.quote !== undefined && { quote: extras.quote }),
+                  onReplyFallback: (reason: string, linked: boolean) => {
+                    replyFallbacks.push(reason);
+                    replyLinked &&= linked;
+                  },
+                }),
             }),
           (reason) => {
             formatFallback = reason;
@@ -1080,6 +1089,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       const messageIds = await sendWith(undefined);
       recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
       outcome = { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+      if (extras?.replyTo !== undefined) {
+        // A quote refused still leaves the reply; a gone message leaves none.
+        if (replyLinked) {
+          outcome.repliedTo = extras.replyTo;
+        }
+        if (replyFallbacks.length > 0) {
+          outcome.replyFallback = replyFallbacks.join("; ");
+        }
+      }
     }
     if (formatFallback !== undefined) {
       outcome.formatFallback = formatFallback;
@@ -5366,7 +5384,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     },
     describe,
     polls: {
-      create: (spec, chatId) => polls.create(spec, chatId),
+      create: (spec, chatId, replyTo) => polls.create(spec, chatId, replyTo),
       close: (id) => polls.close(id, "session"),
       results: (id) => polls.results(id),
       list: (openOnly) => polls.list(openOnly),
@@ -5435,8 +5453,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
                 ),
               };
         let formatFallback = captioned?.fallback;
-        const request =
+        let replyFallback: string | undefined;
+        const caption =
           captioned === undefined ? original : { ...original, caption: captioned.formatted.text };
+        const request = {
+          ...caption,
+          onReplyFallback: (reason: string) => {
+            replyFallback = reason;
+          },
+        };
         const entities = captioned?.formatted.entities ?? [];
         const send = (ephemeral: EphemeralSend | undefined, keyboard: InlineKeyboard | undefined) =>
           withEntities(
@@ -5499,6 +5524,9 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           messageIds,
           ...(fallback !== undefined && request.chatId < 0 && { fallback }),
           ...(formatFallback !== undefined && { formatFallback }),
+          ...(request.replyTo !== undefined &&
+            replyFallback === undefined && { repliedTo: request.replyTo }),
+          ...(replyFallback !== undefined && { replyFallback }),
         };
       },
     },

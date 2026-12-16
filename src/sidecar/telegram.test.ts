@@ -158,6 +158,90 @@ describe("Telegram.send", () => {
     await telegram.send(1, "loud");
     expect(bodies[0]).not.toHaveProperty("disable_notification");
   });
+
+  /** A fake Bot API that has messages 5 and 6 (a reply to another is sent without the link). */
+  const replyingApi = (bodies: Record<string, unknown>[], refuseQuotes = false) =>
+    (async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      bodies.push(body);
+      const reply = body.reply_parameters as { message_id: number; quote?: string } | undefined;
+      if (reply?.quote !== undefined && refuseQuotes) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: QUOTE_TEXT_INVALID",
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      const replied =
+        reply !== undefined && [5, 6].includes(reply.message_id)
+          ? { reply_to_message: { message_id: reply.message_id, date: 0, chat: { id: -1 } } }
+          : {};
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          result: { message_id: 100, date: 0, chat: { id: -1, type: "supergroup" }, ...replied },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+  it("replies with the first part only, in the thread, and quotes when asked", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: replyingApi(bodies),
+    });
+    const notes: string[] = [];
+    const text = `${"a".repeat(MAX_MESSAGE_LENGTH)}\nmore`;
+    await telegram.send(-1, text, {
+      threadId: 42,
+      replyTo: 5,
+      quote: "aaa",
+      onReplyFallback: (reason) => notes.push(reason),
+    });
+    expect(bodies[0]).toMatchObject({
+      message_thread_id: 42,
+      reply_parameters: { message_id: 5, allow_sending_without_reply: true, quote: "aaa" },
+    });
+    expect(bodies[1]).toMatchObject({ message_thread_id: 42 });
+    expect(bodies[1]).not.toHaveProperty("reply_parameters");
+    expect(notes).toEqual([]);
+  });
+
+  it("sends a reply to a gone message without the link, and says so", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: replyingApi(bodies),
+    });
+    const notes: [string, boolean][] = [];
+    const ids = await telegram.send(-1, "hi", {
+      replyTo: 77,
+      onReplyFallback: (reason, linked) => notes.push([reason, linked]),
+    });
+    expect(ids).toEqual([100]);
+    expect(notes).toEqual([[expect.stringMatching(/message 77 is gone/), false]]);
+  });
+
+  it("replies without the quote when Telegram refuses it", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: replyingApi(bodies, true),
+    });
+    const notes: [string, boolean][] = [];
+    const ids = await telegram.send(-1, "hi", {
+      replyTo: 6,
+      quote: "not there",
+      onReplyFallback: (reason, linked) => notes.push([reason, linked]),
+    });
+    expect(ids).toEqual([100]);
+    expect(bodies.map((body) => body.reply_parameters)).toEqual([
+      { message_id: 6, allow_sending_without_reply: true, quote: "not there" },
+      { message_id: 6, allow_sending_without_reply: true },
+    ]);
+    expect(notes).toEqual([[expect.stringMatching(/refused the quote/), true]]);
+  });
 });
 
 describe("Telegram.sendMedia", () => {

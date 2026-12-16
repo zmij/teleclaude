@@ -54,4 +54,6 @@ export interface SendPollArgs {
   close_date?: number;
   disable_notification?: boolean;
   protect_content?: boolean;
+  /** The message the poll replies to; it goes without the reply when that is gone. */
+  reply_parameters?: { message_id: number; allow_sending_without_reply: true };
 }

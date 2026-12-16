@@ -58,6 +58,21 @@ describe("WidgetService removal", () => {
     );
     expect(store.widgets.get(2)).toBeDefined();
   });
+
+  it("sends a widget as a reply, and says when Telegram dropped the reply link", async () => {
+    const file = path.join(dir, "w.html");
+    await writeFile(file, "<p>x</p>");
+    // The fake answers without reply_to_message: the message replied to is gone.
+    const gone = await service.run(1, { kind: "create", layoutPath: file, replyTo: 12 }, "a");
+    expect(calls.at(-1)?.params.reply_parameters).toEqual({
+      message_id: 12,
+      allow_sending_without_reply: true,
+    });
+    expect(gone.replyFallback).toMatch(/message 12 is gone .* without the reply link/);
+    const plain = await service.run(1, { kind: "create", layoutPath: file }, "a");
+    expect(calls.at(-1)?.params).not.toHaveProperty("reply_parameters");
+    expect(plain.replyFallback).toBeUndefined();
+  });
 });
 
 describe("WidgetService events", () => {

@@ -336,6 +336,8 @@ export interface PollState {
   closedBy?: PollCloseReason;
   /** Who voted for what (non-anonymous polls only). */
   voters: PollVoter[];
+  /** On a create that was to reply: why it went without the reply link. */
+  replyFallback?: string;
 }
 
 /** A poll in a list: no voters. */
