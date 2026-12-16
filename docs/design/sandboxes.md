@@ -145,6 +145,11 @@ kind of message, but no new rule:
   sandbox session also gets a topic in the owner's DM, as other sessions do, where the owner's
   messages are instructions. Without it, the owner reaches a sandbox through replies, escalation
   answers and the front desk.
+- **Harness commands in the creator's terminal** reach their session, as the owner's do in a DM
+  topic, except `/model`, which is the owner's. The model is chosen from the profile's
+  allowlist (`models:`, globs with `allow` and `deny`, deny winning, as `spawn.models`): the runner
+  spawns sandbox sessions only on a model it allows, and the owner's `/model` in an owner terminal
+  is held to it too.
 - **A sandbox session that is offline** has its creator's messages held, never sent elsewhere.
   The creator is told once, as held messages are announced today.
 
@@ -288,7 +293,8 @@ telegram:
         talks-to: [playground] # default: its own profile; the front desk always
         owner-terminal: true # a topic per sandbox session in the owner's DM; default false
         plan: main # one of the owner's custody plans this profile may use
-        model: sonnet # the runner may also let the creator pick, within spawn.models filters
+        model: sonnet # what its sessions start on
+        models: { allow: ["claude-sonnet-*", "claude-haiku-*"] } # the models its sessions may be spawned or switched to; deny wins, as in spawn.models
         digest: { at: "20:00", to: dm }
         apps: { max: 50, max-size: 20MiB }
       lobby:
@@ -324,7 +330,7 @@ workspace: /workspace # a folder per creator under it
 
 - Usage per creator and per profile: caps, and what happens at the cap (hold, or ask the owner).
 - Live app backends proxied from the container.
-- Creators picking their own model, within the profile's filters.
+- A repository of their own created for each new creator, on the owner's word.
 - A sandbox created from Telegram by the owner (`/sandbox new`), building on the spawn form.
 - Plans of the creators' own, instead of the owner's.
 
@@ -340,10 +346,9 @@ The owner's answers to the first pass:
 4. A sandbox may propose changes to the settings repository. Its protection is the Apps'
    permissions, with no extra fences.
 5. The owner may give a sandbox instructions directly, opt-in per profile (`owner-terminal`).
+6. One shared repository to start; creating a repository per creator is a follow-up.
+7. Creators may not use `/model`; a profile has an allowlist of models its sessions are spawned on.
 
 ## Open questions
 
-1. **Shared and per-creator repositories:** both are supported. Should a new creator get a
-   repository of their own automatically, or only on request?
-2. **Harness commands in a creator's terminal** (`/clear`, `/compact`, `/model`): which, if any,
-   may a creator run in their own sandbox?
+None at the moment.
