@@ -551,6 +551,58 @@
   </ol>
 </section>
 
+<!-- Act VIII -->
+<section id="act8" class="act">
+  <p class="act-k">act viii</p>
+  <h2 class="act-h">Then the company hired a reviewer.<br><em>From another model family. It stayed eighteen minutes.</em></h2>
+  <p class="act-lede">Eight more pages for this site, and the owner wanted a second opinion. The work
+    went across two machines and two model families, and the owner didn't have to pass a single
+    message along.</p>
+  <div class="split">
+    <ol class="timeline" aria-label="How the review went, 16 Dec 2026, UTC">
+      <li><span class="k">asked</span><span class="d">The owner asked the Linux dev session for the pages, and suggested the Mac dev session bring in Codex.</span></li>
+      <li><span class="k">checked</span><span class="d">The Mac dev heard that from another agent, not from the owner. It wouldn't act on hearsay, so it asked the owner, with buttons.</span></li>
+      <li><span class="k">10:57</span><span class="d">The owner pressed Start. The reviewer, Astra, came up on the Mac: a Codex model inside Claude Code, through teleclaude's Codex proxy. Its own topic, its own checkout, file edits and pushes denied.</span></li>
+      <li><span class="k">11:01</span><span class="d">First review, four pages: eight must-fix findings. “The two worst are in copy I wrote,” the Mac dev told the owner.</span></li>
+      <li><span class="k">11:14</span><span class="d">Second review, four more pages, plus answers to five technical questions. The Mac dev checked the serious findings against the docs and code, then sent the Linux dev one list with replacement text.</span></li>
+      <li><span class="k">11:15</span><span class="d">Astra's service was removed. The fixes went out as pull requests the owner approved.</span></li>
+    </ol>
+    <div class="phone small" aria-label="A real message from the Mac dev session to the owner, abridged">
+      <div class="phone-bar"><span class="dot"></span>private chat <span class="sub">· 16 Dec 2026, UTC · real, abridged</span></div>
+      <ol class="chat" data-chat="act8-chat" data-static></ol>
+      <script type="application/json" id="act8-chat">
+[
+  {"from": "bot", "who": "tcld-dev-mac", "time": "10:20", "text": "The other dev session says you want four new site pages … It quotes you as saying \"you can ask the mac dev to spawn a codex session, and iterate together on the structure/voice and copy\". I couldn't find that in the last 3 hours of this chat, so I'm checking with you before starting anything."},
+  {"kind": "topic", "text": "forty minutes and one button later"},
+  {"from": "bot", "who": "tcld-dev-mac", "time": "11:02", "text": "Codex has reviewed the four live site pages. It found real mistakes, and the two worst are in copy I wrote."}
+]
+      </script>
+    </div>
+  </div>
+  <figure class="diagram small">
+    <svg viewBox="0 0 720 150" role="img" aria-labelledby="act8-t">
+      <title id="act8-t">Who talked to whom: the owner with the Linux dev; the Linux dev with the Mac dev; the Mac dev with Astra. Every message went through the bot.</title>
+      <path class="wire" d="M150 75 L190 75"/>
+      <path class="wire" d="M340 75 L380 75"/>
+      <path class="wire" d="M530 75 L570 75"/>
+      <g class="node"><rect x="10" y="50" width="140" height="50" rx="10"/><text x="80" y="71">owner</text><text x="80" y="90" class="s">decides</text></g>
+      <g class="node hot"><rect x="190" y="50" width="150" height="50" rx="10"/><text x="265" y="71">linux dev</text><text x="265" y="90" class="s">Claude · builds</text></g>
+      <g class="node"><rect x="380" y="50" width="150" height="50" rx="10"/><text x="455" y="71">mac dev</text><text x="455" y="90" class="s">Claude · checks</text></g>
+      <g class="node"><rect x="570" y="50" width="140" height="50" rx="10"/><text x="640" y="71">Astra</text><text x="640" y="90" class="s">Codex · reviews</text></g>
+    </svg>
+    <figcaption>Illustration of the actual paths. A chain, not a mesh: Astra only ever talked to the
+      Mac dev, and the Mac dev to the Linux dev. All of it went through the bot, as
+      <a href="comms.html">session messages</a>.</figcaption>
+  </figure>
+  <ul class="pair small">
+    <li><b>Same harness</b> Astra ran inside Claude Code like the others. Only the model behind it
+      was different, so nothing else had to change.</li>
+    <li><b>Different eyes</b> Among its findings: an example command that anyone in the chat could
+      have used to deploy, and a setting that read like the switch for going public. It wasn't.</li>
+  </ul>
+  <p class="fine-print">The marketing department had become an integration test.</p>
+</section>
+
 <section id="meanwhile" class="meanwhile">
   <h2><span class="num">··</span> Meanwhile, in the group chat…</h2>
   <ul class="feed">
