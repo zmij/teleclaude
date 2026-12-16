@@ -3,7 +3,7 @@ import type { HelperRoute, Route, RouteSpec } from "./routes.js";
 import type { TopicWatch } from "./topic-watch.js";
 
 /**
- * Watches (`watch:` in a bot's settings): the sidecar follows a source outside
+ * Watches (`watch:` in a bot's settings): the switchboard follows a source outside
  * Telegram and routes what happens there, with the same route vocabulary as
  * tags (agent, delegate, triage, deterministic). Opt-in: no `watch:`, nothing
  * is polled.
@@ -99,7 +99,7 @@ export interface WatchSessionEvent {
     /** Where helpers may post. */
     chatId?: number;
     threadId?: number;
-    /** The session the watch names (`session:`), by name; the sidecar routes it there (#225). */
+    /** The session the watch names (`session:`), by name; the switchboard routes it there (#225). */
     session?: string;
     /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
     role?: string;

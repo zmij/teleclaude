@@ -1,17 +1,17 @@
 import { existsSync, readdirSync } from "node:fs";
 
 // esbuild options for the executable entry points, shared by the build and its tests.
-// dist/<name>.mjs from src/<folder>/main.ts; `teleclaude` is the headless wrapper's executable.
+// dist/<name>.mjs from src/<folder>/main.ts; `teleclaude` is the runner's executable.
 export const entries = {
-  sidecar: "sidecar",
+  switchboard: "switchboard",
   bridge: "bridge",
   ctl: "ctl",
   "command-sdk": "command-sdk",
-  teleclaude: "wrapper",
+  teleclaude: "runner",
 };
 
 // The bundled extensions: dist/extensions/<name>.mjs from extensions/<name>/index.ts, which the
-// sidecar loads for a bot that has the extension's config section (docs/design/extensions.md).
+// switchboard loads for a bot that has the extension's config section (docs/design/extensions.md).
 export const extensionEntries = Object.fromEntries(
   (existsSync("extensions") ? readdirSync("extensions", { withFileTypes: true }) : [])
     .filter((entry) => entry.isDirectory() && existsSync(`extensions/${entry.name}/index.ts`))

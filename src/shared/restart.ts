@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { SidecarConnection } from "./client.js";
+import { SwitchboardConnection } from "./client.js";
 
 /**
- * Stops a bot's sidecar so a fresh one can start (`/teleclaude restart`):
+ * Stops a bot's switchboard so a fresh one can start (`/teleclaude restart`):
  * asks it to shut down over its socket, and only if it does not answer, or
  * does not exit in time, signals the process the lock file names. Starting
- * the new sidecar is left to the caller (the session's bridge does it).
+ * the new switchboard is left to the caller (the session's bridge does it).
  */
 
 export interface RestartTarget {
@@ -14,7 +14,7 @@ export interface RestartTarget {
 }
 
 export type RestartOutcome =
-  /** The sidecar shut down on request. */
+  /** The switchboard shut down on request. */
   | { stopped: "requested"; pid?: number }
   /** It did not answer or exit, and was sent SIGTERM. */
   | { stopped: "signalled"; pid: number; reason: string }
@@ -22,13 +22,13 @@ export type RestartOutcome =
   | { stopped: "not-running" };
 
 export interface RestartDeps {
-  /** Who asks, for the sidecar's notice (a session id, or "ctl"). */
+  /** Who asks, for the switchboard's notice (a session id, or "ctl"). */
   sessionId: string;
-  /** Why, for the sidecar's notice and log ("updating to 0.1.59"). */
+  /** Why, for the switchboard's notice and log ("updating to 0.1.59"). */
   reason?: string;
-  /** How long to wait for the sidecar to exit, each time. */
+  /** How long to wait for the switchboard to exit, each time. */
   timeoutMs?: number;
-  connect?: (socket: string) => Promise<SidecarConnection>;
+  connect?: (socket: string) => Promise<SwitchboardConnection>;
   /** Whether a process of this user exists (EPERM, another user's, counts as no). */
   ownProcessAlive?: (pid: number) => boolean;
   kill?: (pid: number, signal: NodeJS.Signals) => void;
@@ -39,12 +39,12 @@ export class RestartError extends Error {
   override name = "RestartError";
 }
 
-export async function restartSidecar(
+export async function restartSwitchboard(
   target: RestartTarget,
   deps: RestartDeps,
 ): Promise<RestartOutcome> {
   const timeoutMs = deps.timeoutMs ?? 10_000;
-  const connect = deps.connect ?? ((socket: string) => SidecarConnection.connect(socket));
+  const connect = deps.connect ?? ((socket: string) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals) => process.kill(pid, signal));
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -95,13 +95,13 @@ export async function restartSidecar(
   kill(pid, "SIGTERM");
   if (!(await waitForExit())) {
     throw new RestartError(
-      `the sidecar (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`,
+      `the switchboard (pid ${pid}) did not exit after SIGTERM; stop it by hand (${reason})`,
     );
   }
   return { stopped: "signalled", pid, reason };
 }
 
-/** The PID a sidecar lock file names, if any. */
+/** The PID a switchboard lock file names, if any. */
 export async function lockPid(file: string): Promise<number | undefined> {
   const text = await readFile(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text.trim(), 10);

@@ -1,6 +1,6 @@
 /**
  * Formatted text for Telegram, built as a plain text plus `entities` (Bot
- * API MessageEntity) rather than as MarkdownV2 or HTML source: the sidecar
+ * API MessageEntity) rather than as MarkdownV2 or HTML source: the switchboard
  * parses what a session wrote, so a stray character can never make Telegram
  * refuse the message, and long texts can be split without breaking markup.
  *

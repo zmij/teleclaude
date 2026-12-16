@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { BusyEntry, ExtensionLog } from "../../src/wrapper-sdk/index.js";
+import type { BusyEntry, ExtensionLog } from "../../src/runner-sdk/index.js";
 import {
   checkBranch,
   issueBranch,
@@ -13,11 +13,11 @@ import {
   runGit,
   scrubCredentials,
 } from "./git.js";
+import { parseGithubRunnerSection } from "./runner.js";
 import { DEFAULT_BRANCH_TEMPLATE, GithubWorktrees, parseWorktreeSpec } from "./worktrees.js";
-import { parseGithubWrapperSection } from "./wrapper.js";
 
 /**
- * The GitHub wrapper part's provider against real Git: a temporary bare
+ * The GitHub runner part's provider against real Git: a temporary bare
  * "origin" and a clone of it as the checkout. No network, no GitHub API.
  */
 
@@ -41,7 +41,7 @@ function provider(config: { repo?: string; branch?: string } = { repo: "zmij/tel
       branch: config.branch ?? DEFAULT_BRANCH_TEMPLATE,
       ...(config.repo !== undefined && { repo: config.repo }),
     },
-    wrapper: { name: "front", folder: checkout, root, host: "box", user: "owner" },
+    runner: { name: "front", folder: checkout, root, host: "box", user: "owner" },
     busy: () => busy,
     git: runGit,
     log: quiet,
@@ -113,7 +113,7 @@ describe("offer", () => {
     expect(await provider({}).offer()).toBeUndefined();
     const plain = new GithubWorktrees({
       config: { branch: DEFAULT_BRANCH_TEMPLATE, repo: "zmij/teleclaude", checkout: base },
-      wrapper: { name: "front", folder: base, root, host: "box", user: "owner" },
+      runner: { name: "front", folder: base, root, host: "box", user: "owner" },
       busy: () => [],
       git: runGit,
       log: quiet,
@@ -200,7 +200,7 @@ describe("prepare, state and remove", () => {
       { name: fresh(), root },
     );
     expect(again).toMatchObject({ path: first.path, created: false });
-    busy = [{ name: "fix-ci", folder: await realpath(first.path), wrapper: "front-mac" }];
+    busy = [{ name: "fix-ci", folder: await realpath(first.path), runner: "front-mac" }];
     await expect(
       worktrees.prepare({ option: "branch", branch: "feat/twice" }, { name: fresh(), root }),
     ).rejects.toThrow(/feat\/twice is checked out in .*, in use by fix-ci \(front-mac\)/);
@@ -383,9 +383,9 @@ describe("the spec and the config", () => {
 
   it("reads extensions.github, with defaults", () => {
     const place = { where: ".teleclaude.yaml: extensions.github", baseDir: "/work" };
-    expect(parseGithubWrapperSection(null, place)).toEqual({ branch: DEFAULT_BRANCH_TEMPLATE });
+    expect(parseGithubRunnerSection(null, place)).toEqual({ branch: DEFAULT_BRANCH_TEMPLATE });
     expect(
-      parseGithubWrapperSection(
+      parseGithubRunnerSection(
         {
           repo: "zmij/teleclaude",
           checkout: "~/gitrepo/teleclaude",
@@ -401,9 +401,9 @@ describe("the spec and the config", () => {
       branch: "{type}/{number}",
       bot: "tcldbot",
     });
-    expect(parseGithubWrapperSection({ checkout: "repo" }, place).checkout).toBe("/work/repo");
+    expect(parseGithubRunnerSection({ checkout: "repo" }, place).checkout).toBe("/work/repo");
     const refuses = (section: unknown, message: RegExp) =>
-      expect(() => parseGithubWrapperSection(section, place)).toThrow(message);
+      expect(() => parseGithubRunnerSection(section, place)).toThrow(message);
     refuses({ repo: "not a repo" }, /repo must be owner\/name/);
     refuses({ branch: "{type}/x" }, /must hold \{number\}/);
     refuses({ branch: "{type}/{number}-{title}" }, /only \{type\}, \{number\} and \{slug\}/);

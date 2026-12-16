@@ -96,7 +96,7 @@ function accessPath(bot: unknown, section: readonly [string, string]): string[] 
   return [...section, "extensions", "github"];
 }
 
-/** Checks a config text as the sidecar would load it, and the bot's GitHub section. */
+/** Checks a config text as the switchboard would load it, and the bot's GitHub section. */
 function check(text: string, file: string, section: readonly [string, string]): void {
   let bots: ReturnType<typeof parseConfig>;
   try {

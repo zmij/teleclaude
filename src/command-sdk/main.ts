@@ -1,6 +1,6 @@
 /**
  * The command SDK (#165): what a bot command handled by code imports to talk
- * to the sidecar. The sidecar runs the handler for each call and passes this
+ * to the switchboard. The switchboard runs the handler for each call and passes this
  * module's path in TELECLAUDE_SDK:
  *
  *   const { run } = await import(process.env.TELECLAUDE_SDK);
@@ -119,7 +119,7 @@ export type InlineResult =
     };
 
 export interface InlineAnswerOptions {
-  /** Seconds Telegram (and the sidecar) may keep this answer for the same person and query; default 0. */
+  /** Seconds Telegram (and the switchboard) may keep this answer for the same person and query; default 0. */
   cacheTime?: number;
   /** The offset of the next page, which the next run gets as `invocation.inline.offset`. */
   nextOffset?: string;
@@ -211,7 +211,7 @@ export interface Client {
     },
   ): Promise<Pick<Sent, "messages" | "thread" | "note">>;
   delete(messages: number | number[]): Promise<{ summary: string }>;
-  /** The chat's latest messages, as the sidecar stored them (people's data). */
+  /** The chat's latest messages, as the switchboard stored them (people's data). */
   history(last?: number): Promise<unknown>;
   /**
    * Hands a task to a model: `triage` (a small model), `delegate` (a helper
@@ -288,7 +288,7 @@ export interface Client {
   };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
-  /** Stops listening to the sidecar, so the process can end. */
+  /** Stops listening to the switchboard, so the process can end. */
   close(): void;
 }
 
@@ -335,10 +335,10 @@ export function connect(
     lines.on("close", () => {
       closed = true;
       if (invocation === undefined) {
-        rejectClient(new Error("no call came from the sidecar (is this run by teleclaude?)"));
+        rejectClient(new Error("no call came from the switchboard (is this run by teleclaude?)"));
       }
       for (const entry of waiting.values()) {
-        entry.reject(new CallFailed("the sidecar closed the connection"));
+        entry.reject(new CallFailed("the switchboard closed the connection"));
       }
       waiting.clear();
     });

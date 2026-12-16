@@ -2,7 +2,7 @@
  * A bot's optional GitHub access (`extensions.github`, private config file
  * only): the GitHub Apps bound to the bot (`apps`, the one place an App is
  * described), or a personal token's source, and which repositories apps may
- * read through the sidecar's read-only proxy (`github` routes, #186). The
+ * read through the switchboard's read-only proxy (`github` routes, #186). The
  * extension's operations use the Apps: sessions' tokens (`github_token`,
  * `teleclaude git-credential`), the proxy's reads, and people's sign-in
  * (`user-auth`). The config names files and sources, never a token or key;

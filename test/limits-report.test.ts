@@ -45,7 +45,7 @@ describe("the plugin's usage reading (#225, step 6)", () => {
     expect(limitsReport([], NOW, NOW - 1).limited).toBe(false);
   });
 
-  it("makes a request the sidecar takes", () => {
+  it("makes a request the switchboard takes", () => {
     const report = limitsReport(
       limitWindows([{ kind: "five_hour", percentUsed: 100, resetsAt: IN_TWO_HOURS }]),
       NOW,

@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { parseArgs } from "../wrapper/args.js";
+import { parseArgs } from "../runner/args.js";
 import { ConfigError, parseConfig } from "./config.js";
 import { parseRequest } from "./protocol.js";
 import { DEFAULT_RELAY_COMMAND, sshArgs } from "./share.js";
@@ -114,7 +114,7 @@ function fakeSsh(): ChildProcess & {
 }
 
 describe("connecting over ssh", () => {
-  it("says why when ssh gives up before the sidecar answers", async () => {
+  it("says why when ssh gives up before the switchboard answers", async () => {
     const child = fakeSsh();
     const spawned: (readonly string[])[] = [];
     const connecting = connectOverSsh({ destination: "zmij@box", command: "tc" }, "tcl", {
@@ -134,7 +134,7 @@ describe("connecting over ssh", () => {
     expect(spawned[0]?.at(-1)).toBe("tc relay tcl");
   });
 
-  it("names its user and host first, and is a connection once the sidecar agrees", async () => {
+  it("names its user and host first, and is a connection once the switchboard agrees", async () => {
     const child = fakeSsh();
     const connecting = connectOverSsh({ destination: "box", command: "tc" }, "tcl", {
       spawn: () => child,

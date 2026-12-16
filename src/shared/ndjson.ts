@@ -1,5 +1,5 @@
 /**
- * Newline-delimited JSON framing for the sidecar IPC protocol.
+ * Newline-delimited JSON framing for the switchboard IPC protocol.
  *
  * Each message is one JSON value followed by `\n`. The decoder accepts input in
  * arbitrary chunks and yields one value per complete line.

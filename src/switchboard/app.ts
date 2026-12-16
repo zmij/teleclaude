@@ -1,0 +1,6140 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import type { ExtensionButton } from "../extension-sdk/index.js";
+import type { AppsAction } from "../shared/apps.js";
+import { approveLabel } from "../shared/buttons.js";
+import {
+  type CodeCommandSpec,
+  type DialogEndReason,
+  type Invocation,
+  parseCodeButtonLabel,
+} from "../shared/code-commands.js";
+import {
+  type BotConfig,
+  botFileKey,
+  type CommandConfig,
+  configuredTargets,
+  DEFAULT_PEER_LIMITS,
+  DEFAULT_STRANGERS,
+  defaultConfigPath,
+  dmRoute,
+  dmSession,
+  ENVIRONMENT_SECTIONS,
+  isReservedCommand,
+  managedBotsPath,
+  type Secret,
+  type StrangersConfig,
+  strangerRules,
+} from "../shared/config.js";
+import {
+  FormatError,
+  type Formatted,
+  formatText,
+  isEntityError,
+  linkPreviewOptions,
+  stripHtml,
+  type TextFormat,
+  type TgEntity,
+} from "../shared/format.js";
+import { describeJoinSource } from "../shared/join-source.js";
+import { botPaths } from "../shared/paths.js";
+import type {
+  ButtonsOption,
+  DeliveryOption,
+  FormattingOption,
+  HealthReport,
+  OutgoingFile,
+  OwnMessageOutcome,
+  OwnMessageRef,
+  SenderAccess,
+  SendOutcome,
+  StatusResult,
+  TagDelivery,
+  TranscribeRequest,
+  TranscribeResult,
+} from "../shared/protocol.js";
+import {
+  type InfoResult,
+  MAX_HISTORY_MESSAGES,
+  type PollingStopReason,
+  RUNNER_COMMANDS,
+  type RunnerCommand,
+} from "../shared/protocol.js";
+import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
+import { restartSwitchboard } from "../shared/restart.js";
+import { FRONT_DESK_ROLE, rolesText } from "../shared/roles.js";
+import { routeNames } from "../shared/routes.js";
+import { factLines } from "../shared/session-facts.js";
+import { formatSettingsReport } from "../shared/settings.js";
+import { SPAWN_LIFETIMES, type SpawnSpec } from "../shared/spawn.js";
+import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
+import { byPriority, type TagWatch } from "../shared/tags.js";
+import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
+import { Logger } from "../shared/telemetry/logger.js";
+import { queryLogs } from "../shared/telemetry/query.js";
+import type { Span } from "../shared/telemetry/traces.js";
+import { findTopicWatch, type TopicWatchSessionEvent } from "../shared/topic-watch.js";
+import type { InstallDeps } from "../shared/transcription-env.js";
+import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
+import { applyGrant, handleAccessRequest } from "./access-requests.js";
+import { AdminService } from "./admin.js";
+import type { MemberEvent } from "./admin-store.js";
+import {
+  ALERT_CHECK_INTERVAL_MS,
+  ALERT_ERROR_THRESHOLD,
+  Alerts,
+  pollingStopDetail,
+} from "./alerts.js";
+import { appTokenKey } from "./app-tokens.js";
+import { AppsHttp } from "./apps-http.js";
+import { AppsService, type LinkDelivery } from "./apps-service.js";
+import { withAttribution } from "./attribution.js";
+import { BoostService } from "./boosts.js";
+import { CodeCommands } from "./code-commands.js";
+import { CommandTopics } from "./command-topics.js";
+import {
+  answerCommand,
+  HANDOFF_USAGE,
+  parseHandoffArgs,
+  parseSpawnArgs,
+  RECENT_FORWARD_MS,
+  ROLE_USAGE,
+} from "./commands.js";
+import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
+import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
+import { EventRouter } from "./event-router.js";
+import {
+  type BundledManifest,
+  bundledLoader,
+  bundledManifests,
+  EXTENSION_BUTTON_PREFIX,
+  ExtensionHost,
+  type ExtensionLoader,
+  extensionKeyboard,
+} from "./extensions.js";
+import { parseFanOut } from "./fan-out.js";
+import { GuardService } from "./guard.js";
+import { evaluateHealth } from "./health.js";
+import { checkInitData, webAppKey } from "./init-data.js";
+import { type InlineApp, InlineService } from "./inline.js";
+import { KeptBoard } from "./kept-board.js";
+import {
+  applyManagedAction,
+  handleBotsRequest,
+  handleManagedBotUpdate,
+  type ManagedBotsDeps,
+} from "./managed-bots.js";
+import { type MediaInfo, mediaOf, toDescription } from "./media.js";
+import { downloadMedia, sendMedia } from "./media-service.js";
+import { MembershipLearner } from "./membership.js";
+import { noticeSilent } from "./notices.js";
+import { OwnerTopic } from "./owner-topic.js";
+import { PeerGuard, type PeerVerdict, peerGuardNotice } from "./peers.js";
+import { PermissionRelay } from "./permission-relay.js";
+import { PollManager } from "./polls.js";
+import {
+  addressedCommand,
+  BOT_COMMANDS,
+  type IgnoreReason,
+  isEphemeral,
+  messageText,
+  originName,
+  REFUSAL,
+  type Route,
+  replyTarget,
+  route,
+  senderName,
+  type TgMessage,
+  type TgUser,
+} from "./routing.js";
+import { RuntimeSettings } from "./runtime-settings.js";
+import {
+  type AttributionOption,
+  type DraftRequest,
+  type ForwardRequest,
+  frontDeskLimitWarning,
+  type HistoryLookup,
+  type IncomingMessage,
+  NO_SESSION_REPLY,
+  type PreformattedOption,
+  type ReplyOption,
+  type SessionTopics,
+  type ShareDeps,
+  SwitchboardServer,
+} from "./server.js";
+import { StatusBoard } from "./status-message.js";
+import { StickerService } from "./stickers.js";
+import {
+  type AppButtonTarget,
+  dataDir,
+  KEEP_FOREVER,
+  type MessageStore,
+  type StoredButton,
+} from "./store.js";
+import { AccessRequests, StrangerGate } from "./strangers.js";
+import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
+import {
+  type CallbackPress,
+  callApiAs,
+  EPHEMERAL_REPLY_WINDOW_MS,
+  type EphemeralSend,
+  type InlineKeyboard,
+  type InlineSender,
+  type MenuCommand,
+  type PollingEnd,
+  type ReactionUpdate,
+  type TelegramPort,
+} from "./telegram.js";
+import { SwitchboardTelemetry } from "./telemetry.js";
+import { asTopicDelivery, matchTopic, TopicQueue } from "./topic-watch.js";
+import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.js";
+import { Transcription } from "./transcription.js";
+import { TypingIndicator } from "./typing.js";
+import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
+import { WebhookServer } from "./webhook-server.js";
+import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
+import { WidgetService } from "./widgets.js";
+
+/** How many of a group's latest joins `info` shows. */
+const RECENT_JOINS = 5;
+
+/** `info`'s lines for a group's latest joins: who, when, and how they came in. */
+export function recentJoins(events: readonly MemberEvent[]): string[] {
+  return events.flatMap((event) => {
+    if (event.source === undefined) {
+      return [];
+    }
+    const who =
+      event.user.username !== undefined
+        ? `@${event.user.username}`
+        : (event.user.name ?? `user ${event.user.id}`);
+    const when = new Date(event.at).toISOString().slice(0, 16).replace("T", " ");
+    return [`${who} (id ${event.user.id}), ${when} UTC: ${describeJoinSource(event.source)}`];
+  });
+}
+
+/** What someone without access is told when they press a button. */
+export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+/** What someone other than the owner is told when they press an owner-only button. */
+export const BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
+/** What a press on buttons already answered (sent with `once`) is told. */
+export const BUTTON_ALREADY_ANSWERED = "This was already answered.";
+
+/** The presser as the store and events keep them. */
+function pressUser(from: CallbackPress["from"]): { id: number; name?: string; username?: string } {
+  const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
+  return {
+    id: from.id,
+    ...(name !== "" && { name }),
+    ...(from.username !== undefined && { username: from.username }),
+  };
+}
+
+/**
+ * The thread to answer in: set only for topic messages (forum topics and
+ * private-chat threads), since Telegram rejects a thread id elsewhere.
+ */
+export function threadOf(message: TgMessage): number | undefined {
+  return message.is_topic_message ? message.message_thread_id : undefined;
+}
+
+/** A person's display name for a code command's call, when they have one. */
+function nameOf(user: TgUser): { name?: string } {
+  const name = senderName(user);
+  return name === undefined || name === "" ? {} : { name };
+}
+
+/** What linked runners add to the owner's menu (server.ts reports it). */
+export interface RunnerMenu {
+  /** A linked runner takes the harness commands ({@link RUNNER_COMMANDS}). */
+  offered: boolean;
+  /** The runner sessions' own commands and skills as `h_` commands (`runner-commands`). */
+  session: readonly RunnerCommand[];
+}
+
+/** Telegram's most commands in one menu. */
+export const MAX_MENU_COMMANDS = 100;
+
+/**
+ * What the owner's menu lists after its own commands (`base`): the runner's
+ * harness commands while one is linked, then the runner sessions' `h_`
+ * commands, never in place of a command of the same name. Telegram takes at
+ * most {@link MAX_MENU_COMMANDS}: what doesn't fit is cut from the end, so
+ * the `h_` commands go first, last ones first (in the order Claude Code
+ * lists them).
+ */
+export function runnerMenu(base: readonly MenuCommand[], runner: RunnerMenu): MenuCommand[] {
+  const taken = new Set(base.map(({ command }) => command));
+  const extra: MenuCommand[] = [];
+  const add = ({ command, description }: { command: string; description: string }) => {
+    if (!taken.has(command) && base.length + extra.length < MAX_MENU_COMMANDS) {
+      taken.add(command);
+      extra.push({ command, description });
+    }
+  };
+  if (runner.offered) {
+    RUNNER_COMMANDS.forEach(add);
+    runner.session.forEach(add);
+  }
+  return extra;
+}
+
+/**
+ * Command menus by target: everyone's private chats and groups list the
+ * commands anyone with access may use; the owner's private chat lists all,
+ * and the runner's harness commands while a runner that takes
+ * them is linked, with the runner sessions' `h_` commands ({@link runnerMenu};
+ * never in place of a command of the same name). Menus are only a display;
+ * every command is checked when it runs.
+ */
+async function publishMenus(
+  telegram: TelegramPort,
+  bot: BotConfig,
+  commands: ReadonlyMap<string, CommandConfig>,
+  log: (line: string) => void,
+  runner: RunnerMenu = { offered: false, session: [] },
+): Promise<void> {
+  // The bot's own commands (/start first), then teleclaude's. In groups,
+  // teleclaude's commands and configured ones marked so are ephemeral: only
+  // their sender and the bot see them, and the answer.
+  const sorted = [...commands].sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0));
+  // Commands only the owner may run go in the owner's own menu alone.
+  const configured = (inGroups: boolean, owner = false): MenuCommand[] =>
+    sorted
+      .filter(([, spec]) => owner || spec.ownerOnly !== true)
+      .map(([command, { description, ephemeral }]) => ({
+        command,
+        description,
+        ...(inGroups && ephemeral === true && { ephemeral: true }),
+      }));
+  const entries = Object.entries(BOT_COMMANDS);
+  const toMenu = (list: typeof entries, inGroups: boolean): MenuCommand[] =>
+    list.map(([command, { description }]) => ({
+      command,
+      description,
+      ...(inGroups && { ephemeral: true }),
+    }));
+  const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
+  const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
+  const harness = runnerMenu(ownerBase, runner);
+  const menus = [
+    {
+      commands: [...configured(false), ...toMenu(forEveryone, false)],
+      scope: { type: "all_private_chats" } as const,
+    },
+    {
+      commands: [...configured(true), ...toMenu(forEveryone, true)],
+      scope: { type: "all_group_chats" } as const,
+    },
+    // No owner yet in setup mode, so no owner's menu either.
+    ...(bot.setupMode
+      ? []
+      : [
+          {
+            commands: [...ownerBase, ...harness],
+            scope: { type: "chat", chat_id: bot.ownerId } as const,
+            trimmable: harness.length,
+          },
+        ]),
+  ];
+  for (const menu of menus) {
+    const { scope } = menu;
+    // Telegram can refuse a menu under 100 commands as too much (its whole
+    // size counts too): then the runner's entries are cut from the end, a
+    // quarter at a time, until it takes the menu.
+    let commands = menu.commands;
+    let trimmable = "trimmable" in menu ? menu.trimmable : 0;
+    for (;;) {
+      try {
+        await telegram.setCommands(commands, scope);
+        if (commands.length < menu.commands.length) {
+          log(
+            `menu: Telegram took ${commands.length} of the owner's ${menu.commands.length} commands; the last runner ones are left out`,
+          );
+        }
+        break;
+      } catch (error) {
+        const message = (error as Error).message;
+        if (/BOT_COMMANDS_TOO_MUCH/.test(message) && trimmable > 0) {
+          const cut = Math.max(1, Math.ceil(trimmable / 4));
+          trimmable -= cut;
+          commands = commands.slice(0, commands.length - cut);
+          continue;
+        }
+        log(`publishing the ${scope.type} command menu failed: ${message}`);
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * The bot's commands: the configured ones, then those the attached session's
+ * project adds (a project's command replaces a configured one of that name).
+ */
+export function mergeCommands(
+  configured: ReadonlyMap<string, CommandConfig>,
+  project: Record<string, CommandConfig>,
+  apps: ReadonlyMap<string, { description: string; app: string }> = new Map(),
+  extensions: readonly {
+    name: string;
+    extension: string;
+    description: string;
+    access?: "access" | "owner";
+  }[] = [],
+): ReadonlyMap<string, CommandConfig> {
+  // Extensions' and apps' commands never replace a configured or project command.
+  return new Map<string, CommandConfig>([
+    ...extensions.map(
+      (command) =>
+        [
+          command.name,
+          {
+            description: command.description,
+            extension: command.extension,
+            ...(command.access === "owner" && { ownerOnly: true }),
+          },
+        ] as const,
+    ),
+    ...apps,
+    ...configured,
+    ...Object.entries(project),
+  ]);
+}
+
+/** The reaction a collected (forwarded, not delivered) message gets. */
+export const COLLECTED_REACTION = "👀";
+/** The reaction a forwarded message gets once the session has read it through history. */
+export const READ_REACTION = "👌";
+/** The reaction a message delivered to the session gets: seen, being handled. */
+export const DELIVERED_REACTION = "👀";
+/** What that reaction turns into once the session answers in the chat. */
+export const ANSWERED_REACTION = "👌";
+
+/**
+ * A history request for what came after an instruction, made right after it,
+ * waits for the forwards Telegram sends after a comment (one by one, some
+ * 50-150 ms apart): until the chat has been quiet for `quietMs`, at most
+ * `maxMs` after the instruction.
+ */
+export interface ForwardBurst {
+  quietMs: number;
+  maxMs: number;
+}
+
+export const FORWARD_BURST: ForwardBurst = { quietMs: 700, maxMs: 5000 };
+
+/** How long a reaction event waits for its custom emoji to be looked up. */
+export const CUSTOM_EMOJI_WAIT_MS = 3000;
+
+/** The error a session gets when Telegram refuses a custom emoji reaction. */
+export const CUSTOM_REACTION_REFUSED =
+  "Telegram refused this custom emoji here: it must already be on the message or be allowed in the chat";
+
+/**
+ * Unaddressed group messages a watched tag may still deliver: not addressed
+ * to the bot, addressed by someone without access, or forwarded (as data).
+ */
+/** Telegram's service message about a forum topic: created, edited, closed or reopened. */
+function isTopicService(message: TgMessage): boolean {
+  return (
+    message.forum_topic_created !== undefined ||
+    message.forum_topic_edited !== undefined ||
+    message.forum_topic_closed !== undefined ||
+    message.forum_topic_reopened !== undefined
+  );
+}
+
+const TAG_DISPATCH_REASONS: ReadonlySet<IgnoreReason> = new Set<IgnoreReason>([
+  "not-addressed",
+  "not-allowed",
+  "forwarded",
+  // A peer bot's unaddressed message: its tags count, as data; the loop guards apply.
+  "peer-not-addressed",
+]);
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms).unref());
+
+/** How long the bot's administrator status in a chat is remembered. */
+export const ADMIN_STATUS_TTL_MS = 60_000;
+
+/** Margin under Telegram's 15 s window for replying to an ephemeral message. */
+const EPHEMERAL_REPLY_MARGIN_MS = 2_000;
+
+/** How long the switchboard waits before trying again to turn on topics in private chats. */
+const ENABLE_TOPICS_RETRY_MS = 10 * 60_000;
+
+/** How long a backlog of late messages in a chat must be quiet before it is summarised. */
+export const STALE_SETTLE_MS = 2_000;
+
+/** Messages arriving later than this are delivered with their age. */
+export const LATE_DELIVERY_MS = 60_000;
+
+/** What a chat is told when messages arrived too late to act on. */
+export function staleNotice(count: number): string {
+  return `I was offline; ${count} earlier message${count === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
+}
+
+/** Telegram's limit for a photo caption; a longer response text follows the picture. */
+export const PHOTO_CAPTION_CHARS = 1024;
+
+/**
+ * A t.me link that opens a topic: `t.me/c/<id>/<thread>` in a supergroup
+ * (its id without the -100 prefix), `t.me/<bot>/<thread>` in the bot's
+ * private chats (Bot API 10.5). None for basic groups, which have no topics.
+ */
+export function topicLink(
+  chatId: number,
+  threadId: number,
+  botUsername: string,
+): string | undefined {
+  if (chatId > 0) {
+    return `https://t.me/${botUsername}/${threadId}`;
+  }
+  const id = String(-chatId);
+  return id.startsWith("100") && id.length > 3
+    ? `https://t.me/c/${id.slice(3)}/${threadId}`
+    : undefined;
+}
+
+/** How often the switchboard deletes messages past their retention. */
+export const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+export interface SwitchboardDeps {
+  bot: BotConfig;
+  telegram: TelegramPort;
+  store: MessageStore;
+  socketPath: string;
+  idleTimeoutMs: number;
+  /** Called when the switchboard has been idle long enough to exit. */
+  onIdle: () => void;
+  /** Called when a session or ctl asks the switchboard to stop (`/teleclaude restart`). */
+  onShutdown?: (requestedBy: string, reason?: string) => void;
+  log: (line: string) => void;
+  /** Structured events (OpenTelemetry log records); without it they go to `log` as text. */
+  logger?: Logger;
+  /** Metrics and spans (main writes them to OTLP files; tests may leave it out). */
+  telemetry?: SwitchboardTelemetry;
+  /** How long "typing…" is shown without an answer; defaults to five minutes. */
+  typingTimeoutMs?: number;
+  /** How the managed transcription environment is installed (tests fake the programs). */
+  transcriptionInstall?: InstallDeps;
+  /** How long after-instruction history waits for forwards (tests shorten it). */
+  forwardBurst?: Partial<ForwardBurst>;
+  /** How often owner alerts re-check their conditions (tests shorten it). */
+  alertCheckIntervalMs?: number;
+  /** How long status-message updates are coalesced (ms); tests shorten it. */
+  statusDebounceMs?: number;
+  /** How long a backlog must be quiet before it is summarised (tests shorten it). */
+  staleSettleMs?: number;
+  /** How long admin actions wait for the owner's confirmation (tests use a short one). */
+  confirmTimeoutMs?: number;
+  /** Widget timing, for tests: when unanswered requests are answered, update spacing. */
+  widgetTiming?: { autoAnswerMs?: number; updateIntervalMs?: number; inertAfterMs?: number };
+  /** The running build (tests give one; otherwise read from the plugin folder). */
+  build?: BuildInfo;
+  /** The systemd scope the switchboard runs in, if the launcher gave it one. */
+  scope?: string;
+  /** The clock for health and uptime (tests fake it). */
+  now?: () => number;
+  /** Runs the transcriber, and the command it runs (tests fake both). */
+  transcribeRun?: CommandRunner;
+  transcribeCommand?: readonly string[];
+  /** Managed bots: the config file (managed-bots.yaml sits next to it); tests use a temp dir. */
+  configFile?: string;
+  /** Calls the Bot API as a managed bot, with its token (tests fake it). */
+  callAs?: (token: Secret, method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** Stops a bot's switchboard so it starts again with a new token (tests fake it). */
+  restartBot?: (canonicalName: string) => Promise<void>;
+  /** Loads extensions by name (tests load their own; default the bundled dist/extensions). */
+  loadExtension?: ExtensionLoader;
+  /** The bundled extensions' manifests (default: read from dist/extensions). */
+  bundledExtensions?: ReadonlyMap<string, BundledManifest>;
+  /** Where extensions keep their storage (tests use a temp dir; default the data dir). */
+  extensionDataDir?: string;
+  /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
+  appsDir?: string;
+  /** Where code commands keep their files (tests use a temp dir; default the data dir's commands/<bot>). */
+  commandsDir?: string;
+  /** Where files handed between sessions are kept (tests use a temp dir; default the data dir's hand-offs/<bot>). */
+  handOffsDir?: string;
+  /** The command SDK module handlers import (TELECLAUDE_SDK); main.ts finds it next to the bundle. */
+  commandSdkPath?: string;
+  /** How the shared socket checks its folder and peers (tests replace them). */
+  shareDeps?: ShareDeps;
+}
+
+export interface Switchboard {
+  server: SwitchboardServer;
+  transcription: Transcription;
+  stop(): Promise<void>;
+}
+
+/**
+ * Wires Telegram, the routing rules, the message store and the IPC server
+ * together. Every received message is stored; forwarded ones go to the
+ * attached session, and private messages from strangers are refused.
+ */
+export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboard> {
+  const { bot, store, log } = deps;
+  const now = deps.now ?? Date.now;
+  // In private chats with topics, messages that name no thread go to the topic
+  // the owner last wrote in (owner-topic.ts) in the owner's chat, else to the
+  // chat's General topic; the owner's chat also gets a Status topic for the
+  // pinned status board (dm-topics.ts).
+  const ownerTopic = new OwnerTopic(bot.ownerId, () =>
+    store.lastThreadFrom(bot.ownerId, bot.ownerId),
+  );
+  const dmTopics = new DmTopics({
+    ownerId: bot.ownerId,
+    disabled: bot.dmTopics === false,
+    topicsEnabled: async () => (await deps.telegram.describeBot()).topicsEnabled,
+    hasDmAccess: (userId) => {
+      const access = store.accessOf(userId, bot.ownerId);
+      return access === "owner" || access === "dm" || access === "both";
+    },
+    create: async (chatId, name) => {
+      const topic = (await deps.telegram.callApi("createForumTopic", {
+        chat_id: chatId,
+        name,
+      })) as { message_thread_id?: unknown } | undefined;
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    },
+    // Telegram clients hide a topic with no message in it, so every topic the
+    // switchboard creates gets a first message (#225).
+    intro: async (chatId, threadId, role, name) => {
+      const text = dmTopicIntro(role, name, chatId === bot.ownerId, server.attachedLabel);
+      const [messageId] = await deps.telegram.send(chatId, text, { threadId, silent: true });
+      if (role === "general" && chatId === bot.ownerId && messageId !== undefined) {
+        // Edited to name the new front desk when it moves (#225, step 5).
+        store.recordIntroMessage(chatId, messageId, text, threadId, now());
+        await deps.telegram.callApi("pinChatMessage", {
+          chat_id: chatId,
+          message_id: messageId,
+          disable_notification: true,
+        });
+      }
+    },
+    sessionName: (identity) => store.sessions.identity(identity)?.name,
+    store: store.dmTopics,
+    now,
+    log,
+  });
+  const dmThreads = new DmThreads(bot.ownerId, ownerTopic, dmTopics);
+  // Threaded DMs per session (#225, step 3): with a second session attached,
+  // the switchboard turns the bot's private-chat topics on (unless `dm-topics` is
+  // off), once; a failed try waits ENABLE_TOPICS_RETRY_MS.
+  let enableFailedAt: number | undefined;
+  const sessionTopics: SessionTopics = {
+    enable: async () => {
+      if (dmTopics.disabled) {
+        return false;
+      }
+      if (await dmTopics.threaded(bot.ownerId)) {
+        return true;
+      }
+      if (enableFailedAt !== undefined && now() - enableFailedAt < ENABLE_TOPICS_RETRY_MS) {
+        return false;
+      }
+      try {
+        await deps.telegram.callApi("setMySettings", { has_topics_enabled: true });
+      } catch (error) {
+        enableFailedAt = now();
+        log(`turning on topics in private chats failed: ${(error as Error).message}`);
+        return false;
+      }
+      enableFailedAt = undefined;
+      dmTopics.markEnabled();
+      log("several sessions attached: topics in private chats turned on");
+      return true;
+    },
+    ensure: (identity, name, adoptNamed) => dmTopics.sessionTopic(identity, name, adoptNamed),
+    known: (identity) => dmTopics.known(bot.ownerId, sessionRole(identity)),
+    identityOf: (threadId) => dmTopics.sessionOf(threadId),
+    status: () => dmTopics.thread(bot.ownerId, "status"),
+    adopt: (identity, threadId) => dmTopics.adopt(identity, threadId),
+    othersKnown: (identity) => dmTopics.hasOtherSession(identity),
+  };
+  const telegram = dmTopicPort(deps.telegram, dmThreads);
+  // Metrics and spans; tests that don't care get an in-memory one that writes nothing.
+  const telemetry = deps.telemetry ?? new SwitchboardTelemetry();
+  /** Spans of admin actions waiting for the owner's confirmation, by action id. */
+  const adminSpans = new Map<number, Span>();
+  /** Records a sent message in the audit trail, and counts it. */
+  const recordSent = (sent: Parameters<MessageStore["recordSent"]>[0]): void => {
+    store.recordSent(sent);
+    telemetry.sent(sent.by === "switchboard" ? "switchboard" : "session", sent.messageIds.length);
+  };
+  const events =
+    deps.logger ?? new Logger({ level: "debug", sinks: [(record) => log(record.body)] });
+  const startedAt = now();
+  const build = deps.build ?? readBuild();
+  // Event-loop delay for health: sampled continuously, p99 since the last health check.
+  const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+  loopDelay.enable();
+  const identity = await telegram.identify();
+  events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
+  // Groups the bot was added to while the switchboard was not running have no
+  // membership record; the first update from one asks Telegram.
+  const membership = new MembershipLearner({
+    lookup: (chatId) => telegram.describeGroup(chatId, identity.id),
+    membership: (chatId) => store.admin.membership(chatId),
+    setMembership: (m) => store.admin.setMembership(m),
+    report: (outcome) => {
+      if (outcome.kind === "learned") {
+        events.info("membership.learned", "learned the bot's membership of a group", {
+          chat_id: outcome.chatId,
+          status: outcome.status,
+        });
+      } else {
+        events.warn(
+          "membership.lookup_failed",
+          "looking up the bot's membership of a group failed",
+          {
+            chat_id: outcome.chatId,
+            error: outcome.error,
+          },
+        );
+      }
+    },
+    now,
+  });
+
+  // Stickers (#163): sticker files and the bot's sticker sets, for sessions (and code commands, #165).
+  const stickers = new StickerService({
+    telegram,
+    store: store.stickers,
+    botUsername: () => identity.username,
+    ownerId: bot.ownerId,
+    mediaFor: (chatId, messageId) => store.mediaFor(chatId, messageId),
+    defaultChat: () => bot.ownerId,
+    // Code commands' stickers and photos for inline answers (inline.sticker-stash: where they go).
+    stash: { store: store.stickerStash, via: () => bot.inline?.stickerStash ?? "owner" },
+  });
+
+  // Mini Apps (apps:), created with the webhook listener they are served on.
+  let apps: AppsService | undefined;
+  const commands = () =>
+    mergeCommands(
+      bot.commands,
+      server.attachedCommands,
+      apps?.commands(),
+      extensions.telegramCommands(),
+    );
+  // Menu updates run one at a time, so the last change wins.
+  let menus = Promise.resolve();
+  // A linked runner takes the harness commands, and its session's h_ commands:
+  // the owner's menu lists them (server.ts sets it).
+  let runnerCommands: RunnerMenu = { offered: false, session: [] };
+  const updateMenus = (): void => {
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log, runnerCommands));
+  };
+
+  // The owner's latest forwarded message, so `/allow` can follow a forward.
+  let recentForward: { message: TgMessage; at: number } | undefined;
+
+  // "typing…" in a chat from the moment a message goes to the session until
+  // the session answers there, or the time limit passes. A chat action the
+  // session asks for (chat_action) uses the same indicator: one status per
+  // chat and thread, the latest wins, and the bot's next message ends it.
+  const transcription = new Transcription(bot.transcribe, log, deps.transcriptionInstall);
+  const typing = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    {
+      ...(deps.typingTimeoutMs !== undefined && { timeoutMs: deps.typingTimeoutMs }),
+      log,
+    },
+  );
+
+  // "recording a voice message…" while a note is being transcribed.
+  const recording = new TypingIndicator(
+    (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
+    { log },
+  );
+  const transcriber = new Transcriber({
+    config: bot.transcribe,
+    state: () => transcription.state(),
+    download: (fileId, destination) => telegram.downloadFile(fileId, destination),
+    ...(deps.transcribeRun !== undefined && { run: deps.transcribeRun }),
+    ...(deps.transcribeCommand !== undefined && { command: deps.transcribeCommand }),
+    log,
+  });
+
+  /**
+   * The text of a stored voice or video note: the stored transcript when there
+   * is one (a failed attempt is retried only when asked), else a new run,
+   * with "recording…" shown in the chat meanwhile. Failed runs are stored too.
+   */
+  const transcribeNote = async (
+    chatId: number,
+    messageId: number,
+    retry: boolean,
+    threadId: number | undefined = store.threadOf(chatId, messageId),
+  ): Promise<TranscribeResult> => {
+    if (messageId === 0) {
+      // Ephemeral messages all have message id 0: there is no telling them apart.
+      throw new TranscribeError("an ephemeral message's voice note cannot be transcribed");
+    }
+    const media = store.mediaFor(chatId, messageId);
+    if (media === undefined) {
+      throw new TranscribeError(`message ${messageId} in chat ${chatId} has no stored media`);
+    }
+    const result = (text: string, stored: boolean): TranscribeResult => ({
+      chatId,
+      messageId,
+      kind: media.kind === "video_note" ? "video_note" : "voice",
+      ...(media.duration !== undefined && { duration: media.duration }),
+      text,
+      stored,
+    });
+    if (media.transcript?.ok === true) {
+      return result(media.transcript.text, true);
+    }
+    if (media.transcript?.ok === false && !retry) {
+      throw new TranscribeError(
+        `transcribing it failed before (${media.transcript.error}); ask again with retry to try once more`,
+      );
+    }
+    recording.start(
+      chatId,
+      threadId,
+      media.kind === "video_note" ? "record_video_note" : "record_voice",
+    );
+    const started = performance.now();
+    try {
+      const text = await telemetry.tracer.withSpan(
+        "transcribe",
+        { attributes: { chat_id: chatId, message_id: messageId, "media.kind": media.kind } },
+        () => transcriber.transcribe(media),
+      );
+      telemetry.transcription("ok", (performance.now() - started) / 1000);
+      store.saveTranscript(chatId, messageId, { ok: true, text });
+      return result(text, false);
+    } catch (error) {
+      if (error instanceof TranscribeError && error.ran) {
+        telemetry.transcription("failed", (performance.now() - started) / 1000);
+        store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
+      }
+      throw error;
+    } finally {
+      recording.stop(chatId, threadId);
+    }
+  };
+
+  /**
+   * A delivered voice note within the `auto` limit is transcribed before it
+   * goes to the session. Returns its media as the session should see it (with
+   * the transcript, or the failure).
+   */
+  const autoTranscribe = async (
+    chatId: number,
+    messageId: number,
+    threadId: number | undefined,
+    media: MediaInfo,
+  ): Promise<MediaInfo> => {
+    const auto = bot.transcribe?.autoMaxMs;
+    if (auto === undefined || !transcriber.accepts(media, auto)) {
+      return media;
+    }
+    try {
+      await transcribeNote(chatId, messageId, false, threadId);
+    } catch (error) {
+      log(`transcribing a delivered note failed: ${(error as Error).message}`);
+    }
+    return store.mediaFor(chatId, messageId) ?? media;
+  };
+
+  /** What the session sees of a delivered message's media, with whether it can be transcribed. */
+  const describeDelivered = (media: MediaInfo) => {
+    const summary = toDescription(media);
+    return media.transcript === undefined && transcriber.accepts(media)
+      ? { ...summary, transcribable: true }
+      : summary;
+  };
+
+  /**
+   * Who sends on behalf of the attached session, for the audit trail and
+   * history: the session, after the helper that wrote it (`via`), if any.
+   */
+  const sessionBy = (via?: string): string => {
+    const session = `session ${server.requesterLabel ?? "(unknown)"}`;
+    return via === undefined ? session : `${via}, ${session}`;
+  };
+
+  /** How app buttons go out in a chat, when apps are set up (AppsService.appButton). */
+  const appButtonsIn = (chatId: number): ((appId: string) => AppButtonTarget) | undefined => {
+    const service = apps;
+    return service === undefined ? undefined : (appId) => service.appButton(appId, chatId);
+  };
+
+  /**
+   * Runs a send with buttons under its message, when there are any: stores
+   * them first (Telegram only sees their ids), ties them to the last message
+   * sent, and forgets them when the send fails.
+   */
+  const withButtons = async (
+    chatId: number,
+    options: ButtonsOption | undefined,
+    ephemeral: boolean,
+    send: (keyboard: InlineKeyboard | undefined) => Promise<number[]>,
+  ): Promise<number[]> => {
+    if (options?.buttons === undefined) {
+      return send(undefined);
+    }
+    const { keyboard, ids } = store.createButtons(
+      chatId,
+      options.buttons,
+      options.once === true,
+      Date.now(),
+      options.who,
+      appButtonsIn(chatId),
+    );
+    let messageIds: number[];
+    try {
+      messageIds = await send(keyboard);
+    } catch (error) {
+      store.discardButtons(ids);
+      throw error;
+    }
+    const last = messageIds.at(-1);
+    if (last === undefined) {
+      store.discardButtons(ids);
+    } else {
+      store.attachButtons(ids, last, ephemeral);
+    }
+    return messageIds;
+  };
+
+  /** Sends a text and records it in the audit trail; returns the sent message ids. */
+  const sendText = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    by: string,
+    extras?: ButtonsOption & DeliveryOption & ReplyOption,
+  ): Promise<number[]> => {
+    threadId = await dmThreads.resolve(chatId, threadId);
+    const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
+      telegram.send(chatId, text, {
+        threadId,
+        replyMarkup: keyboard,
+        silent: extras?.silent,
+        replyTo: extras?.replyTo,
+      }),
+    );
+    recordSent({ chatId, threadId, messageIds, text, by });
+    return messageIds;
+  };
+
+  // Whether the bot is an administrator in a chat (it may then send ephemeral
+  // messages at any time), remembered for a minute.
+  // my_chat_member updates refresh it.
+  const adminStatus = new Map<number, { admin: boolean; at: number }>();
+  /** Whether the bot is an administrator in a chat; undefined when Telegram can't say. */
+  const adminOrUnknown = async (chatId: number): Promise<boolean | undefined> => {
+    const known = adminStatus.get(chatId);
+    if (known !== undefined && Date.now() - known.at < ADMIN_STATUS_TTL_MS) {
+      return known.admin;
+    }
+    try {
+      const status = await telegram.memberStatus(chatId, identity.id);
+      const admin = status === "administrator" || status === "creator";
+      adminStatus.set(chatId, { admin, at: Date.now() });
+      return admin;
+    } catch (error) {
+      log(`checking the bot's status in chat ${chatId} failed: ${(error as Error).message}`);
+      return undefined;
+    }
+  };
+  const isAdmin = async (chatId: number): Promise<boolean> => {
+    const admin = await adminOrUnknown(chatId);
+    if (admin === undefined) {
+      adminStatus.set(chatId, { admin: false, at: Date.now() });
+    }
+    return admin ?? false;
+  };
+
+  /**
+   * How an ephemeral send can go: as an ephemeral reply (within Telegram's
+   * 15 s of the message it answers), as a plain ephemeral message (the bot is
+   * an administrator), or not at all (the reason why).
+   */
+  const planEphemeral = async (
+    chatId: number,
+    target: { toUserId: number; replyToEphemeral?: number | undefined },
+  ): Promise<{ ephemeral: EphemeralSend } | { fallback: string }> => {
+    if (chatId > 0) {
+      return { fallback: "a private chat is private already: sent there as an ordinary message" };
+    }
+    const receivedAt =
+      target.replyToEphemeral === undefined
+        ? undefined
+        : store.ephemeralReceivedAt(chatId, target.replyToEphemeral);
+    if (
+      receivedAt !== undefined &&
+      Date.now() - receivedAt < EPHEMERAL_REPLY_WINDOW_MS - EPHEMERAL_REPLY_MARGIN_MS
+    ) {
+      return { ephemeral: { receiverId: target.toUserId, replyTo: target.replyToEphemeral } };
+    }
+    if (await isAdmin(chatId)) {
+      return { ephemeral: { receiverId: target.toUserId } };
+    }
+    return {
+      fallback:
+        "the bot is not an administrator in this chat, and Telegram allows an ephemeral answer " +
+        "only within 15 seconds of the message it answers: sent publicly instead",
+    };
+  };
+
+  /**
+   * Sends a text ephemerally when Telegram allows it, else publicly with the
+   * reason in `fallback` (the maintainer's choice: a public answer rather
+   * than none).
+   */
+  const sendEphemeralText = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    target: { toUserId: number; replyToEphemeral?: number | undefined },
+    by: string,
+    extras?: ButtonsOption & DeliveryOption,
+  ): Promise<SendOutcome> => {
+    const plan = await planEphemeral(chatId, target);
+    let fallback = "fallback" in plan ? plan.fallback : undefined;
+    if ("ephemeral" in plan) {
+      try {
+        const ephemeralIds = await withButtons(chatId, extras, true, (keyboard) =>
+          telegram.send(chatId, text, {
+            threadId,
+            ephemeral: plan.ephemeral,
+            replyMarkup: keyboard,
+            silent: extras?.silent,
+          }),
+        );
+        recordSent({
+          chatId,
+          threadId,
+          messageIds: ephemeralIds,
+          text,
+          by,
+          ephemeralTo: target.toUserId,
+        });
+        return { messageIds: [], ephemeralIds };
+      } catch (error) {
+        fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+      }
+    }
+    const messageIds = await sendText(chatId, text, threadId, by, extras);
+    return { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+  };
+
+  /** Formats a text as asked; plain, with the reason, when the formatting is not valid. */
+  const formatFor = (
+    text: string,
+    format: TextFormat | undefined,
+  ): { formatted: Formatted; fallback?: string } => {
+    try {
+      const formatted = formatText(text, format);
+      if (formatted.dropped !== undefined && formatted.dropped.length > 0) {
+        return {
+          formatted: { text: formatted.text, entities: formatted.entities },
+          fallback: `left out what Telegram does not support (${formatted.dropped.join(", ")}), keeping its text; the rest is formatted`,
+        };
+      }
+      return { formatted };
+    } catch (error) {
+      if (error instanceof FormatError) {
+        // Never show raw markup: broken HTML loses its tags, not its words.
+        const plain = format === "html" ? stripHtml(text) : text;
+        return {
+          formatted: { text: plain, entities: [] },
+          fallback: `the ${format} formatting is not valid (${error.message}): sent without formatting`,
+        };
+      }
+      throw error;
+    }
+  };
+
+  /** Runs a call with entities, and again without them when Telegram refuses them. */
+  const withEntities = async <T>(
+    entities: readonly TgEntity[],
+    run: (entities: TgEntity[] | undefined) => Promise<T>,
+    onFallback: (reason: string) => void,
+  ): Promise<T> => {
+    if (entities.length === 0) {
+      return run(undefined);
+    }
+    try {
+      return await run([...entities]);
+    } catch (error) {
+      if (!isEntityError(error)) {
+        throw error;
+      }
+      onFallback(
+        `Telegram refused the formatting (${(error as Error).message}): sent as plain text`,
+      );
+      return run(undefined);
+    }
+  };
+
+  /**
+   * A session's text: formatted and with a link preview as asked, with
+   * buttons, ephemeral to one user when asked and allowed (else public, with
+   * the reason), and pinned when asked.
+   */
+  const sendStyled = async (
+    chatId: number,
+    text: string,
+    threadId: number | undefined,
+    by: string,
+    extras:
+      | (ButtonsOption &
+          FormattingOption &
+          DeliveryOption &
+          ReplyOption &
+          AttributionOption &
+          PreformattedOption)
+      | undefined,
+    target?: { toUserId: number; replyToEphemeral?: number | undefined },
+  ): Promise<SendOutcome> => {
+    // Text already parsed (a collected reply) goes as it is.
+    const plain =
+      extras?.formatted !== undefined
+        ? { formatted: extras.formatted }
+        : formatFor(text, extras?.format);
+    // A session's post outside its own place starts with who wrote it (docs/design/fan-out.md).
+    const styled = { ...plain, formatted: withAttribution(plain.formatted, extras?.attribution) };
+    let formatFallback = styled.fallback;
+    const replyFallbacks: string[] = [];
+    let replyLinked = true;
+    const linkPreview = linkPreviewOptions(extras?.linkPreview);
+    const sendWith = (ephemeral: EphemeralSend | undefined): Promise<number[]> =>
+      withButtons(chatId, extras, ephemeral !== undefined, (keyboard) =>
+        withEntities(
+          styled.formatted.entities,
+          (entities) =>
+            telegram.send(chatId, styled.formatted.text, {
+              threadId,
+              ephemeral,
+              replyMarkup: keyboard,
+              entities,
+              linkPreview,
+              silent: extras?.silent,
+              ...(ephemeral === undefined &&
+                extras?.replyTo !== undefined && {
+                  replyTo: extras.replyTo,
+                  ...(extras.quote !== undefined && { quote: extras.quote }),
+                  onReplyFallback: (reason: string, linked: boolean) => {
+                    replyFallbacks.push(reason);
+                    replyLinked &&= linked;
+                  },
+                }),
+            }),
+          (reason) => {
+            formatFallback = reason;
+          },
+        ),
+      );
+    let outcome: SendOutcome | undefined;
+    let fallback: string | undefined;
+    if (target !== undefined) {
+      const plan = await planEphemeral(chatId, target);
+      if ("ephemeral" in plan) {
+        try {
+          const ephemeralIds = await sendWith(plan.ephemeral);
+          recordSent({
+            chatId,
+            threadId,
+            messageIds: ephemeralIds,
+            text: styled.formatted.text,
+            by,
+            ephemeralTo: target.toUserId,
+          });
+          outcome = { messageIds: [], ephemeralIds };
+        } catch (error) {
+          fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+        }
+      } else {
+        fallback = plan.fallback;
+      }
+    }
+    if (outcome === undefined) {
+      const messageIds = await sendWith(undefined);
+      recordSent({ chatId, threadId, messageIds, text: styled.formatted.text, by });
+      outcome = { messageIds, ...(fallback !== undefined && chatId < 0 && { fallback }) };
+      if (extras?.replyTo !== undefined) {
+        // A quote refused still leaves the reply; a gone message leaves none.
+        if (replyLinked) {
+          outcome.repliedTo = extras.replyTo;
+        }
+        if (replyFallbacks.length > 0) {
+          outcome.replyFallback = replyFallbacks.join("; ");
+        }
+      }
+    }
+    if (formatFallback !== undefined) {
+      outcome.formatFallback = formatFallback;
+    }
+    if (extras?.pin === true) {
+      const first = outcome.messageIds[0];
+      if (first === undefined) {
+        outcome.pinFailed = "an ephemeral message cannot be pinned";
+      } else {
+        try {
+          await telegram.callApi("pinChatMessage", {
+            chat_id: chatId,
+            message_id: first,
+            disable_notification: true,
+          });
+          outcome.pinned = true;
+          ownPin(chatId, first);
+        } catch (error) {
+          outcome.pinFailed = (error as Error).message;
+        }
+      }
+    }
+    return outcome;
+  };
+
+  /** One of the bot's own messages in a chat, or an error saying it is not one. */
+  const ownOrFail = (chatId: number, ref: OwnMessageRef) => {
+    const key =
+      ref.messageId !== undefined
+        ? { messageId: ref.messageId }
+        : { ephemeralId: ref.ephemeralId as number };
+    const own = store.ownMessage(chatId, key);
+    const name = ref.messageId !== undefined ? `#${ref.messageId}` : `#e${ref.ephemeralId}`;
+    if (own === undefined) {
+      throw new Error(
+        `${name} is not a message this bot sent in chat ${chatId}: only the bot's own messages can be changed`,
+      );
+    }
+    if (own.deleted) {
+      throw new Error(`${name} was deleted`);
+    }
+    return { own, name };
+  };
+
+  /**
+   * Forwards (or copies) messages with Telegram's batch methods and records
+   * what was sent in the audit trail, described from the stored originals.
+   */
+  /**
+   * A draft of the session's working text in a private chat: ephemeral (about
+   * 30 s unless refreshed), replaced by the session's next message there.
+   * Nothing is stored: the reply that follows is the record.
+   */
+  const showDraft = async (request: DraftRequest): Promise<void> => {
+    // Markdown never fails to parse (stray markers stay as they are), so a
+    // half-written answer renders as far as it goes.
+    const formatted =
+      request.markdown === true
+        ? formatText(request.text, "markdown")
+        : { text: request.text, entities: [] };
+    await telegram.callApi("sendMessageDraft", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      text: formatted.text,
+      ...(formatted.entities.length > 0 && { entities: formatted.entities }),
+      ...(request.threadId !== undefined && { message_thread_id: request.threadId }),
+      ...(request.canStop === true && { can_stop: true }),
+    });
+    events.debug("draft.sent", "a draft of the session's working text", {
+      chat_id: request.chatId,
+      draft_id: request.draftId,
+      length: request.text.length,
+    });
+  };
+
+  const forwardMessages = async (request: ForwardRequest): Promise<number[]> => {
+    const result = await telegram.callApi(request.copy ? "copyMessages" : "forwardMessages", {
+      chat_id: request.chatId,
+      from_chat_id: request.fromChatId,
+      message_ids: request.messageIds,
+      ...(request.threadId !== undefined && { message_thread_id: request.threadId }),
+      ...(request.silent && { disable_notification: true }),
+      ...(request.protect && { protect_content: true }),
+    });
+    const messageIds = Array.isArray(result)
+      ? result
+          .map((entry) => (entry as { message_id?: unknown }).message_id)
+          .filter((value): value is number => typeof value === "number")
+      : [];
+    const originals = store.history({
+      chatId: request.fromChatId,
+      range: { kind: "list", ids: request.messageIds },
+      limit: request.messageIds.length,
+    }).messages;
+    const first = originals.find((message) => message.text !== undefined)?.text;
+    const label = request.copy ? "copied" : "forwarded";
+    const count = request.messageIds.length;
+    const head =
+      `[${label} ${count} message${count === 1 ? "" : "s"} from chat ${request.fromChatId}: ` +
+      `${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    recordSent({
+      chatId: request.chatId,
+      threadId: request.threadId,
+      messageIds,
+      text: first === undefined ? head : `${head} ${first}`,
+      by: sessionBy(),
+    });
+    await answered(request.chatId);
+    return messageIds;
+  };
+
+  /** Edits one of the bot's own messages: its text or caption, and its buttons. */
+  const editOwn = async (
+    chatId: number,
+    request: OwnMessageRef & {
+      text?: string;
+      caption?: string;
+      removeButtons?: boolean;
+      format?: TextFormat;
+      linkPreview?: FormattingOption["linkPreview"];
+    } & ButtonsOption &
+      AttributionOption &
+      PreformattedOption,
+  ): Promise<OwnMessageOutcome> => {
+    const { own, name } = ownOrFail(chatId, request);
+    const ephemeral = own.ephemeralId !== undefined;
+    const target = ephemeral
+      ? {
+          chat_id: chatId,
+          receiver_user_id: own.receiverId,
+          ephemeral_message_id: own.ephemeralId,
+        }
+      : { chat_id: chatId, message_id: own.messageId };
+    const source = request.text ?? request.caption;
+    const formatted =
+      request.formatted !== undefined
+        ? { formatted: request.formatted }
+        : source === undefined
+          ? undefined
+          : formatFor(source, request.format);
+    // An attributed post keeps its attribution line through an edit.
+    const styled =
+      formatted === undefined
+        ? undefined
+        : { ...formatted, formatted: withAttribution(formatted.formatted, request.attribution) };
+    let formatFallback = styled?.fallback;
+    if (request.text !== undefined && (styled?.formatted.text.length ?? 0) > 4096) {
+      throw new Error("the new text is longer than one Telegram message (4096 characters)");
+    }
+    let created: { keyboard: InlineKeyboard; ids: number[] } | undefined;
+    if (request.buttons !== undefined) {
+      created = store.createButtons(
+        chatId,
+        request.buttons,
+        false,
+        Date.now(),
+        request.who,
+        appButtonsIn(chatId),
+      );
+    }
+    const markup =
+      created !== undefined
+        ? { reply_markup: created.keyboard }
+        : request.removeButtons === true
+          ? { reply_markup: { inline_keyboard: [] } }
+          : {};
+    const preview = linkPreviewOptions(request.linkPreview);
+    const method = (kind: "Text" | "Caption" | "ReplyMarkup"): string =>
+      ephemeral ? `editEphemeralMessage${kind}` : `editMessage${kind}`;
+    try {
+      await withEntities(
+        styled?.formatted.entities ?? [],
+        async (entities) => {
+          try {
+            if (request.text !== undefined) {
+              await telegram.callApi(method("Text"), {
+                ...target,
+                text: styled?.formatted.text,
+                ...(entities !== undefined && { entities }),
+                ...(preview !== undefined && { link_preview_options: preview }),
+                ...markup,
+              });
+            } else if (request.caption !== undefined) {
+              await telegram.callApi(method("Caption"), {
+                ...target,
+                caption: styled?.formatted.text,
+                ...(entities !== undefined && { caption_entities: entities }),
+                ...markup,
+              });
+            } else {
+              await telegram.callApi(method("ReplyMarkup"), {
+                ...target,
+                ...(created !== undefined
+                  ? { reply_markup: created.keyboard }
+                  : { reply_markup: { inline_keyboard: [] } }),
+              });
+            }
+          } catch (error) {
+            // Telegram refuses an edit that changes nothing; that is no failure.
+            if (!/message is not modified/i.test((error as Error).message)) {
+              throw error;
+            }
+          }
+        },
+        (reason) => {
+          formatFallback = reason;
+        },
+      );
+    } catch (error) {
+      if (created !== undefined) {
+        store.discardButtons(created.ids);
+      }
+      throw error;
+    }
+    const messageKey = ephemeral ? (own.ephemeralId as number) : own.messageId;
+    if (created !== undefined || request.removeButtons === true) {
+      store.markButtonsRemoved(chatId, messageKey, ephemeral);
+    }
+    if (created !== undefined) {
+      store.attachButtons(created.ids, messageKey, ephemeral);
+    }
+    store.recordEdit(own, styled?.formatted.text, sessionBy());
+    const changed = [
+      request.text !== undefined && "text",
+      request.caption !== undefined && "caption",
+      created !== undefined && "buttons",
+      request.removeButtons === true && "buttons removed",
+    ].filter(Boolean);
+    return {
+      summary: `edited ${name} (${changed.join(", ")})`,
+      ...(formatFallback !== undefined && { formatFallback }),
+    };
+  };
+
+  /** Deletes some of the bot's own messages; the store keeps their text. */
+  const deleteOwn = async (
+    chatId: number,
+    request: { messageIds?: number[]; ephemeralId?: number },
+  ): Promise<OwnMessageOutcome> => {
+    if (request.ephemeralId !== undefined) {
+      const { own, name } = ownOrFail(chatId, { ephemeralId: request.ephemeralId });
+      await telegram.callApi("deleteEphemeralMessage", {
+        chat_id: chatId,
+        receiver_user_id: own.receiverId,
+        ephemeral_message_id: own.ephemeralId,
+      });
+      store.markDeleted([own.row]);
+      return { summary: `deleted ${name}` };
+    }
+    const ids = request.messageIds ?? [];
+    const owns = ids.map((messageId) => ownOrFail(chatId, { messageId }).own);
+    if (bot.confirm === "always") {
+      // The owner asked to confirm everything: the admin delete waits for their OK.
+      const outcome = await admin.request(
+        chatId,
+        { kind: "delete-messages", messageIds: ids },
+        sessionBy(),
+      );
+      return { summary: outcome.summary };
+    }
+    await telegram.callApi("deleteMessages", { chat_id: chatId, message_ids: ids });
+    store.markDeleted(owns.map((own) => own.row));
+    return { summary: `deleted ${ids.map((id) => `#${id}`).join(", ")}` };
+  };
+
+  /**
+   * The switchboard's own answer to a message: ephemeral when the message was
+   * (it arrived just now, well within Telegram's 15 s), else in the chat.
+   */
+  const answerIn = async (message: TgMessage, text: string): Promise<void> => {
+    if (isEphemeral(message) && message.from !== undefined) {
+      await sendEphemeralText(
+        message.chat.id,
+        text,
+        threadOf(message),
+        { toUserId: message.from.id, replyToEphemeral: message.ephemeral_message_id },
+        "switchboard",
+      );
+      return;
+    }
+    await sendText(message.chat.id, text, threadOf(message), "switchboard");
+  };
+
+  // Telegram's file ids for configured pictures, by path, size and change
+  // time: each picture is uploaded once, then resent by id.
+  const photoIds = new Map<string, string>();
+
+  /** Sends a configured picture, by its cached file id when there is one. */
+  const sendConfiguredPhoto = async (
+    chatId: number,
+    file: string,
+    key: string,
+    options: {
+      caption?: string | undefined;
+      threadId?: number | undefined;
+      ephemeral?: EphemeralSend | undefined;
+    },
+  ): Promise<number> => {
+    const cached = photoIds.get(key);
+    if (cached !== undefined) {
+      try {
+        return (await telegram.sendPhotoFile(chatId, { fileId: cached }, options)).messageId;
+      } catch (error) {
+        // An old or foreign file id: upload the file again.
+        log(`resending a cached picture failed (${(error as Error).message}); uploading it again`);
+        photoIds.delete(key);
+      }
+    }
+    const sent = await telegram.sendPhotoFile(chatId, { path: file }, options);
+    if (sent.fileId !== undefined) {
+      photoIds.set(key, sent.fileId);
+    }
+    return sent.messageId;
+  };
+
+  /**
+   * A configured response: its text, or its picture with the text as the
+   * caption when that fits (else the text follows). A picture that cannot be
+   * read leaves the text alone, logged; an ephemeral command gets the answer
+   * ephemerally, like text answers.
+   */
+  const answerResponse = async (
+    message: TgMessage,
+    response: { text?: string | undefined; photo?: string | undefined },
+  ): Promise<void> => {
+    const { text, photo } = response;
+    if (photo === undefined) {
+      if (text !== undefined) {
+        await answerIn(message, text);
+      }
+      return;
+    }
+    let key: string;
+    try {
+      const info = await stat(photo);
+      if (!info.isFile()) {
+        throw new Error("not a file");
+      }
+      key = `${photo}:${info.size}:${info.mtimeMs}`;
+    } catch (error) {
+      log(
+        `the picture of a configured response is unavailable (${photo}: ${(error as Error).message}); answering with the text alone`,
+      );
+      if (text !== undefined) {
+        await answerIn(message, text);
+      }
+      return;
+    }
+    const chatId = message.chat.id;
+    const threadId = threadOf(message);
+    const caption = text !== undefined && text.length <= PHOTO_CAPTION_CHARS ? text : undefined;
+    let ephemeral: EphemeralSend | undefined;
+    let ephemeralTo: number | undefined;
+    if (isEphemeral(message) && message.from !== undefined) {
+      const plan = await planEphemeral(chatId, {
+        toUserId: message.from.id,
+        replyToEphemeral: message.ephemeral_message_id,
+      });
+      if ("ephemeral" in plan) {
+        ephemeral = plan.ephemeral;
+        ephemeralTo = message.from.id;
+      } else {
+        log(`answering an ephemeral command publicly: ${plan.fallback}`);
+      }
+    }
+    const describe = `[photo ${path.basename(photo)}]${caption !== undefined ? ` ${caption}` : ""}`;
+    let sent: number;
+    try {
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId, ephemeral });
+    } catch (error) {
+      if (ephemeral === undefined) {
+        log(`sending the picture of a configured response failed: ${(error as Error).message}`);
+        if (text !== undefined) {
+          await sendText(chatId, text, threadId, "switchboard");
+        }
+        return;
+      }
+      log(
+        `Telegram refused an ephemeral picture (${(error as Error).message}); sending it publicly`,
+      );
+      ephemeral = undefined;
+      ephemeralTo = undefined;
+      sent = await sendConfiguredPhoto(chatId, photo, key, { caption, threadId });
+    }
+    recordSent({
+      chatId,
+      threadId,
+      messageIds: [sent],
+      text: describe,
+      by: "switchboard",
+      ...(ephemeralTo !== undefined && { ephemeralTo }),
+    });
+    if (text !== undefined && caption === undefined) {
+      await answerIn(message, text);
+    }
+  };
+
+  /**
+   * Sets (or clears) the bot's reaction on a message and records it. `auto`
+   * reactions are teleclaude's own: failures are logged, never thrown.
+   */
+  const setReaction = async (
+    chatId: number,
+    messageId: number,
+    reaction: string | undefined,
+    auto: boolean,
+  ): Promise<void> => {
+    try {
+      await telegram.react(chatId, messageId, reaction);
+      store.setBotReaction(chatId, messageId, reaction, auto);
+    } catch (error) {
+      if (!auto) {
+        if (
+          reaction !== undefined &&
+          customEmojiIdOf(reaction) !== undefined &&
+          /REACTION_INVALID/.test((error as Error).message)
+        ) {
+          throw new Error(CUSTOM_REACTION_REFUSED);
+        }
+        throw error;
+      }
+      log(`setting a reaction in chat ${chatId} failed: ${(error as Error).message}`);
+    }
+  };
+
+  // Custom emoji lookups in flight, so each id is asked for once at a time.
+  const lookups = new Map<string, Promise<void>>();
+  /** Looks up the custom emoji in these reactions that the store does not know yet. */
+  const lookUpCustomEmoji = (reactions: readonly string[]): Promise<void> => {
+    const ids = [
+      ...new Set(reactions.map(customEmojiIdOf).filter((id): id is string => id !== undefined)),
+    ];
+    const known = store.customEmoji(ids);
+    const pending: Promise<void>[] = [];
+    const missing: string[] = [];
+    for (const id of ids) {
+      const inFlight = lookups.get(id);
+      if (inFlight !== undefined) {
+        pending.push(inFlight);
+      } else if (!known.has(id)) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      const lookup = telegram
+        .describeCustomEmoji(missing)
+        .then((entries) => store.saveCustomEmoji(entries))
+        .catch((error: unknown) => {
+          log(`looking up ${missing.length} custom emoji failed: ${(error as Error).message}`);
+        })
+        .finally(() => {
+          for (const id of missing) {
+            lookups.delete(id);
+          }
+        });
+      for (const id of missing) {
+        lookups.set(id, lookup);
+      }
+      pending.push(lookup);
+    }
+    return Promise.all(pending).then(() => undefined);
+  };
+
+  /**
+   * The session answered in a chat: "typing…" ends, and its instructions
+   * there that still carry teleclaude's 👀 get 👌 (a reaction the session set
+   * itself is left alone).
+   */
+  const answered = async (chatId: number): Promise<void> => {
+    typing.stop(chatId);
+    for (const messageId of store.autoReacted(chatId, DELIVERED_REACTION)) {
+      await setReaction(chatId, messageId, ANSWERED_REACTION, true);
+    }
+  };
+
+  /**
+   * `/frontdesk` offers to carry the old front desk's watches over: the
+   * button's callback (`fd:<n>`) names one of these, kept in memory (a
+   * restart forgets them, and the button then says so).
+   */
+  const frontDeskOffers = new Map<number, { from: string; to: string; name: string }>();
+  let nextFrontDeskOffer = 1;
+
+  /**
+   * `/frontdesk` (#225, step 5), the owner's, in a session's own topic of
+   * their private chat: makes that session the front desk. Handled here, it
+   * never reaches a session.
+   */
+  const frontDeskCommand = async (message: TgMessage): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      const front = server.attachedLabel;
+      await answerIn(
+        message,
+        `Send /frontdesk in a session's own topic to make that session the front desk.${front === undefined ? "" : ` The front desk is ${front}.`}`,
+      );
+      return;
+    }
+    const choice = await server.makeFrontDesk(identity);
+    if (choice.status === "not-attached") {
+      await answerIn(message, `${choice.name} is not attached; the front desk stays where it is.`);
+      return;
+    }
+    const given = choice.roleAdded === true ? " It was given the front-desk role." : "";
+    if (choice.status === "already") {
+      await answerIn(
+        message,
+        choice.roleAdded === true
+          ? `${choice.name} is the front desk now.${given}${frontDeskLimitWarning(choice.name, choice.limited)}`
+          : `${choice.name} is the front desk already.${frontDeskLimitWarning(choice.name, choice.limited)}`,
+      );
+      return;
+    }
+    const previous = choice.previous;
+    const text = `${choice.name} is the front desk now.${given}${previous === undefined ? "" : ` ${previous.name} keeps its topic, its conversations and its watches.`}${frontDeskLimitWarning(choice.name, choice.limited)}`;
+    if (previous === undefined || previous.watches === 0) {
+      await answerIn(message, text);
+      return;
+    }
+    const offer = nextFrontDeskOffer++;
+    frontDeskOffers.set(offer, {
+      from: previous.sessionId,
+      to: choice.sessionId,
+      name: previous.name,
+    });
+    while (frontDeskOffers.size > 16) {
+      const oldest = frontDeskOffers.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      frontDeskOffers.delete(oldest);
+    }
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            {
+              text: `Carry over ${previous.name}'s watches (${previous.watches})`,
+              callback_data: `fd:${offer}`,
+            },
+          ],
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "switchboard" });
+  };
+
+  /**
+   * `/role`, `/role add|remove|lead <role>` (docs/design/roles.md), the
+   * owner's, in a session's own topic of their private chat: shows or changes
+   * that session's roles. `/role lead front-desk` is `/frontdesk`. Handled
+   * here, it never reaches a session.
+   */
+  const roleCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      await answerIn(message, ROLE_USAGE);
+      return;
+    }
+    const words = args
+      .trim()
+      .split(/\s+/)
+      .filter((word) => word !== "");
+    const [op, role, ...rest] = words;
+    if (op === undefined) {
+      const shown = server.rolesOf(identity);
+      const others = shown.defined.filter((name) => !shown.held.includes(name));
+      await answerIn(
+        message,
+        `${shown.name} holds ${rolesText(shown.held)}${
+          shown.front ? " and is the front desk" : ""
+        }${shown.attached ? "" : " (not attached)"}.${
+          others.length === 0 ? "" : ` Roles it can be given: ${others.join(", ")}.`
+        }`,
+      );
+      return;
+    }
+    if (
+      (op !== "add" && op !== "remove" && op !== "lead") ||
+      role === undefined ||
+      rest.length > 0
+    ) {
+      await answerIn(
+        message,
+        "Use /role, /role add <role>, /role remove <role> or /role lead <role>.",
+      );
+      return;
+    }
+    const name = role.toLowerCase();
+    if (op === "lead") {
+      const problem = server.leadProblem(name);
+      if (problem !== undefined) {
+        await answerIn(message, problem);
+        return;
+      }
+      if (name === FRONT_DESK_ROLE) {
+        await frontDeskCommand(message);
+        return;
+      }
+      const choice = await server.makeRoleLead(identity, name);
+      if (choice.status === "not-attached") {
+        await answerIn(message, `${choice.name} is not attached; ${name} stays where it is.`);
+        return;
+      }
+      const given = choice.roleAdded === true ? ` It was given ${name}.` : "";
+      const limit =
+        choice.limited === undefined
+          ? ""
+          : ` ⚠️ ${choice.name} is out of its usage limits${choice.limited.until}: another holder takes the role's work until it has headroom again.`;
+      if (choice.status === "already") {
+        await answerIn(message, `${choice.name} leads ${name} already.${given}${limit}`);
+        return;
+      }
+      await answerIn(
+        message,
+        `${choice.name} leads ${name} now: it takes the role's work.${given}${
+          choice.previous === undefined ? "" : ` ${choice.previous.name} holds the role still.`
+        }${limit}`,
+      );
+      return;
+    }
+    const change = await server.changeRoles(identity, op, name);
+    switch (change.status) {
+      case "not-attached":
+        await answerIn(
+          message,
+          `${change.name} is not attached; its roles change when it is (its own copy wins when it attaches).`,
+        );
+        return;
+      case "generic":
+        await answerIn(
+          message,
+          "generic means no role: remove the session's roles to make it generic.",
+        );
+        return;
+      case "undefined":
+        await answerIn(
+          message,
+          `The bot config does not define ${change.role}. It defines ${change.defined.join(", ")}.`,
+        );
+        return;
+      case "already":
+        await answerIn(message, `${change.name} holds ${name} already.`);
+        return;
+      case "not-held":
+        await answerIn(
+          message,
+          `${change.name} does not hold ${name}; it holds ${rolesText(change.held)}.`,
+        );
+        return;
+      case "changed":
+        await answerIn(message, `${change.name} holds ${rolesText(change.held)} now.`);
+        return;
+      case "default":
+        await answerIn(
+          message,
+          `${change.name} has no roles set now, so it holds the bot's default role, ${rolesText(change.held)}.`,
+        );
+        return;
+    }
+  };
+
+  /**
+   * `/info` in a session's own topic of the owner's private chat adds that
+   * session's facts (docs/design/session-metadata.md), and `/status` there,
+   * while that session is away, says it is offline; anywhere else they stay
+   * as they are.
+   */
+  const withSessionFacts = (command: string, message: TgMessage, reply: string): string => {
+    if ((command !== "info" && command !== "status") || message.chat.id !== bot.ownerId) {
+      return reply;
+    }
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (command === "status") {
+      // In the topic of a session that is away, /status says so first (where its messages go).
+      const offline = identity === undefined ? undefined : server.offlineTopicStatus(identity);
+      return offline === undefined ? reply : `${offline}\n\n${reply}`;
+    }
+    const known = identity === undefined ? undefined : server.identityFacts(identity);
+    if (known === undefined) {
+      return reply;
+    }
+    const lines = factLines(known.facts, now());
+    return `${reply}\n\nThis session (${known.name}):\n${lines.map((line) => `  ${line}`).join("\n")}`;
+  };
+
+  /**
+   * `/rename [name]` (#231), the owner's, in a session's own topic of their
+   * private chat: names that session (its topic follows); with no name, says
+   * the current one. Handled here, it never reaches a session.
+   */
+  const renameCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    if (identity === undefined) {
+      await answerIn(
+        message,
+        "Send /rename <name> in a session's own topic to rename that session.",
+      );
+      return;
+    }
+    const current = server.sessionName(identity);
+    if (args.trim() === "") {
+      await answerIn(
+        message,
+        `This session goes by ${current ?? "no name yet"}. Rename it: /rename <name>`,
+      );
+      return;
+    }
+    const result = server.renameSession(identity, args, { by: "owner" });
+    await answerIn(
+      message,
+      result.ok
+        ? result.previous === undefined || result.previous === result.name
+          ? `This session goes by ${result.name}.`
+          : `${result.previous} goes by ${result.name} now.`
+        : `Not renamed: ${result.reason}.`,
+    );
+  };
+
+  /**
+   * /handoff (#225): the owner hands what is held for one session to
+   * another. In a session's own topic `<to>` alone names the target; else
+   * both are named.
+   */
+  const handoffCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseHandoffArgs(args);
+    const threadId = threadOf(message);
+    const here = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const from = parsed?.from ?? here;
+    if (parsed === undefined || from === undefined) {
+      await answerIn(message, HANDOFF_USAGE);
+      return;
+    }
+    const result = server.handOffHeld(from, parsed.to);
+    await answerIn(
+      message,
+      !result.ok
+        ? `Not handed off: ${result.reason}.`
+        : result.count === 0
+          ? `Nothing is held for ${result.from}.`
+          : result.delivered
+            ? `${result.count} held item(s) of ${result.from} handed to ${result.to}.`
+            : `${result.count} held item(s) of ${result.from} are now held for ${result.to}, who is away.`,
+    );
+  };
+
+  /**
+   * `/spawn`'s choices waiting for the owner's press: the button's callback
+   * (`sp:<n>:<lifetime>`) names one of these, kept in memory (a restart
+   * forgets them, and the button then says so).
+   */
+  const spawnChoices = new Map<
+    number,
+    {
+      chatId: number;
+      threadId: number | undefined;
+      here: { identity: string; threadId: number } | undefined;
+      spec: SpawnSpec;
+    }
+  >();
+  let nextSpawnChoice = 1;
+
+  /**
+   * `/spawn <name> [folder]`, the owner's, in their private chat
+   * (docs/design/spawning.md): a runner starts a new interactive session. In
+   * a session's own topic, that session's runner; elsewhere, the only one.
+   * Lines after the first are its first message, the owner's words. The bot
+   * answers with a keyboard of lifetimes, the runner's `spawn.default`
+   * marked; the owner's press starts it.
+   */
+  const spawnCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const parsed = parseSpawnArgs(args);
+    if ("error" in parsed) {
+      await answerIn(message, parsed.error);
+      return;
+    }
+    const threadId = threadOf(message);
+    const identity = threadId === undefined ? undefined : sessionTopics.identityOf(threadId);
+    const here =
+      threadId === undefined || identity === undefined ? undefined : { identity, threadId };
+    const runner = server.spawnRunnerFor(here);
+    if (!runner.ok) {
+      await answerIn(message, `Not spawned: ${runner.reason}.`);
+      return;
+    }
+    const choice = nextSpawnChoice++;
+    spawnChoices.set(choice, { chatId: message.chat.id, threadId, here, spec: parsed.spec });
+    while (spawnChoices.size > 16) {
+      const oldest = spawnChoices.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      spawnChoices.delete(oldest);
+    }
+    const { spec } = parsed;
+    const where =
+      spec.folder.kind === "root"
+        ? "a new folder under its spawn root"
+        : spec.folder.kind === "same"
+          ? "its own folder"
+          : spec.folder.kind === "path"
+            ? spec.folder.path
+            : `a folder its ${spec.folder.extension} extension makes`;
+    const text = `Spawn ${spec.name} in ${where}, run by ${runner.name}'s runner. How long does it live? Persistent comes back when the runner restarts; transient doesn't.`;
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          SPAWN_LIFETIMES.map((lifetime) => ({
+            text: `${lifetime[0]?.toUpperCase()}${lifetime.slice(1)}${lifetime === runner.spawnDefault ? " (default)" : ""}`,
+            callback_data: `sp:${choice}:${lifetime}`,
+          })),
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "switchboard" });
+  };
+
+  /**
+   * `/settings`'s save confirmations waiting for the owner's press: the
+   * button's callback (`ss:<n>:save|cancel`) names the fingerprint of the
+   * runtime settings shown, kept in memory (a restart forgets them).
+   */
+  const settingsChoices = new Map<number, string>();
+  let nextSettingsChoice = 1;
+
+  /**
+   * `/settings [save]`, the owner's, in their private chat
+   * (docs/configuration.md#saving-runtime-settings): the runtime settings that
+   * override the config, next to what it says; with save, a Save button that
+   * writes them into the config and clears them here.
+   */
+  const settingsCommand = async (message: TgMessage, args: string): Promise<void> => {
+    const word = args.trim().toLowerCase();
+    if (word !== "" && word !== "save") {
+      await answerIn(
+        message,
+        "Use /settings for the runtime settings that override the config, or /settings save to write them into it.",
+      );
+      return;
+    }
+    let report: Awaited<ReturnType<RuntimeSettings["report"]>>;
+    try {
+      report = await runtimeSettings.report();
+    } catch (error) {
+      log(`/settings failed: ${(error as Error).message}`);
+      await answerIn(message, `Couldn't read the runtime settings: ${(error as Error).message}`);
+      return;
+    }
+    if (word === "" || report.overrides.length === 0 || report.cannotSave !== undefined) {
+      await answerIn(message, formatSettingsReport(report, "/settings save"));
+      return;
+    }
+    const choice = nextSettingsChoice++;
+    settingsChoices.set(choice, report.fingerprint);
+    while (settingsChoices.size > 16) {
+      const oldest = settingsChoices.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      settingsChoices.delete(oldest);
+    }
+    const threadId = threadOf(message);
+    const text = formatSettingsReport(report);
+    const messageIds = await telegram.send(message.chat.id, text, {
+      threadId,
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            { text: "Save", callback_data: `ss:${choice}:save` },
+            { text: "Cancel", callback_data: `ss:${choice}:cancel` },
+          ],
+        ],
+      },
+    });
+    recordSent({ chatId: message.chat.id, threadId, messageIds, text, by: "switchboard" });
+  };
+
+  /** A press on `/settings save`'s buttons; returns whether it was one. Owner only. */
+  const onSettingsPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^ss:(\d+):(save|cancel)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a settings press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const expected = settingsChoices.get(Number(match[1]));
+    settingsChoices.delete(Number(match[1]));
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the settings buttons failed: ${(error as Error).message}`);
+      }
+    }
+    if (expected === undefined) {
+      await answer("This choice expired: send /settings save again.");
+      return true;
+    }
+    if (match[2] === "cancel") {
+      await answer("Not saved.");
+      return true;
+    }
+    await answer("Saving…");
+    const chatId = press.message?.chat.id ?? bot.ownerId;
+    const threadId = press.message?.is_topic_message ? press.message.message_thread_id : undefined;
+    let text: string;
+    try {
+      text = formatSettingsReport(await runtimeSettings.save(expected));
+    } catch (error) {
+      log(`/settings save failed: ${(error as Error).message}`);
+      text = `Not saved: ${(error as Error).message}`;
+    }
+    await sendText(chatId, text, threadId, "switchboard");
+    return true;
+  };
+
+  /** A press on `/spawn`'s keyboard; returns whether it was one. Owner only. */
+  const onSpawnPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^sp:(\d+):([a-z]+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a spawn press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const lifetime = SPAWN_LIFETIMES.find((known) => known === match[2]);
+    const pending = spawnChoices.get(Number(match[1]));
+    spawnChoices.delete(Number(match[1]));
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the spawn buttons failed: ${(error as Error).message}`);
+      }
+    }
+    if (pending === undefined || lifetime === undefined) {
+      await answer("This choice expired: send /spawn again.");
+      return true;
+    }
+    await answer(`Spawning ${pending.spec.name} (${lifetime})…`);
+    // Not awaited: the runner may take seconds to answer, and the chat goes on meanwhile.
+    void (async () => {
+      const result = await server.spawnForOwner(pending.here, { ...pending.spec, lifetime });
+      await sendText(
+        pending.chatId,
+        result.ok
+          ? `Spawned ${result.spawn.name} (${result.spawn.lifetime}) in ${result.spawn.folder}${result.spawn.label === undefined ? "" : ` (${result.spawn.label})`}, run by ${result.spawn.runner}'s runner.`
+          : `Not spawned: ${result.reason}.`,
+        pending.threadId,
+        "switchboard",
+      );
+    })().catch((error: unknown) => log(`/spawn failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
+   * The owner renamed a session's own topic in Telegram (#231): the session
+   * takes the new name (without the status mark); a name that can't be taken
+   * is answered in the topic, and the topic gets its name back.
+   */
+  const onSessionTopicRenamed = async (message: TgMessage, threadId: number): Promise<void> => {
+    const title = message.forum_topic_edited?.name;
+    const identity = sessionTopics.identityOf(threadId);
+    if (title === undefined || identity === undefined) {
+      return;
+    }
+    const result = server.renameSession(identity, title, { by: "owner", topicTitle: title });
+    if (!result.ok) {
+      await answerIn(message, `The session keeps its name: ${result.reason}.`);
+    }
+  };
+
+  /** The owner's action messages for kept work, per role (#261, answer 3). */
+  const keptBoard = new KeptBoard({
+    telegram,
+    server: () => server,
+    ownerId: bot.ownerId,
+    statusThread: () => sessionTopics.status(),
+    recordSent: (sent) => recordSent({ ...sent, by: "switchboard" }),
+    log,
+  });
+
+  /** A press on `/frontdesk`'s button; returns whether it was one. Owner only. */
+  const onFrontDeskPress = async (press: CallbackPress): Promise<boolean> => {
+    const match = /^fd:(\d+)$/.exec(press.data ?? "");
+    if (match === null) {
+      return false;
+    }
+    const answer = async (text: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a front desk press failed: ${(error as Error).message}`);
+      }
+    };
+    if (press.from.id !== bot.ownerId) {
+      await answer("Only the bot's owner can do this.");
+      return true;
+    }
+    const offer = frontDeskOffers.get(Number(match[1]));
+    frontDeskOffers.delete(Number(match[1]));
+    const moved = offer === undefined ? 0 : server.carryWatches(offer.from, offer.to);
+    await answer(
+      moved > 0
+        ? `Carried over ${moved} watch(es).`
+        : "Nothing to carry over: the watches are gone or this offer expired.",
+    );
+    const pressed = press.message?.message_id;
+    if (pressed !== undefined && pressed !== 0 && press.message !== undefined) {
+      try {
+        await telegram.callApi("editMessageReplyMarkup", {
+          chat_id: press.message.chat.id,
+          message_id: pressed,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (error) {
+        log(`removing the front desk button failed: ${(error as Error).message}`);
+      }
+    }
+    return true;
+  };
+
+  /**
+   * General's pinned intro in the owner's chat names the front desk: edited
+   * when the role moves (#225, step 5). Without a recorded intro (an older
+   * chat, or no topics), nothing to do.
+   */
+  const updateGeneralIntro = async (): Promise<void> => {
+    try {
+      const intro = store.introMessage(bot.ownerId);
+      const front = server.attachedLabel;
+      if (intro === undefined || front === undefined) {
+        return;
+      }
+      const text = dmTopicIntro("general", "General", true, front);
+      if (text === intro.text) {
+        return;
+      }
+      await deps.telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: intro.messageId,
+        text,
+      });
+      store.updateStatusText(intro.row, text, now());
+    } catch (error) {
+      const message = (error as Error).message;
+      if (!/message is not modified/i.test(message)) {
+        log(`updating General's intro failed: ${message}`);
+      }
+    }
+  };
+
+  /** Answers what the switchboard handles itself: its commands, configured responses, refusals. */
+  const answerBySwitchboard = async (
+    message: TgMessage,
+    decision: Extract<Route, { action: "command" | "respond" | "refuse" }>,
+  ): Promise<void> => {
+    if (decision.action === "refuse") {
+      events.info("message.refused", "refused a private message", {
+        user_id: message.from?.id,
+        username: message.from?.username,
+        user_name: events.personName(senderName(message.from)),
+      });
+      await sendText(message.chat.id, REFUSAL, threadOf(message), "switchboard");
+      return;
+    }
+    if (decision.action === "respond" && decision.app !== undefined) {
+      if (apps === undefined || message.from === undefined) {
+        await answerIn(message, "Apps are not set up for this bot.");
+        return;
+      }
+      const threadId = threadOf(message);
+      await apps.answerCommand(
+        decision.app,
+        {
+          userId: message.from.id,
+          chatId: message.chat.id,
+          ...(threadId !== undefined && { threadId }),
+          ...(message.ephemeral_message_id !== undefined && {
+            replyToEphemeral: message.ephemeral_message_id,
+          }),
+        },
+        (text) => answerIn(message, text),
+      );
+      return;
+    }
+    if (decision.action === "respond" && decision.extension !== undefined) {
+      const name = decision.extension;
+      const from = message.from;
+      const owned = extensions.telegramCommands().find((command) => command.name === name);
+      if (from === undefined || owned === undefined) {
+        await answerIn(message, `/${name} is not available now.`);
+        return;
+      }
+      if (owned.access === "owner" && from.id !== bot.ownerId) {
+        await answerIn(message, `/${name} is for the bot's owner.`);
+        return;
+      }
+      const threadId = threadOf(message);
+      // In the background, like a code command: the extension may take a while.
+      void extensions
+        .runTelegramCommand(name, {
+          chatId: message.chat.id,
+          ...(threadId !== undefined && { threadId }),
+          user: { id: from.id, ...(from.username !== undefined && { username: from.username }) },
+          args: decision.args ?? "",
+        })
+        .then((ran) => (ran?.answer === undefined ? undefined : answerIn(message, ran.answer)))
+        .catch((error: unknown) => log(`/${name} failed: ${(error as Error).message}`));
+      return;
+    }
+    if (decision.action === "respond" && decision.code !== undefined) {
+      // In the background: a run may take minutes, and updates keep coming meanwhile.
+      void runCodeCommand(message, decision.code, decision.args ?? "").catch((error: unknown) =>
+        log(`/${decision.code} failed: ${(error as Error).message}`),
+      );
+      return;
+    }
+    if (decision.action === "respond") {
+      await answerResponse(message, decision);
+      return;
+    }
+    if (
+      decision.command === "frontdesk" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await frontDeskCommand(message);
+      return;
+    }
+    if (
+      decision.command === "role" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await roleCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "rename" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await renameCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "handoff" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await handoffCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "settings" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      await settingsCommand(message, decision.args);
+      return;
+    }
+    if (
+      decision.command === "spawn" &&
+      message.from?.id === bot.ownerId &&
+      message.chat.id === bot.ownerId
+    ) {
+      // Not awaited: the runner may take seconds to answer, and the chat goes on meanwhile.
+      void spawnCommand(message, decision.args).catch((error: unknown) =>
+        log(`/spawn failed: ${(error as Error).message}`),
+      );
+      return;
+    }
+    const recent =
+      recentForward !== undefined && Date.now() - recentForward.at <= RECENT_FORWARD_MS
+        ? recentForward.message
+        : undefined;
+    const reply = await answerCommand(decision.command, decision.args, message, {
+      ownerId: bot.ownerId,
+      store,
+      attachedLabel: server.attachedLabel,
+      delegation: server.attachedDelegation,
+      recentForward: recent,
+      describe,
+      transcription: await transcription.state(),
+      build: { label: buildLabel(build), uptimeMs: now() - startedAt },
+      botId: identity.id,
+      budgetAlertConfigured: () => budgetAlertConfigured,
+      settings: {
+        describe: () => deps.telegram.describeBot(),
+        set: (settings) => deps.telegram.setMySettings(settings),
+        ...(bot.inline !== undefined && {
+          keywords: () => [...(bot.inline?.handlers.keys() ?? [])],
+        }),
+      },
+    });
+    await answerIn(message, withSessionFacts(decision.command, message, reply));
+    if (decision.command === "status" && message.from?.id === bot.ownerId) {
+      await statusBoard?.refresh();
+    }
+  };
+
+  /**
+   * Late messages held per chat until the backlog is quiet: the ones that
+   * would have reached the session, and the newest of each thing the
+   * switchboard answers itself (so a backlog of /status does not flood the chat).
+   */
+  interface Backlog {
+    forwards: TgMessage[];
+    answers: Map<
+      string,
+      { message: TgMessage; decision: Parameters<typeof answerBySwitchboard>[1] }
+    >;
+    timer?: NodeJS.Timeout;
+  }
+  const backlogs = new Map<number, Backlog>();
+  const settleMs = deps.staleSettleMs ?? STALE_SETTLE_MS;
+
+  const holdStale = (message: TgMessage, decision: Route): void => {
+    const chatId = message.chat.id;
+    let backlog = backlogs.get(chatId);
+    if (backlog === undefined) {
+      backlog = { forwards: [], answers: new Map() };
+      backlogs.set(chatId, backlog);
+    }
+    if (decision.action === "forward") {
+      backlog.forwards.push(message);
+    } else if (
+      decision.action === "command" ||
+      decision.action === "respond" ||
+      decision.action === "refuse"
+    ) {
+      const key =
+        decision.action === "command"
+          ? `command:${decision.command}`
+          : decision.action === "respond"
+            ? `respond:${decision.text ?? ""}:${decision.photo ?? ""}:${decision.app ?? ""}:${decision.code ?? ""} ${decision.args ?? ""}`
+            : "refuse";
+      backlog.answers.set(key, { message, decision });
+    }
+    clearTimeout(backlog.timer);
+    backlog.timer = setTimeout(() => {
+      backlogs.delete(chatId);
+      flushStale(backlog).catch((error: unknown) =>
+        log(`summarising a backlog in chat ${chatId} failed: ${(error as Error).message}`),
+      );
+    }, settleMs);
+    backlog.timer.unref();
+  };
+
+  /** One summary to the session and one notice to the chat, instead of acting on each message. */
+  const flushStale = async (backlog: Backlog): Promise<void> => {
+    for (const { message, decision } of backlog.answers.values()) {
+      await answerBySwitchboard(message, decision);
+    }
+    const { forwards } = backlog;
+    const last = forwards.at(-1);
+    if (last === undefined) {
+      return;
+    }
+    const chatId = last.chat.id;
+    const threadId = threadOf(last);
+    events.info("backlog.held", "late messages kept, not delivered", {
+      chat_id: chatId,
+      count: forwards.length,
+    });
+    if (server.attachedLabel === undefined) {
+      await sendText(chatId, NO_SESSION_REPLY, threadId, "switchboard");
+      return;
+    }
+    const times = forwards.map((message) => message.date * 1000);
+    const { chat } = last;
+    const backlogTopic = store.topicName(chat.id, threadId);
+    server.notifyAttached({
+      type: "backlog",
+      chat: {
+        id: chat.id,
+        type: chat.type === "channel" ? "supergroup" : chat.type,
+        ...(chat.title !== undefined && { title: chat.title }),
+        ...(threadId !== undefined && { threadId }),
+        ...(backlogTopic !== undefined && { topic: backlogTopic }),
+      },
+      count: forwards.length,
+      oldest: Math.min(...times),
+      newest: Math.max(...times),
+      ids: forwards.filter((message) => !isEphemeral(message)).map((m) => m.message_id),
+    });
+    await sendText(chatId, staleNotice(forwards.length), threadId, "switchboard", {
+      silent: noticeSilent("offline-backlog", bot.quietNotices),
+    });
+  };
+
+  /** Whether a pin by this user counts (`pins-from`). */
+  const pinCounts = (userId: number | undefined): boolean => {
+    if (bot.pinsFrom === "anyone") {
+      return true;
+    }
+    if (userId === undefined) {
+      return false;
+    }
+    return bot.pinsFrom === "owner" ? userId === bot.ownerId : isAllowed(userId);
+  };
+
+  /**
+   * Records a pinned message: stored first if the bot hadn't seen it (from the
+   * copy Telegram includes), then marked pinned. An inaccessible message
+   * (date 0) can only be marked when already stored.
+   */
+  const storePin = (
+    pinned: TgMessage,
+    pin: { at: number; by?: TgUser | undefined; source: "service" | "chat" | "bot" },
+  ): void => {
+    const chatId = pinned.chat.id;
+    if (!store.hasMessage(chatId, pinned.message_id) && pinned.date > 0) {
+      store.record(pinned, { action: "ignore", reason: "pinned" });
+    }
+    const marked = store.markPinned({
+      chatId,
+      messageId: pinned.message_id,
+      at: pin.at,
+      ...(pin.by !== undefined && { by: pin.by.id }),
+      ...(pin.by?.username !== undefined && { byUsername: pin.by.username }),
+      source: pin.source,
+    });
+    if (marked) {
+      telemetry.pinRecorded(pin.source);
+      events.info("store.pinned", "a pinned message is kept by the pin retention", {
+        chat_id: chatId,
+        message_id: pinned.message_id,
+        source: pin.source,
+      });
+    }
+  };
+
+  /** A pin service message: the pin counts if `pins-from` allows its author. */
+  const onPinned = (service: TgMessage): void => {
+    const pinned = service.pinned_message;
+    if (pinned === undefined || !pinCounts(service.from?.id)) {
+      return;
+    }
+    storePin(pinned, { at: service.date * 1000, by: service.from, source: "service" });
+  };
+
+  /** The bot pinned a message itself (send's pin option, or the admin pin action). */
+  const ownPin = (chatId: number, messageId: number): void => {
+    const marked = store.markPinned({
+      chatId,
+      messageId,
+      at: Date.now(),
+      by: identity.id,
+      byUsername: identity.username,
+      source: "bot",
+    });
+    if (marked) {
+      telemetry.pinRecorded("bot");
+    }
+  };
+
+  /**
+   * The chat's current top pin (getChat returns only the latest one, even from
+   * before the bot joined): stored and marked if new. Returns its message id.
+   */
+  const readTopPin = async (chatId: number): Promise<number | undefined> => {
+    const chat = (await telegram.callApi("getChat", { chat_id: chatId })) as
+      | { pinned_message?: TgMessage }
+      | undefined;
+    const pinned = chat?.pinned_message;
+    if (pinned === undefined || pinned.message_id === 0) {
+      return undefined;
+    }
+    // getChat doesn't say who pinned it: a group's top pin is a deliberate,
+    // visible choice by its admins, so it is recorded whatever `pins-from` says.
+    storePin(pinned, { at: Date.now(), source: "chat" });
+    return pinned.message_id;
+  };
+
+  // Setup mode: when each person last got their id, so a chatty user gets it once a minute.
+  const setupAnswered = new Map<number, number>();
+  const handleSetup = async (message: TgMessage): Promise<void> => {
+    const from = message.from;
+    if (message.chat.type !== "private" || from === undefined || from.is_bot) {
+      return;
+    }
+    events.info("setup.sender", "a message reached the bot in setup mode", { user_id: from.id });
+    const last = setupAnswered.get(from.id);
+    if (last !== undefined && now() - last < SETUP_REPLY_INTERVAL_MS) {
+      return;
+    }
+    setupAnswered.set(from.id, now());
+    await sendText(message.chat.id, setupReply(bot.name, from.id), undefined, "switchboard");
+  };
+
+  /**
+   * What the session is told about a message: who sent it (with their access
+   * now), where, what it replies to, unread forwards and its media.
+   */
+  const incoming = async (
+    message: TgMessage,
+    text: string,
+    extra: { command?: IncomingMessage["command"]; tag?: TagDelivery | undefined },
+  ): Promise<IncomingMessage> => {
+    const { chat, from } = message;
+    if (chat.type === "channel") {
+      throw new Error("channel posts are never delivered");
+    }
+    const name = senderName(from);
+    const threadId = threadOf(message);
+    const unread = store.unreadCount(chat.id, threadId);
+    // Ephemeral messages (only the sender and the bot see them) have message
+    // id 0: they are named by their ephemeral id, take no reactions, get no
+    // "typing…" (the whole chat would see it), and their media is described
+    // only (it cannot be told apart by message id for download).
+    const ephemeral = isEphemeral(message) ? message.ephemeral_message_id : undefined;
+    // A forum topic's first message is not a reply target: every topic message "replies" to it.
+    const target = replyTarget(message);
+    const replyToEphemeral =
+      target !== undefined && isEphemeral(target) ? target.ephemeral_message_id : undefined;
+    const replyTo =
+      target !== undefined && replyToEphemeral === undefined ? target.message_id : undefined;
+    const replyToOption =
+      replyTo !== undefined && message.reply_to_poll_option_id !== undefined
+        ? store.optionReply(chat.id, replyTo, message.reply_to_poll_option_id)
+        : undefined;
+    const received = mediaOf(message);
+    const media =
+      received === undefined || ephemeral !== undefined
+        ? received
+        : await autoTranscribe(chat.id, message.message_id, threadId, received);
+    const topic = store.topicName(chat.id, threadId);
+    const lateBy = Date.now() - message.date * 1000;
+    return {
+      text,
+      chat: {
+        id: chat.id,
+        type: chat.type,
+        ...(chat.title !== undefined && { title: chat.title }),
+        ...(threadId !== undefined && { threadId }),
+        ...(topic !== undefined && { topic }),
+      },
+      from: {
+        id: from?.id ?? 0,
+        ...(name !== undefined && { name }),
+        ...(from?.username !== undefined && { username: from.username }),
+        ...(from !== undefined && { access: accessOf(from.id) }),
+        ...(from?.is_bot === true && store.isPeer(from.id) && { peer: true as const }),
+      },
+      ...(extra.command !== undefined && { command: extra.command }),
+      ...(unread > 0 && { unread }),
+      ...(replyTo !== undefined && { replyTo }),
+      ...(replyToOption !== undefined && { replyToOption }),
+      ...(replyToEphemeral !== undefined && { replyToEphemeral }),
+      ...(ephemeral === undefined
+        ? { messageId: message.message_id }
+        : { ephemeral: { id: ephemeral } }),
+      ...(media !== undefined && {
+        media: ephemeral === undefined ? describeDelivered(media) : toDescription(media),
+      }),
+      ...(lateBy > LATE_DELIVERY_MS && { age: Math.round(lateBy / 1000) }),
+      ...(extra.tag !== undefined && { tag: extra.tag }),
+    };
+  };
+
+  /** The hashtags the bot watches: the config's, with the attached session's changes. */
+  const tagWatches = (): readonly TagWatch[] => server.tagWatches;
+
+  /** Whether a user has access to the bot in this kind of chat (the owner everywhere). */
+  const allowedIn = (chatType: string, userId: number): boolean => {
+    const access = store.access(bot.ownerId);
+    return (
+      userId === bot.ownerId ||
+      (chatType === "private" ? access.dmUsers : access.groupUsers).has(userId)
+    );
+  };
+
+  /**
+   * Keeps a message with watched tags as long as the longest of their
+   * retentions, and counts and logs it (tag and target only, never text).
+   */
+  const keepTagged = (row: number, message: TgMessage, tagged: TagMatch): void => {
+    if (tagged.matched.length === 0) {
+      return;
+    }
+    const lead = tagged.dispatch ?? tagged.matched[0];
+    const target = tagged.dispatch?.route ?? "none";
+    if (lead !== undefined) {
+      telemetry.tagged(lead.tag, target);
+    }
+    const retention = tagRetention(tagged.matched);
+    if (retention !== undefined) {
+      store.keepRow(
+        row,
+        retention.span === "forever" ? KEEP_FOREVER : Date.now() + retention.span,
+        `tag:${retention.tag}`,
+      );
+    }
+    events.info("tag.matched", "a message carries a watched hashtag", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      tags: tagged.matched.map((watch) => watch.tag),
+      target,
+      ...(retention !== undefined && { kept_by: retention.tag }),
+    });
+  };
+
+  const peerGuard = new PeerGuard(bot.peers ?? DEFAULT_PEER_LIMITS, bot.alerts.cooldownMs, now);
+
+  /**
+   * A peer bot's message on its way to the session (addressed, or for a
+   * watched tag) passes the loop guards, or is held back: stored with the
+   * guard's reason, and the owner hears of it once (quietly).
+   */
+  const guardPeer = (message: TgMessage, decision: Route, tagged: TagMatch): Route => {
+    const bound =
+      (decision.action === "forward" && decision.peer === true) ||
+      (decision.action === "ignore" &&
+        decision.reason === "peer-not-addressed" &&
+        tagged.dispatch !== undefined);
+    if (!bound) {
+      return decision;
+    }
+    const { verdict, notify } = peerGuard.admit(message.chat.id);
+    telemetry.peer(verdict);
+    const attributes = {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      peer_id: message.from?.id ?? 0,
+      outcome: verdict,
+    };
+    if (verdict === "deliver") {
+      events.info("peer.delivered", "a peer bot's message goes to the session", attributes);
+      return decision;
+    }
+    events.warn(
+      "peer.held",
+      `a loop guard held a peer bot's message back (${verdict})`,
+      attributes,
+    );
+    if (notify) {
+      void noticePeerGuard(message, verdict);
+    }
+    return { action: "ignore", reason: verdict };
+  };
+
+  const noticePeerGuard = async (
+    message: TgMessage,
+    verdict: Exclude<PeerVerdict, "deliver">,
+  ): Promise<void> => {
+    const chat = message.chat.title !== undefined ? `"${message.chat.title}"` : "a group";
+    try {
+      await sendText(bot.ownerId, peerGuardNotice(verdict, chat), undefined, "switchboard", {
+        silent: noticeSilent("peer-guard", bot.quietNotices),
+      });
+    } catch (error) {
+      log(`telling the owner about a peer loop guard failed: ${(error as Error).message}`);
+    }
+  };
+
+  const strangerGate = new StrangerGate(now);
+  const accessRequests = new AccessRequests({
+    store,
+    ownerId: bot.ownerId,
+    sendToOwner: async (text, keyboard) => {
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        replyMarkup: keyboard,
+        threadId,
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "switchboard" });
+      const [id] = messageIds;
+      if (id === undefined) {
+        throw new Error("Telegram returned no message for the request");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+        ...(keyboard !== undefined && { reply_markup: keyboard }),
+      });
+    },
+    answerPress: async (pressId, text) => {
+      try {
+        await telegram.answerCallback(pressId, text);
+      } catch (error) {
+        log(`answering an access request press failed: ${(error as Error).message}`);
+      }
+    },
+    replyToUser: async (request, text) => {
+      const messageIds = await telegram.send(request.lastChatId, text, {
+        threadId: request.lastThreadId,
+        replyTo: request.lastMessageId,
+      });
+      recordSent({
+        chatId: request.lastChatId,
+        threadId: request.lastThreadId,
+        messageIds,
+        text,
+        by: "switchboard",
+      });
+    },
+    log,
+    now,
+  });
+
+  /**
+   * A message from someone without access that addressed the bot: a fixed
+   * refusal (ephemeral in groups, so nobody else sees it; none when Telegram
+   * won't send one ephemerally) or nothing, at most rate-per-hour times per
+   * person, and the owner's access request. Never the session, never a model.
+   */
+  const onStranger = async (message: TgMessage, config: StrangersConfig): Promise<void> => {
+    const from = message.from;
+    if (from === undefined) {
+      return;
+    }
+    const { chat } = message;
+    const rules = strangerRules(config, chat.id);
+    const admitted = strangerGate.admit(from.id, rules.ratePerHour);
+    const attributes = { chat_id: chat.id, chat_type: chat.type, user_id: from.id };
+    if (!admitted) {
+      events.debug("stranger.limited", "a stranger is over the rate limit: no answer", attributes);
+    } else if (rules.route === "refuse") {
+      const text = rules.refusal ?? REFUSAL;
+      const threadId = threadOf(message);
+      try {
+        if (chat.type === "private") {
+          await sendText(chat.id, text, threadId, "switchboard");
+          events.info("message.refused", "refused a private message", attributes);
+        } else {
+          const plan = await planEphemeral(chat.id, {
+            toUserId: from.id,
+            replyToEphemeral: message.ephemeral_message_id,
+          });
+          if ("ephemeral" in plan) {
+            const ephemeralIds = await telegram.send(chat.id, text, {
+              threadId,
+              ephemeral: plan.ephemeral,
+            });
+            recordSent({
+              chatId: chat.id,
+              threadId,
+              messageIds: ephemeralIds,
+              text,
+              by: "switchboard",
+              ephemeralTo: from.id,
+            });
+            events.info("stranger.refused", "refused a stranger ephemerally", attributes);
+          } else {
+            // Never a public refusal: the group would see it.
+            events.info("stranger.unanswered", `no refusal: ${plan.fallback}`, attributes);
+          }
+        }
+      } catch (error) {
+        log(`refusing a stranger in chat ${chat.id} failed: ${(error as Error).message}`);
+      }
+    }
+    if (config.askOwner) {
+      await accessRequests.attempt(
+        {
+          user: {
+            id: from.id,
+            ...(senderName(from) !== undefined && { name: senderName(from) }),
+            ...(from.username !== undefined && { username: from.username }),
+          },
+          chatId: chat.id,
+          chatType: chat.type,
+          chatTitle: chat.title,
+          threadId: threadOf(message),
+          messageId: isEphemeral(message) ? undefined : message.message_id,
+          text: messageText(message),
+        },
+        admitted,
+      );
+    }
+  };
+
+  /** Groups where a tag's move is configured but the bot cannot delete; logged once each. */
+  const moveWarned = new Set<number>();
+
+  /** Why tag moves are off in a group, for info; undefined when none is configured or they work. */
+  const tagMovesIn = (chatId: number): string | undefined => {
+    const moving = tagWatches().filter(
+      (watch) =>
+        watch.actions !== undefined && (watch.chats === undefined || watch.chats.includes(chatId)),
+    );
+    if (moving.length === 0) {
+      return undefined;
+    }
+    const tags = moving.map((watch) => `#${watch.tag} → topic ${watch.actions?.moveToTopic}`);
+    return canDeleteIn(chatId)
+      ? `active (${tags.join(", ")})`
+      : `off: the bot is not an administrator with the delete messages right (${tags.join(", ")})`;
+  };
+
+  const canDeleteIn = (chatId: number): boolean => {
+    const membership = store.admin.membership(chatId);
+    return (
+      membership !== undefined &&
+      membership.status === "administrator" &&
+      membership.rights.includes("can_delete_messages")
+    );
+  };
+
+  /**
+   * A tag's move action (`actions.move-to-topic`, granted by the owner in the
+   * config, so no confirmation): a tagged message posted elsewhere in the
+   * forum is forwarded into the topic, the original deleted, and its sender
+   * told. Returns the message the switchboard goes on with: the forward, under the
+   * original sender, in the topic; or the message itself when nothing moved.
+   */
+  const moveTagged = async (message: TgMessage): Promise<TgMessage> => {
+    const { chat, from } = message;
+    if (
+      chat.type !== "supergroup" ||
+      chat.is_forum !== true ||
+      from === undefined ||
+      from.is_bot === true ||
+      isEphemeral(message) ||
+      (bot.staleAfterMs > 0 && Date.now() - message.date * 1000 > bot.staleAfterMs)
+    ) {
+      return message;
+    }
+    const tags = hashtagsOf(message);
+    if (tags.length === 0) {
+      return message;
+    }
+    const watch = byPriority(tagWatches()).find(
+      (candidate) =>
+        candidate.actions !== undefined &&
+        tags.includes(candidate.tag) &&
+        (candidate.chats === undefined || candidate.chats.includes(chat.id)),
+    );
+    const actions = watch?.actions;
+    if (watch === undefined || actions === undefined) {
+      return message;
+    }
+    const target = actions.moveToTopic;
+    const fromThread = message.is_topic_message === true ? message.message_thread_id : undefined;
+    if (fromThread === target) {
+      return message;
+    }
+    if (!canDeleteIn(chat.id)) {
+      if (!moveWarned.has(chat.id)) {
+        moveWarned.add(chat.id);
+        log(
+          `tags: not moving #${watch.tag} messages in chat ${chat.id}: the bot is not an administrator with the delete messages right there`,
+        );
+      }
+      return message;
+    }
+    moveWarned.delete(chat.id);
+    let newId: number;
+    try {
+      const result = (await telegram.callApi("forwardMessage", {
+        chat_id: chat.id,
+        from_chat_id: chat.id,
+        message_id: message.message_id,
+        message_thread_id: target,
+        disable_notification: true,
+      })) as { message_id?: unknown } | undefined;
+      if (typeof result?.message_id !== "number") {
+        throw new Error("Telegram returned no message id");
+      }
+      newId = result.message_id;
+    } catch (error) {
+      log(
+        `tags: moving #${watch.tag} message ${message.message_id} in chat ${chat.id} failed: ${(error as Error).message}`,
+      );
+      return message;
+    }
+    try {
+      await telegram.callApi("deleteMessage", { chat_id: chat.id, message_id: message.message_id });
+    } catch (error) {
+      log(
+        `tags: forwarded #${watch.tag} message ${message.message_id} in chat ${chat.id}, but deleting the original failed: ${(error as Error).message}`,
+      );
+    }
+    store.recordMove(chat.id, message.message_id, newId, target, watch.tag);
+    events.info("tag.moved", "moved a tagged message into its topic", {
+      chat_id: chat.id,
+      message_id: message.message_id,
+      moved_to: newId,
+      thread_id: target,
+      tag: watch.tag,
+    });
+    if (actions.movedNote !== "none") {
+      const topic = store.topicName(chat.id, target) ?? "its topic";
+      const link = topicLink(chat.id, target, identity.username);
+      const text = `Your #${watch.tag} message was moved to ${topic}${link !== undefined ? `: ${link}/${newId}` : "."}`;
+      const ephemeral = actions.movedNote === "ephemeral" ? { receiverId: from.id } : undefined;
+      try {
+        const ids = await telegram.send(chat.id, text, {
+          ...(fromThread !== undefined && { threadId: fromThread }),
+          ...(ephemeral !== undefined && { ephemeral }),
+        });
+        recordSent({
+          chatId: chat.id,
+          threadId: fromThread,
+          messageIds: ids,
+          text,
+          by: "switchboard",
+          ...(ephemeral !== undefined && { ephemeralTo: from.id }),
+        });
+      } catch (error) {
+        log(
+          `tags: telling ${from.id} about the moved #${watch.tag} message failed: ${(error as Error).message}`,
+        );
+      }
+    }
+    // The forward stands for the original: same sender and text, in the topic.
+    const { reply_to_message: _reply, ...rest } = message;
+    return { ...rest, message_id: newId, message_thread_id: target, is_topic_message: true };
+  };
+
+  /**
+   * A reply to a message a tag's action moved (sent before the original was
+   * deleted) replies to its forward instead, so reply chains carry over.
+   */
+  const withMovedReply = (message: TgMessage): TgMessage => {
+    const reply = message.reply_to_message;
+    const moved =
+      reply === undefined ? undefined : store.movedTo(message.chat.id, reply.message_id);
+    return reply === undefined || moved === undefined
+      ? message
+      : { ...message, reply_to_message: { ...reply, message_id: moved.newId } };
+  };
+
+  // Telegram input nothing here reads: logged once per kind per hour (field names only).
+  const unrecognised = new OncePerKind(UNRECOGNISED_WINDOW_MS);
+  const noteUnrecognised = (message: TgMessage): void => {
+    const found = unrecognisedMessage(message);
+    if (found === undefined) {
+      return;
+    }
+    const held = unrecognised.admit(`message:${found.kind}`, now());
+    if (held !== undefined) {
+      events.info(
+        "telegram.message.unrecognised",
+        `a message with no content read: ${found.kind}`,
+        {
+          message_kind: found.kind,
+          fields: found.fields.join(","),
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+          ...(held > 0 && { held_back: held }),
+        },
+      );
+    }
+  };
+  const handle = async (received: TgMessage): Promise<void> => {
+    if (bot.setupMode) {
+      return handleSetup(received);
+    }
+    // A document an extension waits for from the owner (a key): deleted from
+    // Telegram, never stored, never routed to a session.
+    if (await extensions.takeDocument(received)) {
+      return;
+    }
+    membership.observe(received.chat.id);
+    noteUnrecognised(received);
+    // An open dialog takes its person's plain text (and /cancel) before
+    // anything else routes it: tags, the front desk, delegation, watches, sessions.
+    const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1000 <= bot.staleAfterMs;
+    if (fresh && takeByDialog(withMovedReply(received))) {
+      return;
+    }
+    const message = await moveTagged(withMovedReply(received));
+    if (
+      message.forward_origin !== undefined &&
+      message.chat.type === "private" &&
+      message.from?.id === bot.ownerId
+    ) {
+      recentForward = { message, at: Date.now() };
+    }
+    const access = store.access(bot.ownerId);
+    const routed = route(
+      message,
+      identity,
+      {
+        ...access,
+        // A reply to a message that reached the session continues the conversation.
+        wasAddressed: (chatId, messageId) => store.wasAddressed(chatId, messageId),
+        // ...but not one to the owner's @all: answers to it come from the sessions.
+        ownerFanOut: (chatId, messageId) => store.fanOuts.fromOwner(chatId, messageId, bot.ownerId),
+      },
+      commands(),
+    );
+    // No access at all (and not a bot: peers are let in by the owner): never the session.
+    const stranger =
+      message.from !== undefined &&
+      message.from.is_bot !== true &&
+      message.from.id !== bot.ownerId &&
+      !access.dmUsers.has(message.from.id) &&
+      !access.groupUsers.has(message.from.id);
+    // A message older than stale-after is a backlog Telegram kept while the
+    // bot was offline: stored, but not acted on as if it were new.
+    const lateBy = Date.now() - message.date * 1000;
+    const stale = bot.staleAfterMs > 0 && lateBy > bot.staleAfterMs;
+    const tags = hashtagsOf(message);
+    const matchedTags = matchTags(
+      tags,
+      tagWatches(),
+      message.chat.id,
+      message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+      stranger,
+    );
+    // A stranger's tagged message goes to a helper at most as often as the
+    // strangers' rate allows; past it, it is only kept.
+    const { dispatch: _limited, ...undispatched } = matchedTags;
+    const tagged: TagMatch =
+      stranger &&
+      matchedTags.dispatch !== undefined &&
+      message.from !== undefined &&
+      !strangerGate.admit(
+        message.from.id,
+        bot.strangers !== undefined
+          ? strangerRules(bot.strangers, message.chat.id).ratePerHour
+          : DEFAULT_STRANGERS.ratePerHour,
+      )
+        ? undispatched
+        : matchedTags;
+    // A watched forum topic (watch: topics:, topic_watch): its messages are
+    // routed like a watched tag's, unless a watched tag already dispatches it.
+    const threadId = threadOf(message);
+    const topicWatch =
+      message.chat.type === "supergroup" && tagged.dispatch === undefined
+        ? findTopicWatch(server.topicWatches, message.chat.id, threadId)
+        : undefined;
+    let topicMatch: TagMatch | undefined;
+    if (
+      topicWatch !== undefined &&
+      !store.topicClosed(topicWatch.chatId, topicWatch.threadId) &&
+      !isTopicService(message)
+    ) {
+      const matched = matchTopic(
+        topicWatch,
+        message.from !== undefined && allowedIn(message.chat.type, message.from.id),
+        stranger,
+      );
+      const { dispatch: _gated, ...gated } = matched;
+      topicMatch =
+        stranger &&
+        matched.dispatch !== undefined &&
+        message.from !== undefined &&
+        !strangerGate.admit(
+          message.from.id,
+          bot.strangers !== undefined
+            ? strangerRules(bot.strangers, message.chat.id).ratePerHour
+            : DEFAULT_STRANGERS.ratePerHour,
+        )
+          ? gated
+          : matched;
+    }
+    const forTopic = topicMatch?.dispatch !== undefined;
+    // What dispatches the message when it did not address the bot.
+    const watched = forTopic && topicMatch !== undefined ? topicMatch : tagged;
+    if (message.from !== undefined && message.from.is_bot !== true) {
+      // A person wrote: peer bots may talk in this chat again.
+      peerGuard.human(message.chat.id);
+    }
+    const guarded = stale ? routed : guardPeer(message, routed, watched);
+    // The owner's `@all` in a group whose group watch is on (docs/design/fan-out.md):
+    // fanned out though it did not address the bot.
+    const ownerAll =
+      !stale &&
+      guarded.action === "ignore" &&
+      guarded.reason === "not-addressed" &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      message.from?.id === bot.ownerId &&
+      message.from.is_bot !== true &&
+      server.watchesAll(message.chat.id) &&
+      parseFanOut(messageText(message) ?? "") !== undefined;
+    const decision: Route = ownerAll
+      ? { action: "forward", text: messageText(message) ?? "" }
+      : guarded;
+    // Not addressed to the bot, but it carries a watched tag (or is in a
+    // watched topic): delivered for the watch.
+    const forTag =
+      decision.action === "ignore" &&
+      TAG_DISPATCH_REASONS.has(decision.reason) &&
+      message.chat.type !== "private" &&
+      message.chat.type !== "channel" &&
+      !stale &&
+      watched.dispatch !== undefined;
+    /** The delivery's tag: the watched tag's, else the topic watch's. */
+    const deliveryTag = (addressed: boolean, forwardedFrom?: string): TagDelivery | undefined => {
+      if (tagged.matched.length > 0 && (addressed || !forTopic)) {
+        return tagDelivery(tagged, addressed, forwardedFrom);
+      }
+      if (topicMatch === undefined || topicWatch === undefined || !forTopic) {
+        return undefined;
+      }
+      const delivery = tagDelivery(topicMatch, addressed, forwardedFrom);
+      return delivery === undefined
+        ? undefined
+        : asTopicDelivery(
+            delivery,
+            topicWatch.threadId,
+            store.topicName(topicWatch.chatId, topicWatch.threadId),
+          );
+    };
+    const recorded: Route =
+      stale && decision.action === "forward"
+        ? { action: "stale" }
+        : forTag
+          ? { action: "tagged" }
+          : decision;
+    const row = store.record(message, recorded, undefined, tags);
+    // Apps' whoami shows people's first names (display only).
+    if (message.from !== undefined && !message.from.is_bot) {
+      apps?.noteUser({
+        id: message.from.id,
+        ...(message.from.first_name !== undefined && { firstName: message.from.first_name }),
+        ...(message.from.username !== undefined && { username: message.from.username }),
+      });
+    }
+    if (message.chat.type === "private") {
+      ownerTopic.seen(message.chat.id, message.from?.id, threadId);
+      // A person's first message sets up their chat's standing topics (#149).
+      void dmTopics.ensure(message.chat.id);
+    }
+    if (message.chat.type === "supergroup" && threadId !== undefined && isTopicService(message)) {
+      onTopicService(message, threadId);
+    }
+    if (
+      message.chat.type === "private" &&
+      message.chat.id === bot.ownerId &&
+      message.from?.id === bot.ownerId &&
+      message.forum_topic_edited?.name !== undefined &&
+      threadId !== undefined
+    ) {
+      // Only the owner's renames: the switchboard's own (status marks) come from the bot.
+      await onSessionTopicRenamed(message, threadId);
+    }
+    telemetry.routed(recorded.action);
+    keepTagged(row, message, tagged);
+    if (message.pinned_message !== undefined) {
+      onPinned(message);
+    }
+    if (message.boost_added !== undefined) {
+      boosts.onServiceMessage(message);
+    }
+    if (stale && decision.action === "forward" && decision.peer === true) {
+      // A peer bot's backlog: stored only, never answered later.
+      return;
+    }
+    if (
+      bot.strangers !== undefined &&
+      stranger &&
+      !forTag &&
+      (decision.action === "refuse" ||
+        (decision.action === "ignore" && decision.reason === "not-allowed"))
+    ) {
+      // Addressed the bot without access: the switchboard's answer, and the owner's request.
+      await onStranger(message, bot.strangers);
+      return;
+    }
+    if (
+      stale &&
+      (decision.action === "forward" ||
+        decision.action === "command" ||
+        decision.action === "respond" ||
+        decision.action === "refuse")
+    ) {
+      holdStale(message, decision);
+      telemetry.backlogHeld(1);
+      return;
+    }
+    if (decision.action === "ignore" && message.chat.type !== "private") {
+      // Entity types only, never text: enough to see why a mention was not recognised.
+      const entities = (message.entities ?? message.caption_entities ?? []).map((e) => e.type);
+      events.debug("message.ignored", `ignored a ${message.chat.type} message`, {
+        chat_id: message.chat.id,
+        chat_type: message.chat.type,
+        reason: decision.reason,
+        entities,
+      });
+    }
+    if (forTag) {
+      // Delivered for the tag only, quietly (no reaction, no "typing…", no notice when no
+      // session is attached).
+      const forwardedFrom =
+        message.forward_origin !== undefined ? originName(message.forward_origin) : undefined;
+      const delivery = await incoming(message, messageText(message) ?? "", {
+        tag: deliveryTag(false, forwardedFrom),
+      });
+      // (A message held for an away session is not queued again.)
+      if (!(await server.deliverMessage(delivery)) && forTopic && !server.isAttached) {
+        // Only the attached session can run a topic watch's route: kept for the next one.
+        topicQueue.message(delivery, message.date * 1000);
+      }
+      return;
+    }
+    if (decision.action === "command" || decision.action === "respond") {
+      await answerBySwitchboard(message, decision);
+      return;
+    }
+    if (decision.action === "collect") {
+      // Not delivered: the reaction tells the sender it is kept for the next instruction.
+      await setReaction(message.chat.id, message.message_id, COLLECTED_REACTION, true);
+      return;
+    }
+    if (decision.action === "refuse") {
+      await answerBySwitchboard(message, decision);
+      return;
+    }
+    const { chat } = message;
+    if (decision.action !== "forward" || chat.type === "channel") {
+      return;
+    }
+    // Someone else's private chat (not a command: commands keep their own
+    // handling) takes the `dms:` route: the switchboard's own answer, or a handler.
+    const dm =
+      chat.type === "private" &&
+      message.from !== undefined &&
+      message.from.id !== bot.ownerId &&
+      decision.command === undefined
+        ? dmRoute(bot.dms, message.from.id)
+        : undefined;
+    if (dm?.route === "deterministic") {
+      await answerResponse(message, { text: dm.response, photo: dm.photo });
+      return;
+    }
+    const delivery = await incoming(message, decision.text, {
+      ...(decision.command !== undefined && { command: decision.command }),
+      ...(deliveryTag(true) !== undefined && { tag: deliveryTag(true) }),
+    });
+    if (dm !== undefined) {
+      delivery.dm = {
+        route: dm.route,
+        ...(dm.instructions !== undefined && { instructions: dm.instructions }),
+        ...(dm.model !== undefined && { model: dm.model }),
+        key: dm.key,
+      };
+    }
+    const ephemeral = delivery.ephemeral?.id;
+    // The command's own `session:` or `role:` (#225, docs/design/roles.md).
+    const delivered = await server.deliverMessage(
+      delivery,
+      routeNames(
+        decision.command === undefined ? undefined : commands().get(decision.command.name),
+      ),
+    );
+    if (delivered && ephemeral === undefined) {
+      typing.start(chat.id, delivery.chat.threadId);
+      await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
+    }
+  };
+
+  /** A user's access to the bot as of now, for what the session is shown. */
+  const accessOf = (userId: number): SenderAccess => store.accessOf(userId, bot.ownerId);
+
+  const isAllowed = (userId: number): boolean => {
+    const access = store.access(bot.ownerId);
+    return userId === bot.ownerId || access.dmUsers.has(userId) || access.groupUsers.has(userId);
+  };
+
+  /** Stores reaction updates; tells the session about the ones it subscribed to. */
+  const onReaction = async (update: ReactionUpdate): Promise<void> => {
+    membership.observe(update.chatId);
+    const at = update.date * 1000;
+    if (update.kind === "count") {
+      const counts = update.counts.map((count) => ({
+        reaction: reactionText(count.type),
+        count: count.total,
+      }));
+      store.recordReactionCounts(update.chatId, update.messageId, counts, at);
+      void lookUpCustomEmoji(counts.map((count) => count.reaction));
+      return;
+    }
+    const old = update.old.map(reactionText);
+    const now = update.new.map(reactionText);
+    const lookup = lookUpCustomEmoji([...old, ...now]);
+    store.recordReaction({
+      chatId: update.chatId,
+      messageId: update.messageId,
+      user: update.user,
+      actor: update.actor,
+      old,
+      new: now,
+      at,
+    });
+    // The keep reaction (opt-in) from the owner or someone with access keeps the
+    // message for ever; taking it back releases what that reaction set.
+    const keepEmoji = bot.keepReaction;
+    if (keepEmoji !== undefined && update.user !== undefined && isAllowed(update.user.id)) {
+      const target = {
+        chatId: update.chatId,
+        range: { kind: "list" as const, ids: [update.messageId] },
+      };
+      if (now.includes(keepEmoji) && !old.includes(keepEmoji)) {
+        telemetry.kept(store.setKeep(target, KEEP_FOREVER, "reaction"), "reaction");
+      } else if (old.includes(keepEmoji) && !now.includes(keepEmoji)) {
+        store.setKeep(target, null, "reaction");
+      }
+    }
+    if (store.reactionsSubscribed(update.chatId, update.messageId)) {
+      // Describe custom emoji if the lookup answers soon; else they show as ids.
+      await Promise.race([lookup, sleep(CUSTOM_EMOJI_WAIT_MS)]);
+      const reactedThread = store.threadOf(update.chatId, update.messageId);
+      const reactedTopic = store.topicName(update.chatId, reactedThread);
+      server.notifyAttached({
+        type: "reaction",
+        chatId: update.chatId,
+        ...(reactedThread !== undefined && { threadId: reactedThread }),
+        ...(reactedTopic !== undefined && { topic: reactedTopic }),
+        messageId: update.messageId,
+        onBotMessage: store.sentByBot(update.chatId, update.messageId),
+        ...(update.user !== undefined && {
+          user: {
+            id: update.user.id,
+            ...(update.user.name !== undefined && { name: update.user.name }),
+            ...(update.user.username !== undefined && { username: update.user.username }),
+            access: accessOf(update.user.id),
+          },
+        }),
+        ...(update.actor !== undefined && { actor: update.actor }),
+        allowed: update.user !== undefined && isAllowed(update.user.id),
+        old: old.map((text) => store.describeReaction(text)),
+        new: now.map((text) => store.describeReaction(text)),
+      });
+    }
+  };
+
+  /**
+   * A press of an Approve button: its answer is a toast; a presser who isn't
+   * signed in also gets, privately, a link to the app at that pull request.
+   */
+  /**
+   * A press of an Approve button the core sent before GitHub moved into its
+   * extension (a stored button with an approve label): handed to that
+   * extension as its own press, which decides it. The press never reaches the
+   * session.
+   */
+  const onLegacyApprovePress = async (
+    press: CallbackPress,
+    message: NonNullable<CallbackPress["message"]>,
+    button: StoredButton,
+    answer: (text?: string, alert?: boolean) => Promise<void>,
+  ): Promise<void> => {
+    if (button.approve === undefined || button.removed) {
+      await answer(button.removed ? BUTTON_ALREADY_ANSWERED : undefined);
+      return;
+    }
+    const handled = await onExtensionPress({
+      ...press,
+      message,
+      data: `${EXTENSION_BUTTON_PREFIX}github:${approveLabel(button.approve)}`,
+    });
+    if (!handled) {
+      await answer();
+    }
+    store.recordPress(button, pressUser(press.from), true);
+  };
+
+  /**
+   * A button press: always answered at once (the person's spinner stops),
+   * recorded, and passed to the session when the presser has access. Presses
+   * on removed buttons, or on buttons the switchboard does not know, are only
+   * answered.
+   */
+  /**
+   * A press of an extension's button (`x:<extension>:<data>`): handed to that
+   * extension, which decides what it means and who may press it.
+   */
+  const onExtensionPress = async (press: CallbackPress): Promise<boolean> => {
+    const message = press.message;
+    if (press.data === undefined || message === undefined) {
+      return false;
+    }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
+    return extensions.onPress(
+      press.data,
+      {
+        chatId: message.chat.id,
+        messageId: message.message_id,
+        ...(threadOfPress !== undefined && { threadId: threadOfPress }),
+        user: {
+          id: press.from.id,
+          ...(press.from.username !== undefined && { username: press.from.username }),
+        },
+      },
+      async (text, alert) => {
+        try {
+          await telegram.answerCallback(press.id, text, alert);
+        } catch (error) {
+          log(`answering a button press failed: ${(error as Error).message}`);
+        }
+      },
+      async (text, keyboard) => {
+        // Only the presser sees it (Bot API 10.4), sent before the press is answered.
+        try {
+          await telegram.callApi("sendMessage", {
+            chat_id: message.chat.id,
+            text,
+            ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+            ...(keyboard !== undefined && { reply_markup: keyboard }),
+            ephemeral_message_parameters: { callback_query_id: press.id },
+          });
+        } catch (error) {
+          log(`sending a message to a presser failed: ${(error as Error).message}`);
+        }
+      },
+    );
+  };
+
+  const onCallback = async (press: CallbackPress): Promise<void> => {
+    const message = press.message;
+    const ephemeral =
+      message !== undefined &&
+      message.message_id === 0 &&
+      message.ephemeral_message_id !== undefined;
+    const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
+    const button =
+      message === undefined || messageId === undefined
+        ? undefined
+        : store.pressedButton(press.data, message.chat.id, messageId, ephemeral);
+    const answer = async (text?: string, alert?: boolean): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text, alert);
+      } catch (error) {
+        log(`answering a button press failed: ${(error as Error).message}`);
+      }
+    };
+    if (button === undefined || message === undefined || messageId === undefined) {
+      await answer();
+      return;
+    }
+    if (button.approve !== undefined) {
+      // Decided by the app's access, not the bot's: whoever may open the app may
+      // approve as themselves. The press never reaches the session.
+      await onLegacyApprovePress(press, message, button, answer);
+      return;
+    }
+    const allowed = isAllowed(press.from.id);
+    if (!allowed) {
+      await answer(BUTTON_NOT_ALLOWED);
+      store.recordPress(button, pressUser(press.from), false);
+      return;
+    }
+    if (button.ownerOnly && press.from.id !== bot.ownerId) {
+      // Recorded for button_presses, never passed on, and it never uses up `once`.
+      await answer(BUTTON_OWNER_ONLY);
+      store.recordPress(button, pressUser(press.from), true, Date.now(), "owner-only");
+      return;
+    }
+    if (button.removed) {
+      await answer(BUTTON_ALREADY_ANSWERED);
+      return;
+    }
+    const threadOfPress = message.is_topic_message === true ? message.message_thread_id : undefined;
+    if (button.app !== undefined) {
+      // An app button where the Mini App can't open from a button (a group):
+      // the presser gets their own entry link, as with the app's command. The
+      // press never reaches the session.
+      let notice: string | undefined;
+      if (apps === undefined) {
+        notice = "Apps are not set up for this bot.";
+      } else {
+        await apps.answerCommand(
+          button.app,
+          {
+            userId: press.from.id,
+            chatId: message.chat.id,
+            ...(threadOfPress !== undefined && { threadId: threadOfPress }),
+          },
+          async (text) => {
+            notice = text;
+          },
+        );
+      }
+      await answer(notice);
+      store.recordPress(button, pressUser(press.from), true);
+      return;
+    }
+    if (button.privateReply !== undefined) {
+      // Shown only to the person who pressed (Bot API 10.4), in any chat but
+      // channel direct messages; sent before the press is answered, which
+      // Telegram still requires.
+      try {
+        const sent = (await telegram.callApi("sendMessage", {
+          chat_id: message.chat.id,
+          text: button.privateReply,
+          ...(threadOfPress !== undefined && { message_thread_id: threadOfPress }),
+          ephemeral_message_parameters: { callback_query_id: press.id },
+        })) as { ephemeral_message_id?: number } | undefined;
+        if (typeof sent?.ephemeral_message_id === "number") {
+          recordSent({
+            chatId: message.chat.id,
+            threadId: threadOfPress,
+            messageIds: [sent.ephemeral_message_id],
+            text: button.privateReply,
+            by: "switchboard",
+            ephemeralTo: press.from.id,
+          });
+        }
+      } catch (error) {
+        log(`a private reply to a button press failed: ${(error as Error).message}`);
+      }
+    }
+    await answer(button.toast);
+    store.recordPress(button, pressUser(press.from), true);
+    let removed = false;
+    if (button.once) {
+      // Later presses are only answered, whether or not Telegram lets the buttons go.
+      store.markButtonsRemoved(message.chat.id, messageId, ephemeral);
+      try {
+        if (ephemeral) {
+          // Only the receiver sees an ephemeral message, so the presser is its receiver.
+          await telegram.callApi("editEphemeralMessageReplyMarkup", {
+            chat_id: message.chat.id,
+            receiver_user_id: press.from.id,
+            ephemeral_message_id: messageId,
+            reply_markup: { inline_keyboard: [] },
+          });
+        } else {
+          await telegram.removeButtons(message.chat.id, messageId);
+        }
+        removed = true;
+      } catch (error) {
+        log(`removing the buttons under message ${messageId} failed: ${(error as Error).message}`);
+      }
+    }
+    const threadId = message.is_topic_message === true ? message.message_thread_id : undefined;
+    const codeButton = parseCodeButtonLabel(button.label);
+    if (codeButton !== undefined) {
+      // A button a code command sent: its press runs that command again, never reaching the session.
+      const spec = commands().get(codeButton.command)?.code;
+      if (spec === undefined) {
+        log(`a press on a button of /${codeButton.command}, which is no longer a code command`);
+        return;
+      }
+      // A press is for the dialog whose run sent the message under it, else the
+      // command's newest with the presser here; it restarts that one's idle clock.
+      const pressKey = { chatId: message.chat.id, threadId, userId: press.from.id };
+      const pressed =
+        dialogs.forPress(codeButton.command, pressKey, messageId) ??
+        dialogs.newestOf(codeButton.command, pressKey);
+      const open = pressed === undefined ? undefined : dialogs.touch(pressed.id);
+      const running = codeCommands.run(
+        codeButton.command,
+        spec,
+        {
+          kind: "button",
+          args: "",
+          chat: {
+            id: message.chat.id,
+            type: message.chat.id > 0 ? "private" : "group",
+          },
+          ...(threadId !== undefined && { thread: threadId }),
+          message: messageId,
+          user: {
+            id: press.from.id,
+            ...nameOf(press.from),
+            ...(press.from.username !== undefined && { username: press.from.username }),
+            access: accessOf(press.from.id),
+          },
+          button: { label: codeButton.label, text: button.text },
+          ...(open !== undefined && { dialog: dialogView(open) }),
+        },
+        {
+          chatId: message.chat.id,
+          threadId,
+          userId: press.from.id,
+          replyToEphemeral: undefined,
+          ...(open !== undefined && { dialog: open.id }),
+        },
+      );
+      void running
+        .then((outcome) => {
+          if (!outcome.ok) {
+            log(`a press on a /${codeButton.command} button was refused: ${outcome.refused}`);
+          }
+        })
+        .catch((error: unknown) =>
+          log(`a press on a /${codeButton.command} button failed: ${(error as Error).message}`),
+        );
+      return;
+    }
+    const topic = store.topicName(message.chat.id, threadId);
+    const user = pressUser(press.from);
+    // Under a runner's question or permission request: to that runner, the owner's press only.
+    server.buttonPressed({
+      type: "button-press",
+      chatId: message.chat.id,
+      ...(threadId !== undefined && { threadId }),
+      ...(topic !== undefined && { topic }),
+      messageId,
+      ...(ephemeral && { ephemeral: true }),
+      text: button.text,
+      label: button.label,
+      user: { ...user, access: accessOf(user.id) },
+      ...(removed && { removed: true }),
+    });
+  };
+
+  const onEnd = (end: PollingEnd): void => {
+    if (end.kind === "stopped") {
+      return;
+    }
+    const reason: PollingStopReason = end.kind;
+    telemetry.pollingStopped(reason);
+    events.warn("polling.stopped", "polling stopped", {
+      reason,
+      ...(end.kind === "error" && { error: end.message }),
+    });
+    server.notifyAttached({
+      type: "polling-stopped",
+      reason,
+      ...(end.kind === "error" && { message: end.message }),
+    });
+    if (!bot.setupMode) {
+      void alerts.raise("polling", pollingStopDetail(end));
+    }
+  };
+
+  const describe = async (chatId?: number): Promise<InfoResult> => {
+    if (chatId !== undefined) {
+      const known = store.knownGroups().find((group) => group.id === chatId);
+      try {
+        const group = await telegram.describeGroup(chatId, identity.id);
+        const welcoming = welcome.describe(chatId);
+        const guarding = guard.describe(chatId);
+        const moves = tagMovesIn(chatId);
+        const boosted = boosts.describe(chatId);
+        const joins = recentJoins(store.admin.memberEvents(chatId, RECENT_JOINS, true));
+        return {
+          kind: "group",
+          group: {
+            ...group,
+            ...(welcoming !== undefined && { welcome: welcoming }),
+            ...(guarding !== undefined && { guard: guarding }),
+            ...(moves !== undefined && { tagMoves: moves }),
+            ...(boosted !== undefined && { boosts: boosted }),
+            ...(joins.length > 0 && { recentJoins: joins }),
+          },
+        };
+      } catch (error) {
+        return {
+          kind: "group",
+          group: known ?? { id: chatId, type: "unknown" },
+          error: (error as Error).message,
+        };
+      }
+    }
+    const grants = store.grants();
+    const label = server.attachedLabel;
+    return {
+      kind: "bot",
+      info: {
+        bot: await telegram.describeBot(),
+        polling: telegram.polling,
+        ...(bot.setupMode && { setupMode: true }),
+        ...(bot.environment === "test" && { environment: "test" as const }),
+        ...(label !== undefined && { attachedLabel: label }),
+        ...(server.attachedDelegation !== undefined && { delegation: server.attachedDelegation }),
+        transcription: await transcription.state(),
+        retentionMs: bot.retentionMs,
+        ...(bot.pinnedRetentionMs !== undefined && { pinnedRetentionMs: bot.pinnedRetentionMs }),
+        pinsFrom: bot.pinsFrom,
+        ...(bot.keepReaction !== undefined && { keepReaction: bot.keepReaction }),
+        ...store.retentionCounts(),
+        grants: {
+          dm: grants.filter((grant) => grant.dm).length,
+          group: grants.filter((grant) => grant.group).length,
+        },
+        groups: store.knownGroups(),
+      },
+    };
+  };
+
+  const polls = new PollManager({
+    optionReplies: (chatId, messageId) => store.optionReplies(chatId, messageId),
+    topicName: (chatId, threadId) => store.topicName(chatId, threadId),
+    telegram: {
+      // A poll is the session asking in the chat: recorded, and an answer there.
+      sendPoll: async (args) => {
+        const sent = await telegram.sendPoll(args);
+        recordSent({
+          chatId: args.chat_id,
+          threadId: args.message_thread_id,
+          messageIds: [sent.messageId],
+          text: `[poll] ${args.question}`,
+          by: sessionBy(),
+        });
+        await answered(args.chat_id);
+        return sent;
+      },
+      stopPoll: (chatId, messageId) => telegram.stopPoll(chatId, messageId),
+    },
+    store: store.polls,
+    isAllowed,
+    accessOf,
+    notify: (event) => {
+      if (event.type === "admin-result") {
+        // An action that waited for the owner ends its span with the outcome.
+        const span = adminSpans.get(event.actionId);
+        if (span !== undefined) {
+          adminSpans.delete(event.actionId);
+          span.setAttribute("admin.outcome", event.outcome);
+          if (event.outcome !== "done") {
+            span.fail(event.outcome);
+          }
+          span.end();
+        }
+      }
+      server.notifyAttached(event);
+    },
+    log,
+  });
+
+  const startPolling = (): void =>
+    telegram.startPolling(
+      handle,
+      onEnd,
+      async (update) => {
+        try {
+          await polls.onUpdate(update);
+        } catch (error) {
+          log(`handling a poll update failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        try {
+          await onReaction(update);
+        } catch (error) {
+          log(`handling a reaction update failed: ${(error as Error).message}`);
+        }
+      },
+      async (press) => {
+        try {
+          // Confirmation buttons of admin actions and permission prompts first;
+          // every other press as usual.
+          if (
+            !(await admin.onPress(press)) &&
+            !(await onFrontDeskPress(press)) &&
+            !(await onSpawnPress(press)) &&
+            !(await onSettingsPress(press)) &&
+            !(await keptBoard.onPress(press)) &&
+            !(await permissions.onPress(press)) &&
+            !(await accessRequests.onPress(press)) &&
+            !(await guard.onPress(press)) &&
+            !(await onExtensionPress(press))
+          ) {
+            await onCallback(press);
+          }
+        } catch (error) {
+          log(`handling a button press failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        if (update.kind === "bot" && update.new.user.id === identity.id) {
+          // The bot's own status changed: whether it is an administrator, and so
+          // whether it reads a watched group's messages.
+          const admin = update.new.status === "administrator" || update.new.status === "creator";
+          adminStatus.set(update.chat.id, { admin, at: Date.now() });
+          if (server.watchesAll(update.chat.id)) {
+            server.allWatchReport().catch((error: unknown) => {
+              log(`checking the group watch failed: ${(error as Error).message}`);
+            });
+          }
+        }
+        const source = joinSourceOf(update, bot.ownerId);
+        if (source !== undefined && update.kind === "member") {
+          const joiner = update.new.user;
+          events.info(
+            "member.join",
+            `someone joined a group ${source.kind === "direct" ? "on their own" : `(${source.kind})`}`,
+            {
+              chat_id: update.chat.id,
+              user_id: joiner.id,
+              username: joiner.username,
+              user_name: events.personName(senderName(joiner)),
+              join_source: source.kind,
+              owner_invited: source.ownerInvited,
+              by_id: source.by?.id,
+              by_username: source.by?.username,
+              link_name: events.personName(source.link?.name),
+              link_creator_id: source.link?.creator?.id,
+              link_creator_username: source.link?.creator?.username,
+            },
+          );
+        }
+        const guarded = guard.claims(update);
+        try {
+          await admin.onMembership(update, guarded);
+        } catch (error) {
+          log(`handling a membership update failed: ${(error as Error).message}`);
+        }
+        try {
+          // Join requests the guard answers (a guard query within 10 seconds).
+          await guard.onJoinRequest(update);
+          await guard.onMembership(update);
+        } catch (error) {
+          log(`answering a join request failed: ${(error as Error).message}`);
+        }
+        try {
+          await welcome.onMembership(update);
+        } catch (error) {
+          log(`welcoming a member failed: ${(error as Error).message}`);
+        }
+      },
+      async (query) => {
+        try {
+          await widgets.onQuery(query);
+        } catch (error) {
+          log(`handling a widget request failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        try {
+          await handleManagedBotUpdate(managed, update);
+        } catch (error) {
+          log(`handling a managed bot update failed: ${(error as Error).message}`);
+        }
+      },
+      async (update) => {
+        try {
+          await boosts.onBoost(update);
+        } catch (error) {
+          log(`handling a boost update failed: ${(error as Error).message}`);
+        }
+      },
+      (update) => {
+        const held = unrecognised.admit(`update:${update.type}`, now());
+        if (held !== undefined) {
+          events.info(
+            "telegram.update.unrecognised",
+            `an update no handler takes: ${update.type}`,
+            {
+              update_type: update.type,
+              chat_id: update.chatId,
+              ...(held > 0 && { held_back: held }),
+            },
+          );
+        }
+      },
+      inline === undefined
+        ? undefined
+        : async (update) => {
+            try {
+              await inline.onUpdate(update);
+            } catch (error) {
+              log(`handling an inline query failed: ${(error as Error).message}`);
+            }
+          },
+      async (stopped) => {
+        // A Stop press under a runner's draft: only the owner's, only that runner's.
+        if (!server.draftStopped(stopped.chatId, stopped.draftId)) {
+          events.debug("draft.stop.ignored", "a Stop press under a draft no runner streams", {
+            chat_id: stopped.chatId,
+            draft_id: stopped.draftId,
+          });
+        }
+      },
+      async (edited) => {
+        try {
+          if (!bot.setupMode) {
+            await onEdited(edited);
+          }
+        } catch (error) {
+          log(`handling an edited message failed: ${(error as Error).message}`);
+        }
+      },
+    );
+
+  const widgets = new WidgetService({
+    callApi: (method, params) => telegram.callApi(method, params),
+    store: store.widgets,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    accessOf: () => store.access(bot.ownerId),
+    senderAccess: accessOf,
+    notify: (event) => {
+      if (server.attachedLabel === undefined) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    sessionOf: (widget) => server.widgetTarget(widget, bot.widgets),
+    log,
+    events: events.child("widgets"),
+    metrics: {
+      query: (route) => telemetry.widgetQuery(route),
+      answer: (by, seconds) => telemetry.widgetAnswer(by, seconds),
+    },
+    ...(deps.widgetTiming !== undefined && deps.widgetTiming),
+  });
+
+  const admin = new AdminService({
+    telegram,
+    admin: store.admin,
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    policy: bot.confirm,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    topics: {
+      update: (chatId, threadId, change) => store.updateTopic(chatId, threadId, change),
+      forget: (chatId, threadId) => store.forgetTopic(chatId, threadId),
+    },
+    accessOf,
+    pinned: (chatId, messageId) => ownPin(chatId, messageId),
+    joined: (chatId) => {
+      readTopPin(chatId).catch((error: unknown) => {
+        events.warn("store.top_pin_failed", "reading a group's pinned message failed", {
+          chat_id: chatId,
+          error: (error as Error).message,
+        });
+      });
+    },
+    grantAccess: (grant) => applyGrant(store, grant),
+    managedBot: (action) => applyManagedAction(managed, action),
+    notify: (event) => server.notifyAttached(event),
+    log,
+    ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
+  });
+
+  // Welcome messages when someone joins a group (welcome:), only where
+  // Telegram lets the bot send them.
+  const postWelcome = async (post: WelcomePost): Promise<number[]> => {
+    const ephemeral = post.ephemeralTo !== undefined ? { receiverId: post.ephemeralTo } : undefined;
+    const text = post.text;
+    const ids: number[] = [];
+    let textSent = false;
+    if (post.photos.length > 0) {
+      // A caption holds 1024 characters; a longer text goes after the pictures.
+      const caption = text !== undefined && text.text.length <= 1024 ? text : undefined;
+      ids.push(
+        ...(await telegram.sendMedia(
+          post.chatId,
+          post.photos.map((file) => ({ path: file, kind: "photo" as const })),
+          {
+            ...(caption !== undefined && {
+              caption: caption.text,
+              captionEntities: caption.entities,
+            }),
+            threadId: post.threadId,
+            ephemeral,
+          },
+        )),
+      );
+      textSent = caption !== undefined;
+    }
+    if (text !== undefined && !textSent) {
+      ids.push(
+        ...(await telegram.send(post.chatId, text.text, {
+          threadId: post.threadId,
+          entities: text.entities,
+          ephemeral,
+        })),
+      );
+    }
+    recordSent({
+      chatId: post.chatId,
+      threadId: post.threadId,
+      messageIds: ids,
+      text: text?.text ?? "[welcome picture]",
+      by: post.by === "switchboard" ? "switchboard" : `welcome (${post.by})`,
+      ephemeralTo: post.ephemeralTo,
+    });
+    return ids;
+  };
+  // Group boosts (boosts:): recorded and logged always; thanks and the
+  // owner's notice only where configured.
+  const boosts = new BoostService({
+    config: () => bot.boosts,
+    store: store.boosts,
+    events: events.child("boosts"),
+    post: async (post) => {
+      const messageIds = await telegram.send(post.chatId, post.text.text, {
+        threadId: post.threadId,
+        entities: post.text.entities,
+        ephemeral: post.ephemeralTo !== undefined ? { receiverId: post.ephemeralTo } : undefined,
+      });
+      recordSent({
+        chatId: post.chatId,
+        threadId: post.threadId,
+        messageIds,
+        text: post.text.text,
+        by: "switchboard",
+        ephemeralTo: post.ephemeralTo,
+      });
+    },
+    tellOwner: async (text) => {
+      await sendText(bot.ownerId, text, undefined, "switchboard", {
+        silent: noticeSilent("boost", bot.quietNotices),
+      });
+    },
+    now,
+  });
+  // The core's watch routing: GitHub's watch and extensions' event sources go through it.
+  const router = new EventRouter({
+    store: store.watch,
+    events: events.child("watch"),
+    staleAfterMs: () => bot.staleAfterMs,
+    toSession: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    post: async (chatId, threadId, text, extra) => {
+      if (Array.isArray(extra)) {
+        // An extension's buttons, their callback data already its own.
+        const messageIds = await telegram.send(chatId, text.text, {
+          threadId,
+          entities: text.entities,
+          silent: true,
+          replyMarkup: extensionKeyboard(extra as ExtensionButton[][]),
+        });
+        recordSent({ chatId, threadId, messageIds, text: text.text, by: "switchboard" });
+        return;
+      }
+      const messageIds = await telegram.send(chatId, text.text, {
+        threadId,
+        entities: text.entities,
+        silent: true,
+      });
+      recordSent({ chatId, threadId, messageIds, text: text.text, by: "switchboard" });
+    },
+    now,
+  });
+  // Extensions (extensions:): loaded into this switchboard when the bot's config turns them on.
+  const configSection = ENVIRONMENT_SECTIONS.find(([, env]) => env === bot.environment)?.[0];
+  const extensions = new ExtensionHost({
+    bot: {
+      name: bot.name,
+      ownerId: bot.ownerId,
+      fileKey: bot.fileKey,
+      ...(bot.webhooks !== undefined &&
+        bot.apps !== undefined && { publicUrl: bot.apps.publicUrl }),
+      // Where its section is written, for an extension that adds to it (a GitHub App it created).
+      ...(bot.managedBy === undefined &&
+        configSection !== undefined && {
+          config: {
+            file: deps.configFile ?? defaultConfigPath(),
+            section: [configSection, bot.configName] as const,
+          },
+        }),
+    },
+    hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
+    storeFile: store.file,
+    sections: bot.extensions ?? [],
+    load: deps.loadExtension ?? bundledLoader(path.dirname(fileURLToPath(import.meta.url))),
+    bundled:
+      deps.bundledExtensions ?? bundledManifests(path.dirname(fileURLToPath(import.meta.url))),
+    apps: () =>
+      apps === undefined
+        ? undefined
+        : {
+            push: (appId, event) => {
+              apps?.channels.push(appId, event);
+            },
+            notify: async (target, text) => {
+              if (target === "owner") {
+                await sendText(bot.ownerId, text, undefined, "switchboard", { silent: true });
+                return;
+              }
+              if (!store.canReplyTo(target, bot.ownerId)) {
+                throw new Error("the bot may not post in that chat");
+              }
+              await sendText(target, text, undefined, "switchboard", { silent: true });
+            },
+            get: (appId) => {
+              const app = apps?.get(appId);
+              return app === undefined
+                ? undefined
+                : {
+                    id: app.id,
+                    title: app.title,
+                    isolation: app.spec.isolation,
+                    ...(apps !== undefined && { url: apps.url(app) }),
+                    discarded: app.discardedAt !== undefined,
+                    routes: Object.entries(app.spec.routes).flatMap(([name, route]) =>
+                      route.handler.type === "extension"
+                        ? [{ name, type: route.handler.routeType, params: route.handler.params }]
+                        : [],
+                    ),
+                  };
+            },
+            canOpen: async (appId, userId) => {
+              const app = apps?.get(appId);
+              return (
+                app !== undefined &&
+                (await apps?.openerAccess(app.spec.access, userId)) !== undefined
+              );
+            },
+            directLink: (appId, param) => apps?.directLink({ id: appId }, param),
+          },
+    events: events.child("extensions"),
+    dataDir: deps.extensionDataDir ?? dataDir(),
+    router,
+    telegram: {
+      send: async (chatId, text, options) => {
+        const formatted = formatText(text, options.format);
+        const messageIds = await telegram.send(chatId, formatted.text, {
+          threadId: options.threadId,
+          entities: formatted.entities,
+          ...(options.silent === true && { silent: true }),
+          ...(options.buttons !== undefined && {
+            replyMarkup: extensionKeyboard(options.buttons),
+          }),
+        });
+        recordSent({
+          chatId,
+          threadId: options.threadId,
+          messageIds,
+          text: formatted.text,
+          by: "switchboard",
+        });
+        return messageIds;
+      },
+      sendFile: async (chatId, file, caption) => {
+        const messageIds = await telegram.sendMedia(chatId, [{ path: file, kind: "document" }], {
+          ...(caption !== undefined && { caption }),
+          silent: true,
+        });
+        recordSent({
+          chatId,
+          threadId: undefined,
+          messageIds,
+          text: caption ?? "",
+          by: "switchboard",
+        });
+        return messageIds;
+      },
+      // A claimed document (a key the owner hands over): read through a private
+      // temporary folder, never into the store's media folder.
+      download: async (fileId) => {
+        const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-claim-"));
+        try {
+          const file = path.join(dir, "document");
+          await telegram.downloadFile(fileId, file);
+          return await readFile(file);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      },
+      deleteMessage: async (chatId, messageId) => {
+        await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+      },
+    },
+  });
+  // Watched forum topics (watch: topics:, topic_watch): what came while no
+  // session was attached waits for the next one.
+  const topicQueue = new TopicQueue({
+    store: store.watch,
+    events: events.child("topic_watch"),
+    watches: () => server.topicWatches,
+    staleAfterMs: () => bot.staleAfterMs,
+    deliver: (message) => server.deliverMessage(message),
+    notify: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    now,
+  });
+  /**
+   * A watched topic was closed, reopened or renamed: a session's watch on a
+   * closed topic ends (the session is told); the event goes to the main
+   * session when the watch routes it, or waits for the next one.
+   */
+  const onTopicService = (message: TgMessage, threadId: number): void => {
+    const chatId = message.chat.id;
+    const watch = findTopicWatch(server.topicWatches, chatId, threadId);
+    const event: TopicWatchSessionEvent["event"] | undefined =
+      message.forum_topic_closed !== undefined
+        ? "topic-closed"
+        : message.forum_topic_reopened !== undefined
+          ? "topic-reopened"
+          : message.forum_topic_edited?.name !== undefined
+            ? "topic-renamed"
+            : undefined;
+    if (event === undefined) {
+      return;
+    }
+    const topic = store.topicName(chatId, threadId);
+    if (event === "topic-closed") {
+      // Each session that watched it is told its watch ended (#225).
+      server.endSessionTopicWatch(chatId, threadId, {
+        type: "topic-watch-ended",
+        chatId,
+        threadId,
+        ...(topic !== undefined && { topic }),
+        reason: "closed",
+      });
+    }
+    if (watch === undefined || !watch.events.includes(event)) {
+      return;
+    }
+    const by = message.from;
+    if (by?.id === identity.id) {
+      // The bot's own close, reopen or rename (a session asked for it): the
+      // session already knows, so it is not told again.
+      events.debug("topic_watch.own_event", "the bot changed a watched topic itself", {
+        chat_id: chatId,
+        thread_id: threadId,
+        event,
+      });
+      return;
+    }
+    const name = senderName(by);
+    const sessionEvent: TopicWatchSessionEvent = {
+      type: "topic-watch-event",
+      chatId,
+      ...(message.chat.title !== undefined && { chatTitle: message.chat.title }),
+      threadId,
+      ...(topic !== undefined && { topic }),
+      event,
+      ...(by !== undefined && { by: { id: by.id, ...(name !== undefined && { name }) } }),
+      at: message.date * 1000,
+      ...routeNames(watch),
+    };
+    events.info("topic_watch.event", "a watched topic changed", {
+      chat_id: chatId,
+      thread_id: threadId,
+      event,
+    });
+    if (server.isAttached) {
+      server.notifyAttached(sessionEvent);
+    } else {
+      topicQueue.event(sessionEvent);
+    }
+  };
+  /**
+   * Sends an entry link to an app: a url button in the person's private
+   * chat, or ephemerally in a group, never publicly (a group that can't take
+   * an ephemeral message gets nothing; the link goes to the private chat).
+   * The button is sent as is, not stored: the link never reaches history.
+   */
+  const sendAppLink = async (link: LinkDelivery): Promise<string> => {
+    const replyMarkup: InlineKeyboard = {
+      inline_keyboard: [[{ text: link.button, url: link.url }]],
+    };
+    if (link.chatId !== undefined && link.chatId < 0) {
+      const plan = await planEphemeral(link.chatId, {
+        toUserId: link.userId,
+        replyToEphemeral: link.replyToEphemeral,
+      });
+      if ("ephemeral" in plan) {
+        const messageIds = await telegram.send(link.chatId, link.text, {
+          threadId: link.threadId,
+          ephemeral: plan.ephemeral,
+          replyMarkup,
+        });
+        recordSent({
+          chatId: link.chatId,
+          threadId: link.threadId,
+          messageIds,
+          text: link.text,
+          by: "switchboard",
+          ephemeralTo: link.userId,
+        });
+        return "ephemerally in the group";
+      }
+    }
+    const threadId = await dmThreads.resolve(link.userId, undefined);
+    // In the private chat the app can open as a Mini App, with the entry link
+    // as the way into a browser.
+    const text = link.webApp?.text ?? link.text;
+    const privateMarkup: InlineKeyboard =
+      link.webApp === undefined
+        ? replyMarkup
+        : {
+            inline_keyboard: [
+              [{ text: link.button, web_app: { url: link.webApp.url } }],
+              [{ text: "Open in browser", url: link.url }],
+            ],
+          };
+    const messageIds = await telegram.send(link.userId, text, {
+      threadId,
+      replyMarkup: privateMarkup,
+    });
+    recordSent({ chatId: link.userId, threadId, messageIds, text, by: "switchboard" });
+    return link.chatId !== undefined && link.chatId < 0
+      ? "in their private chat: the group can't take an ephemeral message now"
+      : "in their private chat";
+  };
+  if (bot.apps !== undefined && bot.webhooks !== undefined) {
+    // The Mini App signing key, derived once from the token; never logged.
+    const appsKey = webAppKey(bot.token);
+    apps = new AppsService({
+      config: bot.apps,
+      basePath: bot.webhooks.basePath,
+      dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
+      store: store.apps,
+      ownerId: bot.ownerId,
+      accessOf: (userId) => store.accessOf(userId, bot.ownerId),
+      isMember: async (chatId, userId) =>
+        ["creator", "administrator", "member", "restricted"].includes(
+          await telegram.memberStatus(chatId, userId),
+        ),
+      sendLink: sendAppLink,
+      postShared: async (post) => {
+        if (!store.canReplyTo(post.chatId, bot.ownerId)) {
+          throw new Error("the bot may not post in that chat");
+        }
+        const messageIds = await telegram.send(post.chatId, post.text, {
+          threadId: post.threadId,
+          replyMarkup: { inline_keyboard: [[{ text: post.button, url: post.url }]] },
+        });
+        recordSent({
+          chatId: post.chatId,
+          threadId: post.threadId,
+          messageIds,
+          text: post.text,
+          by: "switchboard",
+        });
+      },
+      botUsername: () => identity.username,
+      setMenuButton: async (chatId, app) => {
+        // Without a chat: the bot's default menu button.
+        await telegram.callApi("setChatMenuButton", {
+          ...(chatId !== undefined && { chat_id: chatId }),
+          menu_button:
+            app === undefined
+              ? { type: "default" }
+              : { type: "web_app", text: app.text, web_app: { url: app.url } },
+        });
+      },
+      checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
+      tokenKey: appTokenKey(bot.token),
+      extensionRoutes: {
+        types: () => extensions.knownRouteTypes(),
+        handle: async (type, request) => {
+          const definition = extensions.appRouteType(type);
+          if (definition === undefined) {
+            const off = extensions.knownRouteTypes().get(type)?.off;
+            return {
+              status: 503,
+              json: {
+                error: {
+                  code: "unavailable",
+                  message:
+                    off === undefined
+                      ? `${type} is off`
+                      : `${type} routes need the ${off} extension, which is off on this bot`,
+                },
+              },
+            };
+          }
+          return await definition.handle(request);
+        },
+        page: (extension, pagePath) => extensions.appPage(extension, pagePath),
+      },
+      notifyOwner: async (text) => {
+        await sendText(bot.ownerId, text, undefined, "switchboard", { silent: true });
+      },
+      commandTaken: (name) =>
+        Object.hasOwn(BOT_COMMANDS, name) || isReservedCommand(name)
+          ? "one of teleclaude's own commands"
+          : bot.commands.has(name)
+            ? "a command of the bot's configuration"
+            : Object.hasOwn(server.attachedCommands, name)
+              ? "a command of the session's project"
+              : undefined,
+      onCommandsChange: () => updateMenus(),
+      notifySession: (event) => {
+        if (server.attachedLabel === undefined) {
+          return false;
+        }
+        server.notifyAttached(event);
+        return true;
+      },
+      events: events.child("apps"),
+      now,
+    });
+  }
+  const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
+  // Inline mode (inline:): answers @bot queries from any chat, from the config alone.
+  const inlineConfig = bot.inline;
+  const inline =
+    inlineConfig === undefined
+      ? undefined
+      : new InlineService({
+          config: inlineConfig,
+          ownerId: bot.ownerId,
+          accessOf,
+          botUsername: () => identity.username,
+          answer: async (queryId, answer) => {
+            await telegram.callApi("answerInlineQuery", {
+              inline_query_id: queryId,
+              results: answer.results,
+              cache_time: answer.cacheTime,
+              // Never served to someone else: results follow each person's access.
+              is_personal: true,
+              ...(answer.nextOffset !== undefined && { next_offset: answer.nextOffset }),
+              ...(answer.button !== undefined && { button: answer.button }),
+            });
+          },
+          apps: () =>
+            apps === undefined
+              ? undefined
+              : {
+                  launches: apps.launches,
+                  launcherUrl: () => (apps as AppsService).launcherUrl(),
+                  openable: async (userId) => {
+                    const service = apps as AppsService;
+                    const open: InlineApp[] = [];
+                    for (const app of service.live()) {
+                      if ((await service.openerAccess(app.spec.access, userId)) === undefined) {
+                        continue;
+                      }
+                      const link = service.directLink(app);
+                      open.push({
+                        id: app.id,
+                        title: app.title,
+                        ...(link !== undefined && { link }),
+                      });
+                    }
+                    return open;
+                  },
+                },
+          stickerSet: async (pack) => {
+            const set = (await telegram.callApi("getStickerSet", {
+              name: fullSetName(pack, identity.username),
+            })) as { stickers?: { file_id?: unknown; emoji?: unknown }[] } | undefined;
+            return (set?.stickers ?? []).flatMap((sticker) =>
+              typeof sticker.file_id === "string"
+                ? [
+                    {
+                      fileId: sticker.file_id,
+                      ...(typeof sticker.emoji === "string" && { emoji: sticker.emoji }),
+                    },
+                  ]
+                : [],
+            );
+          },
+          // A `command` handler runs its code command: kind inline for each
+          // query, kind inline-chosen for each posted result (feedback on).
+          command: async (handler, query) => {
+            const spec = commands().get(handler.command)?.code;
+            if (spec === undefined) {
+              throw new Error(`${handler.command} is not a command handled by code`);
+            }
+            return codeCommands.inline(handler.command, spec, {
+              user: inlineUser(query.from),
+              inline: {
+                query: query.argument,
+                offset: query.offset,
+                ...(query.chatType !== undefined && { chatType: query.chatType }),
+              },
+            });
+          },
+          chosen: (handler, chosen) => {
+            const spec = commands().get(handler.command)?.code;
+            if (spec === undefined) {
+              return;
+            }
+            void codeCommands
+              .run(
+                handler.command,
+                spec,
+                {
+                  kind: "inline-chosen",
+                  args: "",
+                  user: inlineUser(chosen.from),
+                  inline: {
+                    query: chosen.argument,
+                    result: chosen.result,
+                    ...(chosen.inlineMessageId !== undefined && {
+                      inlineMessageId: chosen.inlineMessageId,
+                    }),
+                  },
+                },
+                {
+                  chatId: 0,
+                  threadId: undefined,
+                  userId: chosen.from.id,
+                  replyToEphemeral: undefined,
+                },
+              )
+              .then((outcome) => {
+                if (!outcome.ok) {
+                  events.info("inline.chosen_refused", "a posted result's run was refused", {
+                    command: handler.command,
+                    user_id: chosen.from.id,
+                    reason: outcome.refused,
+                  });
+                }
+              })
+              .catch((error: unknown) =>
+                events.warn("inline.chosen_failed", "a posted result's run failed", {
+                  command: handler.command,
+                  error: (error as Error).message,
+                }),
+              );
+          },
+          events: events.child("inline"),
+          now,
+        });
+  /** Who sent an inline query or posted a result, as a code command's invocation names them. */
+  const inlineUser = (from: InlineSender): Invocation["user"] => {
+    const name = [from.firstName, from.lastName].filter((part) => part !== undefined).join(" ");
+    return {
+      id: from.id,
+      ...(name !== "" && { name }),
+      ...(from.username !== undefined && { username: from.username }),
+      access: accessOf(from.id),
+    };
+  };
+  // Commands handled by code (#165): a process per call, scoped to its chat.
+  // Topics by name for code commands: the owner's DM topics, forum topics in groups.
+  const commandTopics = new CommandTopics({
+    ownerId: bot.ownerId,
+    dmTopics,
+    describeGroup: async (chatId) => {
+      const info = await telegram.describeGroup(chatId, identity.id);
+      return {
+        isForum: info.isForum,
+        canCreate:
+          info.status === "creator" ||
+          (info.status === "administrator" && info.rights.includes("can_manage_topics")),
+      };
+    },
+    seen: (chatId) => store.topics(chatId),
+    create: async (chatId, name) => {
+      const topic = (await telegram.callApi("createForumTopic", { chat_id: chatId, name })) as
+        | { message_thread_id?: unknown }
+        | undefined;
+      if (typeof topic?.message_thread_id !== "number") {
+        throw new Error("Telegram returned no topic");
+      }
+      return topic.message_thread_id;
+    },
+    remember: (chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()),
+    log,
+  });
+  // Code commands' dialogs (docs/design/dialogs.md): an ending the
+  // command did not ask for runs it once more (kind dialog-end).
+  const dialogs = new Dialogs({
+    store: store.dialogs,
+    now,
+    onEnd: (dialog, reason) => runDialogEnd(dialog, reason),
+  });
+  /**
+   * A prompt that names its person (docs/design/dialogs.md): their name,
+   * linked to them (text_mention, which needs no username), before the text,
+   * so a `selective` ForceReply opens for them.
+   */
+  const withMention = (
+    styled: { formatted: Formatted; fallback?: string },
+    mention: { userId: number; name: string } | undefined,
+  ): { formatted: Formatted; fallback?: string } => {
+    if (mention === undefined) {
+      return styled;
+    }
+    const prefix = `${mention.name}, `;
+    return {
+      ...styled,
+      formatted: {
+        text: `${prefix}${styled.formatted.text}`,
+        entities: [
+          {
+            type: "text_mention",
+            offset: 0,
+            length: mention.name.length,
+            user: { id: mention.userId },
+          },
+          ...styled.formatted.entities.map((entity) => ({
+            ...entity,
+            offset: entity.offset + prefix.length,
+          })),
+        ],
+      },
+    };
+  };
+  const codeCommands = new CodeCommands({
+    dialogs,
+    storage: store.apps,
+    ownerId: bot.ownerId,
+    stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
+    ...(deps.commandSdkPath !== undefined && { sdkPath: deps.commandSdkPath }),
+    events: events.child("commands"),
+    now,
+    host: {
+      send: async (target, text, options) => {
+        if (options.ephemeral === true && target.chatId < 0) {
+          const sent = await sendStyled(target.chatId, text, target.threadId, target.by, options, {
+            toUserId: target.userId,
+            replyToEphemeral: target.replyToEphemeral,
+          });
+          return {
+            messages: sent.messageIds,
+            ...(sent.ephemeralIds !== undefined && { ephemeral: sent.ephemeralIds }),
+            ...(sent.fallback !== undefined && { note: sent.fallback }),
+          };
+        }
+        const styled = withMention(formatFor(text, options.format), options.mention);
+        const threadId = await dmThreads.resolve(target.chatId, target.threadId);
+        const messageIds = await withButtons(target.chatId, options, false, (keyboard) =>
+          withEntities(
+            styled.formatted.entities,
+            (entities) =>
+              telegram.send(target.chatId, styled.formatted.text, {
+                threadId,
+                replyMarkup: keyboard,
+                // A prompt (docs/design/dialogs.md): never with buttons, refused earlier.
+                forceReply: options.forceReply,
+                entities,
+                silent: options.silent,
+                replyTo: options.replyTo,
+              }),
+            () => {},
+          ),
+        );
+        recordSent({
+          chatId: target.chatId,
+          threadId,
+          messageIds,
+          text: styled.formatted.text,
+          by: target.by,
+        });
+        return {
+          messages: messageIds,
+          ...(styled.fallback !== undefined && { note: styled.fallback }),
+        };
+      },
+      edit: async (target, messageId, options) =>
+        (
+          await editOwn(target.chatId, {
+            messageId,
+            ...(options.text !== undefined && { text: options.text }),
+            ...(options.format !== undefined && { format: options.format }),
+            ...(options.buttons !== undefined && { buttons: options.buttons }),
+            ...(options.removeButtons === true && { removeButtons: true }),
+          })
+        ).summary,
+      react: (target, messageId, emoji) => setReaction(target.chatId, messageId, emoji, false),
+      media: async (target, files, options) => {
+        const captioned =
+          options.caption === undefined ? undefined : formatFor(options.caption, options.format);
+        const request = {
+          id: 0,
+          type: "send-media" as const,
+          sessionId: "",
+          chatId: target.chatId,
+          ...(target.threadId !== undefined && { threadId: target.threadId }),
+          files: files as OutgoingFile[],
+          ...(captioned !== undefined && { caption: captioned.formatted.text }),
+          ...(options.silent === true && { silent: true }),
+          ...(options.buttons !== undefined && { buttons: options.buttons }),
+          ...(options.replyTo !== undefined && { replyTo: options.replyTo }),
+        };
+        const messageIds = await withButtons(target.chatId, request, false, (keyboard) =>
+          withEntities(
+            captioned?.formatted.entities ?? [],
+            (entities) => sendMedia(telegram, request, undefined, keyboard, entities),
+            () => {},
+          ),
+        );
+        recordSent({
+          chatId: target.chatId,
+          threadId: target.threadId,
+          messageIds,
+          text: `[${files.length === 1 ? "file" : `${files.length} files`}]${captioned === undefined ? "" : ` ${captioned.formatted.text}`}`,
+          by: target.by,
+        });
+        return { messages: messageIds };
+      },
+      delete: async (target, messageIds) =>
+        (await deleteOwn(target.chatId, { messageIds })).summary,
+      history: async (target, last) =>
+        store.history({
+          chatId: target.chatId,
+          ...(target.threadId !== undefined && { threadId: target.threadId }),
+          range: { kind: "last", count: last },
+          limit: last,
+        }).messages,
+      notifySession: (event) => {
+        if (server.attachedLabel === undefined) {
+          return false;
+        }
+        server.notifyAttached(event);
+        return true;
+      },
+      sendAnswer: async (target, text) => {
+        await sendText(target.chatId, text, target.threadId, target.by);
+      },
+      stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      stash: {
+        add: (command, file, as) => stickers.stash(command, { path: file }, as),
+        drop: (command, id) => stickers.unstash(command, id),
+        list: (command) => stickers.stashed(command),
+        file: (command, id) => stickers.stashedFile(command, id),
+      },
+      topic: (chatId, name, mayCreate) => commandTopics.choose(chatId, name, mayCreate),
+      chatAction: (target, action, ms) => {
+        if (action === undefined) {
+          typing.stop(target.chatId, target.threadId);
+        } else {
+          typing.start(target.chatId, target.threadId, action, ms);
+        }
+      },
+    },
+  });
+
+  /** Runs a command handled by code for a message (or tells the person why not). */
+  const runCodeCommand = async (message: TgMessage, name: string, args: string): Promise<void> => {
+    const spec = commands().get(name)?.code;
+    if (spec === undefined || message.from === undefined) {
+      await answerIn(message, `/${name} is not available now.`);
+      return;
+    }
+    const threadId = threadOf(message);
+    const reply = message.reply_to_message?.message_id;
+    // The command itself restarts the idle clock of its (newest) dialog with the person here.
+    const newest = dialogs.newestOf(name, {
+      chatId: message.chat.id,
+      threadId,
+      userId: message.from.id,
+    });
+    const open = newest === undefined ? undefined : dialogs.touch(newest.id);
+    const outcome = await codeCommands.run(
+      name,
+      spec,
+      {
+        kind: "command",
+        args,
+        chat: {
+          id: message.chat.id,
+          type: message.chat.type,
+          ...(message.chat.title !== undefined && { title: message.chat.title }),
+        },
+        ...(threadId !== undefined && { thread: threadId }),
+        ...(message.message_id > 0 && { message: message.message_id }),
+        ...(message.ephemeral_message_id !== undefined && {
+          ephemeral: message.ephemeral_message_id,
+        }),
+        user: {
+          id: message.from.id,
+          ...nameOf(message.from),
+          ...(message.from.username !== undefined && { username: message.from.username }),
+          access: accessOf(message.from.id),
+        },
+        ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
+        ...(open !== undefined && { dialog: dialogView(open) }),
+      },
+      {
+        chatId: message.chat.id,
+        threadId,
+        userId: message.from.id,
+        replyToEphemeral: message.ephemeral_message_id,
+        ...(open !== undefined && { dialog: open.id }),
+      },
+    );
+    if (!outcome.ok) {
+      await answerIn(message, outcome.refused);
+    } else if (outcome.error !== undefined && outcome.calls === 0) {
+      await answerIn(message, `/${name} failed. The bot's owner can find why in the logs.`);
+    }
+  };
+
+  /**
+   * A dialog's runs (its messages and its end run) go one at a time, in
+   * order, per chat, topic and person: a quick double answer is handled in turn.
+   */
+  const dialogTurns = new Map<string, Promise<void>>();
+  const inTurn = (key: DialogKey, work: () => Promise<void>): void => {
+    const id = `${key.chatId} ${key.threadId ?? 0} ${key.userId}`;
+    const turn = (dialogTurns.get(id) ?? Promise.resolve())
+      .then(work)
+      .catch((error: unknown) => log(`a dialogue's run failed: ${(error as Error).message}`))
+      .finally(() => {
+        if (dialogTurns.get(id) === turn) {
+          dialogTurns.delete(id);
+        }
+      });
+    dialogTurns.set(id, turn);
+  };
+
+  /** A dialog ended without the command asking: its end run, to tidy up. */
+  const runDialogEnd = (dialog: Dialog, reason: DialogEndReason): void => {
+    events.info("commands.dialog_ended", `a dialogue of /${dialog.command} ended`, {
+      command: dialog.command,
+      chat_id: dialog.chatId,
+      reason,
+    });
+    const spec = commands().get(dialog.command)?.code;
+    if (spec === undefined) {
+      log(`a dialogue of /${dialog.command}, no longer a code command, ended (${reason})`);
+      return;
+    }
+    inTurn(dialog, async () => {
+      const outcome = await codeCommands.run(
+        dialog.command,
+        spec,
+        {
+          kind: "dialog-end",
+          args: "",
+          chat: { id: dialog.chatId, type: dialog.chatType },
+          ...(dialog.threadId !== undefined && { thread: dialog.threadId }),
+          user: {
+            id: dialog.userId,
+            ...dialog.user,
+            access: accessOf(dialog.userId),
+          },
+          dialog: dialogView(dialog, reason),
+        },
+        {
+          chatId: dialog.chatId,
+          threadId: dialog.threadId,
+          userId: dialog.userId,
+          replyToEphemeral: undefined,
+          dialog: dialog.id,
+        },
+        { system: true },
+      );
+      if (!outcome.ok) {
+        log(`the end run of a /${dialog.command} dialogue was refused: ${outcome.refused}`);
+      }
+    });
+  };
+
+  /**
+   * The person's text, as a dialog's `dialog-message` run (in turn, after its
+   * earlier runs). `edited`: an edit of a message the dialog took.
+   */
+  const runDialogMessage = (
+    message: TgMessage,
+    open: Dialog,
+    spec: CodeCommandSpec,
+    edited: boolean,
+  ): void => {
+    const from = message.from;
+    if (from === undefined) {
+      return;
+    }
+    const threadId = threadOf(message);
+    const touched = dialogs.touch(open.id) ?? open;
+    const reply = message.reply_to_message?.message_id;
+    inTurn(open, async () => {
+      // The dialog may have changed (or ended) while an earlier message ran.
+      const current = dialogs.byId(open.id) ?? touched;
+      const outcome = await codeCommands.run(
+        open.command,
+        spec,
+        {
+          kind: "dialog-message",
+          args: "",
+          chat: {
+            id: message.chat.id,
+            type: message.chat.type,
+            ...(message.chat.title !== undefined && { title: message.chat.title }),
+          },
+          ...(threadId !== undefined && { thread: threadId }),
+          message: message.message_id,
+          user: {
+            id: from.id,
+            ...nameOf(from),
+            ...(from.username !== undefined && { username: from.username }),
+            access: accessOf(from.id),
+          },
+          ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
+          text: message.text ?? "",
+          ...(edited && { edited: true as const }),
+          dialog: dialogView(current),
+        },
+        {
+          chatId: message.chat.id,
+          threadId,
+          userId: from.id,
+          replyToEphemeral: undefined,
+          dialog: open.id,
+        },
+      );
+      if (!outcome.ok) {
+        await answerIn(message, outcome.refused);
+      } else if (outcome.error !== undefined && outcome.calls === 0) {
+        await answerIn(
+          message,
+          `/${open.command} failed. The bot's owner can find why in the logs.`,
+        );
+      }
+    });
+  };
+
+  /**
+   * The command of an open dialog, when the person may still run it
+   * (the chat's rules, then its access); else the dialog ends (refused).
+   */
+  const dialogSpec = (
+    open: Dialog,
+    message: TgMessage,
+    userId: number,
+  ): CodeCommandSpec | undefined => {
+    const spec = commands().get(open.command)?.code;
+    if (
+      spec === undefined ||
+      !allowedIn(message.chat.type, userId) ||
+      !codeCommands.allows(spec, userId)
+    ) {
+      dialogs.close(open.id, "refused");
+      return undefined;
+    }
+    return spec;
+  };
+
+  /**
+   * A message an open dialog takes (docs/design/dialogs.md): the
+   * person's plain text, or their `/cancel`, in the chat and topic of their
+   * dialog: the one whose prompt it replies to, else the newest. True
+   * when it took the message: stored and handed to the command, never routed.
+   * A person no longer allowed to run the command ends it (reason refused),
+   * and the message goes where it would have gone.
+   */
+  const takeByDialog = (message: TgMessage): boolean => {
+    const from = message.from;
+    if (
+      from === undefined ||
+      from.is_bot === true ||
+      message.chat.type === "channel" ||
+      message.text === undefined ||
+      message.forward_origin !== undefined ||
+      message.message_id <= 0
+    ) {
+      return false;
+    }
+    const key: DialogKey = {
+      chatId: message.chat.id,
+      threadId: threadOf(message),
+      userId: from.id,
+    };
+    const open = dialogs.forMessage(key, message.reply_to_message?.message_id);
+    if (open === undefined) {
+      return false;
+    }
+    const command = addressedCommand(message, identity);
+    const startsWithCommand = message.entities?.some(
+      (entity) => entity.offset === 0 && entity.type === "bot_command",
+    );
+    if (startsWithCommand === true && command?.name !== "cancel") {
+      // Commands go where they go today.
+      return false;
+    }
+    const spec = dialogSpec(open, message, from.id);
+    if (spec === undefined) {
+      return false;
+    }
+    store.record(
+      message,
+      { action: "dialog", command: open.command },
+      undefined,
+      hashtagsOf(message),
+    );
+    telemetry.routed("dialog");
+    if (command?.name === "cancel") {
+      dialogs.close(open.id, "cancelled");
+      return true;
+    }
+    dialogs.taken(open.id, message.message_id);
+    runDialogMessage(message, open, spec, false);
+    return true;
+  };
+
+  /**
+   * An edited message: an edit of one an open dialog took goes to it
+   * (a `dialog-message` run with `edited`), by the same person; other edits are not
+   * acted on, as before.
+   */
+  const onEdited = async (message: TgMessage): Promise<void> => {
+    const from = message.from;
+    if (from === undefined || message.text === undefined || message.message_id <= 0) {
+      return;
+    }
+    const open = dialogs.takenBy(message.chat.id, message.message_id);
+    if (open === undefined || open.userId !== from.id) {
+      return;
+    }
+    const spec = dialogSpec(open, message, from.id);
+    if (spec === undefined) {
+      return;
+    }
+    store.recordDialogEdit(message.chat.id, message.message_id, message.text);
+    runDialogMessage(message, open, spec, true);
+  };
+
+  // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
+  const webhooks =
+    bot.webhooks === undefined
+      ? undefined
+      : new WebhookServer({
+          config: bot.webhooks,
+          events: events.child("webhook"),
+          endpoint: (sub) => extensions.endpoint(sub),
+          ...(appsHttp !== undefined && {
+            apps: (req, res, sub) => appsHttp.handle(req, res, sub),
+          }),
+          now,
+        });
+  const welcome = new WelcomeService({
+    config: () => bot.welcome,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.welcome,
+    wasMemberBefore: (chatId, userId, before) =>
+      store.admin.wasMemberBefore(chatId, userId, before),
+    post: postWelcome,
+    deleteMessage: async (chatId, messageId) => {
+      await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    log,
+    now,
+  });
+  welcome.start();
+
+  // The guard (guard:): answers join requests where the group made the bot its
+  // guard, or where it may approve them as an administrator.
+  const guard = new GuardService({
+    config: () => bot.guard,
+    ownerId: bot.ownerId,
+    access: () => store.access(bot.ownerId),
+    membership: (chatId) => store.admin.membership(chatId),
+    store: store.guard,
+    wasMemberBefore: (chatId, userId, before) =>
+      store.admin.wasMemberBefore(chatId, userId, before),
+    answerQuery: async (queryId, result) => {
+      await telegram.callApi("answerChatJoinRequestQuery", { query_id: queryId, result });
+    },
+    approve: async (chatId, userId) => {
+      await telegram.callApi("approveChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    decline: async (chatId, userId) => {
+      await telegram.callApi("declineChatJoinRequest", { chat_id: chatId, user_id: userId });
+    },
+    toHelpers: (event) => {
+      if (!server.isAttached) {
+        return false;
+      }
+      server.notifyAttached(event);
+      return true;
+    },
+    notifySession: (notice) => {
+      server.notifyAttached({
+        type: "join-request",
+        chatId: notice.chatId,
+        ...(notice.title !== undefined && { title: notice.title }),
+        user: { ...notice.user, access: accessOf(notice.user.id) },
+        ...(notice.bio !== undefined && { bio: notice.bio }),
+        ...(notice.inviteLink !== undefined && { inviteLink: notice.inviteLink }),
+        guard: notice.guard,
+      });
+    },
+    tellOwner: async (text, keyboard, queued, sound) => {
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        ...(keyboard !== undefined && { replyMarkup: keyboard }),
+        threadId,
+        silent: !sound && noticeSilent(queued ? "join-queued" : "join-decided", bot.quietNotices),
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "switchboard" });
+      const [id] = messageIds;
+      if (id === undefined) {
+        throw new Error("Telegram returned no message for the notice");
+      }
+      return id;
+    },
+    editOwnerMessage: async (messageId, text, keyboard) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+        ...(keyboard !== undefined && { reply_markup: keyboard }),
+      });
+    },
+    answerPress: async (pressId, text) => {
+      try {
+        await telegram.answerCallback(pressId, text);
+      } catch (error) {
+        log(`answering a join request press failed: ${(error as Error).message}`);
+      }
+    },
+    events: events.child("guard"),
+    now,
+  });
+
+  // Bots this bot manages (Bot Management Mode); their tokens go to managed-bots.yaml.
+  const configFile = deps.configFile ?? defaultConfigPath();
+  const managed: ManagedBotsDeps = {
+    store,
+    ownerId: bot.ownerId,
+    manager: {
+      name: bot.name,
+      environment: bot.environment,
+      username: identity.username,
+      canManageBots: async () => (await telegram.describeBot()).canManageBots,
+    },
+    callApi: (method, params) => telegram.callApi(method, params),
+    callAs:
+      deps.callAs ?? ((token, method, params) => callApiAs(token, bot.environment, method, params)),
+    askOwner: (action) => admin.request(undefined, action, sessionBy()),
+    sendLink: async (text, button, url) => {
+      await sendText(bot.ownerId, text, undefined, "switchboard", {
+        buttons: [[{ text: button, url }]],
+      });
+    },
+    tellOwner: async (text) => {
+      await sendText(bot.ownerId, text, undefined, "switchboard", {
+        silent: noticeSilent("managed-bot", bot.quietNotices),
+      });
+    },
+    notify: (event) => server.notifyAttached(event),
+    configFile,
+    managedFile: managedBotsPath(configFile),
+    restartBot:
+      deps.restartBot ??
+      (async (name) => {
+        const environment = name.startsWith("test:") ? "test" : "production";
+        const configName = name.replace(/^test:/, "");
+        await restartSwitchboard(botPaths(botFileKey(environment, configName)), {
+          sessionId: `manager ${bot.name}`,
+          reason: "its token was replaced",
+        });
+      }),
+    log,
+  };
+
+  const permissions = new PermissionRelay({
+    telegram,
+    ownerId: bot.ownerId,
+    enabled: bot.permissionRelay,
+    timeoutMs: bot.permissionRelayTimeoutMs,
+    log,
+    events: events.child("permission"),
+    metrics: {
+      asked: () => telemetry.permissionAsked(),
+      resolved: (outcome, seconds) => telemetry.permissionResolved(outcome, seconds),
+    },
+  });
+
+  const prune = (): void => {
+    const now = Date.now();
+    const removed = store.pruneBefore(now - bot.retentionMs, {
+      now,
+      pinnedBefore: bot.pinnedRetentionMs === undefined ? undefined : now - bot.pinnedRetentionMs,
+    });
+    telemetry.pruned(removed);
+    if (removed > 0) {
+      events.info("store.pruned", "deleted messages past the retention period", { count: removed });
+    }
+    if (bot.usageRetentionMs !== undefined) {
+      const rollups = store.usage.pruneBefore(now - bot.usageRetentionMs);
+      if (rollups > 0) {
+        events.info("store.usage-pruned", "deleted token roll-ups past their retention", {
+          count: rollups,
+        });
+      }
+    }
+  };
+  prune();
+  const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+
+  const burst: ForwardBurst = { ...FORWARD_BURST, ...deps.forwardBurst };
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Waits for the forwards that may still follow the latest instruction in a chat. */
+  const awaitBurst = async (chatId: number, threadId?: number): Promise<void> => {
+    for (;;) {
+      const { lastAt, instructionAt } = store.activity(chatId, threadId);
+      const now = Date.now();
+      if (instructionAt === undefined || lastAt === undefined) {
+        return;
+      }
+      const deadline = instructionAt + burst.maxMs;
+      const quietAt = lastAt + burst.quietMs;
+      if (now >= deadline || now >= quietAt) {
+        return;
+      }
+      await sleep(Math.min(quietAt, deadline) - now);
+    }
+  };
+
+  /** History for the session: unread forwards it returns become read (👀 turns 👌). */
+  const readHistory = async (query: HistoryLookup) => {
+    if (query.range.kind === "after-instruction") {
+      await awaitBurst(query.chatId, query.threadId);
+    }
+    const stored = store.history({ ...query, limit: MAX_HISTORY_MESSAGES });
+    // Each sender's access as of now; the bot's own messages and unknown senders have none to show.
+    const page = {
+      ...stored,
+      messages: stored.messages.map((message) =>
+        message.fromBot !== undefined || message.from.id === 0
+          ? message
+          : { ...message, from: { ...message.from, access: accessOf(message.from.id) } },
+      ),
+    };
+    const unread = page.messages.filter((message) => message.unread === true).map((m) => m.id);
+    for (const messageId of store.markRead(query.chatId, unread)) {
+      await setReaction(query.chatId, messageId, READ_REACTION, true);
+    }
+    return page;
+  };
+
+  /** Build, uptime, Telegram activity and queues, for status replies. */
+  const statusExtras = async (): Promise<Partial<StatusResult>> => {
+    const activity = telegram.activity;
+    return {
+      ...(bot.setupMode && { setupMode: true }),
+      ...(bot.environment === "test" && { environment: "test" as const }),
+      version: build.version,
+      ...(build.source !== undefined && { source: build.source }),
+      startedAt,
+      ...(activity?.lastUpdateAt !== undefined && { lastUpdateAt: activity.lastUpdateAt }),
+      ...(activity?.lastPollOkAt !== undefined && { lastPollOkAt: activity.lastPollOkAt }),
+      ...(activity?.lastError !== undefined && { lastError: activity.lastError }),
+      ...(activity !== undefined && { recentErrors: activity.recentErrors }),
+      transcriptionQueue: transcriber.queued,
+      openPolls: polls.list(true).length,
+      pendingConfirmations: store.admin.pendingActions().length,
+      ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
+      ...(bot.permissionRelay && { permissionRelay: true }),
+      ...(deps.scope !== undefined && { scope: deps.scope }),
+      ...(webhooks !== undefined && {
+        watches: [
+          ...(webhooks !== undefined ? [webhooks.describe()] : []),
+          ...(apps !== undefined ? [apps.describe()] : []),
+        ],
+      }),
+      ...((bot.extensions?.length ?? 0) > 0 && {
+        extensions: extensions.describe(),
+        extensionHealth: extensions.health(),
+      }),
+    };
+  };
+
+  const health = async (): Promise<HealthReport> => {
+    const p99 = loopDelay.percentile(99) / 1e6;
+    loopDelay.reset();
+    const transcriptionState = await transcription.state();
+    return evaluateHealth({
+      now: now(),
+      startedAt,
+      polling: telegram.polling,
+      activity: telegram.activity ?? { recentErrors: 0 },
+      storeOk: store.ping(),
+      ...(transcriptionState !== undefined && { transcription: transcriptionState }),
+      ...(Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }),
+    });
+  };
+
+  // The status board is set up below; alerts note their starts and ends in it.
+  let noteStatus: ((text: string) => void) | undefined;
+  const alerts = new Alerts({
+    config: bot.alerts,
+    bot: bot.name,
+    now,
+    send: async (text, notice) => {
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        threadId,
+        silent: noticeSilent(notice, bot.quietNotices),
+      });
+      try {
+        recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "switchboard" });
+      } catch (error) {
+        // The store may be what the alert is about.
+        log(`recording an alert failed: ${(error as Error).message}`);
+      }
+      return messageIds[0];
+    },
+    edit: async (messageId, text) => {
+      await telegram.callApi("editMessageText", {
+        chat_id: bot.ownerId,
+        message_id: messageId,
+        text,
+      });
+      try {
+        const own = store.ownMessage(bot.ownerId, { messageId });
+        if (own !== undefined) {
+          store.recordEdit(own, text, "switchboard");
+        }
+      } catch (error) {
+        log(`recording an alert's edit failed: ${(error as Error).message}`);
+      }
+    },
+    note: (text) => noteStatus?.(text),
+    notify: (event) => server.notifyAttached(event),
+    log: (level, event, body, kind) => events[level](event, body, { kind }),
+    count: (kind, phase) => telemetry.alert(kind, phase),
+  });
+
+  /** Re-checks the conditions the switchboard doesn't hear about as they happen. */
+  const checkAlerts = async (): Promise<void> => {
+    if (telegram.polling) {
+      await alerts.clear("polling");
+    }
+    const activity = telegram.activity;
+    if (activity !== undefined) {
+      if (activity.recentErrors >= ALERT_ERROR_THRESHOLD) {
+        const last = activity.lastError?.message;
+        await alerts.raise(
+          "telegram-errors",
+          `${activity.recentErrors} errors in 5 minutes${last === undefined ? "" : `, the last: ${last}`}`,
+        );
+      } else if (activity.recentErrors === 0) {
+        await alerts.clear("telegram-errors");
+      }
+    }
+    if (store.ping()) {
+      await alerts.clear("store");
+    } else {
+      await alerts.raise("store", "the store does not answer");
+    }
+    const state = await transcription.state();
+    if (state.startsWith("failed")) {
+      await alerts.raise("transcription", state.replace(/^failed: /, ""));
+    } else if (state === "ready" || state === "not-configured") {
+      await alerts.clear("transcription");
+    }
+  };
+  let alertTimer: NodeJS.Timeout | undefined;
+  if (!bot.setupMode) {
+    alertTimer = setInterval(() => {
+      checkAlerts().catch((error: unknown) => {
+        log(`checking alerts failed: ${(error as Error).message}`);
+      });
+    }, deps.alertCheckIntervalMs ?? ALERT_CHECK_INTERVAL_MS);
+    alertTimer.unref();
+  }
+
+  // The owner's status message (#80), edited in place on lifecycle changes.
+  const statusConfig = bot.statusMessage;
+  const statusBoard =
+    statusConfig?.enabled === true && !bot.setupMode
+      ? new StatusBoard({
+          send: async (text, threadId) => {
+            const [messageId] = await deps.telegram.send(bot.ownerId, text, {
+              silent: true,
+              ...(threadId !== undefined && { threadId }),
+            });
+            if (messageId === undefined) {
+              throw new Error("Telegram returned no message id");
+            }
+            telemetry.sent("switchboard", 1);
+            return messageId;
+          },
+          // In a private chat with topics, the board lives in the owner's Status topic.
+          thread: () => dmTopics.thread(bot.ownerId, "status"),
+          edit: async (messageId, text) => {
+            await telegram.callApi("editMessageText", {
+              chat_id: bot.ownerId,
+              message_id: messageId,
+              text,
+            });
+          },
+          ...(statusConfig.pin && {
+            pin: async (messageId: number) => {
+              await telegram.callApi("pinChatMessage", {
+                chat_id: bot.ownerId,
+                message_id: messageId,
+                disable_notification: true,
+              });
+            },
+            unpin: async (messageId: number) => {
+              await telegram.callApi("unpinChatMessage", {
+                chat_id: bot.ownerId,
+                message_id: messageId,
+              });
+            },
+          }),
+          snapshot: async () => {
+            const label = server.attachedLabel;
+            const sessions = label === undefined ? [] : server.attachedSessions();
+            const delegation = server.attachedDelegation;
+            const voice = await transcription.state();
+            return {
+              username: identity.username,
+              build: buildLabel(build),
+              startedAt,
+              polling: telegram.polling,
+              ...(label !== undefined && {
+                session: {
+                  // The front desk, and how many others are attached beside it.
+                  label: sessions.length > 1 ? `${label} (+${sessions.length - 1} more)` : label,
+                  since: sessions[0]?.attachedAt,
+                },
+              }),
+              ...(delegation !== undefined &&
+                delegation.mode !== "off" && {
+                  delegation: `${delegation.mode}${
+                    delegation.model === undefined ? "" : ` (${delegation.model})`
+                  }`,
+                }),
+              transcription: voice,
+            };
+          },
+          store: {
+            current: () => store.statusMessage(bot.ownerId),
+            sent: (messageId, text, threadId) =>
+              store.recordStatusMessage(bot.ownerId, messageId, text, now(), threadId),
+            edited: (row, text) => store.updateStatusText(row, text),
+            retired: (row) => store.retireStatusMessage(row),
+            pinned: (messageId) => {
+              store.markPinned({
+                chatId: bot.ownerId,
+                messageId,
+                at: now(),
+                by: identity.id,
+                byUsername: identity.username,
+                source: "bot",
+              });
+            },
+          },
+          sendLine: async (text) => {
+            const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+            const messageIds = await telegram.send(bot.ownerId, text, { silent: true, threadId });
+            recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "switchboard" });
+          },
+          now,
+          disconnectedAfterMs: statusConfig.disconnectedAfterMs,
+          attached: () => server.isAttached,
+          ...(deps.statusDebounceMs !== undefined && { debounceMs: deps.statusDebounceMs }),
+          log: (level, event, body, attributes) => events[level](event, body, attributes),
+        })
+      : undefined;
+  if (statusBoard !== undefined) {
+    noteStatus = (text) => statusBoard.note(text);
+  }
+  /** The session attached when the previous switchboard stopped, if any: it may still come back. */
+  const droppedAtStart = ((): string | undefined => {
+    const latest = store.sessions.latest();
+    return latest !== undefined && (latest.ended === undefined || latest.ended === "dropped")
+      ? `${latest.label} disconnected (the switchboard restarted).`
+      : undefined;
+  })();
+
+  // An attachment still open from a switchboard that died ended with it: it dropped,
+  // so its session may resume once it comes back.
+  store.sessions.dropOpen();
+  // The config's budget-alert in force: settings save writes the owner's
+  // /budget_alert into the config, and it becomes this.
+  let budgetAlertConfigured = bot.budgetAlert === true;
+  const server = new SwitchboardServer({
+    ...(bot.offline !== undefined && { offlineRule: bot.offline }),
+    ...(bot.roles !== undefined && { roles: bot.roles }),
+    ...(bot.dms !== undefined && { dmSession: (userId: number) => dmSession(bot.dms, userId) }),
+    configuredTargets: () => configuredTargets(bot),
+    handOffsDir: deps.handOffsDir ?? path.join(dataDir(), "hand-offs", bot.fileKey),
+    // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
+    botSettings: () => ({
+      ...(bot.delegate !== undefined && { delegate: bot.delegate }),
+      ...(bot.widgets !== undefined && { widgets: bot.widgets }),
+    }),
+    ...(bot.setupMode && { setupMode: setupModeReason(bot.name) }),
+    sessions: store.sessions,
+    statusExtras,
+    health,
+    messenger: {
+      send: async (chatId, text, threadId, from, extras) => {
+        if (from === "switchboard") {
+          return sendText(chatId, text, threadId, "switchboard", extras);
+        }
+        // A session's answer ends "typing…" and marks the instructions answered.
+        const messageIds = await sendText(chatId, text, threadId, sessionBy(extras?.via), extras);
+        await answered(chatId);
+        return messageIds;
+      },
+      sendStyled: async (chatId, text, threadId, extras, target) => {
+        const sent = await sendStyled(
+          chatId,
+          text,
+          threadId,
+          sessionBy(extras.via),
+          extras,
+          target,
+        );
+        // A session's answer ends "typing…" and marks the instructions answered.
+        await answered(chatId);
+        return sent;
+      },
+      sendEphemeral: async (chatId, text, threadId, target, from = "session", extras) => {
+        const sent = await sendEphemeralText(
+          chatId,
+          text,
+          threadId,
+          target,
+          from === "switchboard" ? "switchboard" : sessionBy(extras?.via),
+          extras,
+        );
+        if (from === "session") {
+          await answered(chatId);
+        }
+        return sent;
+      },
+    },
+    ownMessages: {
+      edit: (chatId, request) => editOwn(chatId, request),
+      delete: (chatId, request) => deleteOwn(chatId, request),
+    },
+    forward: (request) => forwardMessages(request),
+    draft: (request: DraftRequest) => showDraft(request),
+    ...(bot.streamDrafts === true && { streamDrafts: true }),
+    buttonPresses: (chatId, messageId) => store.buttonPresses(chatId, messageId),
+    meter: (sessionId, attachedLabel, meter, message) => {
+      const label = attachedLabel ?? store.sessions.label(sessionId) ?? sessionId.slice(0, 8);
+      store.usage.add(meter, { id: sessionId, label }, message);
+      telemetry.metered(meter, label, message);
+    },
+    usage: (range, by) => store.usage.report(range, by),
+    extensions: {
+      list: () => ({
+        tools: extensions.tools(),
+        skill: extensions.skill(),
+        extensions: (bot.extensions ?? []).map((section) => section.name),
+      }),
+      call: (tool, input, caller) => extensions.callTool(tool, input, caller),
+      command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
+    },
+    bots: (ask) => handleBotsRequest(managed, ask),
+    inline: async (action, placeholder) => {
+      if (action !== "status") {
+        await deps.telegram.setMySettings({
+          supportsInlineQueries: action === "on",
+          ...(placeholder !== undefined && { inlineQueryPlaceholder: placeholder }),
+        });
+      }
+      const me = await deps.telegram.describeBot();
+      return {
+        username: me.username,
+        on: me.supportsInlineQueries === true,
+        ...(me.inlineQueryPlaceholder !== undefined && { placeholder: me.inlineQueryPlaceholder }),
+        ...(inline !== undefined && { configured: inline.summary() }),
+      };
+    },
+    welcomePost: (post) => welcome.postFromHelper(post.welcomeId, post.text, post.by, post.photo),
+    guardDecide: (d) => guard.decideFromHelper(d.requestId, d.decision, d.reason),
+    commandAnswer: (answer, by) => codeCommands.answer(answer.request, answer, by),
+    runPick: (spec, call) => codeCommands.pick(spec, call),
+    ...(apps !== undefined && {
+      apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
+    }),
+    // The attached session acts for the owner; the server checked the chats it reaches.
+    stickers: (action: StickersAction) =>
+      stickers.run(action, { userId: bot.ownerId, owner: true }),
+    access: (ask) =>
+      handleAccessRequest(
+        {
+          store,
+          ownerId: bot.ownerId,
+          botId: identity.id,
+          askOwner: (grant) => admin.request(undefined, grant, sessionBy()),
+          tellOwner: async (text) => {
+            await sendText(bot.ownerId, text, undefined, "switchboard", {
+              silent: noticeSilent("access-changed", bot.quietNotices),
+            });
+          },
+          requestedBy: () => sessionBy(),
+        },
+        ask,
+      ),
+    admin: async (chatId, action) => {
+      const span = telemetry.tracer.start(`admin ${action.kind}`, {
+        attributes: { "admin.kind": action.kind, ...(chatId !== undefined && { chat_id: chatId }) },
+      });
+      try {
+        const outcome = await telemetry.tracer.run(span, () =>
+          admin.request(chatId, action, sessionBy()),
+        );
+        if (outcome.status === "pending" && outcome.actionId !== undefined && span.recording) {
+          // Waiting for the owner: the span ends when the confirmation does.
+          span.setAttribute("admin.confirmation", true);
+          adminSpans.set(outcome.actionId, span);
+        } else {
+          span.end();
+        }
+        return outcome;
+      } catch (error) {
+        span.fail((error as Error).message);
+        span.end();
+        throw error;
+      }
+    },
+    telemetry,
+    metrics: () => telemetry.snapshot(),
+    widgets: (chatId, action) => widgets.run(chatId, action, sessionBy()),
+    permission: (sessionId, label, action) => permissions.handle(sessionId, label, action),
+    chatActions: {
+      start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
+      stop: (chatId, threadId) => typing.stop(chatId, threadId),
+    },
+    reactions: {
+      react: (chatId, messageId, emoji) => setReaction(chatId, messageId, emoji, false),
+      subscribe: (chatId, messageId) => store.subscribeReactions(chatId, messageId),
+      unsubscribe: (chatId, messageId) => store.unsubscribeReactions(chatId, messageId),
+    },
+    ownerChatId: bot.ownerId,
+    fanOuts: store.fanOuts,
+    allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
+    groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    runtimeSettings: {
+      report: () => runtimeSettings.report(),
+      save: (expect) => runtimeSettings.save(expect),
+    },
+    readsGroups: async (chatIds) => {
+      // Privacy mode off: every group; else the groups where it is an administrator.
+      const all = (await deps.telegram.describeBot()).canReadAllGroupMessages;
+      const reads = new Map<number, boolean>();
+      for (const chatId of chatIds) {
+        const admin = all ? true : await adminOrUnknown(chatId);
+        if (admin !== undefined) {
+          reads.set(chatId, admin);
+        }
+      }
+      return reads;
+    },
+    allWatchUnreadableTold: {
+      get: () => store.settings.allWatchUnreadableTold(),
+      set: (chatIds) => store.settings.setAllWatchUnreadableTold(chatIds),
+    },
+    runnerTopic: (name) => dmTopics.named(name),
+    sessionTopics,
+    renameRunnerTopic: async (threadId, name) => {
+      await telegram.callApi("editForumTopic", {
+        chat_id: bot.ownerId,
+        message_thread_id: threadId,
+        name,
+      });
+    },
+    quietNotices: bot.quietNotices,
+    budgetAlerts: () => {
+      try {
+        return store.settings.budgetAlert(budgetAlertConfigured);
+      } catch (error) {
+        log(`reading /budget_alert failed: ${(error as Error).message}`);
+        return false;
+      }
+    },
+    budgetAlertsSent: store.budgetAlerts,
+    ...(statusBoard !== undefined && { statusBoard }),
+    tagWatches: bot.tags,
+    ...(bot.watch?.topics !== undefined && { topicWatches: bot.watch.topics }),
+    topicClosed: (chatId, threadId) => store.topicClosed(chatId, threadId),
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    polling: {
+      get active() {
+        return telegram.polling;
+      },
+      async resume() {
+        startPolling();
+        events.info("polling.resumed", "polling resumed on request");
+        server.notifyAttached({ type: "polling-resumed" });
+        await alerts.clear("polling");
+      },
+    },
+    describe,
+    polls: {
+      create: (spec, chatId, replyTo) => polls.create(spec, chatId, replyTo),
+      close: (id) => polls.close(id, "session"),
+      results: (id) => polls.results(id),
+      list: (openOnly) => polls.list(openOnly),
+    },
+    topics: (chatId) => ({
+      chatId,
+      topics: store.topics(chatId).map((topic) => {
+        const link = topicLink(chatId, topic.threadId, identity.username);
+        return link === undefined ? topic : { ...topic, link };
+      }),
+    }),
+    logs: (query) => {
+      const telemetry = bot.telemetry;
+      const file = logFilePath(telemetry.dir ?? defaultTelemetryDir(), bot.fileKey);
+      return queryLogs(logFiles(file, telemetry.logFiles), query, { bot: bot.name });
+    },
+    contacts: (kind, limit) => store.contacts(bot.ownerId, kind, limit),
+    newerMessage: (chatId, threadId, messageId) =>
+      store.hasNewerMessage(chatId, threadId, messageId),
+    history: readHistory,
+    historyCount: (query) => store.historyCount(query),
+    retention: {
+      keep: ({ until, ...query }) => {
+        const keepUntil =
+          until === "default" ? null : until === "forever" ? KEEP_FOREVER : Date.now() + until.ms;
+        const changed = store.setKeep(query, keepUntil, "keep");
+        telemetry.kept(changed);
+        return {
+          changed,
+          until: keepUntil === null ? "default" : until === "forever" ? "forever" : keepUntil,
+        };
+      },
+      pins: (chatId, limit, allowed) =>
+        store.pins(chatId !== undefined ? [chatId] : store.pinnedChats().filter(allowed), limit),
+      refreshPins: async (chatId) => {
+        await readTopPin(chatId);
+        return store.pins([chatId]);
+      },
+      prunePins: ({ chatIds, messageIds, before, action }) => {
+        const changed = store.prunePins({ chatIds, messageIds, pinnedBefore: before, action });
+        events.info("store.pins_pruned", `${action}d ${changed} pins in the store`, {
+          action,
+          count: changed,
+        });
+        return changed;
+      },
+      pinnedChats: () => store.pinnedChats(),
+    },
+    transcribe: (request: TranscribeRequest & { chatId: number }) =>
+      transcribeNote(request.chatId, request.messageId, request.retry === true),
+    media: {
+      download: (request) => downloadMedia(store, telegram, request),
+      send: async (original) => {
+        // A formatted caption goes out as plain text plus entities, after the
+        // attribution line when the post gets one (docs/design/fan-out.md).
+        const source =
+          original.caption === undefined ? undefined : formatFor(original.caption, original.format);
+        // A sticker takes no caption, so it goes without the line.
+        const captioned =
+          original.attribution === undefined ||
+          original.files.some((file) => file.kind === "sticker")
+            ? source
+            : {
+                ...source,
+                formatted: withAttribution(
+                  source?.formatted ?? { text: "", entities: [] },
+                  original.attribution,
+                ),
+              };
+        let formatFallback = captioned?.fallback;
+        let replyFallback: string | undefined;
+        const caption =
+          captioned === undefined ? original : { ...original, caption: captioned.formatted.text };
+        const request = {
+          ...caption,
+          onReplyFallback: (reason: string) => {
+            replyFallback = reason;
+          },
+        };
+        const entities = captioned?.formatted.entities ?? [];
+        const send = (ephemeral: EphemeralSend | undefined, keyboard: InlineKeyboard | undefined) =>
+          withEntities(
+            entities,
+            (captionEntities) => sendMedia(telegram, request, ephemeral, keyboard, captionEntities),
+            (reason) => {
+              formatFallback = reason;
+            },
+          );
+        const count = request.files.length;
+        const text = `[${count === 1 ? "file" : `${count} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        let fallback: string | undefined;
+        if (request.toUserId !== undefined) {
+          if (count > 1) {
+            throw new Error(
+              "Telegram cannot send an album ephemerally: send the files one at a time, or publicly",
+            );
+          }
+          const target = { toUserId: request.toUserId, replyToEphemeral: request.replyToEphemeral };
+          const plan = await planEphemeral(request.chatId, target);
+          if ("ephemeral" in plan) {
+            try {
+              const ephemeralIds = await withButtons(request.chatId, request, true, (keyboard) =>
+                send(plan.ephemeral, keyboard),
+              );
+              recordSent({
+                chatId: request.chatId,
+                threadId: request.threadId,
+                messageIds: ephemeralIds,
+                text,
+                by: sessionBy(),
+                ephemeralTo: request.toUserId,
+              });
+              await answered(request.chatId);
+              return {
+                messageIds: [],
+                ephemeralIds,
+                ...(formatFallback !== undefined && { formatFallback }),
+              };
+            } catch (error) {
+              fallback = `Telegram refused the ephemeral message (${(error as Error).message}): sent publicly instead`;
+            }
+          } else {
+            fallback = plan.fallback;
+          }
+        }
+        const messageIds = await withButtons(request.chatId, request, false, (keyboard) =>
+          send(undefined, keyboard),
+        );
+        recordSent({
+          chatId: request.chatId,
+          threadId: request.threadId,
+          messageIds,
+          text,
+          by: sessionBy(),
+        });
+        // Sending is an answer, like a text reply.
+        await answered(request.chatId);
+        return {
+          messageIds,
+          ...(fallback !== undefined && request.chatId < 0 && { fallback }),
+          ...(formatFallback !== undefined && { formatFallback }),
+          ...(request.replyTo !== undefined &&
+            replyFallback === undefined && { repliedTo: request.replyTo }),
+          ...(replyFallback !== undefined && { replyFallback }),
+        };
+      },
+    },
+    onKept: (role, count) => {
+      void keptBoard.update(role, count);
+    },
+    onSessionsChange: (sessionIds) => {
+      // A session that detached or ended no longer waits on its relayed prompts.
+      permissions.sessionsChanged(sessionIds);
+    },
+    onAttachedChange: (label, sessionId) => {
+      widgets.setDriver(label === undefined ? undefined : `session ${label}`);
+      void updateGeneralIntro();
+      if (sessionId !== undefined) {
+        // Watch events queued while none was attached, once the attach is answered.
+        setTimeout(() => {
+          router.flushQueue().catch((error: unknown) => {
+            events.warn("watch.flush_failed", "handing queued watch events over failed", {
+              error: (error as Error).message,
+            });
+          });
+          topicQueue.flush().catch((error: unknown) => {
+            events.warn("topic_watch.flush_failed", "handing queued topic messages over failed", {
+              error: (error as Error).message,
+            });
+          });
+        }, 0).unref();
+      }
+    },
+    onCommandsChange: (project) => {
+      log(`menu: ${Object.keys(project).length} command(s) from the attached session's project`);
+      updateMenus();
+    },
+    redactOwnerMessage: async (messageId, threadId) => {
+      // The store first: once its text is blank, no history shows it, even if Telegram refuses.
+      if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {
+        return false;
+      }
+      await telegram.callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId });
+      log(`deleted the owner's message ${messageId}: it held a secret for the runner`);
+      return true;
+    },
+    onRunnerCommandsChange: (offered, session) => {
+      if (offered !== runnerCommands.offered) {
+        log(
+          `menu: the runner's harness commands ${offered ? "added to" : "removed from"} the owner's`,
+        );
+      }
+      if (JSON.stringify(session) !== JSON.stringify(runnerCommands.session)) {
+        log(`menu: ${session.length} h_ command(s) from runner sessions`);
+      }
+      runnerCommands = { offered, session };
+      updateMenus();
+    },
+    transcription: () => transcription.state(),
+    idleTimeoutMs: deps.idleTimeoutMs,
+    onIdle: deps.onIdle,
+    ...(deps.onShutdown !== undefined && { onShutdown: deps.onShutdown }),
+    log,
+  });
+
+  // The owner's runtime settings over the config, and saving them into it.
+  const runtimeSettings = new RuntimeSettings({
+    bot,
+    configFile: deps.configFile ?? defaultConfigPath(),
+    allWatch: server.allWatch,
+    budgetAlert: {
+      configured: () => budgetAlertConfigured,
+      adoptConfig: (on) => {
+        budgetAlertConfigured = on;
+      },
+      override: () => store.settings.budgetAlertOverride(),
+      clear: () => store.settings.clearBudgetAlert(),
+    },
+    groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
+    now,
+    log,
+  });
+
+  telemetry.observe({
+    pollingActive: () => telegram.polling,
+    lastPollOkAt: () => telegram.activity?.lastPollOkAt,
+    lastUpdateAt: () => telegram.activity?.lastUpdateAt,
+    ipcConnections: () => server.connectionCount,
+    ipcSessions: () => server.sessions,
+    ipcAttached: () => server.isAttached,
+    transcriptionQueue: () => transcriber.queued,
+    pollsOpen: () => polls.list(true).length,
+    adminPending: () => store.admin.pendingActions().length,
+    widgets: () => store.widgets.list().length,
+    permissionsPending: () => permissions.pending,
+    typingActive: () => typing.activeChats,
+  });
+  await server.listen(deps.socketPath);
+  if (bot.share !== undefined) {
+    const share = bot.share;
+    // The owner's own sessions are unaffected by a failure; status and doctor
+    // say why, and the switchboard keeps trying every minute.
+    await server.startShared(share, deps.shareDeps ?? {}, {
+      onListening: () =>
+        events.info("share.listening", "sessions of other OS users may connect", {
+          socket: share.socket,
+          group: share.group,
+        }),
+      onFailure: (error) =>
+        events.warn("share.failed", "the shared socket is not open; trying again every minute", {
+          error,
+        }),
+    });
+  }
+  updateMenus();
+  await menus;
+  polls.restore();
+  // Dialogs that expired while the switchboard was down get their end runs now.
+  dialogs.sweep();
+  startPolling();
+  // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
+  // the owner is told once, until something changes.
+  server.allWatchReport().catch((error: unknown) => {
+    events.warn("all_watch.check_failed", "the group watch could not be checked", {
+      error: (error as Error).message,
+    });
+  });
+  if (inlineConfig !== undefined) {
+    // The config's placeholder and feedback win over what /inline set; /inline on|off stays the switch.
+    const settings = {
+      ...(inlineConfig.placeholder !== undefined && {
+        inlineQueryPlaceholder: inlineConfig.placeholder,
+      }),
+      ...(inlineConfig.feedback !== undefined && { inlineFeedback: inlineConfig.feedback }),
+    };
+    (Object.keys(settings).length === 0
+      ? Promise.resolve()
+      : telegram.setMySettings(settings)
+    ).catch((error: unknown) => {
+      events.warn("inline.settings_failed", "the inline settings could not be applied", {
+        error: (error as Error).message,
+      });
+    });
+  }
+  // Extensions before the listener and the polls: their endpoints and sources are ready first.
+  await extensions.start();
+  if (extensions.telegramCommands().length > 0) {
+    updateMenus();
+  }
+  try {
+    await apps?.start();
+  } catch (error) {
+    events.warn("apps.start_failed", "the apps could not be prepared", {
+      error: (error as Error).message,
+    });
+  }
+  await webhooks?.start();
+  statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
+  // Groups heard from before but never recorded: asked about one at a time, in the background.
+  membership.backfill(store.groupsWithoutMembership()).catch((error: unknown) => {
+    log(`learning group memberships failed: ${(error as Error).message}`);
+  });
+  // Never blocks start-up: a missing environment installs in the background.
+  transcription.start().catch((error: unknown) => {
+    log(`transcription: ${(error as Error).message}`);
+  });
+
+  return {
+    server,
+    transcription,
+    async stop() {
+      clearInterval(pruneTimer);
+      clearInterval(alertTimer);
+      loopDelay.disable();
+      for (const span of adminSpans.values()) {
+        span.fail("the switchboard stopped");
+        span.end();
+      }
+      adminSpans.clear();
+      for (const backlog of backlogs.values()) {
+        clearTimeout(backlog.timer);
+      }
+      backlogs.clear();
+      typing.stopAll();
+      recording.stopAll();
+      polls.stopAll();
+      admin.stopAll();
+      permissions.stopAll();
+      widgets.stop();
+      welcome.stop();
+      guard.stop();
+      await extensions.stop();
+      apps?.stop();
+      dialogs.stop();
+      codeCommands.stop();
+      await webhooks?.close();
+      await statusBoard?.close();
+      await menus;
+      await telegram.stopPolling();
+      await server.close();
+    },
+  };
+}
+
+/** How often a person in setup mode gets their id again. */
+export const SETUP_REPLY_INTERVAL_MS = 60 * 1000;
+
+/** The setup-mode answer: the sender's own id, and where it goes. */
+export function setupReply(botName: string, userId: number): string {
+  return (
+    `Setup mode: your Telegram id is ${userId}.\n` +
+    `Set it as owner-id for the bot ${botName} in ~/.config/teleclaude/config.yaml ` +
+    "(then restart its switchboard). Until then this bot only tells people their id."
+  );
+}
+
+/** Why a session can't act on a bot in setup mode. */
+export function setupModeReason(botName: string): string {
+  return (
+    `${botName} is in setup mode: it has no owner-id yet, so it only tells people their id. ` +
+    "Message the bot privately to learn yours, set it as owner-id in the config, then restart the switchboard."
+  );
+}

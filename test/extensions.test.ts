@@ -9,13 +9,13 @@ import { ConfigError, parseConfig, parseExtensionSections } from "../src/shared/
 import { parseRequest } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "../src/shared/watch.js";
-import { EventRouter } from "../src/sidecar/event-router.js";
+import { EventRouter } from "../src/switchboard/event-router.js";
 import {
   type BundledManifest,
   ExtensionHost,
   extensionKeyboard,
-} from "../src/sidecar/extensions.js";
-import { MessageStore } from "../src/sidecar/store.js";
+} from "../src/switchboard/extensions.js";
+import { MessageStore } from "../src/switchboard/store.js";
 import probeExtension, { probe } from "./fixtures/extensions/probe.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";

@@ -3,10 +3,10 @@
  * owner in Telegram as well, while the prompt in the app stays open. The
  * first answer counts, from either side.
  *
- * The plugin's `PermissionRequest` hook asks the sidecar (`ask`), then waits
+ * The plugin's `PermissionRequest` hook asks the switchboard (`ask`), then waits
  * in short steps (`wait`), and closes the request when the app answered
  * first, the call was abandoned, or the session went away (`close`). The
- * sidecar sends the message, takes the owner's press, times the request out,
+ * switchboard sends the message, takes the owner's press, times the request out,
  * and replaces the message with the verdict, buttons removed.
  */
 
@@ -50,7 +50,7 @@ export type PermissionAction =
 /**
  * Where a request stands: waiting; answered in Telegram (allowed, denied);
  * timed out; closed by the plugin; or unknown (never asked, or forgotten by a
- * restarted sidecar).
+ * restarted switchboard).
  */
 export type PermissionState = "pending" | "allowed" | "denied" | "timed-out" | "closed" | "unknown";
 

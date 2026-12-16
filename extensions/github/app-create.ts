@@ -1,6 +1,6 @@
 /**
  * Creating a GitHub App through GitHub's manifest flow (README.md#creating-an-app),
- * run whole in the sidecar: no session and no model is in the loop. The
+ * run whole in the switchboard: no session and no model is in the loop. The
  * Telegram command, the session tool and the CLI only start a flow and read
  * its state; the owner hears how it went from the extension in Telegram.
  *
@@ -14,7 +14,7 @@
  *   after use or when the flow times out.
  * - **manual** (nothing can reach teleclaude back): the owner gets the form as
  *   a file, creates the App, downloads its private key from GitHub and sends
- *   it to the bot. The sidecar takes that document straight to the key file,
+ *   it to the bot. The switchboard takes that document straight to the key file,
  *   deletes the owner's message at once and never stores it; the App's id
  *   comes from GitHub with the key's own JWT. A poor flow: the owner is told.
  *
@@ -335,7 +335,7 @@ export class AppCreator {
     return started;
   }
 
-  /** Where a flow is; undefined for a flow this sidecar doesn't know. */
+  /** Where a flow is; undefined for a flow this switchboard doesn't know. */
   state(id: string): FlowState | undefined {
     return this.#flows.get(id)?.status;
   }
@@ -366,7 +366,7 @@ export class AppCreator {
     ];
   }
 
-  /** Stops every flow (the sidecar stops). */
+  /** Stops every flow (the switchboard stops). */
   stop(): void {
     for (const flow of this.#flows.values()) {
       this.#end(flow);
@@ -700,7 +700,7 @@ export class AppCreator {
                 : `Its webhook secret: ${files.webhookSecretFile} (the bot has no webhooks: to take its deliveries).`,
           ]),
       files.edit !== undefined
-        ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's sidecar to load it.`
+        ? `Added it to the bot's extensions.github.apps in the config (backup: ${files.edit.backup}). Restart the bot's switchboard to load it.`
         : `The config wasn't changed: ${files.editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
       repos.length === 0
         ? "The bot lists no repositories (extensions.github.repos): add the ones sessions work on."

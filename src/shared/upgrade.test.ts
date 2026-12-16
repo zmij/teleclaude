@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StatusResult } from "./protocol.js";
-import { busyWith, compareVersions, SidecarUpgrader, shouldUpgrade } from "./upgrade.js";
+import { busyWith, compareVersions, SwitchboardUpgrader, shouldUpgrade } from "./upgrade.js";
 
 describe("compareVersions", () => {
   it("orders by semver precedence", () => {
@@ -23,13 +23,13 @@ describe("compareVersions", () => {
 describe("shouldUpgrade", () => {
   const own = { version: "0.1.59", source: "464250dfac18" };
 
-  it("replaces an older sidecar, never a newer or equal one", () => {
+  it("replaces an older switchboard, never a newer or equal one", () => {
     expect(shouldUpgrade(own, { version: "0.1.57", source: "aaaaaaaaaaaa" })).toBe(true);
     expect(shouldUpgrade(own, { version: "0.1.60", source: "bbbbbbbbbbbb" })).toBe(false);
     expect(shouldUpgrade(own, { version: "0.1.59", source: "464250dfac18" })).toBe(false);
   });
 
-  it("leaves sidecars whose build it can't read", () => {
+  it("leaves switchboards whose build it can't read", () => {
     expect(shouldUpgrade(own, {})).toBe(false);
     expect(shouldUpgrade({ version: "unknown" }, { version: "0.1.57" })).toBe(false);
     expect(shouldUpgrade(own, { version: "unknown" })).toBe(false);
@@ -56,7 +56,7 @@ describe("busyWith", () => {
   });
 });
 
-describe("SidecarUpgrader", () => {
+describe("SwitchboardUpgrader", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -71,7 +71,7 @@ describe("SidecarUpgrader", () => {
     const restarts: string[] = [];
     let index = 0;
     let clock = 0;
-    const subject = new SidecarUpgrader({
+    const subject = new SwitchboardUpgrader({
       own: { version: "0.1.59", source: "464250dfac18" },
       status: async () => statuses[Math.min(index++, statuses.length - 1)] as StatusResult,
       restart: async (reason) => {
@@ -90,13 +90,13 @@ describe("SidecarUpgrader", () => {
     };
   }
 
-  it("restarts an older sidecar, saying why", async () => {
+  it("restarts an older switchboard, saying why", async () => {
     const { subject, restarts } = upgrader([status({ version: "0.1.57" })]);
     expect(await subject.check()).toBe("restarted");
     expect(restarts).toEqual(["updating to 0.1.59 (464250dfac18)"]);
   });
 
-  it("leaves an equal or newer sidecar alone", async () => {
+  it("leaves an equal or newer switchboard alone", async () => {
     for (const version of ["0.1.59", "0.1.60"]) {
       const { subject, restarts } = upgrader([
         status({ version, ...(version === "0.1.59" && { source: "464250dfac18" }) }),
@@ -107,7 +107,7 @@ describe("SidecarUpgrader", () => {
   });
 
   it("counts a failed status check as current", async () => {
-    const subject = new SidecarUpgrader({
+    const subject = new SwitchboardUpgrader({
       own: { version: "0.1.59" },
       status: async () => {
         throw new Error("gone");
@@ -119,7 +119,7 @@ describe("SidecarUpgrader", () => {
     expect(await subject.check()).toBe("current");
   });
 
-  it("waits until a busy sidecar is idle, then restarts it", async () => {
+  it("waits until a busy switchboard is idle, then restarts it", async () => {
     vi.useFakeTimers();
     const { subject, restarts } = upgrader([
       status({ version: "0.1.57", transcriptionQueue: 1 }),
@@ -134,7 +134,7 @@ describe("SidecarUpgrader", () => {
     subject.stop();
   });
 
-  it("restarts a busy sidecar anyway after waiting long enough", async () => {
+  it("restarts a busy switchboard anyway after waiting long enough", async () => {
     const { subject, restarts, advance } = upgrader(
       [status({ version: "0.1.57", pendingPermissions: 1 })],
       { maxDeferMs: 5000 },
@@ -146,7 +146,7 @@ describe("SidecarUpgrader", () => {
     subject.stop();
   });
 
-  it("gives up when an older sidecar keeps coming back", async () => {
+  it("gives up when an older switchboard keeps coming back", async () => {
     const { subject, restarts } = upgrader([status({ version: "0.1.57" })]);
     const outcomes = [];
     for (let i = 0; i < 5; i++) {

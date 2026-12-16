@@ -1,7 +1,7 @@
 /**
- * What a session re-sends to a bot's fresh sidecar after attaching again: its
+ * What a session re-sends to a bot's fresh switchboard after attaching again: its
  * own watched-tag changes, its own watched topics and its delegation. A
- * sidecar keeps none of these across a restart, so every path that attaches
+ * switchboard keeps none of these across a restart, so every path that attaches
  * again after one (the automatic re-attach, and /teleclaude restart, which
  * attaches by itself) must run all of them. Kept apart from the plugin module
  * so the sequence can be unit-tested (the plugin itself runs only inside

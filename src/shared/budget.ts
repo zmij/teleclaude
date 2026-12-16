@@ -6,7 +6,7 @@ import { clockText } from "./clock.js";
  * has used, as the session's own CLI reports it. Read from three places:
  *
  * - the usage reports teleclaude already gets (the plugin's `ctl limits`, the
- *   wrapper's `rate_limit_event`): {@link budgetFromLimits};
+ *   runner's `rate_limit_event`): {@link budgetFromLimits};
  * - `claude -p /usage`, polled by the bridge: {@link budgetFromUsageOutput};
  * - `codex app-server`'s `account/rateLimits/read`, polled by the bridge for a
  *   session on Codex models: {@link budgetFromCodex}.
@@ -172,7 +172,7 @@ export interface LimitsWindow {
   resetsAt?: number;
 }
 
-/** A budget from a usage report teleclaude already gets (the plugin's or the wrapper's). */
+/** A budget from a usage report teleclaude already gets (the plugin's or the runner's). */
 export function budgetFromLimits(
   windows: readonly LimitsWindow[],
   limited: boolean,

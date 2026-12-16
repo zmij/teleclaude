@@ -5,7 +5,7 @@ import path from "node:path";
 
 /**
  * A session's identity on a bot (#225, docs/design/multi-session.md, Identity):
- * a UUIDv7 the sidecar assigns when a harness first attaches. Watches, settings
+ * a UUIDv7 the switchboard assigns when a harness first attaches. Watches, settings
  * and the rest a session holds hang off it, not off the harness's own session
  * id, so a restart or `/clear` that comes back with the same identity keeps
  * them. The harness keeps its identity in a small file per bot, project and
@@ -35,7 +35,7 @@ export function uuidv7(now = Date.now(), random: Buffer = randomBytes(10)): stri
 
 /** What a session says about itself when it attaches: metadata, never authentication. */
 export interface IdentityMeta {
-  /** The session's name: the wrapper's `--name`, else the project folder's name. */
+  /** The session's name: the runner's `--name`, else the project folder's name. */
   name: string;
   /** The project folder. */
   project?: string;
@@ -45,18 +45,18 @@ export interface IdentityMeta {
   user?: string;
 }
 
-/** The identity a sidecar answered an attach with. */
+/** The identity a switchboard answered an attach with. */
 export interface AttachIdentity {
   id: string;
   name: string;
-  /** True when the sidecar made it just now (no stored identity, or one it did not know). */
+  /** True when the switchboard made it just now (no stored identity, or one it did not know). */
   fresh: boolean;
 }
 
 export const MAX_IDENTITY_NAME = 64;
 
 /**
- * The name a session goes by: the one given (the wrapper's TELECLAUDE_NAME),
+ * The name a session goes by: the one given (the runner's TELECLAUDE_NAME),
  * else the project folder's name, else "session"; trimmed to a short line.
  */
 export function sessionName(given: string | undefined, project: string | undefined): string {
@@ -64,7 +64,7 @@ export function sessionName(given: string | undefined, project: string | undefin
   return raw.replace(/\s+/g, " ").slice(0, MAX_IDENTITY_NAME);
 }
 
-/** The status marks the sidecar puts after a session topic's name (🟢 online, ⏳ waiting, 🔴 offline). */
+/** The status marks the switchboard puts after a session topic's name (🟢 online, ⏳ waiting, 🔴 offline). */
 const TOPIC_MARKS = /(?:\s*(?:🟢|⏳|🔴))+\s*$/u;
 
 /**

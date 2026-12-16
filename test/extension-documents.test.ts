@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ExtensionDefinition, ExtensionSdk } from "../src/extension-sdk/index.js";
 import { parseExtensionSections } from "../src/shared/config.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
-import { EventRouter } from "../src/sidecar/event-router.js";
-import { ExtensionHost } from "../src/sidecar/extensions.js";
-import { MessageStore } from "../src/sidecar/store.js";
+import { EventRouter } from "../src/switchboard/event-router.js";
+import { ExtensionHost } from "../src/switchboard/extensions.js";
+import { MessageStore } from "../src/switchboard/store.js";
 
 // A document an extension waits for from the owner (a GitHub App's key): a fake Telegram.
 describe("takeOwnerDocument", () => {

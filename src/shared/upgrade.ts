@@ -2,16 +2,16 @@ import type { StatusResult } from "./protocol.js";
 import { type BuildInfo, buildLabel } from "./version.js";
 
 /**
- * Replacing a sidecar that runs an older build than the session connecting to
- * it. A sidecar keeps the build it started with, and with sidecar scopes it
+ * Replacing a switchboard that runs an older build than the session connecting to
+ * it. A switchboard keeps the build it started with, and with switchboard scopes it
  * outlives the session (and service) that started it, so a session on an old
- * build could leave an old sidecar running indefinitely. A bridge on a newer
- * build asks such a sidecar to restart, and the restarted one runs the
+ * build could leave an old switchboard running indefinitely. A bridge on a newer
+ * build asks such a switchboard to restart, and the restarted one runs the
  * bridge's build.
  *
  * Only newer replaces older, never the reverse, so it converges: after one
- * upgrade every session sees an equal or newer sidecar. A session on an older
- * build keeps working with a newer sidecar (the protocol stays compatible).
+ * upgrade every session sees an equal or newer switchboard. A session on an older
+ * build keeps working with a newer switchboard (the protocol stays compatible).
  */
 
 /**
@@ -77,12 +77,12 @@ function comparePrerelease(a: string[], b: string[]): number {
 }
 
 /**
- * Whether a session on build `own` should replace the sidecar `status`
+ * Whether a session on build `own` should replace the switchboard `status`
  * describes: when its version is newer; or, with the same version, when the
- * builds differ (another source commit) and the sidecar started before this
+ * builds differ (another source commit) and the switchboard started before this
  * build was installed (`ownInstalledAt`, ms). The second rule is what keeps
  * two builds of one version from replacing each other in turn: whichever was
- * installed last wins once, and a sidecar it starts is newer than both.
+ * installed last wins once, and a switchboard it starts is newer than both.
  */
 export function shouldUpgrade(
   own: BuildInfo,
@@ -90,7 +90,7 @@ export function shouldUpgrade(
   ownInstalledAt?: number,
 ): boolean {
   if (status.version === undefined) {
-    // Sidecars have reported their build since long before this check existed.
+    // Switchboards have reported their build since long before this check existed.
     return false;
   }
   const order = compareVersions(own.version, status.version);
@@ -109,7 +109,7 @@ export function shouldUpgrade(
 }
 
 /**
- * Why restarting the sidecar now would interrupt something, if it would:
+ * Why restarting the switchboard now would interrupt something, if it would:
  * voice notes being transcribed and permission prompts waiting for the owner
  * live only in its memory. Everything else survives a restart (see
  * docs/troubleshooting.md).
@@ -135,7 +135,7 @@ const MAX_RESTARTS = 3;
 
 /** What the upgrader did after a connect. */
 export type UpgradeOutcome =
-  /** The sidecar runs this build, a newer one, or one this session leaves alone. */
+  /** The switchboard runs this build, a newer one, or one this session leaves alone. */
   | "current"
   /** It was older and has been asked to restart: connect again to start this build. */
   | "restarted"
@@ -143,48 +143,48 @@ export type UpgradeOutcome =
   | "deferred";
 
 export interface UpgraderOptions {
-  /** This session's build, and when it was installed (ms; the sidecar script's mtime). */
+  /** This session's build, and when it was installed (ms; the switchboard script's mtime). */
   own: BuildInfo;
   ownInstalledAt?: number;
-  /** Asks a sidecar for its status, over a fresh connection. */
+  /** Asks a switchboard for its status, over a fresh connection. */
   status: () => Promise<StatusResult>;
-  /** Restarts the sidecar gracefully (the shutdown request), with this reason. */
+  /** Restarts the switchboard gracefully (the shutdown request), with this reason. */
   restart: (reason: string) => Promise<void>;
   /** Reports what it does (the bridge passes it to the mod's log). */
   log?: (line: string) => void;
-  /** How often to look again while the sidecar is busy, and how long to wait at most. */
+  /** How often to look again while the switchboard is busy, and how long to wait at most. */
   recheckMs?: number;
   maxDeferMs?: number;
   now?: () => number;
 }
 
 /**
- * Checks the sidecar's build after each connect, restarting an older one
+ * Checks the switchboard's build after each connect, restarting an older one
  * (right away when idle, or once it is idle, waiting at most `maxDeferMs`).
  */
-export class SidecarUpgrader {
+export class SwitchboardUpgrader {
   readonly #options: UpgraderOptions;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #deferredSince: number | undefined;
-  /** Restarts in a row that still left an older sidecar running. */
+  /** Restarts in a row that still left an older switchboard running. */
   #restarts = 0;
 
   constructor(options: UpgraderOptions) {
     this.#options = options;
   }
 
-  /** The reason the sidecar is given: "updating to 0.1.59 (464250dfac18)". */
+  /** The reason the switchboard is given: "updating to 0.1.59 (464250dfac18)". */
   get reason(): string {
     return `updating to ${buildLabel(this.#options.own)}`;
   }
 
-  /** Checks a freshly connected sidecar. A failed status check counts as current. */
+  /** Checks a freshly connected switchboard. A failed status check counts as current. */
   async check(): Promise<UpgradeOutcome> {
     let status: StatusResult;
     try {
       status = await this.#options.status();
     } catch (error) {
-      this.#options.log?.(`could not check the sidecar's build: ${(error as Error).message}`);
+      this.#options.log?.(`could not check the switchboard's build: ${(error as Error).message}`);
       return "current";
     }
     if (!shouldUpgrade(this.#options.own, status, this.#options.ownInstalledAt)) {
@@ -198,26 +198,26 @@ export class SidecarUpgrader {
     this.#deferredSince ??= now;
     if (busy !== undefined && now - this.#deferredSince < maxDefer) {
       this.#options.log?.(
-        `sidecar runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`,
+        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`,
       );
       this.#schedule();
       return "deferred";
     }
     this.#clear();
     if (this.#restarts >= MAX_RESTARTS) {
-      // An older session's bridge keeps winning the race to start the sidecar:
+      // An older session's bridge keeps winning the race to start the switchboard:
       // leave it rather than restart it over and over.
       if (this.#restarts === MAX_RESTARTS) {
         this.#restarts++;
         this.#options.log?.(
-          `sidecar still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`,
+          `switchboard still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`,
         );
       }
       return "current";
     }
     this.#restarts++;
     this.#options.log?.(
-      `sidecar runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`,
+      `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`,
     );
     await this.#options.restart(this.reason);
     return "restarted";
@@ -236,7 +236,7 @@ export class SidecarUpgrader {
       this.#timer = undefined;
       // A restart drops the bridge's connection; it reconnects and checks again.
       this.check().catch((error: unknown) => {
-        this.#options.log?.(`upgrading the sidecar failed: ${(error as Error).message}`);
+        this.#options.log?.(`upgrading the switchboard failed: ${(error as Error).message}`);
       });
     }, this.#options.recheckMs ?? 30_000);
     this.#timer.unref?.();

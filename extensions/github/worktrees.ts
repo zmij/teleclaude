@@ -1,11 +1,11 @@
 /**
- * The GitHub extension's folder provider (docs/design/wrapper-extensions.md#the-github-extensions-provider):
- * the "worktree" kind, in the wrapper, as the wrapper's user. Its options:
+ * The GitHub extension's folder provider (docs/design/runner-extensions.md#the-github-extensions-provider):
+ * the "worktree" kind, in the runner, as the runner's user. Its options:
  * ongoing work (detached at origin's default branch), an issue (a new branch
  * from the `branch` template), a pull request (its head branch, fetched), a
  * new branch, and an existing worktree. It also judges root folders the
- * wrapper made when they are Git work trees of their own (`claims`), so the
- * wrapper's core keeps no Git.
+ * runner made when they are Git work trees of their own (`claims`), so the
+ * runner's core keeps no Git.
  *
  * Step 1 of the design: no head yet, so issues and pull requests are taken by
  * number only (no lists), and an issue's branch has no slug (`feat/292`): its
@@ -16,7 +16,6 @@
  */
 import { mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { plainAbsolute, slugOf } from "../../src/shared/spawn.js";
 import type {
   BusyEntry,
   ChoiceItem,
@@ -27,8 +26,9 @@ import type {
   FolderState,
   PreparedFolder,
   Resolved,
-  WrapperFacts,
-} from "../../src/wrapper-sdk/index.js";
+  RunnerFacts,
+} from "../../src/runner-sdk/index.js";
+import { plainAbsolute, slugOf } from "../../src/shared/spawn.js";
 import {
   checkBranch,
   type GitRunner,
@@ -39,15 +39,15 @@ import {
   type WorktreeEntry,
 } from "./git.js";
 
-/** The wrapper part's section of the wrapper config (`extensions.github`). */
-export interface GithubWrapperConfig {
+/** The runner part's section of the runner config (`extensions.github`). */
+export interface GithubRunnerConfig {
   /** `owner/name`; else from the origin remote. */
   repo?: string;
-  /** The repository worktrees come from; else the wrapper's folder. */
+  /** The repository worktrees come from; else the runner's folder. */
   checkout?: string;
   /** The template of an issue's branch. */
   branch: string;
-  /** Whose head it talks to (step 2); else the wrapper's own bot. */
+  /** Whose head it talks to (step 2); else the runner's own bot. */
   bot?: string;
 }
 
@@ -124,7 +124,7 @@ export function parseWorktreeSpec(value: unknown): WorktreeSpec {
   }
 }
 
-/** What state() and remove() got back, checked again: it came from the wrapper's state file. */
+/** What state() and remove() got back, checked again: it came from the runner's state file. */
 export function parseKept(value: unknown): WorktreeKept {
   const kept = record(value, "kept");
   if (typeof kept.path !== "string" || !plainAbsolute(kept.path)) {
@@ -150,8 +150,8 @@ export function parseKept(value: unknown): WorktreeKept {
 }
 
 export interface GithubWorktreesDeps {
-  config: GithubWrapperConfig;
-  wrapper: WrapperFacts;
+  config: GithubRunnerConfig;
+  runner: RunnerFacts;
   busy: () => BusyEntry[];
   git: GitRunner;
   log: ExtensionLog;
@@ -194,7 +194,7 @@ export class GithubWorktrees implements FolderProvider {
 
   /** The checkout worktrees come from. */
   get #checkout(): string {
-    return this.#deps.config.checkout ?? this.#deps.wrapper.folder;
+    return this.#deps.config.checkout ?? this.#deps.runner.folder;
   }
 
   #git(args: readonly string[], dir = this.#checkout): Promise<string> {
@@ -244,15 +244,15 @@ export class GithubWorktrees implements FolderProvider {
     return parseWorktrees(await this.#git(["worktree", "list", "--porcelain"]));
   }
 
-  /** Who runs a session in a folder: "name" or "name (wrapper)"; undefined when no one. */
+  /** Who runs a session in a folder: "name" or "name (runner)"; undefined when no one. */
   async #busyIn(dir: string): Promise<string | undefined> {
     const folder = await resolved(dir);
     const entry = this.#deps.busy().find((busy) => busy.folder === folder);
     return entry === undefined
       ? undefined
-      : entry.wrapper === undefined
+      : entry.runner === undefined
         ? entry.name
-        : `${entry.name} (${entry.wrapper})`;
+        : `${entry.name} (${entry.runner})`;
   }
 
   /** The linked worktrees: every one but the main checkout and bare ones. */

@@ -309,7 +309,7 @@ export function githubExtension(
           }
         },
       });
-      // Creating Apps (manifest flow), run here in the sidecar; the owner hears how it went.
+      // Creating Apps (manifest flow), run here in the switchboard; the owner hears how it went.
       creator = new AppCreator({
         log: sdk.log,
         ...(sdk.bot.config !== undefined && { config: sdk.bot.config }),

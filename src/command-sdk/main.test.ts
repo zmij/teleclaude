@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { CallFailed, connect, dispatch } from "./main.js";
 
-/** The sidecar's side of the pipes: what the handler wrote, and a way to answer. */
+/** The switchboard's side of the pipes: what the handler wrote, and a way to answer. */
 function pipes() {
   const toHandler = new PassThrough();
   const fromHandler = new PassThrough();
@@ -207,7 +207,7 @@ describe("the command SDK", () => {
     expect(ran).toEqual(["message Tom", "end timeout"]);
   });
 
-  it("rejects a failed call with the sidecar's reason", async () => {
+  it("rejects a failed call with the switchboard's reason", async () => {
     const { toHandler, fromHandler, answer } = pipes();
     answer(invocation);
     const client = await connect(toHandler, fromHandler);

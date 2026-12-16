@@ -6,7 +6,7 @@ import {
   ownScope,
   type ScopeHost,
   scopeCommand,
-  sidecarScopeUnit,
+  switchboardScopeUnit,
 } from "./scope.js";
 
 describe("unit name escaping", () => {
@@ -21,10 +21,10 @@ describe("unit name escaping", () => {
   });
 
   it("names a bot's scope", () => {
-    expect(sidecarScopeUnit("test:teleclaudebot")).toBe(
-      "teleclaude-sidecar-test:teleclaudebot.scope",
+    expect(switchboardScopeUnit("test:teleclaudebot")).toBe(
+      "teleclaude-switchboard-test:teleclaudebot.scope",
     );
-    expect(sidecarScopeUnit("my-bot")).toBe("teleclaude-sidecar-my\\x2dbot.scope");
+    expect(switchboardScopeUnit("my-bot")).toBe("teleclaude-switchboard-my\\x2dbot.scope");
   });
 });
 
@@ -63,19 +63,24 @@ describe("when a scope can be used", () => {
 });
 
 describe("the scoped command", () => {
-  it("runs the sidecar through systemd-run in the named scope", () => {
+  it("runs the switchboard through systemd-run in the named scope", () => {
     expect(
-      scopeCommand("teleclaude-sidecar-b.scope", ["/usr/bin/node", "sidecar.mjs", "--bot", "b"]),
+      scopeCommand("teleclaude-switchboard-b.scope", [
+        "/usr/bin/node",
+        "switchboard.mjs",
+        "--bot",
+        "b",
+      ]),
     ).toEqual([
       "systemd-run",
       "--user",
       "--scope",
-      "--unit=teleclaude-sidecar-b.scope",
+      "--unit=teleclaude-switchboard-b.scope",
       "--collect",
       "--quiet",
       "--",
       "/usr/bin/node",
-      "sidecar.mjs",
+      "switchboard.mjs",
       "--bot",
       "b",
     ]);
@@ -86,13 +91,13 @@ describe("classifying a failed scoped start", () => {
   it("recognises an existing scope", () => {
     expect(
       classifyScopeFailure(
-        "Failed to start transient scope unit: Unit teleclaude-sidecar-b.scope already exists.\n",
+        "Failed to start transient scope unit: Unit teleclaude-switchboard-b.scope already exists.\n",
       ),
     ).toBe("exists");
     // As systemd 259 words it.
     expect(
       classifyScopeFailure(
-        "Failed to start transient scope unit: Unit teleclaude-sidecar-b.scope was already loaded or has a fragment file.\n",
+        "Failed to start transient scope unit: Unit teleclaude-switchboard-b.scope was already loaded or has a fragment file.\n",
       ),
     ).toBe("exists");
   });
@@ -114,7 +119,7 @@ describe("classifying a failed scoped start", () => {
     );
   });
 
-  it("leaves the sidecar's own failures alone", () => {
+  it("leaves the switchboard's own failures alone", () => {
     expect(
       classifyScopeFailure("config: telegram must configure at least one bot\n"),
     ).toBeUndefined();
@@ -122,13 +127,13 @@ describe("classifying a failed scoped start", () => {
   });
 });
 
-describe("the sidecar's own scope", () => {
+describe("the switchboard's own scope", () => {
   it("is read from the cgroup file", () => {
     expect(
       ownScope(
-        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/teleclaude-sidecar-b.scope\n",
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/teleclaude-switchboard-b.scope\n",
       ),
-    ).toBe("teleclaude-sidecar-b.scope");
+    ).toBe("teleclaude-switchboard-b.scope");
     expect(
       ownScope("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claude-tcl.service\n"),
     ).toBeUndefined();

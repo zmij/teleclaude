@@ -193,7 +193,7 @@ describe("AppCreator", () => {
     expect(last?.text).toContain("Install it on the bot's repositories");
     expect(last?.text).toContain("zmij/one, other/two");
     expect(last?.text).toContain("other/two belong to others");
-    expect(last?.text).toContain("Restart the bot's sidecar");
+    expect(last?.text).toContain("Restart the bot's switchboard");
     for (const secret of [PEM, CLIENT_SECRET, WEBHOOK_SECRET, "PRIVATE KEY"]) {
       expect(everythingSaid()).not.toContain(secret);
       expect(JSON.stringify(state2)).not.toContain(secret);

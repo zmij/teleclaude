@@ -21,7 +21,7 @@
  * with the bot (names are unique among a bot's sessions and stay with an
  * identity). Unset, it goes where it went before: the front desk, or the
  * session a watch or a made thing belongs to. `deterministic` runs on the
- * sidecar, so a session there is ignored.
+ * switchboard, so a session there is ignored.
  *
  * `role:` names a role instead (docs/design/roles.md): the route's work goes
  * to the sessions holding it, as the role's dispatch picks. A route names one

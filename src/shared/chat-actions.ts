@@ -1,6 +1,6 @@
 /**
  * Telegram's chat actions (Bot API sendChatAction): the status under a chat's
- * name, such as "typing…" or "sending a photo…". The sidecar shows "typing…"
+ * name, such as "typing…" or "sending a photo…". The switchboard shows "typing…"
  * itself while the session works on a message, and "recording a voice/video
  * message" while transcribing; a session may show any of them (the
  * chat_action tool).

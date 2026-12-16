@@ -1,6 +1,6 @@
 /**
- * `teleclaude custodian run`: the custodian process itself. The wrapper starts it on demand,
- * detached (in a systemd scope of its own where it can), as a client starts the sidecar; one
+ * `teleclaude custodian run`: the custodian process itself. The runner starts it on demand,
+ * detached (in a systemd scope of its own where it can), as a client starts the switchboard; one
  * runs per OS user, which a lock in the runtime folder makes sure of.
  */
 import { chmod, lstat, readFile, rm } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { custodianPaths, custodyPaths } from "../shared/custody.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import { readBuild } from "../shared/version.js";
-import { acquireLock, socketIsServing } from "../sidecar/lock.js";
+import { acquireLock, socketIsServing } from "../switchboard/lock.js";
 import { Custodian, type CustodyFiles, custodianServer, serveCustodian } from "./custodian.js";
 
 /** The custody files as they are on disk. */

@@ -2,10 +2,10 @@ import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { SidecarConnection } from "./client.js";
-import { lockPid, RestartError, restartSidecar } from "./restart.js";
+import type { SwitchboardConnection } from "./client.js";
+import { lockPid, RestartError, restartSwitchboard } from "./restart.js";
 
-describe("restartSidecar", () => {
+describe("restartSwitchboard", () => {
   let dir: string;
   let lock: string;
   let target: { socket: string; lock: string };
@@ -35,7 +35,7 @@ describe("restartSidecar", () => {
     },
   };
 
-  /** A sidecar that answers shutdown by releasing its lock. */
+  /** A switchboard that answers shutdown by releasing its lock. */
   const answering = (requests: unknown[]) => async () =>
     ({
       request: async (body: unknown) => {
@@ -45,23 +45,23 @@ describe("restartSidecar", () => {
         return {};
       },
       close: () => {},
-    }) as unknown as SidecarConnection;
+    }) as unknown as SwitchboardConnection;
 
-  it("asks the sidecar to shut down and waits for its lock to go", async () => {
+  it("asks the switchboard to shut down and waits for its lock to go", async () => {
     await writeFile(lock, "4242\n");
     alive.add(4242);
     const requests: unknown[] = [];
-    const outcome = await restartSidecar(target, { ...base, connect: answering(requests) });
+    const outcome = await restartSwitchboard(target, { ...base, connect: answering(requests) });
     expect(outcome).toEqual({ stopped: "requested", pid: 4242 });
     expect(requests).toEqual([{ type: "shutdown", sessionId: "s1" }]);
     expect(killed).toEqual([]);
   });
 
-  it("passes the reason on to the sidecar", async () => {
+  it("passes the reason on to the switchboard", async () => {
     await writeFile(lock, "4242\n");
     alive.add(4242);
     const requests: unknown[] = [];
-    await restartSidecar(target, {
+    await restartSwitchboard(target, {
       ...base,
       reason: "updating to 0.1.59",
       connect: answering(requests),
@@ -69,10 +69,10 @@ describe("restartSidecar", () => {
     expect(requests).toEqual([{ type: "shutdown", sessionId: "s1", reason: "updating to 0.1.59" }]);
   });
 
-  it("signals the process the lock names when the sidecar does not answer", async () => {
+  it("signals the process the lock names when the switchboard does not answer", async () => {
     await writeFile(lock, "4242\n");
     alive.add(4242);
-    const outcome = await restartSidecar(target, {
+    const outcome = await restartSwitchboard(target, {
       ...base,
       connect: async () => Promise.reject(new Error("ECONNREFUSED")),
     });
@@ -82,7 +82,7 @@ describe("restartSidecar", () => {
 
   it("never signals a process that is not this user's or no longer runs", async () => {
     await writeFile(lock, "4242\n");
-    const outcome = await restartSidecar(target, {
+    const outcome = await restartSwitchboard(target, {
       ...base,
       connect: async () => Promise.reject(new Error("ECONNREFUSED")),
     });
@@ -91,7 +91,7 @@ describe("restartSidecar", () => {
   });
 
   it("reports nothing running without a lock or a socket", async () => {
-    const outcome = await restartSidecar(target, {
+    const outcome = await restartSwitchboard(target, {
       ...base,
       connect: async () => Promise.reject(new Error("ENOENT")),
     });
@@ -102,7 +102,7 @@ describe("restartSidecar", () => {
     await writeFile(lock, "4242\n");
     alive.add(4242);
     await expect(
-      restartSidecar(target, {
+      restartSwitchboard(target, {
         ...base,
         kill: (pid, signal) => killed.push([pid, signal]),
         connect: async () => Promise.reject(new Error("ECONNREFUSED")),

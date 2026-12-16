@@ -1,5 +1,5 @@
 /**
- * The sidecar's structured logger. Levels are the *detail* of events (debug
+ * The switchboard's structured logger. Levels are the *detail* of events (debug
  * logs more events, not more content); what a record may contain never
  * depends on the level:
  *
@@ -51,7 +51,7 @@ export class Logger {
     this.#base = base;
   }
 
-  /** A logger for a part of the sidecar, adding `component` (and any fixed attributes). */
+  /** A logger for a part of the switchboard, adding `component` (and any fixed attributes). */
   child(component: string, base: Attributes = {}): Logger {
     return new Logger(this.#options, component, { ...this.#base, ...base });
   }
@@ -113,7 +113,7 @@ export class Logger {
       try {
         sink(record);
       } catch {
-        // A broken sink must never take the sidecar down; the others still get it.
+        // A broken sink must never take the switchboard down; the others still get it.
       }
     }
   }

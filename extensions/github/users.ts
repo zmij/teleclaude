@@ -1,7 +1,7 @@
 /**
  * GitHub sign-in for Mini Apps, phase 1 (docs/design/github-user-sign-in.md):
  * a person signs in to GitHub as themselves inside the Mini App, with the
- * GitHub App's web flow (authorization code + PKCE S256), and the sidecar
+ * GitHub App's web flow (authorization code + PKCE S256), and the switchboard
  * keeps their tokens, encrypted, so apps can ask for write actions in their
  * name (phase 2: `approve`).
  *

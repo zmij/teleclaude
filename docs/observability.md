@@ -22,7 +22,7 @@ Each line is one OTLP/JSON `ExportLogsServiceRequest` with a single log record, 
 OTLP specification's JSON mapping: lowerCamelCase keys, timestamps (`timeUnixNano`) as decimal
 strings, `severityNumber` as an integer (debug 5, info 9, warn 13, error 17), an `eventName`
 such as `polling.stopped`, and typed attributes. The resource carries `service.name`
-(`teleclaude-sidecar`), `service.version`, `service.instance.id`, `teleclaude.bot` and
+(`teleclaude-switchboard`), `service.version`, `service.instance.id`, `teleclaude.bot` and
 `process.pid`; `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` in the switchboard's environment
 add to or override them.
 
@@ -85,7 +85,7 @@ reasons, never chat or user ids, names or content. Outcomes of Bot API calls are
 | `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)         |
 | `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                   |
 | `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))   |
-| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `sidecar`)                         |
+| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `switchboard`)                     |
 | `teleclaude.session.events`            | counter   |         | `type`                                    | Events pushed to sessions                                              |
 | `teleclaude.session.events.unattached` | counter   |         | `type`                                    | Events for the attached session while none was                         |
 | `teleclaude.ipc.requests`              | counter   |         | `type`,`outcome`                          | IPC requests (`outcome` is `ok` or the error code)                     |

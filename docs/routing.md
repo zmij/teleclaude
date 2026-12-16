@@ -243,7 +243,7 @@ them: watched tags and topics, GitHub watches, Telegram commands, widget types, 
 routes, welcome messages, guard answers and other people's private chats (`dms:`). Without either
 the front desk answers, except for a watch a session set itself, which stays with that session,
 and a Mini App's model route, which goes to the session that published the app (the
-Creator rule in [How an update is routed](#how-an-update-is-routed)).
+Origin rule in [How an update is routed](#how-an-update-is-routed)).
 A deterministic route, and a command the switchboard answers itself, run on the switchboard, so they mean
 nothing there.
 
@@ -277,7 +277,7 @@ From an update arriving to a session or helper getting it:
       no session wrote (a Status notice, say) goes to the front desk, as if written in General.
    3. **Target:** what a route names a session for with `session:` goes to that session; what it
       names a role for with `role:`, to the role's holder as its dispatch picks.
-   4. **Creator:** a button press, poll vote, widget request or Mini App event goes to the session
+   4. **Origin:** a button press, poll vote, widget request or Mini App event goes to the session
       that made the buttons, poll, widget or app.
    5. **Watch:** a message delivered for a tag or topic watch goes to the session that set the
       watch.
@@ -409,7 +409,7 @@ routed to it is the bot's `offline:` setting, which a session can override for i
 - `front-desk`: given to the front desk, marked as meant for the away session (`meant_for`). The
   front desk may acknowledge or queue it; it does not act for that project.
 
-Button presses, poll votes and app events for an away creator (an app's publisher included) are
+Button presses, poll votes and app events for an away origin session (an app's publisher included) are
 always queued for it: the front desk can't answer for what it doesn't own. A session a route names
 explicitly with `session:` follows the offline rule instead, for events too. Deadlines you can tune
 for queued routes are planned ([#269](https://github.com/zmij/teleclaude/issues/269)). What waits only moments (widget requests, join requests for

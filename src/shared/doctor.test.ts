@@ -11,7 +11,7 @@ import {
   REQUIRED_NODE_MAJOR,
   redact,
   runDoctor,
-  type SidecarAnswers,
+  type SwitchboardAnswers,
 } from "./doctor.js";
 
 const FAKE_TOKEN = "123456789:AAAAfakeTokenForTestsOnly_xxxxxxxx";
@@ -93,7 +93,7 @@ function check(report: DoctorReport, name: string, bot?: string) {
 }
 
 describe("doctor", () => {
-  it("passes a sound setup with no sidecar running, and warns about a bot in setup mode", async () => {
+  it("passes a sound setup with no switchboard running, and warns about a bot in setup mode", async () => {
     const report = await runDoctor(await deps());
     expect(check(report, "config")).toMatchObject({ status: "pass" });
     expect(check(report, "config").detail).toMatch(
@@ -103,7 +103,7 @@ describe("doctor", () => {
     expect(check(report, "node").status).toBe("pass");
     expect(check(report, "build").status).toBe("pass");
     expect(check(report, "plugin start")).toMatchObject({ status: "pass" });
-    expect(check(report, "sidecar", "mybot")).toMatchObject({
+    expect(check(report, "switchboard", "mybot")).toMatchObject({
       status: "pass",
       detail: expect.stringMatching(/not running/),
     });
@@ -114,7 +114,7 @@ describe("doctor", () => {
   it("fails a missing config, and one others can read, without parsing it", async () => {
     const missing = await runDoctor(await deps({ configFile: path.join(dir, "nope.yaml") }));
     expect(check(missing, "config")).toMatchObject({ status: "fail" });
-    expect(missing.checks.some((entry) => entry.name === "sidecar")).toBe(false);
+    expect(missing.checks.some((entry) => entry.name === "switchboard")).toBe(false);
 
     const open = await runDoctor(await deps({ configFile: await writeConfig(CONFIG, 0o644) }));
     expect(check(open, "config")).toMatchObject({
@@ -242,8 +242,8 @@ describe("doctor", () => {
     expect(check(stale, "plugin start").status).toBe("warn");
   });
 
-  it("asks running sidecars for health, build and getMe", async () => {
-    const answers: SidecarAnswers = {
+  it("asks running switchboards for health, build and getMe", async () => {
+    const answers: SwitchboardAnswers = {
       status: {
         registered: false,
         attached: false,
@@ -271,14 +271,14 @@ describe("doctor", () => {
     const report = await runDoctor(
       await deps({ ask: async (bot) => (bot.name === "mybot" ? answers : undefined) }),
     );
-    expect(check(report, "sidecar", "mybot")).toMatchObject({
+    expect(check(report, "switchboard", "mybot")).toMatchObject({
       status: "warn",
       detail: expect.stringMatching(/telegram-errors: 7 Telegram error/),
     });
-    expect(check(report, "sidecar build", "mybot")).toMatchObject({
+    expect(check(report, "switchboard build", "mybot")).toMatchObject({
       status: "warn",
       detail: "runs 0.1.58 (def5678), not the installed 0.1.60 (abc1234)",
-      // Older than the installed build: the next session on it replaces the sidecar.
+      // Older than the installed build: the next session on it replaces the switchboard.
       hint: expect.stringMatching(
         /^fixes itself the next time a session on 0\.1\.60 .*restart mybot/,
       ),
@@ -289,8 +289,8 @@ describe("doctor", () => {
     });
   });
 
-  it("says which systemd scope each running sidecar is in, warning about a direct start", async () => {
-    const status = (scope?: string): SidecarAnswers => ({
+  it("says which systemd scope each running switchboard is in, warning about a direct start", async () => {
+    const status = (scope?: string): SwitchboardAnswers => ({
       status: {
         registered: false,
         attached: false,
@@ -299,39 +299,41 @@ describe("doctor", () => {
       },
     });
     const scoped = await runDoctor(
-      await deps({ only: "mybot", ask: async () => status("teleclaude-sidecar-mybot.scope") }),
+      await deps({ only: "mybot", ask: async () => status("teleclaude-switchboard-mybot.scope") }),
     );
-    expect(check(scoped, "sidecar scope", "mybot")).toMatchObject({
+    expect(check(scoped, "switchboard scope", "mybot")).toMatchObject({
       status: "pass",
-      detail: "runs in teleclaude-sidecar-mybot.scope",
+      detail: "runs in teleclaude-switchboard-mybot.scope",
     });
     const direct = await runDoctor(
       await deps({ only: "mybot", ask: async () => status(), canUseScope: () => true }),
     );
-    expect(check(direct, "sidecar scope", "mybot")).toMatchObject({
+    expect(check(direct, "switchboard scope", "mybot")).toMatchObject({
       status: "warn",
-      detail: expect.stringMatching(/^started directly, not in teleclaude-sidecar-mybot\.scope/),
+      detail: expect.stringMatching(
+        /^started directly, not in teleclaude-switchboard-mybot\.scope/,
+      ),
       hint: expect.stringMatching(/\/teleclaude restart mybot/),
     });
     const noSystemd = await runDoctor(await deps({ only: "mybot", ask: async () => status() }));
-    expect(check(noSystemd, "sidecar scope", "mybot")).toMatchObject({
+    expect(check(noSystemd, "switchboard scope", "mybot")).toMatchObject({
       status: "pass",
       detail: "n/a: no systemd user session here",
     });
     const off = await runDoctor(
       await deps({
         only: "mybot",
-        configFile: await writeConfig(`${CONFIG}sidecar:\n  scope: false\n`),
+        configFile: await writeConfig(`${CONFIG}switchboard:\n  scope: false\n`),
         ask: async () => status(),
         canUseScope: () => true,
       }),
     );
-    expect(check(off, "sidecar scope", "mybot")).toMatchObject({
+    expect(check(off, "switchboard scope", "mybot")).toMatchObject({
       status: "pass",
-      detail: "n/a: sidecar.scope is off",
+      detail: "n/a: switchboard.scope is off",
     });
     const idle = await runDoctor(await deps({ only: "mybot" }));
-    expect(idle.checks.some((entry) => entry.name === "sidecar scope")).toBe(false);
+    expect(idle.checks.some((entry) => entry.name === "switchboard scope")).toBe(false);
   });
 
   it("fails a refused token with a hint, and never prints it", async () => {

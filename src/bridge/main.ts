@@ -4,20 +4,24 @@
 //   node bridge.mjs --session <id> --label <label> [--project <dir>] [--bot <name>]
 import { statSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { SidecarConnection } from "../shared/client.js";
+import { SwitchboardConnection } from "../shared/client.js";
 import { DEFAULT_FACTS } from "../shared/config.js";
 import { measureDirSize, measureDisk, measureLoad } from "../shared/measure-facts.js";
 import { encode } from "../shared/ndjson.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
-import { restartSidecar } from "../shared/restart.js";
-import { connectOrStartSidecar, resolveTarget, sidecarScript } from "../shared/sidecar.js";
-import { SidecarUpgrader } from "../shared/upgrade.js";
+import { restartSwitchboard } from "../shared/restart.js";
+import {
+  connectOrStartSwitchboard,
+  resolveTarget,
+  switchboardScript,
+} from "../shared/switchboard.js";
+import { SwitchboardUpgrader } from "../shared/upgrade.js";
 import { readBuild } from "../shared/version.js";
 import { type BridgeOutput, REMOTE_RETRY_DELAYS_MS, runBridge } from "./bridge.js";
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "./budget.js";
 import { FactsReporter } from "./facts.js";
 
-/** When this build was installed: the sidecar script's mtime, if it can be read. */
+/** When this build was installed: the switchboard script's mtime, if it can be read. */
 function installedAt(script: string): { ownInstalledAt?: number } {
   try {
     return { ownInstalledAt: statSync(script).mtimeMs };
@@ -61,16 +65,16 @@ async function main(): Promise<number> {
     }
   }, 2000).unref();
 
-  // A sidecar on an older build than this bridge is replaced by this build.
-  const upgrader = new SidecarUpgrader({
+  // A switchboard on an older build than this bridge is replaced by this build.
+  const upgrader = new SwitchboardUpgrader({
     own: readBuild(),
-    ...installedAt(sidecarScript()),
+    ...installedAt(switchboardScript()),
     status: async () => {
-      const connection = await SidecarConnection.connect(target.paths.socket);
+      const connection = await SwitchboardConnection.connect(target.paths.socket);
       try {
         const reply = await connection.request({ type: "status", sessionId });
         if (reply.status === undefined) {
-          throw new Error("the sidecar sent no status");
+          throw new Error("the switchboard sent no status");
         }
         return reply.status;
       } finally {
@@ -78,7 +82,7 @@ async function main(): Promise<number> {
       }
     },
     restart: async (reason) => {
-      await restartSidecar(target.paths, { sessionId, reason });
+      await restartSwitchboard(target.paths, { sessionId, reason });
     },
     log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
   });
@@ -133,9 +137,9 @@ async function main(): Promise<number> {
       });
     },
     connect: async () => {
-      const connection = await connectOrStartSidecar(target);
+      const connection = await connectOrStartSwitchboard(target);
       if (target.bot.remote !== undefined) {
-        // Another user's sidecar: its owner upgrades it, never a session of this user.
+        // Another user's switchboard: its owner upgrades it, never a session of this user.
         return connection;
       }
       const outcome = await upgrader.check().catch((error: unknown) => {
@@ -146,7 +150,7 @@ async function main(): Promise<number> {
         return connection;
       }
       connection.close();
-      return connectOrStartSidecar(target);
+      return connectOrStartSwitchboard(target);
     },
     emit: (output) => {
       emit(output);

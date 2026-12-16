@@ -1,0 +1,784 @@
+/** The `teleclaude` command line, parsed without side effects. */
+import { parseShortDuration, RUNNER_PROGRESS, type RunnerProgress } from "../shared/config.js";
+import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import type { CredentialArgs } from "./credential.js";
+import { CUSTODIAN_ACTIONS, type CustodianAction } from "./custody.js";
+import type { GithubAppArgs } from "./github-app.js";
+import { ownedFlag } from "./harness-args.js";
+import { type MigrateArgs, parseMigrateArgs } from "./migrate.js";
+import { PROXY_ACTIONS, type ProxyAction } from "./proxy.js";
+import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
+import type { SettingsArgs } from "./settings.js";
+import type { JoinArgs, ShareArgs } from "./share.js";
+
+export const USAGE = `Usage:
+  teleclaude run [options] [-- <claude arguments>]
+      Run Claude Code headless in the current folder, attached to a Telegram bot,
+      and start it again (resuming the session) whenever it exits.
+  teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
+      Share the bot's switchboard with sessions of other OS users on this host:
+      check and fix the shared folder, and print what is left to do.
+  teleclaude join <bot> --socket <path>
+      Use another OS user's shared switchboard for the bot: add it to this user's
+      config as a remote bot and check the connection.
+  teleclaude join <bot> --ssh <[user@]host> [--command <teleclaude there>]
+      Use the bot's switchboard on another host, over SSH: add it to this user's
+      config as a remote bot and check the connection.
+  teleclaude relay <bot>
+      What a session on another host runs here over SSH: connect to the bot's
+      switchboard as this account and pass the connection through stdin/stdout.
+  teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
+      A git credential helper: a GitHub token from the bot's GitHub extension for the
+      session it runs in: an installation token of the bot's GitHub App named by --app
+      (without --app, the first of the bot's Apps installed on the repository), or, on a
+      bot without Apps, the bot's configured token (token-env, token-file or token-command).
+      Set it up with: git config credential.https://github.com.helper '!teleclaude
+      git-credential --bot=<bot>' and git config credential.https://github.com.useHttpPath true
+  teleclaude github-token [--bot <name>] [--repo <owner/name>] [--app <name>]
+      Print that token, e.g. GH_TOKEN="$(teleclaude github-token --repo=o/r)" gh pr create
+  teleclaude github-app create --name <name> [--bot <name>] [--preset <a,b>] [--org <org>]
+                    [--mode exposed|local|manual] [--sign-in-apps <id,...>] [--no-wait]
+      Create a GitHub App for the bot through GitHub's manifest flow, run by the bot's
+      GitHub extension: it saves the App's key, adds the App to the bot's config and
+      tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
+  teleclaude github-app status --flow <id> [--bot <name>]
+      Where a started flow is.
+  teleclaude settings [save] [--bot <name>] [--yes]
+      The bot's runtime settings (set by its tools and Telegram commands) that
+      override its config, next to what the config says; save writes them into
+      the config (comments kept, a backup first) and clears them, after asking
+      (--yes: without asking).
+  teleclaude service install|list|status|restart|uninstall ...
+      Run a session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS); teleclaude service --help tells more.
+  teleclaude proxy install|login|status|uninstall [--dry-run]
+      The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
+      through your ChatGPT account, as a service; teleclaude proxy --help tells more.
+  teleclaude custodian status|stop|run
+      The custodian that holds this OS user's plans (credential custody, opt-in);
+      teleclaude custodian --help tells more.
+  teleclaude migrate [--dry-run] [--no-stop] [<runner config>]...
+      Rewrite configs from before the sidecar became the switchboard and the wrapper
+      the runner, and stop an old sidecar still running; teleclaude migrate --help tells more.
+  teleclaude --version
+  teleclaude --help
+
+Options of run:
+  --config <path>           the runner config: the session's folder, claude's settings and
+                            arguments, and the bots with the session's roles (default:
+                            .teleclaude.yaml in this folder, when there is one); these
+                            options win over it
+  --bot <name>              the runner's own bot, whose owner's chat is the terminal; the
+                            session attaches to the config's other bots too (default: the
+                            config's first bot, else the project's bot)
+  --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
+  --shell <path>            SHELL for the session (default: bash when it is installed)
+  --keep-shell              keep this process's SHELL instead
+  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
+  --progress <none|line|each>  how much tool activity the owner sees
+                            (default: the bot's runner: progress:, else line)
+  --no-drafts               no live draft (with a Stop button) while an answer is written:
+                            "typing…" only (default: the bot's runner: drafts:, else drafts)
+  --no-updates              keep running this plugin version: no restart on a newly
+                            installed one between turns (default: the bot's runner: updates:)
+  --no-stall-checks         don't tell the owner about a turn that stalls (default: the
+                            bot's runner: stall:, else on)
+  --stall-model <duration>  how long a turn may wait on Claude's API with no output
+                            before the owner is told (default 2m)
+  --stall-tool <duration>   how long a Bash call may run before the owner is told and
+                            offered to kill it (default 10m)
+  --name <name>             the session's topic in the owner's chat, when it has topics
+                            (default: the project folder's name)
+  --role <role>             a role the session holds on the runner's own bot, as its
+                            config defines them; replaces the runner config's for that bot
+                            (repeatable; front-desk makes it eligible for the front desk);
+                            a person's /role or /teleclaude role wins over it
+  --debug                   log each event type claude emits (never message text)
+  --codex                   Codex (OpenAI) models through the Codex proxy, whatever the
+                            config's model.provider says (docs/codex.md)
+
+The owner's private chat with the bot (or the session's topic in it) becomes the
+session's terminal: messages there go to the session, its answers and progress
+come back, and /stop (or Stop under the draft) interrupts the current turn.
+
+Arguments after -- go to claude as they are, e.g. teleclaude run -- --permission-mode auto.
+They and the runner config's are claude's only arguments: a flag given after -- replaces
+the same flag of the config's harness.args, and the flags the runner sets itself (-p,
+--input-format, --output-format, --verbose, --permission-prompt-tool, --resume, ...) are
+refused.`;
+
+export const SERVICE_USAGE = `Usage:
+  teleclaude service install --config <runner config> [--name <name>] [--dir <folder>]
+                     [--bot <name>] [--path <PATH>] [--codex|--no-codex] [--dry-run]
+                     [-- <claude arguments>]
+  teleclaude service install --remote-control [--dir <folder>] [--name <name>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+      Run the session as a service: a systemd user unit (Linux) or a launchd agent
+      (macOS) that runs teleclaude run with the config (or claude remote-control),
+      now and at each login. Installing again rewrites the file and restarts it.
+  teleclaude service list
+      The services installed so, with their state.
+  teleclaude service status <name>
+      Its state, its file, where its logs are, and their last lines.
+  teleclaude service restart <name> [--dry-run]
+      A graceful restart: the current turn finishes first.
+  teleclaude service uninstall <name> [--dry-run]
+      Stop it and delete its unit or plist, nothing else (its logs stay).
+
+Options of install:
+  --config <path>   the runner config (the runner)
+  --remote-control  run claude remote-control instead of the runner (no --config)
+  --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
+                    (default: the config's folder, or --dir's)
+  --dir <folder>    the service's folder (default: the config's dir:, else its folder)
+  --bot <name>      the bot: teleclaude run --bot, or TELECLAUDE_BOT for remote control
+  --path <PATH>     the service's PATH as given (default: node's and claude's folders,
+                    ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
+                    and the system folders; never this shell's whole PATH)
+  --codex           the session uses Codex (OpenAI) models: installs the Codex proxy
+                    (teleclaude proxy install), signs it in to ChatGPT, and runs the
+                    session with teleclaude run --codex (docs/codex.md)
+  --no-codex        Anthropic's models, without asking
+                    (default: the config's model.provider; else, in a terminal, it asks)
+  --dry-run         print the file and the commands, change nothing
+
+It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
+plist, or an X-Teleclaude-Service line in a unit) and never runs sudo.`;
+
+export type Parsed =
+  | { kind: "help"; usage?: string }
+  | { kind: "version" }
+  | { kind: "error"; message: string; usage?: string }
+  | { kind: "run"; run: RunArgs }
+  | { kind: "share"; share: ShareArgs }
+  | { kind: "join"; join: JoinArgs }
+  | { kind: "relay"; bot: string }
+  | { kind: "git-credential"; credential: CredentialArgs }
+  | { kind: "github-token"; credential: CredentialArgs }
+  | { kind: "github-app"; githubApp: GithubAppArgs }
+  | { kind: "settings"; settings: SettingsArgs }
+  | { kind: "service"; service: ServiceArgs }
+  | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
+  | { kind: "custodian"; action: CustodianAction }
+  | { kind: "migrate"; migrate: MigrateArgs };
+
+export interface RunArgs {
+  /** --config: the runner config's path, as given. */
+  config?: string;
+  bot?: string;
+  claude?: string;
+  /** A SHELL to set; with keepShell, none is set. */
+  shell?: string;
+  keepShell: boolean;
+  stopTimeoutMs?: number;
+  progress?: RunnerProgress;
+  /** --no-drafts: false; unset: the bot's config decides. */
+  drafts?: boolean;
+  /** --no-updates: false; unset: the bot's config decides. */
+  updates?: boolean;
+  /** --no-stall-checks: false; unset: the bot's config decides. */
+  stallChecks?: boolean;
+  /** --stall-model, --stall-tool: thresholds in milliseconds. */
+  stallModelMs?: number;
+  stallToolMs?: number;
+  name?: string;
+  /** --role, repeatable: the session's roles on the bot (docs/design/roles.md), in order. */
+  roles: string[];
+  debug: boolean;
+  /** --codex: Codex models through the proxy (docs/codex.md), whatever the config says. */
+  codex: boolean;
+  extraArgs: string[];
+}
+
+const VALUED = new Set([
+  "--config",
+  "--bot",
+  "--claude",
+  "--shell",
+  "--stop-timeout",
+  "--progress",
+  "--name",
+  "--stall-model",
+  "--stall-tool",
+  "--role",
+]);
+
+/** `git-credential` and `github-token`: `--bot`, `--repo`, `--app`, `--session`, and git's operation. */
+function parseCredentialArgs(
+  command: "git-credential" | "github-token",
+  rest: readonly string[],
+): Parsed {
+  const credential: CredentialArgs = {};
+  const keys = {
+    "--bot": "bot",
+    "--repo": "repo",
+    "--app": "app",
+    "--session": "session",
+  } as const;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (!arg.startsWith("-")) {
+      if (command === "git-credential" && credential.operation === undefined) {
+        credential.operation = arg;
+        continue;
+      }
+      return { kind: "error", message: `${command}: unexpected "${arg}"` };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!(name in keys)) {
+      return { kind: "error", message: `${command}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${command}: ${name} needs a value` };
+    }
+    credential[keys[name as keyof typeof keys]] = value;
+  }
+  if (command === "git-credential" && credential.operation === undefined) {
+    return {
+      kind: "error",
+      message: "git-credential: git names the operation (get, store or erase)",
+    };
+  }
+  return { kind: command, credential };
+}
+
+/** `github-app create|status` and their options (`--key=value` or `--key value`). */
+function parseGithubAppArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  if (action !== "create" && action !== "status") {
+    return { kind: "error", message: "github-app takes create or status" };
+  }
+  const args: GithubAppArgs = { action };
+  const lists = (value: string) => value.split(",").filter((item) => item !== "");
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index] as string;
+    if (arg === "--no-wait") {
+      args.noWait = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    const known = [
+      "--bot",
+      "--session",
+      "--name",
+      "--preset",
+      "--org",
+      "--mode",
+      "--sign-in-apps",
+      "--flow",
+    ];
+    if (!arg.startsWith("--") || !known.includes(name)) {
+      return { kind: "error", message: `github-app: unknown option "${arg}"` };
+    }
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `github-app: ${name} needs a value` };
+    }
+    if (name === "--bot") args.bot = value;
+    else if (name === "--session") args.session = value;
+    else if (name === "--name") args.name = value;
+    else if (name === "--preset") args.presets = lists(value);
+    else if (name === "--org") args.org = value;
+    else if (name === "--mode") args.mode = value;
+    else if (name === "--sign-in-apps") args.signInApps = lists(value);
+    else args.flow = value;
+  }
+  if (action === "create" && args.name === undefined) {
+    return { kind: "error", message: "github-app create: --name names the App" };
+  }
+  if (action === "status" && args.flow === undefined) {
+    return { kind: "error", message: "github-app status: --flow names the flow" };
+  }
+  return { kind: "github-app", githubApp: args };
+}
+
+/** `settings [save] [--bot <name>] [--yes]`. */
+function parseSettingsArgs(rest: readonly string[]): Parsed {
+  const args: SettingsArgs = { action: "list" };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "save" && index === 0) {
+      args.action = "save";
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--yes" || arg === "-y") {
+      args.yes = true;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return {
+        kind: "error",
+        message: arg.startsWith("-")
+          ? `settings: unknown option "${arg}"`
+          : `settings: unexpected "${arg}" (settings takes save, or nothing)`,
+      };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: "settings: --bot needs a value" };
+    }
+    args.bot = value;
+  }
+  if (args.yes === true && args.action !== "save") {
+    return { kind: "error", message: "settings: --yes is save's" };
+  }
+  return { kind: "settings", settings: args };
+}
+
+/** `service <action> [name] [options] [-- claude arguments]`. */
+function parseServiceArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  const own = more.includes("--") ? more.slice(0, more.indexOf("--")) : more;
+  if (help(action) || own.some(help)) {
+    return { kind: "help", usage: SERVICE_USAGE };
+  }
+  if (action === undefined || !(SERVICE_ACTIONS as readonly string[]).includes(action)) {
+    return {
+      kind: "error",
+      message: `service takes ${SERVICE_ACTIONS.join(", ")}`,
+      usage: SERVICE_USAGE,
+    };
+  }
+  const service: ServiceArgs = {
+    action: action as ServiceAction,
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: [],
+  };
+  const keys = {
+    "--name": "name",
+    "--config": "config",
+    "--dir": "dir",
+    "--bot": "bot",
+    "--path": "path",
+  } as const;
+  const installOnly = new Set([
+    "--config",
+    "--dir",
+    "--bot",
+    "--path",
+    "--remote-control",
+    "--codex",
+    "--no-codex",
+  ]);
+  for (let index = 0; index < more.length; index++) {
+    const arg = more[index] as string;
+    if (arg === "--") {
+      if (service.action !== "install") {
+        return { kind: "error", message: `service ${action}: claude's arguments are install's` };
+      }
+      service.extraArgs = more.slice(index + 1);
+      break;
+    }
+    if (!arg.startsWith("-")) {
+      if (service.name !== undefined || service.action === "list") {
+        return { kind: "error", message: `service ${action}: unexpected "${arg}"` };
+      }
+      service.name = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (installOnly.has(name) && service.action !== "install") {
+      return { kind: "error", message: `service ${action}: ${name} is install's` };
+    }
+    if (arg === "--dry-run") {
+      service.dryRun = true;
+      continue;
+    }
+    if (arg === "--remote-control") {
+      service.remoteControl = true;
+      continue;
+    }
+    if (arg === "--codex" || arg === "--no-codex") {
+      if (service.codex !== undefined && service.codex !== (arg === "--codex")) {
+        return {
+          kind: "error",
+          message: `service ${action}: --codex and --no-codex exclude each other`,
+        };
+      }
+      service.codex = arg === "--codex";
+      continue;
+    }
+    if (!(name in keys)) {
+      return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
+    }
+    const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `service ${action}: ${name} needs a value` };
+    }
+    service[keys[name as keyof typeof keys]] = value;
+  }
+  if (service.action !== "install" && service.action !== "list" && service.name === undefined) {
+    return { kind: "error", message: `service ${action} takes the service's name` };
+  }
+  return { kind: "service", service };
+}
+
+export const PROXY_USAGE = `Usage:
+  teleclaude proxy install [--dry-run]
+      Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
+      a release pinned by teleclaude, into ~/.local/share/teleclaude/proxy), write its
+      config to ~/.config/teleclaude/proxy (loopback only, a random local key, readable by
+      you only), run it as the service "proxy", and sign it in to ChatGPT.
+  teleclaude proxy login
+      Sign it in to your ChatGPT account (again) with a device code.
+  teleclaude proxy status
+      Where it is, whether it answers and is signed in, and its service's state and logs.
+  teleclaude proxy uninstall [--dry-run]
+      Stop and remove its service; its config and sign-in stay.
+
+One proxy serves every session of this OS user that uses Codex models: teleclaude run
+--codex, or model.provider: codex in the runner config (docs/codex.md).`;
+
+export const CUSTODIAN_USAGE = `Usage:
+  teleclaude custodian status
+      Whether this OS user's custodian runs, and its plans (from
+      ~/.config/teleclaude/custody.yaml), each ready or what is wrong with it; never a token.
+  teleclaude custodian stop
+      Stop it; the next runner that needs a plan starts it again.
+  teleclaude custodian run
+      Run it here, in the foreground (a runner whose config has custody: starts it in the
+      background by itself).
+
+Credential custody runs runner sessions on plans (Claude setup-tokens) the custodian holds,
+instead of the account-wide login: the runner config's custody: names them
+(docs/configuration.md#credential-custody).`;
+
+/** \`custodian <action>\`. */
+function parseCustodianArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  if (help(action) || more.some(help)) {
+    return { kind: "help", usage: CUSTODIAN_USAGE };
+  }
+  if (action === undefined || !(CUSTODIAN_ACTIONS as readonly string[]).includes(action)) {
+    return {
+      kind: "error",
+      message: `custodian takes ${CUSTODIAN_ACTIONS.join(", ")}`,
+      usage: CUSTODIAN_USAGE,
+    };
+  }
+  if (more.length > 0) {
+    return {
+      kind: "error",
+      message: `custodian ${action}: unexpected "${more[0]}"`,
+      usage: CUSTODIAN_USAGE,
+    };
+  }
+  return { kind: "custodian", action: action as CustodianAction };
+}
+
+/** \`proxy <action> [--dry-run]\`. */
+function parseProxyArgs(rest: readonly string[]): Parsed {
+  const [action, ...more] = rest;
+  const help = (arg: string | undefined) => arg === "--help" || arg === "-h" || arg === "help";
+  if (help(action) || more.some(help)) {
+    return { kind: "help", usage: PROXY_USAGE };
+  }
+  if (action === undefined || !(PROXY_ACTIONS as readonly string[]).includes(action)) {
+    return {
+      kind: "error",
+      message: `proxy takes ${PROXY_ACTIONS.join(", ")}`,
+      usage: PROXY_USAGE,
+    };
+  }
+  let dryRun = false;
+  for (const arg of more) {
+    if (arg === "--dry-run" && (action === "install" || action === "uninstall")) {
+      dryRun = true;
+      continue;
+    }
+    return { kind: "error", message: `proxy ${action}: unexpected "${arg}"`, usage: PROXY_USAGE };
+  }
+  return { kind: "proxy", action: action as ProxyAction, dryRun };
+}
+
+export function parseArgs(argv: readonly string[]): Parsed {
+  const [command, ...rest] = argv;
+  if (command === undefined || command === "--help" || command === "-h" || command === "help") {
+    return { kind: "help" };
+  }
+  if (command === "--version" || command === "-v" || command === "version") {
+    return { kind: "version" };
+  }
+  if (command === "share" || command === "join") {
+    return parseShareArgs(command, rest);
+  }
+  if (command === "relay") {
+    const [bot, ...extra] = rest;
+    if (bot === undefined || bot.startsWith("-") || extra.length > 0) {
+      return { kind: "error", message: "relay takes the bot's name, and nothing else" };
+    }
+    return { kind: "relay", bot };
+  }
+  if (command === "git-credential" || command === "github-token") {
+    return parseCredentialArgs(command, rest);
+  }
+  if (command === "github-app") {
+    return parseGithubAppArgs(rest);
+  }
+  if (command === "settings") {
+    return parseSettingsArgs(rest);
+  }
+  if (command === "proxy") {
+    return parseProxyArgs(rest);
+  }
+  if (command === "custodian") {
+    return parseCustodianArgs(rest);
+  }
+  if (command === "migrate") {
+    return parseMigrateArgs(rest);
+  }
+  if (command === "service") {
+    const parsed = parseServiceArgs(rest);
+    return parsed.kind === "error" ? { ...parsed, usage: SERVICE_USAGE } : parsed;
+  }
+  if (command !== "run") {
+    return { kind: "error", message: `unknown command "${command}"` };
+  }
+  const run: RunArgs = {
+    keepShell: false,
+    roles: [],
+    debug: false,
+    codex: false,
+    extraArgs: [],
+  };
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--") {
+      run.extraArgs = rest.slice(index + 1);
+      const owned = ownedFlag(run.extraArgs);
+      if (owned !== undefined) {
+        return {
+          kind: "error",
+          message: `${owned.flag} can't go to claude after --: ${owned.reason}`,
+        };
+      }
+      break;
+    }
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (arg === "--keep-shell") {
+      run.keepShell = true;
+      continue;
+    }
+    if (arg === "--debug") {
+      run.debug = true;
+      continue;
+    }
+    if (arg === "--codex") {
+      run.codex = true;
+      continue;
+    }
+    if (arg === "--no-drafts") {
+      run.drafts = false;
+      continue;
+    }
+    if (arg === "--no-updates") {
+      run.updates = false;
+      continue;
+    }
+    if (arg === "--no-stall-checks") {
+      run.stallChecks = false;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!VALUED.has(name)) {
+      return { kind: "error", message: `unknown option "${arg}" (claude's own go after --)` };
+    }
+    let value: string | undefined;
+    if (eq !== -1) {
+      value = arg.slice(eq + 1);
+    } else {
+      value = rest[index + 1];
+      index += 1;
+    }
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${name} needs a value` };
+    }
+    switch (name) {
+      case "--config":
+        run.config = value;
+        break;
+      case "--bot":
+        run.bot = value;
+        break;
+      case "--claude":
+        run.claude = value;
+        break;
+      case "--shell":
+        run.shell = value;
+        break;
+      case "--progress":
+        if (!(RUNNER_PROGRESS as readonly string[]).includes(value)) {
+          return { kind: "error", message: `--progress takes ${RUNNER_PROGRESS.join(", ")}` };
+        }
+        run.progress = value as RunnerProgress;
+        break;
+      case "--name":
+        run.name = value;
+        break;
+      case "--role":
+        if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {
+          return {
+            kind: "error",
+            message: `--role takes a role the bot config defines (lowercase letters, digits and dashes), not "${value}"`,
+          };
+        }
+        if (!run.roles.includes(value)) {
+          run.roles.push(value);
+        }
+        break;
+      case "--stall-model":
+      case "--stall-tool": {
+        let ms: number;
+        try {
+          ms = parseShortDuration(value, name);
+        } catch {
+          return { kind: "error", message: `${name} takes a duration such as 90s, 2m or 1h` };
+        }
+        if (name === "--stall-model") {
+          run.stallModelMs = ms;
+        } else {
+          run.stallToolMs = ms;
+        }
+        break;
+      }
+      case "--stop-timeout": {
+        const seconds = Number(value);
+        if (!Number.isFinite(seconds) || seconds < 0) {
+          return { kind: "error", message: "--stop-timeout takes a number of seconds" };
+        }
+        run.stopTimeoutMs = seconds * 1000;
+        break;
+      }
+    }
+  }
+  if (run.keepShell && run.shell !== undefined) {
+    return { kind: "error", message: "--shell and --keep-shell exclude each other" };
+  }
+  return { kind: "run", run };
+}
+
+/**
+ * `share <bot> [--socket] [--group] [--users] [--trusted]`, and
+ * `join <bot> --socket` or `join <bot> --ssh [--command]`.
+ */
+function parseShareArgs(command: "share" | "join", rest: readonly string[]): Parsed {
+  let bot: string | undefined;
+  const options = new Map<string, string>();
+  const allowed =
+    command === "share"
+      ? ["--socket", "--group", "--users", "--trusted"]
+      : ["--socket", "--ssh", "--command"];
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    if (!arg.startsWith("--")) {
+      if (bot !== undefined) {
+        return { kind: "error", message: `${command} takes one bot` };
+      }
+      bot = arg;
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (!allowed.includes(name)) {
+      return { kind: "error", message: `unknown option "${arg}" of ${command}` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: `${name} needs a value` };
+    }
+    options.set(name, value);
+  }
+  if (bot === undefined) {
+    return { kind: "error", message: `${command} needs the bot's name` };
+  }
+  const socket = options.get("--socket");
+  if (command === "join") {
+    const ssh = options.get("--ssh");
+    const remoteCommand = options.get("--command");
+    if (ssh !== undefined) {
+      if (socket !== undefined) {
+        return { kind: "error", message: "join takes --socket (this host) or --ssh, not both" };
+      }
+      return {
+        kind: "join",
+        join: { bot, ssh, ...(remoteCommand !== undefined && { command: remoteCommand }) },
+      };
+    }
+    if (remoteCommand !== undefined) {
+      return { kind: "error", message: "--command goes with --ssh" };
+    }
+    if (socket === undefined) {
+      return {
+        kind: "error",
+        message: "join needs --socket (the path teleclaude share printed) or --ssh [user@]host",
+      };
+    }
+    return { kind: "join", join: { bot, socket } };
+  }
+  const group = options.get("--group");
+  const list = (name: string): string[] | undefined =>
+    options
+      .get(name)
+      ?.split(",")
+      .map((user) => user.trim())
+      .filter(Boolean);
+  const users = list("--users");
+  const trusted = list("--trusted");
+  return {
+    kind: "share",
+    share: {
+      bot,
+      ...(socket !== undefined && { socket }),
+      ...(group !== undefined && { group }),
+      ...(users !== undefined && users.length > 0 && { users }),
+      ...(trusted !== undefined && trusted.length > 0 && { trusted }),
+    },
+  };
+}
+
+/** The first executable named `name` in a PATH-style list, checked with `isExecutable`. */
+export function findOnPath(
+  name: string,
+  pathList: string | undefined,
+  isExecutable: (file: string) => boolean,
+): string | undefined {
+  for (const dir of (pathList ?? "").split(":")) {
+    if (dir === "") {
+      continue;
+    }
+    const file = `${dir.replace(/\/+$/, "")}/${name}`;
+    if (isExecutable(file)) {
+      return file;
+    }
+  }
+  return undefined;
+}
+
+/** A file-name-safe key for a project folder: its name and a short hash of the full path. */
+export function projectKey(dir: string, hash: (text: string) => string): string {
+  const name =
+    dir
+      .replace(/\/+$/, "")
+      .split("/")
+      .pop()
+      ?.replace(/[^A-Za-z0-9._-]+/g, "_") || "root";
+  return `${name}-${hash(dir).slice(0, 10)}`;
+}

@@ -82,7 +82,7 @@ them. The stickers themselves stay with Telegram.
 ## For code commands and apps
 
 Every operation goes through one function in the switchboard, `StickerService.run(action, actor)` in
-`src/sidecar/stickers.ts`. Its actions are defined and validated in `src/shared/stickers.ts`
+`src/switchboard/stickers.ts`. Its actions are defined and validated in `src/shared/stickers.ts`
 (`StickersAction`, `parseStickersAction`). Sessions reach it through the `stickers` request, and
 code commands ([#165](https://github.com/zmij/teleclaude/issues/165)) call the same function.
 

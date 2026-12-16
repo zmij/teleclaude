@@ -1,9 +1,9 @@
 /**
- * Git for the GitHub extension's wrapper part (wrapper.ts): every call through
+ * Git for the GitHub extension's runner part (runner.ts): every call through
  * `execFile` with an argument list (never a shell, never a string built from
  * input), values after `--` where Git takes it, no terminal prompts, and a
  * timeout. Git's error text is scrubbed of credentials before it goes anywhere.
- * Pure helpers only: the wrapper part imports nothing of the head's.
+ * Pure helpers only: the runner part imports nothing of the head's.
  */
 import { execFile } from "node:child_process";
 

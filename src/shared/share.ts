@@ -5,22 +5,22 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 /**
- * Sharing a bot's sidecar with sessions of other OS users on the same host
+ * Sharing a bot's switchboard with sessions of other OS users on the same host
  * (#225, step 12; docs/multi-user-and-hosts.md).
  *
- * The sidecar listens on a second socket, in a folder owned by the sidecar's
+ * The switchboard listens on a second socket, in a folder owned by the switchboard's
  * user and a group (`share: { socket, group, users }`). The folder is
  * `rwxrws--T`-ish: the group may enter it and create files, others may not
  * enter it at all, and the sticky bit keeps one user from removing another's
  * files (the socket among them). The socket is `0660`, so the filesystem
- * lets only the sidecar's user and the group's members connect.
+ * lets only the switchboard's user and the group's members connect.
  *
  * Node has no `SO_PEERCRED` (nor `getpeereid`), and every way around it
  * without a native module is worse: `ss -xp` shows other users' processes
  * only to root, and `/proc/net/unix` has no uids. So a connection proves its
- * user with the filesystem instead, the same on Linux and macOS: the sidecar
+ * user with the filesystem instead, the same on Linux and macOS: the switchboard
  * hands it a random nonce, the client creates `.proof-<nonce>` in the shared
- * folder, and the sidecar reads the file's owner. Only the process holding
+ * folder, and the switchboard reads the file's owner. Only the process holding
  * the connection knows the nonce, and a file is owned by whoever created it
  * (a hard link to someone else's file is refused by its link count). A
  * session on another host (step 13) dials in over SSH: `teleclaude relay`
@@ -30,14 +30,14 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-/** A bot's shared socket, in the sidecar's config (`share:`). */
+/** A bot's shared socket, in the switchboard's config (`share:`). */
 export interface ShareConfig {
   /** The shared socket's absolute path; its folder is the shared folder. */
   socket: string;
   /** The group whose members may connect (and own the folder). */
   group: string;
   /**
-   * When set, only these users may connect, besides the sidecar's own. Each is
+   * When set, only these users may connect, besides the switchboard's own. Each is
    * a {@link SHARE_ENTRY}: `user`, `user@host`, `*` in either part.
    */
   users?: readonly string[];
@@ -122,21 +122,21 @@ export function isTrustedUser(
 }
 
 /**
- * A bot whose sidecar another OS user runs, or that runs on another host
+ * A bot whose switchboard another OS user runs, or that runs on another host
  * (`remote:` in the session user's config): exactly one of `socket` and `ssh`.
  */
 export interface RemoteConfig {
-  /** The sidecar's shared socket, on this host. */
+  /** The switchboard's shared socket, on this host. */
   socket?: string;
-  /** The sidecar's host, reached over SSH through `teleclaude relay` (#225, step 13). */
+  /** The switchboard's host, reached over SSH through `teleclaude relay` (#225, step 13). */
   ssh?: SshRemote;
 }
 
-/** How a session on another host reaches the sidecar: `ssh <destination> <command> relay <bot>`. */
+/** How a session on another host reaches the switchboard: `ssh <destination> <command> relay <bot>`. */
 export interface SshRemote {
   /** ssh's destination: `[user@]host`, or a Host from the user's ~/.ssh/config. */
   destination: string;
-  /** How to run teleclaude on the sidecar's host (the remote shell runs it). */
+  /** How to run teleclaude on the switchboard's host (the remote shell runs it). */
   command: string;
 }
 
@@ -146,7 +146,7 @@ export const DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
 /** An ssh destination: `[user@]host` (or a Host alias); never an option. */
 export const SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
 
-/** The command line ssh runs on the sidecar's host for a bot. */
+/** The command line ssh runs on the switchboard's host for a bot. */
 export function relayCommand(ssh: SshRemote, bot: string): string {
   return `${ssh.command} relay ${bot}`;
 }
@@ -186,7 +186,7 @@ export function newNonce(): string {
  */
 export async function writeProof(socket: string, nonce: string): Promise<string> {
   if (!/^[0-9a-f]{32}$/.test(nonce)) {
-    throw new Error("the sidecar sent an invalid challenge");
+    throw new Error("the switchboard sent an invalid challenge");
   }
   const file = proofPath(socket, nonce);
   const handle = await open(file, "wx", 0o600);
@@ -195,7 +195,7 @@ export async function writeProof(socket: string, nonce: string): Promise<string>
 }
 
 /**
- * The sidecar's half: the uid that owns the proof file for a nonce, which
+ * The switchboard's half: the uid that owns the proof file for a nonce, which
  * it then removes. Throws when there is no proof, or the file is not one.
  */
 export async function readProof(socket: string, nonce: string): Promise<number> {
@@ -292,7 +292,7 @@ export async function ownGroups(): Promise<number[]> {
   }
 }
 
-/** What a shared folder must be: the sidecar user's, the group's, closed to others, sticky. */
+/** What a shared folder must be: the switchboard user's, the group's, closed to others, sticky. */
 export interface ShareDirFacts {
   isDirectory: boolean;
   isSymbolicLink: boolean;
@@ -310,9 +310,9 @@ export interface ShareDirNames {
 }
 
 /**
- * The problems of a shared folder for a sidecar run by `uid` sharing with
+ * The problems of a shared folder for a switchboard run by `uid` sharing with
  * group `gid`. A wrong owner or group names both sides, found and expected,
- * so a log line says what the sidecar saw.
+ * so a log line says what the switchboard saw.
  */
 export function shareDirProblems(
   facts: ShareDirFacts,
@@ -326,7 +326,7 @@ export function shareDirProblems(
   const problems: string[] = [];
   if (facts.uid !== uid) {
     problems.push(
-      `belongs to another user (uid ${facts.uid}, not the sidecar's uid ${uid}; the sidecar's user must own it)`,
+      `belongs to another user (uid ${facts.uid}, not the switchboard's uid ${uid}; the switchboard's user must own it)`,
     );
   }
   if (facts.gid !== gid) {
@@ -348,7 +348,7 @@ export function shareDirProblems(
 }
 
 /**
- * Whether a socket made in the folder gets the group without the sidecar's
+ * Whether a socket made in the folder gets the group without the switchboard's
  * user being in it (in this login): the folder is that user's, the group's,
  * and setgid, so new files take the group, and the owner of a file may keep
  * it in its current group.

@@ -19,7 +19,7 @@ export interface PersistedWidgetHandler {
 }
 
 /**
- * A session's change to one watched hashtag (tag_watch), as the sidecar takes
+ * A session's change to one watched hashtag (tag_watch), as the switchboard takes
  * it: the watch in config form (`retention: "3d"`), or none to stop watching.
  */
 export interface PersistedTagOverride {
@@ -39,7 +39,7 @@ export interface PersistedTagOverride {
   };
 }
 
-/** A forum topic the session watches (topic_watch), as the sidecar takes it. */
+/** A forum topic the session watches (topic_watch), as the switchboard takes it. */
 export interface PersistedTopicWatch {
   chat: number;
   topic: number;

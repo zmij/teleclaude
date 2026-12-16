@@ -1,10 +1,10 @@
-import type { SidecarConnection } from "../shared/client.js";
+import type { SwitchboardConnection } from "../shared/client.js";
 import type { SessionEvent } from "../shared/protocol.js";
 
 /**
  * The per-session bridge loop: keeps one registered connection to the bot's
- * sidecar and reports everything to the mod as output lines. When the
- * connection drops (the sidecar exited or restarted), it reconnects and
+ * switchboard and reports everything to the mod as output lines. When the
+ * connection drops (the switchboard exited or restarted), it reconnects and
  * registers again, but never re-attaches: attachment is only ever restored by
  * an explicit connect.
  */
@@ -12,27 +12,27 @@ import type { SessionEvent } from "../shared/protocol.js";
 /** Lines the bridge writes for the mod, one JSON value each. */
 export type BridgeOutput =
   /**
-   * The bot this bridge serves, first: `remote` for another OS user's sidecar
+   * The bot this bridge serves, first: `remote` for another OS user's switchboard
    * (on this host or over ssh), which this session never starts, so it waits
    * for it however long it is away.
    */
   | { type: "target"; bot: string; remote: boolean }
-  /** Registered with the sidecar; `reconnect` is true after a lost connection. */
+  /** Registered with the switchboard; `reconnect` is true after a lost connection. */
   | { type: "ready"; bot: string; reconnect: boolean }
   | { type: "event"; event: SessionEvent }
-  /** The connection to the sidecar dropped; the bridge is reconnecting. */
-  | { type: "sidecar-lost" }
+  /** The connection to the switchboard dropped; the bridge is reconnecting. */
+  | { type: "switchboard-lost" }
   | { type: "error"; message: string };
 
 export interface BridgeOptions {
   bot: string;
   sessionId: string;
   label: string;
-  /** Connects to the sidecar, starting it if needed. */
-  connect: () => Promise<SidecarConnection>;
+  /** Connects to the switchboard, starting it if needed. */
+  connect: () => Promise<SwitchboardConnection>;
   emit: (output: BridgeOutput) => void;
   /** Called with each connection once it registered (the periodic facts report over it). */
-  onRegistered?: (connection: SidecarConnection) => void;
+  onRegistered?: (connection: SwitchboardConnection) => void;
   /** Waits between reconnection attempts, growing up to the last value. */
   retryDelaysMs?: readonly number[];
   signal?: AbortSignal;
@@ -41,7 +41,7 @@ export interface BridgeOptions {
 const DEFAULT_RETRY_DELAYS_MS = [250, 1000, 2000, 5000, 10_000];
 
 /**
- * For another OS user's sidecar, which may be down for maintenance or
+ * For another OS user's switchboard, which may be down for maintenance or
  * restarted on its owner's cadence: retried for good, backing off to a
  * minute (each try over ssh is a login).
  */
@@ -54,7 +54,7 @@ export async function runBridge(options: BridgeOptions): Promise<void> {
   let failures = 0;
 
   while (!signal?.aborted) {
-    let connection: SidecarConnection | undefined;
+    let connection: SwitchboardConnection | undefined;
     try {
       connection = await options.connect();
       const closed = new Promise<void>((resolve) => connection?.onClose(resolve));
@@ -73,7 +73,7 @@ export async function runBridge(options: BridgeOptions): Promise<void> {
         connection.close();
         return;
       }
-      emit({ type: "sidecar-lost" });
+      emit({ type: "switchboard-lost" });
     } catch (error) {
       connection?.close();
       // Report the first failure of a streak, not every retry.

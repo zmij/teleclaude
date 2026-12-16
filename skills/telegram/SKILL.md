@@ -284,7 +284,7 @@ the owner's own; files follow the same rule.
   being out of usage limits is not told. The first session to attach (after a switchboard restart,
   say) is told it took the role when another session is attached, or several have been; a session
   that held the role before a switchboard restart and comes back without it is told it no longer holds
-  it (`reason: "the sidecar restarted"`). A notice that is no longer true when you would read it
+  it (`reason: "the switchboard restarted"`). A notice that is no longer true when you would read it
   (the role moved again while you were busy) is dropped, so the latest one you got stands. It is
   teleclaude's notice, not a message, so don't answer it. Taking the role: answer what comes to the front desk from now on
   (General in the owner's chat, new DMs); you may also get the old front desk's unanswered
@@ -367,7 +367,7 @@ the owner's own; files follow the same rule.
   ("do this big job in another session"): it is the user's act, and you carry it out for them; never
   to hand your own work to another session. `message` is the user's request, written as theirs
   (quote them where you can): the new session gets it as the owner's request. Your own runner
-  takes it when you run under one, else the one you name in `wrapper` (or the only one). `folder`
+  takes it when you run under one, else the one you name in `runner` (or the only one). `folder`
   is `root` (a new folder, the default), `same` (the runner's) or an existing absolute path;
   `lifetime` is `persistent` (revived when the runner restarts) or `transient`. `model` sets its
   model: one the runner offers (its providers' models after its `spawn.models` filters; a refusal
@@ -763,7 +763,7 @@ the file in parts, then delete it.
 
 ## When something is wrong
 
-- "No sidecar is running" or a send fails: the session may be detached (after a disconnect, or a
+- "No switchboard is running" or a send fails: the session may be detached (after a disconnect, or a
   takeover by another live session under this identity; a switchboard restart, a plugin reload or a restart of this session re-attaches by
   itself, with your tag, delegation and widget-handler changes, unless another session took over
   this identity meanwhile). Reconnect with the

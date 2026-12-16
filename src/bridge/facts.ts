@@ -7,7 +7,7 @@ import type { DirSizeFact, DiskFact, LoadFact, PeriodicFacts } from "../shared/s
  * the load and the free disk every `everyMs`, the session directory's size
  * every `dirSizeEveryMs` (the expensive one), the account's budget at start,
  * at attach and every `budgetEveryMs` (when it has a way to read it), and
- * reports the latest of each to the sidecar: when it registers, when the
+ * reports the latest of each to the switchboard: when it registers, when the
  * session attaches, and after each measurement.
  */
 

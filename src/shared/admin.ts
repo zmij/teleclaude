@@ -1,5 +1,5 @@
 /**
- * Admin actions a session can ask the sidecar to perform in a chat where the
+ * Admin actions a session can ask the switchboard to perform in a chat where the
  * bot is an administrator (or, for topics, in the bot's own private chats):
  * topic management, pins, deleting messages, invite links, join requests,
  * chat info, and members (ban, restrict, promote).
@@ -135,7 +135,7 @@ export type AdminAction =
   | { kind: "member-count" }
   | { kind: "member-events"; limit?: number }
   | { kind: "watch-members" | "unwatch-members" }
-  // Built by the sidecar for the access request, never parsed from a session's admin request.
+  // Built by the switchboard for the access request, never parsed from a session's admin request.
   | {
       kind: "grant-access";
       /** A person (dm and/or group access) or a peer bot (group only). */
@@ -147,7 +147,7 @@ export type AdminAction =
       /** Stored messages show it is a bot. */
       knownBot?: boolean;
     }
-  // Built by the sidecar for the bots request (managed bots), never parsed from an admin request.
+  // Built by the switchboard for the bots request (managed bots), never parsed from an admin request.
   | { kind: "managed-token"; botId: number; username?: string }
   | {
       kind: "managed-access";
@@ -170,7 +170,7 @@ interface ActionSpec {
   noChat?: true;
   /** Works in private chats (with topics) without admin rights. */
   privateOk?: true;
-  /** Handled by the sidecar itself rather than one Bot API call. */
+  /** Handled by the switchboard itself rather than one Bot API call. */
   local?: true;
   /** Always waits for the owner's confirmation, whatever the policy (even `never`). */
   alwaysConfirm?: true;
@@ -240,7 +240,7 @@ export function needsConfirmation(action: AdminAction, policy: ConfirmPolicy): b
 
 /**
  * The Bot API call for an action in a chat: method and parameters. Local
- * actions (handled by the sidecar) and set-photo (an upload) have none.
+ * actions (handled by the switchboard) and set-photo (an upload) have none.
  */
 export function apiCall(
   action: AdminAction,
@@ -732,11 +732,11 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "member-events":
       return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
     case "grant-access":
-      // Only the sidecar builds it, after resolving who it is for (the access request).
+      // Only the switchboard builds it, after resolving who it is for (the access request).
       throw new AdminActionError("grant access with the access request, not an admin action");
     case "managed-token":
     case "managed-access":
-      // Only the sidecar builds them (the bots request).
+      // Only the switchboard builds them (the bots request).
       throw new AdminActionError("manage bots with the bots request, not an admin action");
   }
 }

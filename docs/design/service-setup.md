@@ -11,7 +11,7 @@ for anyone who doesn't already know systemd. This document proposes **a guided s
 those steps for you.
 
 A second service variant, where teleclaude itself is the service and runs Claude Code headless, is
-designed separately in [The runner](headless-wrapper.md); the setup offers it as the
+designed separately in [The runner](headless-runner.md); the setup offers it as the
 "headless" variant once it exists.
 
 ## Goals and non-goals
@@ -41,7 +41,7 @@ is installed, `/teleclaude setup` for the parts that don't need a terminal. It w
 4. **The plugin.** `claude plugin marketplace add zmij/teleclaude` and `claude plugin install
    teleclaude@teleclaude`, skipped when already installed.
 5. **The project.** Which folder, which variant (Remote Control, or the
-   [runner](headless-wrapper.md)), which permission mode (default `acceptEdits` with the
+   [runner](headless-runner.md)), which permission mode (default `acceptEdits` with the
    permission relay on). Trust the folder once: the script runs `claude` there and asks the person
    to accept the prompt.
 6. **The service.** Linux: a systemd user unit `teleclaude-<project>.service`, `daemon-reload`,
@@ -75,7 +75,7 @@ runner once it exists.
 
 1. **Setup's form:** a Node script shipped with releases (the owner's decision). It needs Node
    first, which the plugin needs anyway.
-2. **Several projects:** decided in [the runner's design](headless-wrapper.md#decided-questions):
+2. **Several projects:** decided in [the runner's design](headless-runner.md#decided-questions):
    one bot per runner session, so the setup makes one unit and one bot per project.
 
 ## Open questions

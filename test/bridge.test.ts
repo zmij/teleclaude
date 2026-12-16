@@ -3,21 +3,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BridgeOutput, runBridge } from "../src/bridge/bridge.js";
-import { SidecarConnection } from "../src/shared/client.js";
-import { SidecarServer } from "../src/sidecar/server.js";
+import { SwitchboardConnection } from "../src/shared/client.js";
+import { SwitchboardServer } from "../src/switchboard/server.js";
 
 const OWNER = 1;
 
 describe("bridge", () => {
   let dir: string;
   let socketPath: string;
-  let server: SidecarServer | undefined;
+  let server: SwitchboardServer | undefined;
   let controller: AbortController;
   let outputs: BridgeOutput[];
   let done: Promise<void>;
 
-  async function startServer(): Promise<SidecarServer> {
-    const started = new SidecarServer({
+  async function startServer(): Promise<SwitchboardServer> {
+    const started = new SwitchboardServer({
       messenger: { send: async () => [] },
       ownerChatId: OWNER,
       canSendTo: () => true,
@@ -34,7 +34,7 @@ describe("bridge", () => {
       bot: "test_bot",
       sessionId: "s1",
       label: "project",
-      connect: () => SidecarConnection.connect(socketPath),
+      connect: () => SwitchboardConnection.connect(socketPath),
       emit: (output) => outputs.push(output),
       retryDelaysMs: [20, 40],
       signal: controller.signal,
@@ -42,7 +42,7 @@ describe("bridge", () => {
   }
 
   async function ctl(type: "attach" | "status") {
-    const connection = await SidecarConnection.connect(socketPath);
+    const connection = await SwitchboardConnection.connect(socketPath);
     try {
       return await connection.request({ type, sessionId: "s1" });
     } finally {
@@ -65,7 +65,7 @@ describe("bridge", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("registers the session and forwards sidecar events", async () => {
+  it("registers the session and forwards switchboard events", async () => {
     await startServer();
     startBridge();
     await vi.waitFor(() =>
@@ -78,7 +78,7 @@ describe("bridge", () => {
     );
   });
 
-  it("keeps retrying until a sidecar appears, reporting the failure once", async () => {
+  it("keeps retrying until a switchboard appears, reporting the failure once", async () => {
     startBridge();
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(outputs.filter((o) => o.type === "error")).toHaveLength(1);
@@ -87,14 +87,14 @@ describe("bridge", () => {
     await vi.waitFor(() => expect(outputs.at(-1)).toMatchObject({ type: "ready" }));
   });
 
-  it("reconnects after the sidecar restarts, without re-attaching", async () => {
+  it("reconnects after the switchboard restarts, without re-attaching", async () => {
     const first = await startServer();
     startBridge();
     await vi.waitFor(() => expect(outputs.at(-1)).toMatchObject({ type: "ready" }));
     await ctl("attach");
 
     await first.close();
-    await vi.waitFor(() => expect(outputs).toContainEqual({ type: "sidecar-lost" }));
+    await vi.waitFor(() => expect(outputs).toContainEqual({ type: "switchboard-lost" }));
     await startServer();
 
     await vi.waitFor(() =>

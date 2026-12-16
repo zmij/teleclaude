@@ -25,20 +25,20 @@ describe("parseRequest", () => {
     { id: 10, type: "delegation", sessionId: "s", mode: "off" },
     { id: 8, type: "send", sessionId: "s", text: "in a thread", chatId: 5, threadId: 42 },
     { id: 81, type: "send", sessionId: "s", text: "an answer", fanOut: "fo-0123456789ab" },
-    { id: 11, type: "wrap", sessionId: "s", name: "project" },
-    { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
-    { id: 17, type: "wrap", sessionId: "s", name: "project", harness: true },
-    { id: 18, type: "wrap-redact", sessionId: "s", messageId: 42 },
+    { id: 11, type: "runner", sessionId: "s", name: "project" },
+    { id: 14, type: "runner", sessionId: "s", name: "project", spawnDefault: "transient" },
+    { id: 17, type: "runner", sessionId: "s", name: "project", harness: true },
+    { id: 18, type: "runner-redact", sessionId: "s", messageId: 42 },
     {
       id: 19,
-      type: "wrap-commands",
+      type: "runner-commands",
       sessionId: "s",
       commands: [{ command: "h_compact", description: "Free up context" }],
     },
-    { id: 20, type: "wrap-commands", sessionId: "s", commands: [] },
-    { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
-    { id: 15, type: "wrap-check", sessionId: "s" },
-    { id: 16, type: "wrap-check", sessionId: "s", notify: true },
+    { id: 20, type: "runner-commands", sessionId: "s", commands: [] },
+    { id: 12, type: "runner-status", sessionId: "s", status: "waiting" },
+    { id: 15, type: "runner-check", sessionId: "s" },
+    { id: 16, type: "runner-check", sessionId: "s", notify: true },
     {
       id: 13,
       type: "limits",
@@ -171,19 +171,19 @@ describe("parseRequest", () => {
     expect(fetch({ file: 0, offset: -1 })).toThrow(/offset/);
   });
 
-  it("wants a name on wrap", () => {
-    expect(() => parseRequest({ id: 1, type: "wrap", sessionId: "s" })).toThrow(/name/);
+  it("wants a name on runner", () => {
+    expect(() => parseRequest({ id: 1, type: "runner", sessionId: "s" })).toThrow(/name/);
     expect(() =>
-      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "p", harness: "yes" }),
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", harness: "yes" }),
     ).toThrow(/harness/);
     expect(() =>
-      parseRequest({ id: 1, type: "wrap-redact", sessionId: "s", messageId: -1 }),
+      parseRequest({ id: 1, type: "runner-redact", sessionId: "s", messageId: -1 }),
     ).toThrow(/messageId/);
   });
 
-  it("takes only h_ commands Telegram can show from a wrapper's session", () => {
+  it("takes only h_ commands Telegram can show from a runner's session", () => {
     const wrapCommands = (commands: unknown) => () =>
-      parseRequest({ id: 1, type: "wrap-commands", sessionId: "s", commands });
+      parseRequest({ id: 1, type: "runner-commands", sessionId: "s", commands });
     const one = (command: unknown, description: unknown = "does it") =>
       wrapCommands([{ command, description }]);
     expect(one(`h_${"a".repeat(30)}`)).not.toThrow();
@@ -201,15 +201,15 @@ describe("parseRequest", () => {
     ).toThrow(/at most 100/);
   });
 
-  it("takes only a spawn lifetime as a wrapper's spawn default", () => {
+  it("takes only a spawn lifetime as a runner's spawn default", () => {
     expect(() =>
-      parseRequest({ id: 1, type: "wrap", sessionId: "s", name: "p", spawnDefault: "forever" }),
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", spawnDefault: "forever" }),
     ).toThrow(/spawnDefault/);
   });
 
-  it("takes only online or waiting as a wrapper's status", () => {
+  it("takes only online or waiting as a runner's status", () => {
     for (const status of ["offline", "working", undefined, 1]) {
-      expect(() => parseRequest({ id: 1, type: "wrap-status", sessionId: "s", status })).toThrow(
+      expect(() => parseRequest({ id: 1, type: "runner-status", sessionId: "s", status })).toThrow(
         /status must be one of online, waiting/,
       );
     }
@@ -785,7 +785,7 @@ describe("admin requests", () => {
     [{ kind: "promote", userId: 5, rights: {}, customTitle: "boss 🦄" }, /emoji/],
     [{ kind: "bot-topic-settings" }, /needs hasTopics/],
     [{ kind: "member-events", limit: 500 }, /at most 200/],
-    // Only the sidecar builds grants, through the access request and the owner's confirmation.
+    // Only the switchboard builds grants, through the access request and the owner's confirmation.
     [{ kind: "grant-access", target: "bot", userId: 7, scopes: ["group"] }, /access request/],
   ])("refuses %j", (action, error) => {
     expect(() => admin(action)).toThrow(error);

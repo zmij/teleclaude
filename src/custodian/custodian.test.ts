@@ -3,9 +3,9 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { askOver, claudeCredentials } from "../runner/custody.js";
 import type { CustodianReply } from "../shared/custody.js";
 import { custodyPaths } from "../shared/custody.js";
-import { askOver, claudeCredentials } from "../wrapper/custody.js";
 import {
   Custodian,
   type CustodyFiles,
@@ -190,7 +190,7 @@ describe("the custodian's socket", () => {
     }
   });
 
-  it("serves a plan's token from files on disk to a wrapper that asks", async () => {
+  it("serves a plan's token from files on disk to a runner that asks", async () => {
     dir = await mkdtemp(path.join(tmpdir(), "tc-custody-"));
     const paths = custodyPaths(dir, { XDG_CONFIG_HOME: path.join(dir, "config") });
     await mkdir(path.join(paths.dir, "sfp"), { recursive: true, mode: 0o700 });

@@ -1,7 +1,7 @@
 import type { SenderRef } from "./protocol.js";
 
 /**
- * Telegram polls a session asks through the sidecar. The sidecar builds the
+ * Telegram polls a session asks through the switchboard. The switchboard builds the
  * Bot API call, stores the poll and every vote, and closes it when a close
  * condition is met. Limits follow the Bot API (10.5) `sendPoll`.
  */
