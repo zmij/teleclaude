@@ -15,10 +15,11 @@ export const USAGE = `Usage:
   teleclaude run [options] [-- <claude arguments>]
       Run Claude Code headless in the current folder, attached to a Telegram bot,
       and start it again (resuming the session) whenever it exits.
-  teleclaude run --sandbox <profile> [--socket <path>] [--workspace <folder>] [--bot <name>]
+  teleclaude run --sandbox <profile> [--creator <id>] [--socket <path>] [--workspace <folder>]
+                 [--bot <name>]
       Run a sandbox profile's sessions (docs/sandboxes.md), usually in a container: one
       per creator (or one for the profile), each in its own folder under the workspace,
-      over the profile's socket.
+      over the profile's socket. With --creator, that creator's session alone.
   teleclaude share <bot> [--socket <path>] [--group <name>] [--users <a,b>] [--trusted <a,b>]
       Share the bot's switchboard with sessions of other OS users on this host:
       check and fix the shared folder, and print what is left to do.
@@ -110,6 +111,8 @@ Options of run:
                             socket:, else the profile's own on this host)
   --workspace <folder>      with --sandbox: where each creator's folder goes (default: the
                             config's workspace:, else ./workspace)
+  --creator <id>            with --sandbox: run only this creator's session (their Telegram
+                            user id), so each creator can have a container of their own
 
 The owner's private chat with the bot (or the session's topic in it) becomes the
 session's terminal: messages there go to the session, its answers and progress
@@ -207,6 +210,8 @@ export interface RunArgs {
   socket?: string;
   /** --workspace: where the creators' folders go. */
   workspace?: string;
+  /** --creator: the one creator whose session it runs. */
+  creator?: number;
   extraArgs: string[];
 }
 
@@ -224,6 +229,7 @@ const VALUED = new Set([
   "--sandbox",
   "--socket",
   "--workspace",
+  "--creator",
 ]);
 
 /** `git-credential` and `github-token`: `--bot`, `--repo`, `--app`, `--session`, and git's operation. */
@@ -684,6 +690,17 @@ export function parseArgs(argv: readonly string[]): Parsed {
       case "--workspace":
         run.workspace = value;
         break;
+      case "--creator": {
+        const id = Number(value);
+        if (!/^\d{1,15}$/.test(value) || !Number.isSafeInteger(id) || id <= 0) {
+          return {
+            kind: "error",
+            message: `--creator takes a creator's Telegram user id, not "${value}"`,
+          };
+        }
+        run.creator = id;
+        break;
+      }
       case "--role":
         if (!ROLE_NAME.test(value) || value === GENERIC_ROLE) {
           return {

@@ -167,6 +167,7 @@ import {
   fetchHandOff,
   othersMayRead,
   sessionFiles,
+  uploadAppFolder,
   uploadFile,
 } from "../shared/contents.js";
 import { doctorExitCode, runDoctor, type SwitchboardAnswers } from "../shared/doctor.js";
@@ -1917,6 +1918,14 @@ async function asContents(
       files.push({ upload, ...(file.kind !== undefined && { kind: file.kind }) });
     }
     return { ...body, files };
+  }
+  if (body.type === "apps" && body.action.kind === "publish" && "dir" in body.action && !sameHost) {
+    // An app's folder goes as contents: the switchboard unpacks it into a folder of its own.
+    const { dir, ...rest } = body.action;
+    return {
+      ...body,
+      action: { ...rest, contents: await uploadAppFolder(connection, body.sessionId, dir) },
+    };
   }
   if (body.type === "session-send" && body.files !== undefined) {
     const files = [];

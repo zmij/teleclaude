@@ -195,4 +195,14 @@ describe("run --sandbox", () => {
     });
     expect(parseArgs(["run", "--sandbox", "Not A Profile"])).toMatchObject({ kind: "error" });
   });
+
+  it("takes one creator to run alone", () => {
+    expect(parseArgs(["run", "--sandbox", "playground", "--creator", "2001"])).toMatchObject({
+      kind: "run",
+      run: { sandbox: "playground", creator: 2001 },
+    });
+    expect(parseArgs(["run", "--sandbox", "playground", "--creator=alice"])).toMatchObject({
+      kind: "error",
+    });
+  });
 });

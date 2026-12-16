@@ -500,3 +500,23 @@ export function sandboxSocketPath(
     .slice(0, 16);
   return path.join(dir, `${digest}.sandbox.sock`);
 }
+
+/**
+ * A sandbox session's name with the bot, as its runner gives it: the profile's, and the
+ * creator's in a lower-case slug (their id when the name gives none).
+ */
+export function sandboxSessionName(
+  profile: string,
+  creator: { id: number; name: string } | undefined,
+): string {
+  if (creator === undefined) {
+    return profile;
+  }
+  const slug = creator.name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return `${profile}-${slug === "" ? String(creator.id) : slug}`;
+}

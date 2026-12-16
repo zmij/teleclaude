@@ -41,6 +41,8 @@ function context(extra: Partial<SandboxProfile> = {}, creator: number | null = A
     config,
     profile: playground,
     creator: creator ?? undefined,
+    creatorConnected: true,
+    ownerTerminal: playground.ownerTerminal,
     ownerId: OWNER,
     sendTarget: (to) => {
       sendTargets.push(JSON.stringify(to));

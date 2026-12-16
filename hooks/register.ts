@@ -953,6 +953,8 @@ interface CtlResult {
   running?: boolean;
   /** The sessions attached to the bot, front desk first (`sessions`). */
   sessions?: AttachedSessionView[];
+  /** Every sandbox session the bot's config expects, and how it is (`sessions`, `status`). */
+  sandboxHealth?: SandboxHealthView[];
   /** `ctl attach`, `ctl roles`: the session's roles (docs/design/roles.md). */
   roles?: { set?: string[]; byCommand: boolean; held: string[]; guidance?: unknown };
   /** `ctl lead`: whether the session took the lead now, and was given the role. */
@@ -997,6 +999,8 @@ interface CtlResult {
     attachedIdentity?: { id: string; name: string };
     /** Every attached session, front desk first, when more than one is (#225). */
     attachedSessions?: AttachedSessionView[];
+    /** Every sandbox session the bot's config expects, and how it is. */
+    sandboxHealth?: SandboxHealthView[];
     /** The switchboard's process id. */
     pid?: number;
     polling?: boolean;
@@ -10109,6 +10113,52 @@ function describeSessions(sessions: AttachedSessionView[], now: number): string[
   });
 }
 
+/** A sandbox session the bot's config expects, as the switchboard reports it (docs/sandboxes.md). */
+interface SandboxHealthView {
+  profile: string;
+  creator?: { id: number; name: string };
+  connected?: boolean;
+  session: string;
+  runner: boolean;
+  attached: boolean;
+  model?: string;
+  refusedModel?: string;
+  lastInAt?: number;
+  lastOutAt?: number;
+  lastTurnAt?: number;
+  restarts?: number;
+  missing?: "runner" | "session";
+}
+
+/** The sandbox sessions, one line each: the missing ones say so first. */
+function describeSandboxHealth(entries: SandboxHealthView[], now: number): string[] {
+  const missing = entries.filter((entry) => entry.missing !== undefined).length;
+  const ago = (at: number | undefined): string =>
+    at === undefined ? "never" : `${shortAge(now - at)} ago`;
+  return [
+    `Sandbox sessions (${entries.length}${missing > 0 ? `, ${missing} missing` : ", all live"}):`,
+    ...entries.map((entry) => {
+      const state =
+        entry.missing === "runner"
+          ? "MISSING: no runner has claimed it"
+          : entry.missing === "session"
+            ? "MISSING: its runner has no live session for it"
+            : "attached";
+      const facts = [
+        `profile ${entry.profile}`,
+        entry.creator === undefined
+          ? "for everyone it serves"
+          : `creator ${entry.creator.name} (${entry.creator.id}), ${entry.connected === false ? "not connected yet: its terminal is your DM" : "connected"}`,
+        entry.model === undefined ? "" : `model ${entry.model}`,
+        entry.refusedModel === undefined ? "" : `stopped for model ${entry.refusedModel}`,
+        `last in ${ago(entry.lastInAt)}, out ${ago(entry.lastOutAt)}, turn ${ago(entry.lastTurnAt)}`,
+        entry.restarts === undefined ? "" : `restarted ${entry.restarts} time(s)`,
+      ].filter(Boolean);
+      return `  • ${entry.session}: ${state}; ${facts.join("; ")}`;
+    }),
+  ];
+}
+
 /** The sessions attached to a bot, for the read-only sessions tool. */
 async function sessionsOf($: EngineInterface, bot: string, role?: string): Promise<string> {
   const result = await ctl($, ["sessions", ...(role === undefined ? [] : [`--role=${role}`])], bot);
@@ -10125,12 +10175,17 @@ async function sessionsOf($: EngineInterface, bot: string, role?: string): Promi
       ...describeSessions(sessions, Date.now()),
     ].join("\n");
   }
+  const sandboxes =
+    result.sandboxHealth === undefined || result.sandboxHealth.length === 0
+      ? []
+      : describeSandboxHealth(result.sandboxHealth, Date.now());
   if (sessions.length === 0) {
-    return `No session is attached to ${bot}.`;
+    return [`No session is attached to ${bot}.`, ...sandboxes].join("\n");
   }
   return [
     `Sessions attached to ${bot} (${sessions.length}); new messages go to the front desk:`,
     ...describeSessions(sessions, Date.now()),
+    ...sandboxes,
   ].join("\n");
 }
 
@@ -11018,6 +11073,9 @@ function describeStatus(
   if (status?.attachedSessions !== undefined && status.attachedSessions.length > 1) {
     lines.push(`Attached sessions (${status.attachedSessions.length}):`);
     lines.push(...describeSessions(status.attachedSessions, now));
+  }
+  if (status?.sandboxHealth !== undefined && status.sandboxHealth.length > 0) {
+    lines.push(...describeSandboxHealth(status.sandboxHealth, now));
   }
   if (status?.tags !== undefined && status.tags.watches.length > 0) {
     lines.push(

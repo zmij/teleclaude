@@ -8,11 +8,13 @@ import {
   SANDBOX_PROMPT,
   type SandboxConnection,
   type SandboxDeps,
+  type SandboxOptions,
   SandboxRunner,
   sandboxClaudeArgs,
   sandboxSessionName,
   shellWord,
   slotFolder,
+  worktreeLayout,
 } from "./sandbox.js";
 import { type ClaudeProcess, type SpawnRequest, supervise } from "./supervisor.js";
 
@@ -133,12 +135,27 @@ class FakeSwitchboard {
       throw new SwitchboardError("bad-request", `unexpected ${body.type}`);
     }
     const { action } = body;
+    if (action.kind === "report" || action.kind === "model-refused") {
+      // What the runner saw of its sessions: kept in the requests, not the events.
+      return {};
+    }
     this.events.push(
       `${action.kind}${"session" in action ? ` ${action.session}` : ""}${"creator" in action && action.creator !== undefined ? ` ${action.creator}` : ""}${"repo" in action ? ` ${action.repo}` : ""}`,
     );
     switch (action.kind) {
       case "claim":
-        return { sandboxRunner: { profile: this.profile } };
+        return {
+          sandboxRunner: {
+            profile:
+              action.creator === undefined
+                ? this.profile
+                : {
+                    ...this.profile,
+                    creator: action.creator,
+                    creators: this.profile.creators.filter((c) => c.id === action.creator),
+                  },
+          },
+        };
       case "session":
         return {};
       case "credentials":
@@ -194,7 +211,12 @@ class FakeConnection implements SandboxConnection {
 }
 
 /** Everything the runner touches, faked; the real supervisor runs on top. */
-function harness(board: FakeSwitchboard, files = new Map<string, unknown>()) {
+function harness(
+  board: FakeSwitchboard,
+  files = new Map<string, unknown>(),
+  extra: Partial<SandboxOptions> & { gitCode?: (args: string[]) => number } = {},
+) {
+  const { gitCode, ...more } = extra;
   const children: FakeClaude[] = [];
   const git: { args: string[]; cwd: string; env?: Record<string, string> }[] = [];
   const dirs = new Set<string>();
@@ -233,7 +255,7 @@ function harness(board: FakeSwitchboard, files = new Map<string, unknown>()) {
       if (clone !== -1) {
         dirs.add(path.join(args[clone + 2] as string, ".git"));
       }
-      return { code: 0, output: "" };
+      return { code: gitCode?.(args) ?? 0, output: "" };
     },
     supervise,
     spawn: (request) => {
@@ -258,6 +280,7 @@ function harness(board: FakeSwitchboard, files = new Map<string, unknown>()) {
     },
     stopTimeoutMs: 10,
     signal: controller.signal,
+    ...more,
   });
   const settle = async (rounds = 20): Promise<void> => {
     for (let round = 0; round < rounds; round++) {
@@ -328,6 +351,19 @@ describe("modelProblem", () => {
     expect(modelProblem(profile, "claude-haiku-3-5")).toBeDefined();
     const { models: _none, ...open } = profile;
     expect(modelProblem(open, "claude-opus-4-1")).toBeUndefined();
+  });
+});
+
+describe("worktreeLayout", () => {
+  it("puts a creator's worktree beside the contents checkout, on a branch of their own", () => {
+    expect(worktreeLayout("/srv/settings/.teleclaude/contents", undefined, ALICE)).toEqual({
+      dir: `/srv/settings/.teleclaude/contents.wt/${ALICE}`,
+      branch: `${ALICE}/main`,
+    });
+    expect(worktreeLayout("/srv/contents", "/srv/trees", undefined)).toEqual({
+      dir: "/srv/trees/profile",
+      branch: "profile/main",
+    });
   });
 });
 
@@ -592,5 +628,122 @@ describe("SandboxRunner", () => {
     expect(await runner.run()).toBe(1);
     expect(children).toEqual([]);
     expect(logs.some((line) => line.includes("otherbot's, not mybot's"))).toBe(true);
+  });
+  it("claims one creator alone with --creator, and runs only their session", async () => {
+    const board = new FakeSwitchboard(playground());
+    const { runner, children, controller, started, settle } = harness(board, undefined, {
+      creator: BOB,
+    });
+    const done = runner.run();
+    await started(1);
+    await settle();
+    expect(board.events[0]).toBe(`claim ${BOB}`);
+    expect(children).toHaveLength(1);
+    expect(runner.sessions).toEqual([String(BOB)]);
+    controller.abort();
+    await done;
+  });
+
+  it("reports its sessions' model, restarts and turns; and a refused model", async () => {
+    const board = new FakeSwitchboard(
+      playground({ creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    const { runner, children, controller, started, settle } = harness(board);
+    const done = runner.run();
+    await started(1);
+    const id = children[0]?.arg("--session-id") as string;
+    children[0]?.emit({
+      type: "system",
+      subtype: "init",
+      session_id: id,
+      model: "claude-sonnet-4-5",
+    });
+    children[0]?.emit({ type: "result", subtype: "success", session_id: id });
+    await settle();
+    children[0]?.exit(1);
+    await started(2);
+    children[1]?.emit({
+      type: "system",
+      subtype: "init",
+      session_id: id,
+      model: "claude-opus-4-1",
+    });
+    await settle(40);
+    const reports = board.requests
+      .filter((r) => r.type === "sandbox-runner")
+      .map((r) => (r as { action: { kind: string } }).action)
+      .filter((action) => action.kind === "report" || action.kind === "model-refused");
+    expect(reports).toEqual([
+      { kind: "report", session: id, model: "claude-sonnet-4-5", restarts: 0 },
+      { kind: "report", session: id, turn: true },
+      { kind: "model-refused", session: id, model: "claude-opus-4-1" },
+    ]);
+    controller.abort();
+    await done;
+  });
+
+  it("works in a worktree of the shared contents checkout, its git set up through its environment", async () => {
+    const board = new FakeSwitchboard(
+      playground({ repos: [], creators: [{ id: BOB, name: "Bob", repos: ["me/bob"] }] }),
+    );
+    const contents = "/srv/settings/.teleclaude/contents";
+    const { runner, children, controller, started, git } = harness(board, undefined, {
+      contents: { checkout: contents },
+      // No branch of Bob's yet.
+      gitCode: (args) => (args[0] === "rev-parse" ? 1 : 0),
+    });
+    const done = runner.run();
+    await started(1);
+    const tree = `/srv/settings/.teleclaude/contents.wt/${BOB}`;
+    expect(git.find((call) => call.args[0] === "worktree")).toEqual({
+      args: ["worktree", "add", "-b", `${BOB}/main`, tree],
+      cwd: contents,
+    });
+    const [claude] = children;
+    expect(claude?.request.cwd).toBe(tree);
+    // Its repositories beside the worktree, added to the session.
+    const repos = path.join(slotFolder(WORKSPACE, BOB), "repos");
+    expect(claude?.arg("--add-dir")).toBe(repos);
+    expect(git.find((call) => call.args.includes("clone"))?.args.at(-1)).toBe(
+      path.join(repos, "bob"),
+    );
+    // Nothing written into the worktree's shared configuration; git is set up per session.
+    expect(git.some((call) => call.cwd === tree)).toBe(false);
+    const env = claude?.request.env ?? {};
+    expect(env.GIT_AUTHOR_NAME).toBe("Bob");
+    expect(env.GIT_COMMITTER_EMAIL).toBe(`playground-${BOB}@sandbox.invalid`);
+    expect(env.GIT_CONFIG_COUNT).toBe("3");
+    expect(env.GIT_CONFIG_VALUE_1).toBe("!teleclaude git-credential --bot=mybot");
+    controller.abort();
+    await done;
+  });
+
+  it("keeps a worktree that is there, and takes a branch that is", async () => {
+    const board = new FakeSwitchboard(
+      playground({ repos: [], creators: [{ id: ALICE, name: "Alice", repos: [] }] }),
+    );
+    const first = harness(board, undefined, {
+      contents: { checkout: "/c/contents", worktrees: "/c/trees" },
+    });
+    const done = first.runner.run();
+    await first.started(1);
+    expect(first.git.find((call) => call.args[0] === "worktree")?.args).toEqual([
+      "worktree",
+      "add",
+      `/c/trees/${ALICE}`,
+      `${ALICE}/main`,
+    ]);
+    first.controller.abort();
+    await done;
+    const second = harness(board, undefined, {
+      contents: { checkout: "/c/contents", worktrees: "/c/trees" },
+    });
+    second.dirs.add(`/c/trees/${ALICE}`);
+    const again = second.runner.run();
+    await second.started(1);
+    expect(second.git.filter((call) => call.args[0] === "worktree")).toEqual([]);
+    expect(second.children[0]?.request.cwd).toBe(`/c/trees/${ALICE}`);
+    second.controller.abort();
+    await again;
   });
 });

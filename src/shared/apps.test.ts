@@ -715,3 +715,37 @@ describe("parseAppsAction menu", () => {
     expect(() => parseAppsAction({ kind: "menu", text: "Board" })).toThrow(/default menu/);
   });
 });
+
+describe("parseAppsAction publish from contents", () => {
+  const upload = "0123456789abcdef0123456789abcdef";
+  it("takes a folder's name and its files, each with its upload", () => {
+    expect(
+      parseAppsAction({
+        kind: "publish",
+        contents: { name: "game", files: [{ path: "index.html", upload }, { path: "a/b.txt" }] },
+        title: "Game",
+      }),
+    ).toEqual({
+      kind: "publish",
+      contents: { name: "game", files: [{ path: "index.html", upload }, { path: "a/b.txt" }] },
+      title: "Game",
+    });
+  });
+
+  it.each([
+    ["both a folder and contents", { dir: "/a", contents: { name: "g", files: [{ path: "x" }] } }],
+    ["a path out of the folder", { contents: { name: "g", files: [{ path: "../x" }] } }],
+    ["an absolute path", { contents: { name: "g", files: [{ path: "/etc/passwd" }] } }],
+    ["an empty part", { contents: { name: "g", files: [{ path: "a//b" }] } }],
+    ["a repeated path", { contents: { name: "g", files: [{ path: "a" }, { path: "a" }] } }],
+    [
+      "a file that is a folder",
+      { contents: { name: "g", files: [{ path: "a" }, { path: "a/b" }] } },
+    ],
+    ["a bad name", { contents: { name: "../g", files: [{ path: "a" }] } }],
+    ["no files", { contents: { name: "g", files: [] } }],
+    ["a bad upload", { contents: { name: "g", files: [{ path: "a", upload: "../x" }] } }],
+  ])("refuses %s", (_what, action) => {
+    expect(() => parseAppsAction({ kind: "publish", ...action })).toThrow();
+  });
+});

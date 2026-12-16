@@ -121,6 +121,15 @@ export interface RunnerSandboxConfig {
   ssh?: { destination: string; command?: string };
   /** `workspace`: where each creator's folder goes. */
   workspace?: string;
+  /** `creator`: the one creator of a `per: creator` profile whose session it runs. */
+  creator?: number;
+  /**
+   * `contents`: a shared contents checkout; each creator's working folder is a git
+   * worktree of it, on a branch of their own, instead of a folder of its own.
+   */
+  contents?: string;
+  /** `worktrees`: where the creators' worktrees go (default `<contents>/../<name>.wt`). */
+  worktrees?: string;
 }
 
 export class RunnerConfigError extends Error {}
@@ -143,6 +152,9 @@ const TOP_KEYS = [
   "ssh",
   "ssh-command",
   "workspace",
+  "creator",
+  "contents",
+  "worktrees",
 ];
 
 /** Parses a runner config's text; paths are taken relative to the file's folder. */
@@ -214,9 +226,27 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
   if (top.workspace !== undefined) {
     sandbox.workspace = place(top.workspace, "workspace");
   }
+  if (top.creator !== undefined) {
+    const id = top.creator;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      fail("creator: give the creator's Telegram user id");
+    }
+    sandbox.creator = id as number;
+  }
+  if (top.contents !== undefined) {
+    sandbox.contents = place(top.contents, "contents");
+  }
+  if (top.worktrees !== undefined) {
+    if (top.contents === undefined) {
+      fail("worktrees goes with contents: they are worktrees of the contents checkout");
+    }
+    sandbox.worktrees = place(top.worktrees, "worktrees");
+  }
   if (Object.keys(sandbox).length > 0) {
     if (sandbox.profile === undefined) {
-      fail("bot, socket, ssh and workspace are a sandbox runner's: name its profile (sandbox)");
+      fail(
+        "bot, socket, ssh, workspace, creator, contents and worktrees are a sandbox runner's: name its profile (sandbox)",
+      );
     }
     if (sandbox.socket !== undefined && sandbox.ssh !== undefined) {
       fail("give socket (the profile's socket, mounted) or ssh (another host), not both");

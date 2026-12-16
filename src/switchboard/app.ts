@@ -3016,6 +3016,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
+    // Someone's first message in their private chat: the bot can message them now (a
+    // creator's sandbox terminal moves to them, docs/design/sandboxes.md).
+    if (
+      received.chat.type === "private" &&
+      received.from !== undefined &&
+      received.from.id === received.chat.id &&
+      received.from.is_bot !== true &&
+      store.privateChats.open(received.chat.id)
+    ) {
+      await server.privateChatOpened(received.chat.id);
+    }
     // An open dialog takes its person's plain text (and /cancel) before
     // anything else routes it: tags, the front desk, delegation, watches, sessions.
     const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1000 <= bot.staleAfterMs;
@@ -5681,6 +5692,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       botName: bot.name,
       sandboxPlan: deps.sandboxPlan ?? custodianPlan,
       sendersIn: (chatIds: readonly number[]) => store.sendersIn(chatIds),
+      privateChatOpened: (userId: number) => store.privateChats.opened(userId),
       askOwner: (ask: Parameters<OwnerRequests["ask"]>[0]) => ownerRequests.ask(ask),
     }),
     ...(bot.offline !== undefined && { offlineRule: bot.offline }),

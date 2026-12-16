@@ -410,8 +410,16 @@ telegram:
   mounts that socket; a sandbox on another host comes in with `teleclaude relay my_bot --sandbox
   playground` (put it as the forced command of the key in `authorized_keys`).
 - **Instructions** add up: the bot's (`roles:`), then the profile's, then the creator's.
+- **Before a creator connects:** the bot can't message someone who never opened their private
+  chat with it. Until the creator does, their session's terminal is a topic in your DM, named after
+  the session and marked "not connected yet", where your messages are your instructions. When they
+  open their chat, the terminal moves to them and you're told once; the topic stays yours only with
+  `owner-terminal: true`.
 - **Its runner** hosts the profile's sessions: `teleclaude run --sandbox playground`, usually in a
-  container. [Sandboxes](sandboxes.md) says how to run one, and its config.
+  container, or one runner per creator (`--creator <id>`). [Sandboxes](sandboxes.md) says how to
+  run one, and its config (`sandbox`, `bot`, `socket` or `ssh`, `workspace`, `creator`, `contents`,
+  `worktrees`). The `sessions` tool and `/teleclaude status` list every sandbox session the config
+  expects, and the missing ones.
 - `digest` and `apps` are read and checked now and used by the later steps of the design.
 
 ## Target sessions

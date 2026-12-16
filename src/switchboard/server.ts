@@ -1,13 +1,19 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { chmod, chown, rm } from "node:fs/promises";
+import { constants as fsConstants, readFileSync } from "node:fs";
+import { chmod, chown, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { hostname, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { Caller } from "../extension-sdk/index.js";
 import type { AdminAction, AdminOutcome, TopicWatchSpec } from "../shared/admin.js";
-import type { AppsAction, AppsOutcome } from "../shared/apps.js";
+import {
+  type AppContents,
+  type AppsAction,
+  type AppsOutcome,
+  type AppsRequestAction,
+  isContentsPublish,
+} from "../shared/apps.js";
 import { type BudgetFact, budgetFromLimits } from "../shared/budget.js";
 import type { ButtonPress } from "../shared/buttons.js";
 import { CHAT_ACTION_DEFAULT_MS, type ChatAction } from "../shared/chat-actions.js";
@@ -78,6 +84,7 @@ import {
   type RoutedEvent,
   type RunnerCommand,
   type RunnerStatus,
+  type SandboxHealth,
   type SandboxRunnerAction,
   type SenderRef,
   type SendMediaRequest,
@@ -113,11 +120,14 @@ import {
 } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
 import {
+  type CreatorConfig,
+  creatorsOf,
   type SandboxesConfig,
   type SandboxProfile,
   sandboxChats,
   sandboxGithubApp,
   sandboxRepos,
+  sandboxSessionName,
 } from "../shared/sandboxes.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
@@ -453,6 +463,12 @@ export interface SwitchboardServerOptions {
    * their DM with Allow and Deny, shown waiting in `terminal` (the creator's
    * DM) when there is one; `answer` is called once the owner decided.
    */
+  /**
+   * Whether a person has opened their private chat with the bot, so the bot
+   * can message them (docs/design/sandboxes.md, "Before a creator has
+   * connected"). Unset: everyone has.
+   */
+  privateChatOpened?: (userId: number) => boolean;
   /** The people seen writing in these chats: whom a sandbox's contacts may list. */
   sendersIn?: (chatIds: readonly number[]) => ReadonlySet<number>;
   askOwner?: (ask: {
@@ -1178,6 +1194,35 @@ function sandboxHeldKey(profile: string, creator: number | undefined): string {
   return creator === undefined ? `sandbox:${profile}` : `sandbox:${profile}:${creator}`;
 }
 
+/** What the switchboard saw of a sandbox session (`#sandboxActivity`). */
+interface SandboxActivity {
+  model?: string;
+  /** A model the runner stopped it for (cleared by a later report of a model). */
+  refusedModel?: string;
+  lastInAt?: number;
+  lastOutAt?: number;
+  lastTurnAt?: number;
+  restarts: number;
+}
+
+/** The requests that post for a sandbox session: its last message out, for the health view. */
+const SANDBOX_POSTS: ReadonlySet<string> = new Set([
+  "send",
+  "send-media",
+  "edit",
+  "forward",
+  "poll-create",
+  "react",
+  "session-send",
+]);
+
+/** A sandbox runner's claim in words: the profile, and the creator it claimed alone. */
+function claimLabel(claim: { profile: string; creator?: number }): string {
+  return claim.creator === undefined
+    ? claim.profile
+    : `${claim.profile} (creator ${claim.creator})`;
+}
+
 /** What a sandbox link may ask before it registered a session (its connection's own business). */
 const SANDBOX_BEFORE_REGISTER: ReadonlySet<string> = new Set([
   "register",
@@ -1196,10 +1241,40 @@ function sandboxPathProblem(request: Request): string | undefined {
   const named =
     (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) ||
     (request.type === "session-send" && (request.files ?? []).some((file) => "path" in file)) ||
-    (request.type === "apps" && request.action.kind === "publish");
+    (request.type === "apps" &&
+      request.action.kind === "publish" &&
+      !isContentsPublish(request.action));
   return named
-    ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; apps from contents come later)"
+    ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; an app's folder goes as contents too)"
     : undefined;
+}
+
+/**
+ * Unpacks an app sent as contents into `parent`, a private folder of the
+ * switchboard's: a folder of the app's name, each file copied from its upload
+ * (an empty file where it has none). Returns the app's folder.
+ */
+export async function unpackAppContents(
+  contents: AppContents,
+  parent: string,
+  uploaded: (upload: string) => string,
+): Promise<string> {
+  const root = path.join(parent, contents.name);
+  await mkdir(root, { mode: 0o700 });
+  for (const file of contents.files) {
+    const target = path.join(root, ...file.path.split("/"));
+    // The parser refused absolute paths and `..`; checked again where it is written.
+    if (!target.startsWith(`${root}${path.sep}`)) {
+      throw new Error(`${file.path} is outside the app's folder`);
+    }
+    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    if (file.upload === undefined) {
+      await writeFile(target, "", { mode: 0o600, flag: "wx" });
+    } else {
+      await copyFile(uploaded(file.upload), target, fsConstants.COPYFILE_EXCL);
+    }
+  }
+  return root;
 }
 
 /** A runner session a spawn can go to: its runner's link, topic and identity. */
@@ -1272,8 +1347,16 @@ export class SwitchboardServer {
    * only once named, and as the creator named.
    */
   readonly #sandboxNamed = new Map<string, { profile: string; creator?: number }>();
-  /** Each sandbox profile's runner: the connection that claimed it, while it lives. */
-  readonly #sandboxRunners = new Map<string, ConnectionId>();
+  /**
+   * The sandbox profiles' runners, by connection, while it lives: the profile it
+   * claimed, and the creator when it claimed only that creator's sessions.
+   */
+  readonly #sandboxRunners = new Map<ConnectionId, { profile: string; creator?: number }>();
+  /**
+   * What the switchboard saw of each sandbox session, by its slot
+   * (`sandboxHeldKey`): for the owner's health view.
+   */
+  readonly #sandboxActivity = new Map<string, SandboxActivity>();
   /** The sandbox profiles' sockets, while listening. */
   readonly #sandboxServers = new Map<string, { server: Server; socket: string }>();
   /** The shared socket, when the bot shares its switchboard. */
@@ -3825,7 +3908,9 @@ export class SwitchboardServer {
       return undefined;
     }
     const identity = topics.identityOf(threadId);
-    return identity === undefined ? undefined : this.#identityTarget(identity);
+    return identity === undefined || this.#walledOffIdentity(identity)
+      ? undefined
+      : this.#identityTarget(identity);
   }
 
   /** A session by identity, attached or away. */
@@ -4222,6 +4307,22 @@ export class SwitchboardServer {
     return known ? this.#identityTarget(id) : undefined;
   }
 
+  /**
+   * A sandbox session's topic name while its creator has not connected yet:
+   * its name, marked; undefined for any other session.
+   */
+  #notConnectedLabel(sessionId: string, name: string): string | undefined {
+    const sandbox = this.#sandboxOf(sessionId);
+    if (sandbox === undefined || this.#creatorConnected(sandbox.profile, sandbox.creator)) {
+      return undefined;
+    }
+    const creator =
+      sandbox.creator === undefined
+        ? undefined
+        : this.#options.sandboxes?.creators.get(sandbox.creator);
+    return `${name} · ${creator?.name ?? "its creator"} not connected yet`;
+  }
+
   /** Brings the sessions' own topics up to date; runs one at a time, again when asked meanwhile. */
   #syncTopics(): void {
     const topics = this.#options.sessionTopics;
@@ -4253,32 +4354,40 @@ export class SwitchboardServer {
   async #runTopicSync(topics: SessionTopics): Promise<void> {
     try {
       const attached = this.#attachments.attachedAll();
-      const live = new Map<string, { name: string; session: Registration }>();
+      const live = new Map<string, { name: string; session: Registration; label?: string }>();
+      let waiting = false;
       for (const session of attached) {
         const identity = this.#identities.get(session.sessionId);
-        // A sandbox gets a topic in the owner's DM only where the owner opted in (owner-terminal).
+        // A sandbox gets a topic in the owner's DM only where the owner opted in (owner-terminal),
+        // or while its creator has not connected yet: until then that topic is its terminal.
         if (identity !== undefined && !this.#walledOff(session.sessionId)) {
-          live.set(identity.id, { name: identity.name, session });
+          const label = this.#notConnectedLabel(session.sessionId, identity.name);
+          waiting ||= label !== undefined;
+          live.set(identity.id, {
+            name: identity.name,
+            session,
+            ...(label !== undefined && { label }),
+          });
         }
       }
-      const threaded = live.size >= 2 && (await topics.enable());
-      for (const [identity, { name, session }] of live) {
+      const threaded = (live.size >= 2 || waiting) && (await topics.enable());
+      for (const [identity, { name, session, label: waitingLabel }] of live) {
         const runner = this.#runners.get(session.sessionId);
         let threadId = topics.known(identity);
         if (threadId === undefined && runner?.threadId !== undefined) {
           topics.adopt(identity, runner.threadId);
           threadId = runner.threadId;
         } else if (threadId === undefined && threaded) {
-          threadId = await topics.ensure(identity, name);
+          threadId = await topics.ensure(identity, waitingLabel ?? name);
         }
         if (threadId === undefined) {
           continue;
         }
+        const label = waitingLabel ?? runner?.name ?? name;
         const state = this.#ownTopics.get(identity);
-        if (state?.online === true && state.threadId === threadId) {
+        if (state?.online === true && state.threadId === threadId && state.name === label) {
           continue;
         }
-        const label = runner?.name ?? name;
         this.#ownTopics.set(identity, { threadId, name: label, online: true });
         this.#offlineTold.delete(identity);
         this.#setTopicStatus(threadId, label, "online");
@@ -4353,6 +4462,7 @@ export class SwitchboardServer {
     if (sessionId === undefined) {
       return;
     }
+    this.#sandboxActive(sessionId, "lastInAt");
     let places = this.#deliveredTo.get(sessionId);
     if (places === undefined) {
       places = new Set();
@@ -5348,11 +5458,10 @@ export class SwitchboardServer {
           }
         }
       }
-      for (const [profile, runner] of [...this.#sandboxRunners]) {
-        if (runner === connection) {
-          this.#sandboxRunners.delete(profile);
-          this.#log(`sandbox ${profile}: its runner disconnected`);
-        }
+      const sandboxClaim = this.#sandboxRunners.get(connection);
+      if (sandboxClaim !== undefined) {
+        this.#sandboxRunners.delete(connection);
+        this.#log(`sandbox ${claimLabel(sandboxClaim)}: its runner disconnected`);
       }
       this.#toldBusy.delete(connection);
       this.#shareBusy();
@@ -5578,10 +5687,13 @@ export class SwitchboardServer {
     if (paths !== undefined) {
       return refuse(paths);
     }
+    const connected = this.#creatorConnected(profile, creator);
     const context: SandboxContext = {
       config,
       profile,
       creator,
+      creatorConnected: connected,
+      ownerTerminal: profile.ownerTerminal || !connected,
       ownerId: this.#options.ownerChatId,
       sendTarget: (to) => this.#sandboxSendProblem(profile, to),
       madePoll: (pollId) => this.#created.get(`poll:${pollId}`) === sessionId,
@@ -5593,6 +5705,9 @@ export class SwitchboardServer {
     const allowed = verdict.request;
     if (allowed.type === "register" && holder === undefined) {
       this.#sessionOwners.set(sessionId, owner);
+    }
+    if (SANDBOX_POSTS.has(allowed.type)) {
+      this.#sandboxActive(sessionId, "lastOutAt");
     }
     if (allowed.type !== "attach") {
       return allowed;
@@ -5746,29 +5861,51 @@ export class SwitchboardServer {
       refuse(`sandbox profile ${name} is no longer configured`);
       return;
     }
-    const holder = this.#sandboxRunners.get(name);
     if (action.kind === "claim") {
-      if (holder !== undefined && holder !== connection && this.#connections.has(holder)) {
-        refuse(`sandbox ${name} has a runner already`);
+      const why = this.#sandboxClaimProblem(connection, config, profile, action.creator);
+      if (why !== undefined) {
+        refuse(why);
         return;
       }
-      this.#sandboxRunners.set(name, connection);
-      this.#log(`sandbox ${name}: its runner linked`);
+      const claim = {
+        profile: name,
+        ...(action.creator !== undefined && { creator: action.creator }),
+      };
+      this.#sandboxRunners.set(connection, claim);
+      this.#log(`sandbox ${claimLabel(claim)}: its runner linked`);
       this.#write(connection, {
         type: "response",
         id,
         ok: true,
         sandboxRunner: {
-          profile: sandboxRunnerProfile(this.#options.botName ?? "", config, profile),
+          profile: sandboxRunnerProfile(
+            this.#options.botName ?? "",
+            config,
+            profile,
+            action.creator,
+          ),
         },
       });
       return;
     }
-    if (holder !== connection) {
+    const claim = this.#sandboxRunners.get(connection);
+    if (claim === undefined || claim.profile !== name) {
       refuse(`only sandbox ${name}'s runner asks this: claim the profile first`, "unauthorized");
       return;
     }
+    if (action.kind === "report" || action.kind === "model-refused") {
+      this.#sandboxReport(connection, id, claim, action);
+      return;
+    }
     const creator = action.kind === "credentials" ? undefined : action.creator;
+    if (
+      claim.creator !== undefined &&
+      (action.kind === "session" || action.kind === "token") &&
+      creator !== claim.creator
+    ) {
+      refuse(`this runner claimed creator ${claim.creator} of sandbox ${name} alone`);
+      return;
+    }
     if (action.kind === "session" || action.kind === "token") {
       if (profile.per === "profile" && creator !== undefined) {
         refuse(`sandbox ${name} has one session for everyone it serves: it names no creator`);
@@ -5884,6 +6021,71 @@ export class SwitchboardServer {
     }
   }
 
+  /**
+   * Why a connection may not claim a sandbox profile (or one creator of it), or
+   * undefined: a creator is claimed alone only in a `per: creator` profile, and
+   * only one of the profile's; a live claim of the whole profile excludes any
+   * other claim, and a live claim of a creator excludes the whole profile and
+   * that creator.
+   */
+  #sandboxClaimProblem(
+    connection: ConnectionId,
+    config: SandboxesConfig,
+    profile: SandboxProfile,
+    creator: number | undefined,
+  ): string | undefined {
+    const name = profile.name;
+    if (creator !== undefined) {
+      if (profile.per !== "creator") {
+        return `sandbox ${name} has one session for everyone it serves: its runner claims the whole profile`;
+      }
+      const entry = config.creators.get(creator);
+      if (entry === undefined || entry.sandbox !== name) {
+        return `${creator} is not a creator of sandbox ${name}`;
+      }
+    }
+    for (const [other, claim] of this.#sandboxRunners) {
+      if (other === connection || claim.profile !== name || !this.#connections.has(other)) {
+        continue;
+      }
+      if (claim.creator === undefined) {
+        return `sandbox ${name} has a runner for the whole profile already`;
+      }
+      if (creator === undefined) {
+        return `sandbox ${name} has a runner for creator ${claim.creator} already: a whole-profile runner and per-creator runners exclude each other`;
+      }
+      if (claim.creator === creator) {
+        return `sandbox ${name} has a runner for creator ${creator} already`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Runs an apps action; a publish that carries contents is unpacked from the
+   * connection's uploads into a private temporary folder first, published from
+   * there (the apps keep a copy) and the folder removed.
+   */
+  async #runApps(
+    connection: ConnectionId,
+    action: AppsRequestAction,
+    run: (action: AppsAction) => Promise<AppsOutcome>,
+  ): Promise<AppsOutcome> {
+    if (!isContentsPublish(action)) {
+      return run(action);
+    }
+    const { contents, ...rest } = action;
+    const parent = await mkdtemp(path.join(await this.#transfers.dir(), "app-"));
+    try {
+      const dir = await unpackAppContents(contents, parent, (upload) =>
+        this.#transfers.uploaded(connection, upload),
+      );
+      return await run({ ...rest, dir });
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  }
+
   /** A sandbox session's profile and creator, or undefined for any other session. */
   #sandboxOf(sessionId: string): { profile: SandboxProfile; creator?: number } | undefined {
     const known = this.#sandboxSessions.get(sessionId);
@@ -5938,13 +6140,280 @@ export class SwitchboardServer {
    * creator's DM (the sandbox's terminal); none for any other session.
    */
   sandboxTerminal(sessionId: string): number | undefined {
-    return this.#sandboxOf(sessionId)?.creator;
+    const sandbox = this.#sandboxOf(sessionId);
+    return sandbox !== undefined && this.#creatorConnected(sandbox.profile, sandbox.creator)
+      ? sandbox.creator
+      : undefined;
   }
 
   /** Whether a session is a sandbox's that has no terminal in the owner's DM. */
   #walledOff(sessionId: string): boolean {
     const sandbox = this.#sandboxOf(sessionId);
-    return sandbox !== undefined && !sandbox.profile.ownerTerminal;
+    return (
+      sandbox !== undefined &&
+      !sandbox.profile.ownerTerminal &&
+      this.#creatorConnected(sandbox.profile, sandbox.creator)
+    );
+  }
+
+  /**
+   * Whether a sandbox session's creator can be messaged by the bot: they
+   * opened their private chat with it. Until then the session's terminal is
+   * the owner's (docs/design/sandboxes.md, "Before a creator has connected").
+   * A session for everyone a profile serves has no one creator: connected.
+   */
+  #creatorConnected(profile: SandboxProfile, creator: number | undefined): boolean {
+    if (creator === undefined || profile.per !== "creator") {
+      return true;
+    }
+    return this.#options.privateChatOpened?.(creator) ?? true;
+  }
+
+  /**
+   * Whether an identity is a sandbox session's that has no terminal in the
+   * owner's DM: its topic there, if any, no longer takes the owner's messages.
+   */
+  #walledOffIdentity(identity: string): boolean {
+    const attached = this.#attachedUnder(identity, "");
+    if (attached !== undefined) {
+      return this.#walledOff(attached.sessionId);
+    }
+    let user: string | undefined;
+    try {
+      user = this.#options.sessions?.identity?.(identity)?.user;
+    } catch {
+      return false;
+    }
+    const match = user === undefined ? null : /^sandbox:([a-z][a-z0-9-]*)(?::(\d+))?$/.exec(user);
+    if (match === null) {
+      return false;
+    }
+    const profile = this.#options.sandboxes?.profiles.get(match[1] as string);
+    if (profile === undefined) {
+      return true;
+    }
+    const creator = match[2] === undefined ? undefined : Number(match[2]);
+    return !profile.ownerTerminal && this.#creatorConnected(profile, creator);
+  }
+
+  /** Stamps a sandbox session's latest message in or out, for the health view. */
+  #sandboxActive(sessionId: string, field: "lastInAt" | "lastOutAt"): void {
+    const known = this.#sandboxSessions.get(sessionId);
+    if (known === undefined) {
+      return;
+    }
+    const activity = this.#activityOf(known.profile, known.creator);
+    activity[field] = Date.now();
+  }
+
+  #activityOf(profile: string, creator: number | undefined): SandboxActivity {
+    const key = sandboxHeldKey(profile, creator);
+    let activity = this.#sandboxActivity.get(key);
+    if (activity === undefined) {
+      activity = { restarts: 0 };
+      this.#sandboxActivity.set(key, activity);
+    }
+    return activity;
+  }
+
+  /**
+   * A creator opened their private chat with the bot (the store recorded it for
+   * the first time): their sandbox session's terminal moves from the owner's DM
+   * to them. The owner is told once, and keeps the session's topic only where
+   * the profile says so (`owner-terminal`).
+   */
+  async privateChatOpened(userId: number): Promise<void> {
+    const config = this.#options.sandboxes;
+    const creator = config?.creators.get(userId);
+    const profile = creator === undefined ? undefined : config?.profiles.get(creator.sandbox);
+    if (creator === undefined || profile === undefined || profile.per !== "creator") {
+      return;
+    }
+    let sessionName = sandboxSessionName(profile.name, creator);
+    for (const [sessionId, sandbox] of this.#sandboxSessions) {
+      if (sandbox.profile !== profile.name || sandbox.creator !== userId) {
+        continue;
+      }
+      const identity = this.#identities.get(sessionId);
+      if (identity === undefined) {
+        continue;
+      }
+      sessionName = identity.name;
+      const topic = this.#ownTopics.get(identity.id);
+      if (topic !== undefined && !profile.ownerTerminal) {
+        // Its topic here is closed to it: no longer its terminal, nor the owner's way in.
+        this.#ownTopics.delete(identity.id);
+        this.#setTopicStatus(
+          topic.threadId,
+          `${identity.name} · moved to ${creator.name}`,
+          "offline",
+        );
+      }
+    }
+    this.#log(`sandbox ${profile.name}: ${creator.name} opened their private chat with the bot`);
+    const text =
+      `${creator.name} opened their private chat with the bot: sandbox session ${sessionName} ` +
+      `answers them there now.` +
+      (profile.ownerTerminal
+        ? " Its topic here stays yours (owner-terminal)."
+        : " Its topic here is closed; set owner-terminal: true on the profile to keep one.");
+    try {
+      await this.#options.messenger.send(this.#options.ownerChatId, text, undefined, "switchboard");
+    } catch (error) {
+      this.#log(`telling the owner a creator connected failed: ${(error as Error).message}`);
+    }
+    this.#syncTopics();
+  }
+
+  /**
+   * Every sandbox session the config expects, and how it is (docs/design/
+   * sandboxes.md, "Health"): one per creator of a `per: creator` profile,
+   * one for a `per: profile` one; a slot without a runner or without a live
+   * session is missing. For the owner's sessions.
+   */
+  sandboxHealth(): SandboxHealth[] {
+    const config = this.#options.sandboxes;
+    if (config === undefined) {
+      return [];
+    }
+    const claims = [...this.#sandboxRunners]
+      .filter(([connection]) => this.#connections.has(connection))
+      .map(([, claim]) => claim);
+    const entries: SandboxHealth[] = [];
+    for (const profile of config.profiles.values()) {
+      const slots: (CreatorConfig | undefined)[] =
+        profile.per === "creator" ? creatorsOf(config, profile.name) : [undefined];
+      for (const creator of slots) {
+        const id = creator?.id;
+        const runner = claims.some(
+          (claim) =>
+            claim.profile === profile.name && (claim.creator === undefined || claim.creator === id),
+        );
+        let attached: string | undefined;
+        for (const [sessionId, sandbox] of this.#sandboxSessions) {
+          if (
+            sandbox.profile === profile.name &&
+            sandbox.creator === id &&
+            this.#attachments.attachedSession(sessionId) !== undefined
+          ) {
+            attached = sessionId;
+          }
+        }
+        const activity = this.#sandboxActivity.get(sandboxHeldKey(profile.name, id));
+        const name =
+          attached === undefined
+            ? sandboxSessionName(profile.name, creator)
+            : (this.#identities.get(attached)?.name ?? sandboxSessionName(profile.name, creator));
+        entries.push({
+          profile: profile.name,
+          ...(creator !== undefined && {
+            creator: { id: creator.id, name: creator.name },
+            connected: this.#creatorConnected(profile, creator.id),
+          }),
+          session: name,
+          runner,
+          attached: attached !== undefined,
+          ...(activity?.model !== undefined && { model: activity.model }),
+          ...(activity?.lastInAt !== undefined && { lastInAt: activity.lastInAt }),
+          ...(activity?.lastOutAt !== undefined && { lastOutAt: activity.lastOutAt }),
+          ...(activity?.lastTurnAt !== undefined && { lastTurnAt: activity.lastTurnAt }),
+          ...(activity !== undefined && activity.restarts > 0 && { restarts: activity.restarts }),
+          ...(activity?.refusedModel !== undefined && { refusedModel: activity.refusedModel }),
+          ...(!runner
+            ? { missing: "runner" as const }
+            : attached === undefined
+              ? { missing: "session" as const }
+              : {}),
+        });
+      }
+    }
+    return entries;
+  }
+
+  /**
+   * What a sandbox runner saw of a session it named: its model, a turn that
+   * ended, its restarts; or that it stopped the session for a model the
+   * profile refuses, which the creator and the owner are told of, in words.
+   */
+  #sandboxReport(
+    connection: ConnectionId,
+    id: number,
+    claim: { profile: string; creator?: number },
+    action: Extract<SandboxRunnerAction, { kind: "report" | "model-refused" }>,
+  ): void {
+    const named = this.#sandboxNamed.get(action.session);
+    if (
+      named === undefined ||
+      named.profile !== claim.profile ||
+      (claim.creator !== undefined && named.creator !== claim.creator)
+    ) {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        `session ${action.session} is not one this runner named`,
+      );
+      return;
+    }
+    const activity = this.#activityOf(named.profile, named.creator);
+    if (action.kind === "report") {
+      if (action.model !== undefined) {
+        activity.model = action.model;
+        delete activity.refusedModel;
+      }
+      if (action.turn === true) {
+        activity.lastTurnAt = Date.now();
+      }
+      if (action.restarts !== undefined) {
+        activity.restarts = action.restarts;
+      }
+      this.#write(connection, { type: "response", id, ok: true });
+      return;
+    }
+    activity.model = action.model;
+    activity.refusedModel = action.model;
+    this.#write(connection, { type: "response", id, ok: true });
+    void this.#tellModelRefused(named.profile, named.creator, action.model);
+  }
+
+  async #tellModelRefused(
+    name: string,
+    creatorId: number | undefined,
+    model: string,
+  ): Promise<void> {
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(name);
+    if (config === undefined || profile === undefined) {
+      return;
+    }
+    const creator = creatorId === undefined ? undefined : config.creators.get(creatorId);
+    this.#log(
+      `sandbox ${name}: its runner stopped ${creator?.name ?? "its"} session on model ${model}`,
+    );
+    const allowedModels = [
+      ...(profile.models?.allow ?? []).map((pattern) => `allow ${pattern}`),
+      ...(profile.models?.deny ?? []).map((pattern) => `deny ${pattern}`),
+    ].join(", ");
+    const tell = async (chatId: number, text: string): Promise<void> => {
+      try {
+        await this.#options.messenger.send(chatId, text, undefined, "switchboard");
+      } catch (error) {
+        this.#log(`telling ${chatId} of a refused model failed: ${(error as Error).message}`);
+      }
+    };
+    if (creator !== undefined && this.#creatorConnected(profile, creator.id)) {
+      await tell(
+        creator.id,
+        `Your sandbox session has stopped: it started on the model ${model}, which this sandbox ` +
+          "doesn't allow. The bot's owner sets which models it may use, and has been told.",
+      );
+    }
+    await tell(
+      this.#options.ownerChatId,
+      `Sandbox ${name}: the runner stopped ${creator === undefined ? "its session" : `${creator.name}'s session`}, ` +
+        `as it started on the model ${model}, outside the profile's models (${allowedModels}). ` +
+        "Fix the profile's model or models, then restart its runner.",
+    );
   }
 
   /**
@@ -5987,7 +6456,7 @@ export class SwitchboardServer {
         }
       }
     } else if (request.type === "apps") {
-      if (request.action.kind === "publish") {
+      if (request.action.kind === "publish" && !isContentsPublish(request.action)) {
         folders.push(request.action.dir);
       }
     }
@@ -7032,7 +7501,14 @@ export class SwitchboardServer {
               (role === GENERIC_ROLE ? session.roles.length === 0 : session.roles.includes(role)),
           )
           .filter((session) => this.#sandboxMaySee(sessionId, session));
-        this.#write(connection, { type: "response", id, ok: true, sessions });
+        const health = this.#principalOf(connection).kind === "sandbox" ? [] : this.sandboxHealth();
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sessions,
+          ...(health.length > 0 && { sandboxHealth: health }),
+        });
         return;
       }
       case "status": {
@@ -7084,6 +7560,10 @@ export class SwitchboardServer {
               attachedSessions: this.attachedSessions(sessionId),
             }),
             pid: process.pid,
+            ...(() => {
+              const health = this.sandboxHealth();
+              return health.length > 0 ? { sandboxHealth: health } : {};
+            })(),
             ...(this.#shared !== undefined && { sharedSocket: this.#shared.config.socket }),
             ...(this.sharedSocketError !== undefined &&
               this.#principalOf(connection).kind === "local" && {
@@ -7994,7 +8474,7 @@ export class SwitchboardServer {
           return;
         }
         try {
-          const apps = await run(request.action);
+          const apps = await this.#runApps(connection, request.action, run);
           if (request.action.kind === "publish" && apps.app !== undefined) {
             // Its requests go to the session that published it (origin routing, #225).
             this.#noteCreated(sessionId, [appKey(apps.app.id)]);

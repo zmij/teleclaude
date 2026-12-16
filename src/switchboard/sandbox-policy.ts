@@ -25,6 +25,13 @@ export interface SandboxContext {
   profile: SandboxProfile;
   /** The session's creator, once named; none in a `per: profile` session. */
   creator: number | undefined;
+  /**
+   * The creator opened their private chat with the bot, so it can message
+   * them; until then the session's terminal is the owner's DM.
+   */
+  creatorConnected: boolean;
+  /** The session has a terminal in the owner's DM (`owner-terminal`, or its creator not connected yet). */
+  ownerTerminal: boolean;
   /** The owner's Telegram id (their DM's chat id). */
   ownerId: number;
   /**
@@ -59,9 +66,14 @@ function chatsOf(context: SandboxContext): Set<number> {
   return sandboxChats(context.config, context.profile, context.creator);
 }
 
-/** Where a chat-scoped request goes when it names no chat: its creator's DM. */
+/**
+ * Where a chat-scoped request goes when it names no chat: its creator's DM, or
+ * the owner's (its topic there) while the creator has not connected yet.
+ */
 function defaultChat(context: SandboxContext): number | undefined {
-  return context.creator;
+  return context.creator !== undefined && !context.creatorConnected
+    ? context.ownerId
+    : context.creator;
 }
 
 /**
@@ -69,9 +81,7 @@ function defaultChat(context: SandboxContext): number | undefined {
  * opted in (`owner-terminal`); reading the owner's DM is never allowed.
  */
 function postable(chatId: number, context: SandboxContext): boolean {
-  return (
-    chatsOf(context).has(chatId) || (context.profile.ownerTerminal && chatId === context.ownerId)
-  );
+  return chatsOf(context).has(chatId) || (context.ownerTerminal && chatId === context.ownerId);
 }
 
 function readable(chatId: number, context: SandboxContext): boolean {
@@ -200,11 +210,11 @@ const RULES: { [K in Request["type"]]: Rule } = {
   },
   // Chats: posting.
   send: (request: Request & { type: "send" }, context) =>
-    request.fanOut !== undefined && !context.profile.ownerTerminal
+    request.fanOut !== undefined && !context.ownerTerminal
       ? no("the owner's @all is not for sandbox sessions")
       : inChat("post")(request as never, context),
   "send-media": (request: Request & { type: "send-media" }, context) =>
-    request.fanOut !== undefined && !context.profile.ownerTerminal
+    request.fanOut !== undefined && !context.ownerTerminal
       ? no("the owner's @all is not for sandbox sessions")
       : inChat("post")(request as never, context),
   edit: inChat("post"),
@@ -392,6 +402,8 @@ export function sandboxRunnerProfile(
   bot: string,
   config: SandboxesConfig,
   profile: SandboxProfile,
+  /** A runner that claimed one creator: it is told of that creator alone. */
+  only?: number,
 ): SandboxRunnerProfile {
   return {
     bot,
@@ -400,11 +412,14 @@ export function sandboxRunnerProfile(
     frontDesk: profile.frontDesk,
     container: profile.container,
     repos: [...profile.repos],
-    creators: creatorsOf(config, profile.name).map((creator) => ({
-      id: creator.id,
-      name: creator.name,
-      repos: [...creator.repos],
-    })),
+    creators: creatorsOf(config, profile.name)
+      .filter((creator) => only === undefined || creator.id === only)
+      .map((creator) => ({
+        id: creator.id,
+        name: creator.name,
+        repos: [...creator.repos],
+      })),
+    ...(only !== undefined && { creator: only }),
     ...(profile.model !== undefined && { model: profile.model }),
     ...(profile.models !== undefined && { models: profile.models }),
     ...(profile.plan !== undefined && { plan: profile.plan }),
