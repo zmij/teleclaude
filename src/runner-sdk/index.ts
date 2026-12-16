@@ -129,6 +129,13 @@ export interface FolderOption {
   /** What the option takes: nothing, a pick from a list (which may also be typed), or a text. */
   takes: "none" | "list" | "text";
   typed?: { ask: string; placeholder: string };
+  /**
+   * Its list spans the owner's runners whose offers have the same scope
+   * (docs/design/runner-extensions.md#worktrees-across-runners): its items are
+   * folders on the runner's host, with their `path`. Else only the targeted
+   * runner's list shows.
+   */
+  across?: true;
 }
 
 /** What a provider offers here now. */

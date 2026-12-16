@@ -128,6 +128,42 @@ describe("answerSpawnQuery", () => {
     ).toEqual({ error: "not that one" });
   });
 
+  it("lists a folder's conversations, and none without the listing", async () => {
+    const asked: [string, { offset: number; limit: number }][] = [];
+    const listing = {
+      ...deps([]),
+      conversations: async (folder: string, page: { offset: number; limit: number }) => {
+        asked.push([folder, page]);
+        return { items: [{ id: "aaaaaaaa-1", label: "2026-12-15 14:02" }], more: false, total: 1 };
+      },
+    };
+    const query = { what: "sessions", folder: "/work/front", offset: 0, limit: 8 };
+    expect(await answerSpawnQuery(listing, query)).toEqual({
+      items: [{ id: "aaaaaaaa-1", label: "2026-12-15 14:02" }],
+      more: false,
+      total: 1,
+    });
+    expect(asked).toEqual([["/work/front", { offset: 0, limit: 8 }]]);
+    expect(await answerSpawnQuery(deps([]), query)).toEqual({ items: [], more: false, total: 0 });
+    await expect(answerSpawnQuery(listing, { ...query, folder: "relative" })).rejects.toThrow(
+      /absolute/,
+    );
+  });
+
+  it("passes an option's across on", async () => {
+    const across = provider({
+      offer: async () => ({
+        label: "Worktree",
+        about: "a",
+        options: [{ id: "existing", label: "Existing", about: "…", takes: "list", across: true }],
+      }),
+    });
+    const options = parseSpawnOptions(
+      await answerSpawnQuery(deps([["github", across]]), { what: "options" }),
+    );
+    expect(options.kinds[0]?.options[0]?.across).toBe(true);
+  });
+
   it("refuses a query for an extension it does not run, and a bad query", async () => {
     await expect(
       answerSpawnQuery(deps([]), {

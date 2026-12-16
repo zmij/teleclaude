@@ -37,6 +37,8 @@ export const MAX_FOLDER_OPTIONS = 12;
 /** What the form asks. */
 export type SpawnQuery =
   | { what: "options" }
+  /** A folder's earlier conversations, the most recent first (protocol 4). */
+  | { what: "sessions"; folder: string; offset: number; limit: number }
   | {
       what: "list";
       extension: string;
@@ -124,14 +126,34 @@ function absolute(value: unknown, what: string): string {
   return value;
 }
 
+function pageBounds(query: Record<string, unknown>): { offset: number; limit: number } {
+  const { offset, limit } = query;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error("query.offset must be a whole number from 0");
+  }
+  if (
+    typeof limit !== "number" ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_SPAWN_PAGE
+  ) {
+    throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
+  }
+  return { offset, limit };
+}
+
 /** A query off the wire (the runner checks what the switchboard sends). */
 export function parseSpawnQuery(value: unknown): SpawnQuery {
   const query = record(value, "query");
   if (query.what === "options") {
     return { what: "options" };
   }
+  if (query.what === "sessions") {
+    const { offset, limit } = pageBounds(query);
+    return { what: "sessions", folder: absolute(query.folder, "query.folder"), offset, limit };
+  }
   if (query.what !== "list" && query.what !== "resolve") {
-    throw new Error("query.what must be options, list or resolve");
+    throw new Error("query.what must be options, sessions, list or resolve");
   }
   const { extension, kind, option } = query;
   if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -144,18 +166,7 @@ export function parseSpawnQuery(value: unknown): SpawnQuery {
     throw new Error("query.option must be an option's id");
   }
   if (query.what === "list") {
-    const { offset, limit } = query;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
-      throw new Error("query.offset must be a whole number from 0");
-    }
-    if (
-      typeof limit !== "number" ||
-      !Number.isSafeInteger(limit) ||
-      limit < 1 ||
-      limit > MAX_SPAWN_PAGE
-    ) {
-      throw new Error(`query.limit must be 1 to ${MAX_SPAWN_PAGE}`);
-    }
+    const { offset, limit } = pageBounds(query);
     return { what: "list", extension, kind, option, offset, limit };
   }
   const id = text(query.id, "query.id", 4096, true);
@@ -195,6 +206,7 @@ function parseOption(value: unknown): FolderOption {
     about: required(option.about, "an option's about", MAX_CHOICE_TEXT),
     takes,
     ...(typed !== undefined && { typed }),
+    ...(option.across === true && { across: true as const }),
   };
 }
 

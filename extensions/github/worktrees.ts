@@ -357,6 +357,8 @@ export class GithubWorktrees implements FolderProvider {
     return {
       label: "Worktree",
       about: `of ${repo}, for ongoing work, an issue, a PR or a branch`,
+      // A repository's runner spawns into a worktree unless the owner picks otherwise.
+      default: true,
       scope: `github:${repo}`,
       options: [
         {
@@ -392,6 +394,7 @@ export class GithubWorktrees implements FolderProvider {
           about: "one of the checkout's worktrees",
           takes: "list",
           typed: { ask: "Type the worktree's path", placeholder: "/path/to/worktree" },
+          across: true,
         },
       ],
     };

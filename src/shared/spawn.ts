@@ -34,13 +34,20 @@ export const SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
 /**
  * The spawn protocol a runner declares in `runner`: 2 takes the extended
  * request (an extension's folder, a model), 3 also answers the spawn form's
- * queries (`spawn-query`). The switchboard sends neither to a runner without it.
+ * queries (`spawn-query`), 4 lists a folder's earlier conversations
+ * (`sessions`) and continues one (`resume`). The switchboard sends none of
+ * them to a runner without it.
  */
-export const SPAWN_PROTOCOL = 3;
+export const SPAWN_PROTOCOL = 4;
 /** The protocol that takes the extended request: an extension's folder and a model. */
 export const SPAWN_EXTENDED_PROTOCOL = 2;
 /** The protocol that answers `spawn-query`. */
 export const SPAWN_QUERY_PROTOCOL = 3;
+/** The protocol that lists a folder's conversations and continues one (`resume`). */
+export const SPAWN_RESUME_PROTOCOL = 4;
+
+/** A Claude Code conversation's id, as `--resume` takes it. */
+export const SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 
 export const SPAWN_LIFETIMES = ["persistent", "transient"] as const;
 /** Persistent: revived when its runner restarts, until ended. Transient: not revived. */
@@ -71,6 +78,11 @@ export interface SpawnSpec {
   lifetime?: SpawnLifetime;
   /** claude's `--model` for this session only; else the runner's. */
   model?: string;
+  /**
+   * An earlier conversation in the folder to continue (`--resume`), by its id;
+   * else a fresh one. Only to a runner that declared {@link SPAWN_RESUME_PROTOCOL}.
+   */
+  resume?: string;
 }
 
 /**
@@ -180,7 +192,7 @@ export function parseSpawnSpec(value: unknown): SpawnSpec {
   } else {
     throw new Error("folder.kind must be same, root, path or extension");
   }
-  const { name, roles, message, model } = spec;
+  const { name, roles, message, model, resume } = spec;
   if (name !== undefined && (typeof name !== "string" || !SPAWN_NAME.test(name))) {
     throw new Error("name must be lowercase letters, digits and dashes (up to 40)");
   }
@@ -208,6 +220,9 @@ export function parseSpawnSpec(value: unknown): SpawnSpec {
       "model must be a model name (letters, digits, ., -, _, :, [ and ], up to 100 characters)",
     );
   }
+  if (resume !== undefined && (typeof resume !== "string" || !SPAWN_RESUME.test(resume))) {
+    throw new Error("resume must be a conversation's id");
+  }
   const lifetime = lifetimeOf(spec.lifetime);
   return {
     folder,
@@ -216,6 +231,7 @@ export function parseSpawnSpec(value: unknown): SpawnSpec {
     ...(message !== undefined && { message: message as string }),
     ...(lifetime !== undefined && { lifetime }),
     ...(model !== undefined && { model: model as string }),
+    ...(resume !== undefined && { resume: resume as string }),
   };
 }
 

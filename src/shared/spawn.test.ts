@@ -56,6 +56,14 @@ describe("parseSpawnSpec", () => {
     refuses({ folder: { kind: "root" }, message: " " }, /message must be a non-empty text/);
     refuses({ folder: { kind: "root" }, message: "x".repeat(16_001) }, /too long/);
     refuses({ folder: { kind: "root" }, lifetime: "forever" }, /lifetime must be one of/);
+    refuses({ folder: { kind: "same" }, resume: "../etc" }, /resume must be a conversation's id/);
+  });
+
+  it("takes a conversation to continue", () => {
+    expect(parseSpawnSpec({ folder: { kind: "same" }, resume: "0b6e1c2a-9f3d" })).toEqual({
+      folder: { kind: "same" },
+      resume: "0b6e1c2a-9f3d",
+    });
   });
 
   it("checks what a runner started", () => {
