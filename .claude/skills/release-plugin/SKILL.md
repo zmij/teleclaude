@@ -17,9 +17,14 @@ this exact relative path (the pre-approval matches it).
 3. **Schedule the wake-up first** (about 2 minutes), with what to do after the restart (steps 5-6).
 4. **Install and restart:** `.claude/skills/release-plugin/release.sh --restart` updates the
    marketplace and the plugin, backs up every bot database except questodo's to
-   `*.bak-before-<version>`, and restarts `claude-tcl` 10 s later.
-5. **After the restart:** check `status` of every bot the session uses. A switchboard still on an older
-   build (no session was attached at the restart) gets restarted with the `restart` tool.
+   `*.bak-before-<version>`, runs the new version's `teleclaude migrate --no-stop` (config keys
+   and state files from before the switchboard/runner rename; it prints "nothing to change" once
+   done, and writes a backup of each file it changes), and restarts `claude-tcl` 10 s later. If
+   migrate changed a bot's settings file kept in git, commit that change there.
+5. **After the restart:** check `status` of every bot the session uses. A switchboard still on an
+   older build (no session was attached at the restart) gets restarted with the `restart` tool.
+   Then run `teleclaude migrate` once more: it stops a sidecar or `teleclaude-sidecar-*.scope`
+   still left from before the rename (nothing to do on later releases).
 6. **Release note:** in the maintainer's Releases topic (the chat and topic are in local memory),
    starting `#release teleclaude <version>`: one bullet per merged PR with its number, then the PR
    links, with link previews off, sent silently (no notification sound).
