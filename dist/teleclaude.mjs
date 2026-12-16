@@ -7540,7 +7540,7 @@ var require_dist = __commonJS({
 });
 
 // src/wrapper/main.ts
-import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
+import { execFile as execFile4, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2, randomBytes } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync3, readFileSync as readFileSync3 } from "node:fs";
 import {
@@ -15742,8 +15742,12 @@ ${outcome ?? ""}`;
 };
 
 // src/wrapper/harness-commands.ts
+var INSTALL_SCOPES = ["user", "project", "local"];
 var MAX_FAILURE = 400;
 var PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$/;
+var MARKETPLACE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+var MARKETPLACE_SOURCE = /^[^\s-]\S{0,499}$/;
+var MAX_QUERY = 100;
 function managedElsewhere(plugin) {
   return plugin.id.endsWith("@builtin") || plugin.scope === "synced";
 }
@@ -15779,6 +15783,20 @@ function harnessCommand(message) {
     return { kind: "menu" };
   }
   const [op, name, ...rest] = args;
+  if (op === "search") {
+    const query = args.slice(1).join(" ");
+    return query === "" || query.length > MAX_QUERY ? { kind: "usage" } : { kind: "search", query };
+  }
+  if (op === "marketplace" || op === "marketplaces") {
+    return marketplaceCommand(args.slice(1));
+  }
+  if (op === "install" && name !== void 0 && PLUGIN_NAME.test(name) && rest.length <= 1) {
+    const scope2 = rest[0];
+    if (scope2 === void 0) {
+      return { kind: "install", name };
+    }
+    return INSTALL_SCOPES.includes(scope2) ? { kind: "install", name, scope: scope2 } : { kind: "usage" };
+  }
   if (rest.length > 0 || name !== void 0 && !PLUGIN_NAME.test(name)) {
     return { kind: "usage" };
   }
@@ -15794,6 +15812,29 @@ function harnessCommand(message) {
   return { kind: "usage" };
 }
 __name(harnessCommand, "harnessCommand");
+function marketplaceCommand(args) {
+  const [op, value, ...rest] = args;
+  if (rest.length > 0) {
+    return { kind: "usage" };
+  }
+  if (op === void 0 || op === "list" && value === void 0) {
+    return { kind: "marketplaces" };
+  }
+  if (op === "add" && value !== void 0 && MARKETPLACE_SOURCE.test(value)) {
+    return { kind: "marketplace-add", source: value };
+  }
+  if ((op === "remove" || op === "rm") && value !== void 0 && MARKETPLACE_NAME.test(value)) {
+    return { kind: "marketplace-remove", name: value };
+  }
+  if (op === "update") {
+    if (value === void 0 || value === "all") {
+      return { kind: "marketplace-update" };
+    }
+    return MARKETPLACE_NAME.test(value) ? { kind: "marketplace-update", name: value } : { kind: "usage" };
+  }
+  return { kind: "usage" };
+}
+__name(marketplaceCommand, "marketplaceCommand");
 function reloadPrompt(what) {
   return `/reload-${what}`;
 }
@@ -15805,7 +15846,13 @@ var HARNESS_USAGE = [
   "/plugin (or /plugins): the plugins, with buttons to manage them",
   "/plugin list: the installed plugins as text",
   "/plugin update [name|all]: update from their marketplaces",
-  "/plugin enable <name>, /plugin disable <name>"
+  "/plugin enable <name>, /plugin disable <name>",
+  "/plugin search <words>: the marketplaces' plugins that match, to install",
+  "/plugin install <name[@marketplace]> [user|project|local]: install one (user by default), then set its options",
+  "/plugin marketplace [list]: the marketplaces",
+  "/plugin marketplace add <owner/repo|url|path>",
+  "/plugin marketplace remove <name>",
+  "/plugin marketplace update [name|all]"
 ].join("\n");
 async function listPlugins(cli) {
   const result = await cli.run(["plugin", "list", "--json"]);
@@ -15831,7 +15878,8 @@ async function listPlugins(cli) {
       id: value.id,
       version: typeof value.version === "string" ? value.version : "unknown",
       enabled: value.enabled === true,
-      scope: typeof value.scope === "string" ? value.scope : "user"
+      scope: typeof value.scope === "string" ? value.scope : "user",
+      ...value.hasUserConfig === true && { hasOptions: true }
     });
   }
   return plugins;
@@ -15905,9 +15953,15 @@ async function updatePlugins(cli, name) {
   return { text: lines.join("\n"), updated };
 }
 __name(updatePlugins, "updatePlugins");
-async function updateMarketplaces(cli) {
-  const result = await cli.run(["plugin", "marketplace", "update"]);
-  return result.code === 0 ? `\u2713 Marketplaces updated${firstLine(result.stdout) === "" ? "." : `: ${firstLine(result.stdout)}`}` : `\u26A0\uFE0F ${failure("Updating the marketplaces", result)}`;
+async function updateMarketplaces(cli, name) {
+  const result = await cli.run([
+    "plugin",
+    "marketplace",
+    "update",
+    ...name === void 0 ? [] : [name]
+  ]);
+  const what = name === void 0 ? "Marketplaces" : `Marketplace ${name}`;
+  return result.code === 0 ? `\u2713 ${what} updated${firstLine(result.stdout) === "" ? "." : `: ${firstLine(result.stdout)}`}` : `\u26A0\uFE0F ${failure(`Updating ${name === void 0 ? "the marketplaces" : name}`, result)}`;
 }
 __name(updateMarketplaces, "updateMarketplaces");
 async function uninstallPlugin(cli, name) {
@@ -15951,6 +16005,231 @@ async function setPluginEnabled(cli, name, enable) {
   return { text: `\u2713 ${found.id} ${enable ? "enabled" : "disabled"}.`, changed: true };
 }
 __name(setPluginEnabled, "setPluginEnabled");
+async function listMarketplaces(cli, available) {
+  const result = await cli.run(["plugin", "marketplace", "list", "--json"]);
+  if (result.code !== 0) {
+    throw new Error(failure("claude plugin marketplace list", result));
+  }
+  const parsed = parseJson(result.stdout, "claude plugin marketplace list");
+  if (!Array.isArray(parsed)) {
+    throw new Error("claude plugin marketplace list gave no list");
+  }
+  const markets = [];
+  for (const entry of parsed) {
+    const value = entry;
+    if (value === null || typeof value !== "object" || typeof value.name !== "string") {
+      continue;
+    }
+    const from = [value.repo, value.url, value.path].find(
+      (field) => typeof field === "string" && field !== ""
+    );
+    markets.push({ name: value.name, ...from !== void 0 && { from }, configured: true });
+  }
+  for (const plugin of available ?? []) {
+    if (!markets.some((market) => market.name === plugin.marketplace)) {
+      markets.push({ name: plugin.marketplace, configured: false });
+    }
+  }
+  return markets;
+}
+__name(listMarketplaces, "listMarketplaces");
+async function listAvailable(cli) {
+  const result = await cli.run(["plugin", "list", "--json", "--available"]);
+  if (result.code !== 0) {
+    throw new Error(failure("claude plugin list --available", result));
+  }
+  const parsed = parseJson(result.stdout, "claude plugin list --available");
+  if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.available)) {
+    throw new Error("claude plugin list --available gave no list");
+  }
+  const plugins = [];
+  for (const entry of parsed.available) {
+    const value = entry;
+    if (value === null || typeof value !== "object" || typeof value.pluginId !== "string" || !PLUGIN_NAME.test(value.pluginId)) {
+      continue;
+    }
+    const [name = value.pluginId, marketplace = ""] = value.pluginId.split("@");
+    plugins.push({
+      id: value.pluginId,
+      name,
+      marketplace: typeof value.marketplaceName === "string" ? value.marketplaceName : marketplace,
+      ...typeof value.description === "string" && { description: value.description },
+      ...typeof value.version === "string" && { version: value.version },
+      ...typeof value.installCount === "number" && { installs: value.installCount }
+    });
+  }
+  return plugins.sort((a, b) => (b.installs ?? 0) - (a.installs ?? 0) || a.id.localeCompare(b.id));
+}
+__name(listAvailable, "listAvailable");
+function searchAvailable(plugins, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return plugins.filter((plugin) => {
+    const text2 = `${plugin.id} ${plugin.description ?? ""}`.toLowerCase();
+    return words.every((word) => text2.includes(word));
+  });
+}
+__name(searchAvailable, "searchAvailable");
+function installJson(stdout) {
+  const lines = stdout.split("\n").reverse();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    } catch {
+    }
+  }
+  return void 0;
+}
+__name(installJson, "installJson");
+function shownCommand(value) {
+  const shown = value;
+  if (shown === null || typeof shown !== "object" || typeof shown.command !== "string" || typeof shown.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(shown.sha256)) {
+    return void 0;
+  }
+  return {
+    kind: typeof shown.kind === "string" ? shown.kind : "command",
+    command: shown.command,
+    ...typeof shown.mode === "string" && { mode: shown.mode },
+    sha256: shown.sha256
+  };
+}
+__name(shownCommand, "shownCommand");
+async function installPlugin(cli, name, scope2 = "user", accept) {
+  if (!PLUGIN_NAME.test(name)) {
+    return { text: `${name} isn't a plugin's name.`, changed: false };
+  }
+  if (accept !== void 0 && !/^[0-9a-f]{64}$/.test(accept)) {
+    return { text: "That isn't a command's sha256.", changed: false };
+  }
+  const installed = findPlugin(await listPlugins(cli), name);
+  if (installed !== void 0) {
+    return {
+      text: `${installed.id} is already installed (${installed.scope}).`,
+      changed: false,
+      id: installed.id
+    };
+  }
+  const available = await listAvailable(cli);
+  const exact = available.find((plugin2) => plugin2.id === name);
+  const matches = exact !== void 0 ? [exact] : available.filter((plugin2) => plugin2.name === name);
+  const plugin = matches[0];
+  if (plugin === void 0) {
+    return {
+      text: `No marketplace offers a plugin called ${name}: see /plugin search, or update the marketplaces.`,
+      changed: false
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      text: `Several marketplaces offer ${name}: ${matches.map((entry) => entry.id).join(", ")}. Name one.`,
+      changed: false
+    };
+  }
+  const result = await cli.run([
+    "plugin",
+    "install",
+    plugin.id,
+    "--scope",
+    scope2,
+    "--json",
+    ...accept === void 0 ? [] : ["--accept-command", accept]
+  ]);
+  const json = installJson(result.stdout);
+  if (result.code === 0 && (json === void 0 || json.outcome === "ok")) {
+    const unset = typeof json?.unsetOptionCount === "number" ? json.unsetOptionCount : void 0;
+    return {
+      text: `\u2713 ${plugin.id} installed (${scope2}).`,
+      changed: true,
+      id: plugin.id,
+      ...unset !== void 0 && { unsetOptions: unset }
+    };
+  }
+  const shown = shownCommand(json?.shownCommand);
+  const said = typeof json?.message === "string" ? json.message : void 0;
+  if (shown !== void 0) {
+    const matched = json?.shownCommand?.acceptCommandMatched;
+    if (accept !== void 0 && matched === true) {
+      return {
+        text: `\u26A0\uFE0F ${plugin.id}: install failed (exit ${result.code})${said === void 0 ? "" : `: ${firstLine(said)}`}`,
+        changed: false
+      };
+    }
+    return {
+      text: said ?? `${plugin.id} is installed by running a command on this machine.`,
+      changed: false,
+      id: plugin.id,
+      shown,
+      ...accept !== void 0 && { commandChanged: true }
+    };
+  }
+  if (said !== void 0) {
+    return {
+      text: `\u26A0\uFE0F ${plugin.id}: install failed (exit ${result.code}): ${firstLine(said)}`,
+      changed: false
+    };
+  }
+  return { text: `\u26A0\uFE0F ${plugin.id}: ${failure("install", result)}`, changed: false };
+}
+__name(installPlugin, "installPlugin");
+function marketplaceListText(markets) {
+  if (markets.length === 0) {
+    return "No marketplaces. Add one: /plugin marketplace add <owner/repo|url|path>";
+  }
+  const lines = markets.map(
+    (market) => `\u2022 ${market.name}${market.from === void 0 ? "" : ` (${market.from})`}${market.configured ? "" : " (not in your settings)"}`
+  );
+  return `Marketplaces:
+${lines.join("\n")}`;
+}
+__name(marketplaceListText, "marketplaceListText");
+async function addMarketplace(cli, source) {
+  if (!MARKETPLACE_SOURCE.test(source)) {
+    return `${source} isn't a marketplace's source: a GitHub owner/repo, a URL or a path.`;
+  }
+  const result = await cli.run(["plugin", "marketplace", "add", source]);
+  return result.code === 0 ? `\u2713 ${firstLine(result.stdout) || `Marketplace ${source} added.`}` : `\u26A0\uFE0F ${failure(`Adding ${source}`, result)}`;
+}
+__name(addMarketplace, "addMarketplace");
+function marketplaceKept(market, installed) {
+  if (!market.configured) {
+    return `${market.name} isn't in your settings`;
+  }
+  if (installed.some((plugin) => isTeleclaude(plugin) && plugin.id.endsWith(`@${market.name}`))) {
+    return `teleclaude comes from ${market.name}: removing it here could take the chat with it (do it in a terminal)`;
+  }
+  return void 0;
+}
+__name(marketplaceKept, "marketplaceKept");
+async function removeMarketplace(cli, name) {
+  const market = (await listMarketplaces(cli)).find((entry) => entry.name === name);
+  if (market === void 0) {
+    return { text: `No marketplace is called ${name}: see /plugin marketplace.`, changed: false };
+  }
+  const kept = marketplaceKept(market, await listPlugins(cli));
+  if (kept !== void 0) {
+    return { text: `Not removed: ${kept}.`, changed: false };
+  }
+  const result = await cli.run(["plugin", "marketplace", "remove", market.name]);
+  if (result.code !== 0) {
+    return { text: `\u26A0\uFE0F ${failure(`Removing ${market.name}`, result)}`, changed: false };
+  }
+  return { text: `\u2713 Marketplace ${market.name} removed.`, changed: true };
+}
+__name(removeMarketplace, "removeMarketplace");
+function parseJson(text2, what) {
+  try {
+    return JSON.parse(text2);
+  } catch {
+    throw new Error(`${what} gave no list`);
+  }
+}
+__name(parseJson, "parseJson");
 function firstLine(text2) {
   return (text2.trim().split("\n")[0] ?? "").slice(0, MAX_FAILURE);
 }
@@ -15961,8 +16240,157 @@ function failure(what, result) {
 }
 __name(failure, "failure");
 
+// src/wrapper/plugin-options.ts
+var MAX_OPTION_VALUE = 4e3;
+async function readOptions(cli, id) {
+  const result = await cli.run(["plugin", "configure", id, "--json"]);
+  if (result.code !== 0) {
+    throw new Error(failure(`Reading ${id}'s options`, result));
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`claude plugin configure ${id} gave no options`);
+  }
+  const schema = parsed.schema ?? {};
+  const inputs = parsed.inputs ?? {};
+  const choices = parsed.choices ?? {};
+  const configured = new Set(
+    Array.isArray(parsed.configured) ? parsed.configured.filter((key) => typeof key === "string") : []
+  );
+  const options = [];
+  const values = /* @__PURE__ */ new Map();
+  for (const [key, spec] of Object.entries(schema)) {
+    if (spec === null || typeof spec !== "object") {
+      continue;
+    }
+    const sensitive = spec.sensitive === true;
+    const listed = choices[key];
+    options.push({
+      key,
+      type: typeof spec.type === "string" ? spec.type : "string",
+      title: typeof spec.title === "string" && spec.title !== "" ? spec.title : key,
+      ...typeof spec.description === "string" && { description: spec.description },
+      required: spec.required === true,
+      sensitive,
+      multiple: spec.multiple === true,
+      ...spec.default !== void 0 && spec.default !== null && !sensitive && { default: String(spec.default) },
+      ...Array.isArray(listed) && {
+        choices: listed.filter((choice) => typeof choice === "string")
+      },
+      ...typeof spec.min === "number" && { min: spec.min },
+      ...typeof spec.max === "number" && { max: spec.max }
+    });
+    const value = inputs[key];
+    if (!sensitive && typeof value === "string" && configured.has(key)) {
+      values.set(key, value);
+    }
+  }
+  return { id, options, configured, values };
+}
+__name(readOptions, "readOptions");
+function optionPrompt(option, step2) {
+  const lines = [
+    `${step2 === void 0 ? "" : `Option ${step2.at} of ${step2.of}: `}${option.title}${option.required ? " (required)" : ""}`,
+    ...option.description === void 0 ? [] : [option.description],
+    "",
+    `Takes: ${takes(option)}.`,
+    ...option.default === void 0 ? [] : [`Default: ${option.default}.`]
+  ];
+  if (option.sensitive) {
+    lines.push(
+      "",
+      "\u{1F512} A secret: send it as a message. The message is deleted from the chat at once, kept only in Claude Code's secure storage, and never shown to the session."
+    );
+  } else if (option.choices === void 0) {
+    lines.push("", "Send the value as a message.");
+  } else {
+    lines.push("", "Pick one, or send it as a message.");
+  }
+  return lines.join("\n");
+}
+__name(optionPrompt, "optionPrompt");
+function takes(option) {
+  if (option.choices !== void 0 && option.choices.length > 0) {
+    return `one of ${option.choices.join(", ")}`;
+  }
+  switch (option.type) {
+    case "number": {
+      const range = option.min !== void 0 && option.max !== void 0 ? ` from ${option.min} to ${option.max}` : option.min !== void 0 ? ` from ${option.min}` : option.max !== void 0 ? ` up to ${option.max}` : "";
+      return `a number${range}`;
+    }
+    case "boolean":
+      return "true or false";
+    case "directory":
+      return "a folder's path";
+    case "file":
+      return "a file's path";
+    default:
+      return option.multiple ? "text, several values separated by commas" : "text, one line";
+  }
+}
+__name(takes, "takes");
+function optionProblem(option, value) {
+  if (/[\r\n]/.test(value)) {
+    return "It must be a single line.";
+  }
+  if (value.length > MAX_OPTION_VALUE) {
+    return `It is too long (over ${MAX_OPTION_VALUE} characters).`;
+  }
+  if (value.trim() === "") {
+    return option.required ? "It is required: it can't be blank." : "It is blank.";
+  }
+  if (option.type === "boolean") {
+    return /^(true|false|1|0|yes|no|on|off)$/i.test(value.trim()) ? void 0 : "It must be true or false (or 1/0, yes/no, on/off).";
+  }
+  if (option.type === "number") {
+    const number = Number(value.trim());
+    if (!Number.isFinite(number)) {
+      return "It must be a number.";
+    }
+    if (option.min !== void 0 && number < option.min || option.max !== void 0 && number > option.max) {
+      return `It must be ${takes(option).replace(/^a number /, "")}.`;
+    }
+    return void 0;
+  }
+  if (option.choices !== void 0 && option.choices.length > 0) {
+    return option.choices.includes(value.trim()) ? void 0 : `It must be one of ${option.choices.join(", ")}.`;
+  }
+  return void 0;
+}
+__name(optionProblem, "optionProblem");
+async function saveOption(cli, id, key, value, sensitive = false) {
+  const result = await cli.run(
+    ["plugin", "configure", id, "--values-stdin", "--json"],
+    JSON.stringify({ [key]: value })
+  );
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    parsed = void 0;
+  }
+  if (result.code === 0) {
+    return { saved: true };
+  }
+  const refused = parsed?.refused?.message;
+  return {
+    saved: false,
+    // The CLI's words for a refusal name the option, not what was sent. Its other
+    // output is shown only for a value that isn't a secret.
+    refused: typeof refused === "string" ? firstLine(refused) : sensitive ? `Saving the option failed (exit ${result.code}).` : failure("Saving the option", result)
+  };
+}
+__name(saveOption, "saveOption");
+
 // src/wrapper/plugin-menu.ts
 var PLUGIN_MENU_PREFIX = "plg:";
+var BROWSE_PAGE = 8;
+var MAX_DESCRIPTION = 600;
+var MAX_BUTTON_NAME = 40;
+var MAX_SHOWN_COMMAND = 3e3;
+var OPTION_WAIT_MS = 10 * 6e4;
 var PluginMenu = class {
   static {
     __name(this, "PluginMenu");
@@ -15972,6 +16400,14 @@ var PluginMenu = class {
   #n = 0;
   #messageId;
   #plugins = [];
+  #markets = [];
+  #browse;
+  #pending;
+  #askingNow;
+  /** The current option's wait: its end stops the asking. */
+  #askingTimer;
+  /** The options' page's plugin, and its options as last read. */
+  #options;
   /** One action at a time. */
   #busy = Promise.resolve();
   constructor(deps) {
@@ -15979,11 +16415,111 @@ var PluginMenu = class {
   }
   /** Opens a new menu at its top (the previous one stops answering). */
   open() {
+    return this.#start(() => this.#view({ kind: "top" }));
+  }
+  /** Opens a new menu at the plugins on offer that match a search. */
+  search(query) {
+    return this.#start(async () => {
+      const found = searchAvailable(await listAvailable(this.#deps.cli), query);
+      this.#browse = { title: `Plugins matching \u201C${query}\u201D`, items: found };
+      return this.#view({ kind: "browse", page: 0 });
+    });
+  }
+  /**
+   * Opens a new menu at an install's outcome: the plugin's page (and its
+   * options), or the command its marketplace declares, to accept.
+   */
+  install(name, scope2 = "user") {
+    return this.#start(async () => {
+      const step2 = await this.#install(name, scope2, { kind: "top" });
+      return this.#view(step2.page, step2.note);
+    });
+  }
+  /**
+   * The owner's message while an option waits for its answer: taken as the
+   * value (it never reaches claude). "secret" when the option is sensitive:
+   * the caller deletes the message from the chat at once. Undefined when no
+   * option waits (or it waited too long).
+   */
+  takeText(text2) {
+    const asking = this.#asking;
+    const option = asking === void 0 ? void 0 : this.#current(asking);
+    if (asking === void 0 || option === void 0 || this.#messageId === void 0) {
+      return void 0;
+    }
+    if (this.#now() - asking.since > OPTION_WAIT_MS) {
+      this.#asking = void 0;
+      return void 0;
+    }
+    void this.#serial(
+      () => this.#answer(asking, option, text2, true).catch(async (error) => {
+        await this.#show(this.#failed(error), true);
+      })
+    );
+    return option.sensitive ? "secret" : "plain";
+  }
+  /** Whether an option waits for its answer as a message. */
+  get asking() {
+    const asking = this.#asking;
+    return asking !== void 0 && this.#now() - asking.since <= OPTION_WAIT_MS;
+  }
+  #now() {
+    return this.#deps.now?.() ?? Date.now();
+  }
+  /** The option asked for, if any; setting it (re)starts its wait. */
+  get #asking() {
+    return this.#askingNow;
+  }
+  set #asking(asking) {
+    this.#askingTimer?.cancel();
+    this.#askingTimer = void 0;
+    this.#askingNow = asking;
+    if (asking === void 0) {
+      return;
+    }
+    const run3 = /* @__PURE__ */ __name(() => {
+      void this.#serial(() => this.#timedOut(asking));
+    }, "run");
+    const setTimer = this.#deps.setTimer;
+    if (setTimer !== void 0) {
+      this.#askingTimer = setTimer(OPTION_WAIT_MS, run3);
+    } else {
+      const timer = setTimeout(run3, OPTION_WAIT_MS);
+      timer.unref?.();
+      this.#askingTimer = { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+    }
+  }
+  /**
+   * No answer in OPTION_WAIT_MS: the asking stops, the rest of a walk with
+   * it, and the menu says which options are left unset.
+   */
+  async #timedOut(asking) {
+    if (this.#askingNow !== asking) {
+      return;
+    }
+    this.#asking = void 0;
+    const left = asking.keys.slice(asking.at).map((key) => asking.options.options.find((option) => option.key === key)).filter(
+      (option) => option !== void 0 && !asking.options.configured.has(option.key)
+    ).map((option) => option.title);
+    const minutes = Math.round(OPTION_WAIT_MS / 6e4);
+    const note2 = `\u23F1 No answer in ${minutes} minutes, so the options stopped. ${left.length === 0 ? "Nothing is left unset." : `Left unset: ${left.join(", ")}.`} The plugin's Options button sets them later.`;
+    const view = await this.#view({ kind: "plugin", id: asking.options.id }, note2);
+    await this.#show(view);
+  }
+  #start(view) {
     return this.#serial(async () => {
       this.#n += 1;
       this.#messageId = void 0;
-      const view = await this.#view({ kind: "top" });
-      this.#messageId = await this.#deps.send(view.text, view.buttons ?? []);
+      this.#browse = void 0;
+      this.#pending = void 0;
+      this.#asking = void 0;
+      let shown;
+      try {
+        shown = await view();
+      } catch (error) {
+        shown = this.#failed(error);
+      }
+      this.#messageId = await this.#deps.send(shown.text, shown.buttons ?? []);
     });
   }
   /** A press under the menu's message; false when the label isn't the menu's. */
@@ -16001,9 +16537,8 @@ var PluginMenu = class {
       () => this.#act(action, index).catch(async (error) => {
         const messageId = this.#messageId;
         if (messageId !== void 0) {
-          await this.#deps.edit(messageId, `\u26A0\uFE0F ${error.message}`, [
-            [this.#button("Back", "top"), this.#button("Close", "close")]
-          ]);
+          const view = this.#failed(error);
+          await this.#deps.edit(messageId, view.text, view.buttons);
         }
       })
     );
@@ -16014,70 +16549,334 @@ var PluginMenu = class {
     if (messageId === void 0) {
       return;
     }
+    if (action === "close") {
+      this.#n += 1;
+      this.#pending = void 0;
+      this.#asking = void 0;
+      await this.#deps.edit(messageId, "Plugins: closed.", void 0);
+      return;
+    }
+    if (!action.startsWith("opt-")) {
+      this.#asking = void 0;
+    }
+    const step2 = await this.#step(action, index);
+    if (step2 === void 0) {
+      return;
+    }
+    const view = await this.#view(step2.page, step2.note);
+    await this.#deps.edit(messageId, view.text, view.buttons);
+  }
+  /** What a press does: the page to show next, and a note above it. */
+  async #step(action, index) {
+    const cli = this.#deps.cli;
     const plugin = index === void 0 ? void 0 : this.#plugins[index];
-    let page = { kind: "top" };
-    let note2;
+    const market = index === void 0 ? void 0 : this.#markets[index];
+    const offer = index === void 0 ? void 0 : this.#browse?.items[index];
     switch (action) {
       case "top":
-        break;
-      case "close":
-        this.#n += 1;
-        await this.#deps.edit(messageId, "Plugins: closed.", void 0);
-        return;
+        return { page: { kind: "top" } };
       case "markets":
-        note2 = await updateMarketplaces(this.#deps.cli);
-        break;
+        return { page: { kind: "top" }, note: await updateMarketplaces(cli) };
       case "reload":
         this.#deps.reload();
-        note2 = "Reloading the session's plugins.";
-        if (plugin !== void 0) {
-          page = { kind: "plugin", id: plugin.id };
-        }
-        break;
+        return {
+          page: plugin === void 0 ? { kind: "top" } : { kind: "plugin", id: plugin.id },
+          note: "Reloading the session's plugins."
+        };
       case "open":
       case "update":
       case "toggle":
       case "uninstall":
-      case "confirm": {
-        if (plugin === void 0) {
-          break;
+      case "confirm":
+        return plugin === void 0 ? { page: { kind: "top" } } : this.#onPlugin(action, plugin);
+      case "mkts":
+        return { page: { kind: "markets" } };
+      case "mkts-up":
+        return { page: { kind: "markets" }, note: await updateMarketplaces(cli) };
+      case "mkt":
+      case "mkt-up":
+      case "mkt-rm":
+      case "mkt-rm-ok":
+      case "browse":
+        return market === void 0 ? { page: { kind: "markets" } } : this.#onMarket(action, market);
+      case "page":
+        return this.#browse === void 0 ? { page: { kind: "top" } } : { page: { kind: "browse", page: index ?? 0 } };
+      case "offer":
+        return offer === void 0 || index === void 0 ? { page: { kind: "top" } } : { page: { kind: "offer", index } };
+      case "inst-user":
+      case "inst-project":
+      case "inst-local": {
+        if (offer === void 0) {
+          return { page: { kind: "top" } };
         }
-        page = { kind: "plugin", id: plugin.id };
-        if (action === "update") {
-          note2 = (await updatePlugins(this.#deps.cli, plugin.id)).text;
-        } else if (action === "toggle") {
-          note2 = (await setPluginEnabled(this.#deps.cli, plugin.id, !plugin.enabled)).text;
-        } else if (action === "uninstall") {
-          page = { kind: "confirm-uninstall", id: plugin.id };
-        } else if (action === "confirm") {
-          const result = await uninstallPlugin(this.#deps.cli, plugin.id);
-          note2 = result.text;
-          if (result.changed) {
-            page = { kind: "top" };
-          }
+        const scope2 = action.slice("inst-".length);
+        return this.#install(offer.id, scope2, { kind: "offer", index: index ?? 0 });
+      }
+      case "acc": {
+        const pending = this.#pending;
+        if (pending === void 0) {
+          return { page: { kind: "top" } };
         }
-        break;
+        return this.#install(pending.id, pending.scope, pending.back, pending.shown.sha256);
+      }
+      case "acc-no": {
+        const back = this.#pending?.back ?? { kind: "top" };
+        this.#pending = void 0;
+        return { page: back, note: "Not installed: the command was not accepted." };
+      }
+      case "options":
+        return plugin === void 0 ? { page: { kind: "top" } } : { page: { kind: "options", id: plugin.id } };
+      case "opt": {
+        const options = this.#options;
+        const option = index === void 0 ? void 0 : options?.options[index];
+        if (options === void 0 || option === void 0) {
+          return { page: { kind: "top" } };
+        }
+        this.#asking = {
+          options,
+          keys: [option.key],
+          at: 0,
+          walk: false,
+          since: this.#now()
+        };
+        return { page: { kind: "option" } };
+      }
+      case "opt-pick":
+      case "opt-default":
+      case "opt-skip": {
+        const asking = this.#asking;
+        const option = asking === void 0 ? void 0 : this.#current(asking);
+        if (asking === void 0 || option === void 0) {
+          return { page: { kind: "top" } };
+        }
+        if (action === "opt-skip") {
+          return this.#next(asking, `${option.title}: left as it was.`);
+        }
+        const value = action === "opt-default" ? option.default : index === void 0 ? void 0 : option.choices?.[index];
+        if (value === void 0) {
+          return { page: { kind: "option" } };
+        }
+        await this.#answer(asking, option, value, false);
+        return void 0;
+      }
+      case "opt-done": {
+        const id = this.#asking?.options.id ?? this.#options?.id;
+        this.#asking = void 0;
+        return { page: id === void 0 ? { kind: "top" } : { kind: "plugin", id } };
       }
       default:
-        return;
+        return void 0;
     }
-    const view = await this.#view(page, note2);
-    await this.#deps.edit(messageId, view.text, view.buttons);
   }
-  /** A page's text and buttons, from the installed list as it is now. */
+  /**
+   * Runs an install (with `accept`, the sha256 of the command the owner
+   * accepted): the plugin's page after it, its unset options asked for, or
+   * the command its marketplace declares, to accept.
+   */
+  async #install(name, scope2, back, accept) {
+    const cli = this.#deps.cli;
+    const result = await installPlugin(cli, name, scope2, accept);
+    this.#pending = void 0;
+    if (result.shown !== void 0 && result.id !== void 0) {
+      if (result.shown.command.length > MAX_SHOWN_COMMAND) {
+        return {
+          page: back,
+          note: `${result.id} is installed by running a command too long to show here (${result.shown.command.length} characters): install it in a terminal, where Claude Code shows it in full.`
+        };
+      }
+      this.#pending = { id: result.id, scope: scope2, shown: result.shown, back };
+      return {
+        page: { kind: "accept" },
+        ...result.commandChanged === true && {
+          note: "\u26A0\uFE0F The marketplace's command changed since it was shown, so nothing was run. This is the command it declares now."
+        }
+      };
+    }
+    if (!result.changed || result.id === void 0) {
+      return { page: back, note: result.text };
+    }
+    const offered = this.#browse?.items.findIndex((plugin) => plugin.id === result.id) ?? -1;
+    if (offered >= 0) {
+      this.#browse?.items.splice(offered, 1);
+    }
+    const note2 = `${result.text}
+The session uses it once its plugins are reloaded.`;
+    if (result.unsetOptions === 0) {
+      return { page: { kind: "plugin", id: result.id }, note: note2 };
+    }
+    let options;
+    try {
+      options = await readOptions(cli, result.id);
+    } catch (error) {
+      return {
+        page: { kind: "plugin", id: result.id },
+        note: `${note2}
+\u26A0\uFE0F ${error.message}`
+      };
+    }
+    const keys = options.options.filter((option) => !options.configured.has(option.key)).map((option) => option.key);
+    if (keys.length === 0) {
+      return { page: { kind: "plugin", id: result.id }, note: note2 };
+    }
+    this.#asking = { options, keys, at: 0, walk: true, since: this.#now() };
+    return {
+      page: { kind: "option" },
+      note: `${note2}
+It has ${keys.length} option${keys.length === 1 ? "" : "s"} to set.`
+    };
+  }
+  #current(asking) {
+    const key = asking.keys[asking.at];
+    return asking.options.options.find((option) => option.key === key);
+  }
+  /** After an option: the next one of a walk, else the options' page. */
+  #next(asking, note2) {
+    if (asking.walk && asking.at + 1 < asking.keys.length) {
+      this.#asking = { ...asking, at: asking.at + 1, since: this.#now() };
+      return { page: { kind: "option" }, note: note2 };
+    }
+    this.#asking = void 0;
+    return asking.walk ? {
+      page: { kind: "plugin", id: asking.options.id },
+      note: `${note2}
+The options apply once the session's plugins are reloaded.`
+    } : { page: { kind: "options", id: asking.options.id }, note: note2 };
+  }
+  /**
+   * An answer to the option asked: checked, then saved through the CLI, and
+   * the menu moves on (or asks again, saying why). A secret is never shown,
+   * logged or kept: only the CLI gets it, on its stdin.
+   */
+  async #answer(asking, option, value, typed) {
+    if (this.#asking !== asking) {
+      return;
+    }
+    const problem = optionProblem(option, value);
+    let step2;
+    if (problem !== void 0) {
+      this.#asking = { ...asking, since: this.#now() };
+      step2 = { page: { kind: "option" }, note: `\u26A0\uFE0F Not saved: ${problem}` };
+    } else {
+      const saved = await saveOption(
+        this.#deps.cli,
+        asking.options.id,
+        option.key,
+        option.type === "number" || option.type === "boolean" ? value.trim() : value,
+        option.sensitive
+      );
+      if (!saved.saved) {
+        this.#asking = { ...asking, since: this.#now() };
+        step2 = { page: { kind: "option" }, note: `\u26A0\uFE0F Not saved: ${saved.refused ?? "refused"}` };
+      } else {
+        asking.options.configured.add(option.key);
+        if (!option.sensitive) {
+          asking.options.values.set(option.key, value);
+        }
+        step2 = this.#next(asking, `\u2713 ${option.title} saved.`);
+      }
+    }
+    const view = await this.#view(step2.page, step2.note);
+    await this.#show(view, typed);
+  }
+  /** Shows a view: an edit of the menu's message, or (`below`) a new one after it. */
+  async #show(view, below = false) {
+    const messageId = this.#messageId;
+    if (messageId === void 0) {
+      return;
+    }
+    if (!below) {
+      await this.#deps.edit(messageId, view.text, view.buttons);
+      return;
+    }
+    await this.#deps.edit(messageId, "Plugins: continued below.", void 0);
+    this.#messageId = await this.#deps.send(view.text, view.buttons ?? []);
+  }
+  async #onPlugin(action, plugin) {
+    const cli = this.#deps.cli;
+    switch (action) {
+      case "update":
+        return {
+          page: { kind: "plugin", id: plugin.id },
+          note: (await updatePlugins(cli, plugin.id)).text
+        };
+      case "toggle":
+        return {
+          page: { kind: "plugin", id: plugin.id },
+          note: (await setPluginEnabled(cli, plugin.id, !plugin.enabled)).text
+        };
+      case "uninstall":
+        return { page: { kind: "confirm-uninstall", id: plugin.id } };
+      case "confirm": {
+        const result = await uninstallPlugin(cli, plugin.id);
+        return {
+          page: result.changed ? { kind: "top" } : { kind: "plugin", id: plugin.id },
+          note: result.text
+        };
+      }
+      default:
+        return { page: { kind: "plugin", id: plugin.id } };
+    }
+  }
+  async #onMarket(action, market) {
+    const cli = this.#deps.cli;
+    switch (action) {
+      case "mkt-up":
+        return {
+          page: { kind: "market", name: market.name },
+          note: await updateMarketplaces(cli, market.name)
+        };
+      case "mkt-rm":
+        return { page: { kind: "confirm-remove", name: market.name } };
+      case "mkt-rm-ok": {
+        const result = await removeMarketplace(cli, market.name);
+        return {
+          page: result.changed ? { kind: "markets" } : { kind: "market", name: market.name },
+          note: result.text
+        };
+      }
+      case "browse": {
+        const items = (await listAvailable(cli)).filter(
+          (plugin) => plugin.marketplace === market.name
+        );
+        this.#browse = { title: market.name, items, market: market.name };
+        return { page: { kind: "browse", page: 0 } };
+      }
+      default:
+        return { page: { kind: "market", name: market.name } };
+    }
+  }
+  /** A page's text and buttons, from the CLI's lists as they are now. */
   async #view(page, note2) {
     const head = note2 === void 0 || note2 === "" ? "" : `${note2}
 
 `;
     try {
-      this.#plugins = await listPlugins(this.#deps.cli);
+      switch (page.kind) {
+        case "markets":
+        case "market":
+        case "confirm-remove":
+          return await this.#marketView(page, head);
+        case "browse":
+          return this.#browseView(page.page, head);
+        case "offer":
+          return this.#offerView(page.index, head);
+        case "accept":
+          return this.#acceptView(head);
+        case "options":
+          return await this.#optionsView(page.id, head);
+        case "option":
+          return this.#optionView(head);
+        default:
+          return await this.#pluginView(page, head);
+      }
     } catch (error) {
-      return {
-        text: `${head}\u26A0\uFE0F ${error.message}`,
-        buttons: [[this.#button("Try again", "top"), this.#button("Close", "close")]]
-      };
+      return this.#failed(error, head);
     }
-    const index = page.kind === "top" ? -1 : this.#plugins.findIndex((plugin2) => plugin2.id === page.id);
+  }
+  async #pluginView(page, head) {
+    this.#plugins = await listPlugins(this.#deps.cli);
+    const id = page.kind === "plugin" || page.kind === "confirm-uninstall" ? page.id : void 0;
+    const index = id === void 0 ? -1 : this.#plugins.findIndex((plugin2) => plugin2.id === id);
     const plugin = index < 0 ? void 0 : this.#plugins[index];
     if (plugin === void 0) {
       return this.#top(head);
@@ -16103,6 +16902,9 @@ var PluginMenu = class {
     if (kept === void 0) {
       actions.push(this.#button("Uninstall", "uninstall", index));
     }
+    if (plugin.hasOptions === true && !managedElsewhere(plugin)) {
+      actions.push(this.#button("Options", "options", index));
+    }
     const lines = [
       `${head}${plugin.id}`,
       `Version: ${plugin.version}`,
@@ -16127,12 +16929,201 @@ var PluginMenu = class {
       )
     ]);
     return {
-      text: `${head}Plugins: ${this.#plugins.length} installed (\u25CF enabled, \u25CB disabled). Pick one to manage it.`,
+      text: `${head}Plugins: ${this.#plugins.length} installed (\u25CF enabled, \u25CB disabled). Pick one to manage it, or Marketplaces to install one.`,
       buttons: [
         ...rows,
-        [this.#button("Update marketplaces", "markets"), this.#button("Reload plugins", "reload")],
-        [this.#button("Close", "close")]
+        [this.#button("Marketplaces", "mkts"), this.#button("Update marketplaces", "markets")],
+        [this.#button("Reload plugins", "reload"), this.#button("Close", "close")]
       ]
+    };
+  }
+  async #marketView(page, head) {
+    const available = await listAvailable(this.#deps.cli);
+    this.#markets = await listMarketplaces(this.#deps.cli, available);
+    const offered = /* @__PURE__ */ __name((name) => available.filter((plugin) => plugin.marketplace === name).length, "offered");
+    const index = page.kind === "markets" ? -1 : this.#markets.findIndex((entry) => entry.name === page.name);
+    const market = index < 0 ? void 0 : this.#markets[index];
+    if (market === void 0) {
+      return {
+        text: `${head}Marketplaces: ${this.#markets.length}. Pick one to browse its plugins and install one. To add one: /plugin marketplace add <owner/repo|url|path>`,
+        buttons: [
+          ...this.#markets.map((entry, at) => [
+            this.#button(`${entry.name} (${offered(entry.name)})`, "mkt", at)
+          ]),
+          [this.#button("Update all", "mkts-up"), this.#button("Back", "top")]
+        ]
+      };
+    }
+    if (page.kind === "confirm-remove") {
+      return {
+        text: `${head}Remove the marketplace ${market.name}? Plugins installed from it lose their source: Claude Code may uninstall them.`,
+        buttons: [
+          [this.#button("Yes, remove", "mkt-rm-ok", index), this.#button("Back", "mkt", index)]
+        ]
+      };
+    }
+    const kept = marketplaceKept(market, await listPlugins(this.#deps.cli));
+    const count = offered(market.name);
+    const actions = [
+      ...count === 0 ? [] : [this.#button("Browse plugins", "browse", index)],
+      this.#button("Update", "mkt-up", index),
+      ...kept === void 0 ? [this.#button("Remove", "mkt-rm", index)] : []
+    ];
+    const lines = [
+      `${head}Marketplace ${market.name}`,
+      ...market.from === void 0 ? [] : [`From: ${market.from}`],
+      `Plugins to install: ${count}`,
+      ...kept === void 0 ? [] : [`(${kept}.)`]
+    ];
+    return {
+      text: lines.join("\n"),
+      buttons: [actions, [this.#button("Back", "mkts")]]
+    };
+  }
+  #browseView(page, head) {
+    const browse = this.#browse;
+    if (browse === void 0) {
+      return { text: `${head}Nothing to browse.`, buttons: [[this.#button("Back", "top")]] };
+    }
+    const pages = Math.max(1, Math.ceil(browse.items.length / BROWSE_PAGE));
+    const at = Math.min(Math.max(0, page), pages - 1);
+    const first = at * BROWSE_PAGE;
+    const rows = browse.items.slice(first, first + BROWSE_PAGE).map((plugin, offset) => [
+      this.#button(
+        plugin.id.length > MAX_BUTTON_NAME ? `${plugin.id.slice(0, MAX_BUTTON_NAME - 1)}\u2026` : plugin.id,
+        "offer",
+        first + offset
+      )
+    ]);
+    const nav = [
+      ...at > 0 ? [this.#button("\u2039 Previous", "page", at - 1)] : [],
+      ...at < pages - 1 ? [this.#button("Next \u203A", "page", at + 1)] : []
+    ];
+    const back = browse.market === void 0 ? this.#button("Back", "top") : this.#backToMarket(browse.market);
+    const text2 = browse.items.length === 0 ? `${head}${browse.title}: no plugins to install.` : `${head}${browse.title}: ${browse.items.length} to install${pages > 1 ? ` (page ${at + 1} of ${pages})` : ""}. Pick one to see it and install it.`;
+    return {
+      text: text2,
+      buttons: [...rows, ...nav.length === 0 ? [] : [nav], [back]]
+    };
+  }
+  #offerView(index, head) {
+    const plugin = this.#browse?.items[index];
+    if (plugin === void 0) {
+      return {
+        text: `${head}That plugin isn't on offer now.`,
+        buttons: [[this.#button("Back", "top")]]
+      };
+    }
+    const description = plugin.description === void 0 ? void 0 : plugin.description.length > MAX_DESCRIPTION ? `${plugin.description.slice(0, MAX_DESCRIPTION - 1)}\u2026` : plugin.description;
+    const facts = [
+      ...plugin.version === void 0 ? [] : [`version ${plugin.version}`],
+      ...plugin.installs === void 0 ? [] : [`${plugin.installs.toLocaleString("en-US")} installs`]
+    ];
+    const lines = [
+      `${head}${plugin.id}`,
+      ...facts.length === 0 ? [] : [facts.join(" \xB7 ")],
+      ...description === void 0 ? [] : ["", description],
+      "",
+      "Install it for you (user), for this project (project, shared through its .claude/settings.json), or only for you in this project (local)?"
+    ];
+    return {
+      text: lines.join("\n"),
+      buttons: [
+        INSTALL_SCOPES.map((scope2) => this.#button(`Install: ${scope2}`, `inst-${scope2}`, index)),
+        [this.#button("Back", "page", Math.floor(index / BROWSE_PAGE))]
+      ]
+    };
+  }
+  /** The command a marketplace declares to install a plugin, exactly as the CLI showed it. */
+  #acceptView(head) {
+    const pending = this.#pending;
+    if (pending === void 0) {
+      return {
+        text: `${head}Nothing waits to be installed.`,
+        buttons: [[this.#button("Back", "top")]]
+      };
+    }
+    const what = pending.shown.kind === "command_source" ? "is installed by running this command" : `is fetched with this command (${pending.shown.kind})`;
+    const lines = [
+      `${head}${pending.id} ${what}, declared by its marketplace, on this machine:`,
+      "",
+      pending.shown.command,
+      ...pending.shown.mode === void 0 ? [] : ["", `(mode: ${pending.shown.mode})`],
+      "",
+      `Accept it and install ${pending.id} (${pending.scope})? Only this exact command is accepted (sha256 ${pending.shown.sha256.slice(0, 12)}\u2026); if the marketplace changes it, it is shown again.`
+    ];
+    return {
+      text: lines.join("\n"),
+      buttons: [[this.#button("Accept and install", "acc"), this.#button("Cancel", "acc-no")]]
+    };
+  }
+  /** A plugin's options: what each is set to (never a secret's value), to change one. */
+  async #optionsView(id, head) {
+    const options = await readOptions(this.#deps.cli, id);
+    this.#options = options;
+    this.#plugins = await listPlugins(this.#deps.cli);
+    const index = this.#plugins.findIndex((plugin) => plugin.id === id);
+    const back = index < 0 ? this.#button("Back", "top") : this.#button("Back", "open", index);
+    if (options.options.length === 0) {
+      return { text: `${head}${id} has no options.`, buttons: [[back]] };
+    }
+    const lines = options.options.map((option) => {
+      const value = option.sensitive ? options.configured.has(option.key) ? "\u{1F512} set" : "\u{1F512} not set" : options.configured.has(option.key) ? options.values.get(option.key) ?? "set" : `not set${option.default === void 0 ? "" : ` (default ${option.default})`}`;
+      return `\u2022 ${option.title}${option.required ? " (required)" : ""}: ${value}`;
+    });
+    return {
+      text: `${head}${id}: options
+${lines.join("\n")}
+
+Pick one to set it.`,
+      buttons: [
+        ...options.options.map((option, at) => [
+          this.#button(`${option.sensitive ? "\u{1F512} " : ""}${option.title}`, "opt", at)
+        ]),
+        [back]
+      ]
+    };
+  }
+  /** The option asked for: its prompt, with its choices, default and Skip as buttons. */
+  #optionView(head) {
+    const asking = this.#asking;
+    const option = asking === void 0 ? void 0 : this.#current(asking);
+    if (asking === void 0 || option === void 0) {
+      return { text: `${head}No option is asked for.`, buttons: [[this.#button("Back", "top")]] };
+    }
+    const step2 = asking.walk ? { at: asking.at + 1, of: asking.keys.length } : void 0;
+    const current = !option.sensitive && asking.options.configured.has(option.key) ? asking.options.values.get(option.key) : void 0;
+    const choices = (option.choices ?? []).map(
+      (choice, at) => this.#button(choice, "opt-pick", at)
+    );
+    const rows = [];
+    for (let at = 0; at < choices.length; at += 4) {
+      rows.push(choices.slice(at, at + 4));
+    }
+    const actions = [
+      ...option.default !== void 0 && option.choices === void 0 ? [this.#button(`Default: ${firstLine(option.default).slice(0, 30)}`, "opt-default")] : [],
+      ...!option.required || asking.options.configured.has(option.key) ? [this.#button(asking.walk ? "Skip" : "Keep as it is", "opt-skip")] : []
+    ];
+    return {
+      text: `${head}${asking.options.id}
+${optionPrompt(option, step2)}${current === void 0 ? "" : `
+Now: ${current}`}`,
+      buttons: [
+        ...rows,
+        ...actions.length === 0 ? [] : [actions],
+        [this.#button(asking.walk ? "Stop asking" : "Back", "opt-done")]
+      ]
+    };
+  }
+  /** Back from a marketplace's list of plugins to its page (wherever it is listed now). */
+  #backToMarket(name) {
+    const index = this.#markets.findIndex((market) => market.name === name);
+    return index < 0 ? this.#button("Back", "mkts") : this.#button("Back", "mkt", index);
+  }
+  #failed(error, head = "") {
+    return {
+      text: `${head}\u26A0\uFE0F ${error.message}`,
+      buttons: [[this.#button("Back", "top"), this.#button("Close", "close")]]
     };
   }
   #button(text2, action, index) {
@@ -16828,7 +17819,9 @@ var Conversation = class {
           text2,
           buttons === void 0 ? { removeButtons: true } : { buttons }
         ), "edit"),
-        reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload")
+        reload: /* @__PURE__ */ __name(() => this.#take(reloadPrompt("plugins")), "reload"),
+        now: /* @__PURE__ */ __name(() => deps.now(), "now"),
+        setTimer: /* @__PURE__ */ __name((ms, run3) => deps.setTimer(ms, run3), "setTimer")
       });
     }
     this.#progress = options.progress;
@@ -17099,6 +18092,15 @@ var Conversation = class {
       this.#stop();
       return;
     }
+    if (message.command === void 0 && message.media === void 0 && this.#pluginMenu?.asking === true) {
+      const taken = this.#pluginMenu.takeText(message.text);
+      if (taken === "secret") {
+        this.#redact(message.messageId);
+      }
+      if (taken !== void 0) {
+        return;
+      }
+    }
     const harness = harnessCommand(message);
     if (harness !== void 0) {
       this.#harness(harness);
@@ -17117,6 +18119,24 @@ var Conversation = class {
       return;
     }
     this.#take(prompt);
+  }
+  /**
+   * Deletes the owner's message that held a plugin option's secret, at once;
+   * tells the owner when it couldn't, so they delete it themselves.
+   */
+  #redact(messageId) {
+    const redact = this.#deps.out.redact?.bind(this.#deps.out);
+    void (async () => {
+      const done = messageId !== void 0 && redact !== void 0 && await redact(messageId);
+      if (!done) {
+        this.#enqueue(async () => {
+          await this.#deps.out.send(
+            "\u26A0\uFE0F The message with the secret could not be deleted from the chat: delete it yourself.",
+            { silent: true }
+          );
+        });
+      }
+    })();
   }
   /** A prompt for claude: queued, and written once it is free. */
   #take(prompt) {
@@ -17186,8 +18206,9 @@ var Conversation = class {
       });
       return;
     }
-    if (command.kind === "menu") {
-      void this.#pluginMenu?.open().catch((error) => {
+    if (command.kind === "menu" || command.kind === "search" || command.kind === "install") {
+      const menu = this.#pluginMenu;
+      void (command.kind === "menu" ? menu?.open() : command.kind === "search" ? menu?.search(command.query) : menu?.install(command.name, command.scope))?.catch((error) => {
         this.#deps.log(`the plugin menu failed: ${error.message}`);
       });
       return;
@@ -17196,16 +18217,36 @@ var Conversation = class {
       let text2;
       let offerReload = false;
       try {
-        if (command.kind === "list") {
-          text2 = pluginListText(await listPlugins(cli));
-        } else if (command.kind === "update") {
-          const result = await updatePlugins(cli, command.name);
-          text2 = result.text;
-          offerReload = result.updated;
-        } else {
-          const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
-          text2 = result.text;
-          offerReload = result.changed;
+        switch (command.kind) {
+          case "list":
+            text2 = pluginListText(await listPlugins(cli));
+            break;
+          case "update": {
+            const result = await updatePlugins(cli, command.name);
+            text2 = result.text;
+            offerReload = result.updated;
+            break;
+          }
+          case "marketplaces":
+            text2 = marketplaceListText(await listMarketplaces(cli));
+            break;
+          case "marketplace-add":
+            text2 = await addMarketplace(cli, command.source);
+            break;
+          case "marketplace-remove": {
+            const result = await removeMarketplace(cli, command.name);
+            text2 = result.text;
+            offerReload = result.changed;
+            break;
+          }
+          case "marketplace-update":
+            text2 = await updateMarketplaces(cli, command.name);
+            break;
+          default: {
+            const result = await setPluginEnabled(cli, command.name, command.kind === "enable");
+            text2 = result.text;
+            offerReload = result.changed;
+          }
         }
       } catch (error) {
         text2 = `\u26A0\uFE0F ${error.message}`;
@@ -17214,7 +18255,7 @@ var Conversation = class {
       this.#enqueue(async () => {
         await this.#deps.out.send(
           offerReload ? `${text2}
-The session uses it once its plugins are reloaded.` : text2,
+The session sees the change once its plugins are reloaded.` : text2,
           { silent: true, ...buttons !== void 0 && { buttons } }
         );
       });
@@ -18339,6 +19380,7 @@ var SidecarLink = class {
   #onPress;
   #onSpawn;
   #spawnDefault;
+  #harness;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits;
@@ -18357,6 +19399,7 @@ var SidecarLink = class {
     this.#onPress = options.onPress;
     this.#onSpawn = options.onSpawn;
     this.#spawnDefault = options.spawnDefault;
+    this.#harness = options.harness === true;
   }
   /** Starts what a spawn event asks for and answers the sidecar on the same connection. */
   async #spawn(connection, sessionId, event) {
@@ -18454,7 +19497,8 @@ var SidecarLink = class {
           type: "wrap",
           sessionId,
           name: this.#name,
-          ...this.#spawnDefault !== void 0 && { spawnDefault: this.#spawnDefault }
+          ...this.#spawnDefault !== void 0 && { spawnDefault: this.#spawnDefault },
+          ...this.#harness && { harness: true }
         });
         const place = reply.wrap ?? { chatId: 0 };
         this.#wrapped = { connection, sessionId, place };
@@ -18537,6 +19581,29 @@ var SidecarLink = class {
         this.#deps.log(`sending to the owner failed: ${error.message}`);
         return void 0;
       }
+    }
+  }
+  /**
+   * Deletes one of the owner's messages that held a secret from the chat,
+   * and its text from the sidecar's store; false when that failed.
+   */
+  async redact(messageId) {
+    const wrapped = await this.#ready();
+    if (wrapped === void 0) {
+      return false;
+    }
+    try {
+      await wrapped.connection.request({
+        type: "wrap-redact",
+        sessionId: wrapped.sessionId,
+        messageId
+      });
+      return true;
+    } catch (error) {
+      this.#deps.log(
+        `deleting the owner's message ${messageId} failed: ${error.message}`
+      );
+      return false;
     }
   }
   async edit(messageId, text2, options = {}) {
@@ -18680,8 +19747,69 @@ var SidecarLink = class {
   }
 };
 
-// src/wrapper/processes.ts
+// src/wrapper/plugin-cli.ts
 import { execFile as execFile2 } from "node:child_process";
+var SESSION_MARKERS = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_ENVIRONMENT_KIND",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_WORKER_EPOCH",
+  "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+  "CLAUDE_CODE_BRIDGE_MCP_CARRIER",
+  "CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID",
+  "CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID",
+  "CLAUDE_PID",
+  "CLAUDE_EFFORT"
+];
+function ownerToolEnv(env) {
+  const out = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!SESSION_MARKERS.includes(key) && value !== void 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+__name(ownerToolEnv, "ownerToolEnv");
+function pluginCli(claude, cwd, env, exec = execFile2) {
+  return {
+    run: /* @__PURE__ */ __name((args, input) => new Promise((resolve) => {
+      const child = exec(
+        claude,
+        args,
+        {
+          cwd,
+          env: ownerToolEnv({ ...process.env, ...env }),
+          timeout: 5 * 6e4,
+          // The plugins on offer (`list --available`) run to megabytes.
+          maxBuffer: 32 * 1024 * 1024
+        },
+        (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+          resolve({
+            code,
+            stdout: String(stdout),
+            stderr: error !== null && String(stderr) === "" ? error.message : String(stderr)
+          });
+        }
+      );
+      child.stdin?.on("error", () => {
+      });
+      child.stdin?.end(input ?? "");
+    }), "run")
+  };
+}
+__name(pluginCli, "pluginCli");
+
+// src/wrapper/processes.ts
+import { execFile as execFile3 } from "node:child_process";
 import { readdir, readFile as readFile3 } from "node:fs/promises";
 import { promisify as promisify2 } from "node:util";
 function shellQuote(text2) {
@@ -18850,7 +19978,7 @@ function parsePsList(text2) {
   return out;
 }
 __name(parsePsList, "parsePsList");
-var run2 = promisify2(execFile2);
+var run2 = promisify2(execFile3);
 function systemProcessTable() {
   if (process.platform === "linux") {
     return {
@@ -19997,31 +21125,6 @@ function spawnClaude(request) {
   };
 }
 __name(spawnClaude, "spawnClaude");
-function pluginCli(claude, cwd, env) {
-  return {
-    run: /* @__PURE__ */ __name((args) => new Promise((resolve) => {
-      execFile3(
-        claude,
-        args,
-        {
-          cwd,
-          env: { ...process.env, ...env },
-          timeout: 5 * 6e4,
-          maxBuffer: 4 * 1024 * 1024
-        },
-        (error, stdout, stderr) => {
-          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
-          resolve({
-            code,
-            stdout: String(stdout),
-            stderr: error !== null && String(stderr) === "" ? error.message : String(stderr)
-          });
-        }
-      );
-    }), "run")
-  };
-}
-__name(pluginCli, "pluginCli");
 function claudeProcesses() {
   const table = systemProcessTable();
   return {
@@ -20071,7 +21174,7 @@ function stateFile(cwd, spawned) {
 __name(stateFile, "stateFile");
 function git(dir, args) {
   return new Promise((resolve) => {
-    execFile3(
+    execFile4(
       "git",
       ["-C", dir, ...args],
       { timeout: 3e4 },
@@ -20485,7 +21588,8 @@ function startSession(common, spec) {
         }
       }, "onPress"),
       onSpawn: common.onSpawn,
-      spawnDefault: common.spawnDefault
+      spawnDefault: common.spawnDefault,
+      harness: true
     }
   );
   const talk = new Conversation(
@@ -20715,7 +21819,7 @@ function serviceDeps() {
       }
     }, "listDir"),
     run: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      execFile3(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
+      execFile4(program, args, { timeout: 6e4 }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 127;
         resolve({ code, stdout: String(stdout), stderr: String(stderr || error?.message || "") });
       });

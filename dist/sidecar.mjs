@@ -34232,6 +34232,11 @@ var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
+var WRAPPER_COMMANDS = [
+  { command: "plugin", description: "Plugins and marketplaces (wrapped session)" },
+  { command: "reload_plugins", description: "Reload the session's plugins (wrapped session)" },
+  { command: "reload_skills", description: "Reload the session's skills (wrapped session)" }
+];
 var MAX_SESSION_MESSAGE = 16e3;
 var MIN_SESSION_DEADLINE_MS = 1e3;
 var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
@@ -34552,13 +34557,24 @@ function parseRequestKind(record2) {
       if (spawnDefault !== void 0 && !SPAWN_LIFETIMES.includes(spawnDefault)) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
       }
+      if (record2.harness !== void 0 && typeof record2.harness !== "boolean") {
+        throw new ProtocolError("harness must be a boolean");
+      }
       return {
         id,
         type,
         sessionId,
         name: field(record2, "name", LIMITS.label),
-        ...spawnDefault !== void 0 && { spawnDefault }
+        ...spawnDefault !== void 0 && { spawnDefault },
+        ...record2.harness === true && { harness: true }
       };
+    }
+    case "wrap-redact": {
+      const { messageId } = record2;
+      if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
+        throw new ProtocolError("messageId must be a positive whole number");
+      }
+      return { id, type, sessionId, messageId };
     }
     case "wrap-check": {
       const { notify } = record2;
@@ -52486,6 +52502,8 @@ var SidecarServer = class {
   #leftIdentities = /* @__PURE__ */ new Map();
   /** Sessions run by the headless wrapper: its connection, and the owner's-chat topic it takes. */
   #wrappers = /* @__PURE__ */ new Map();
+  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported. */
+  #reportedWrapperCommands = false;
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   #wrapperDrafts = /* @__PURE__ */ new Map();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
@@ -55473,6 +55491,18 @@ var SidecarServer = class {
     }
     return clashes.sort((a, b) => a.command.localeCompare(b.command));
   }
+  /** Whether a linked wrapper takes the harness commands (the owner's chat's menu lists them). */
+  get wrapperCommandsOffered() {
+    return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
+  }
+  /** Reports a change of {@link wrapperCommandsOffered}. */
+  #checkWrapperCommands() {
+    const offered = this.wrapperCommandsOffered;
+    if (offered !== this.#reportedWrapperCommands) {
+      this.#reportedWrapperCommands = offered;
+      this.#options.onWrapperCommandsChange?.(offered);
+    }
+  }
   /** Reports a change of {@link attachedCommands}: a new session, or new commands. */
   #checkCommands() {
     this.#markRolesHeld();
@@ -55570,6 +55600,7 @@ var SidecarServer = class {
           }
         }
       }
+      this.#checkWrapperCommands();
       if (sessionId !== void 0 && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
         this.#delegations.delete(sessionId);
@@ -56321,8 +56352,10 @@ var SidecarServer = class {
           connection,
           name: wrapName,
           ...threadId !== void 0 && { threadId },
-          ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault }
+          ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault },
+          ...request.harness === true && { harness: true }
         });
+        this.#checkWrapperCommands();
         if (threadId !== void 0) {
           this.#setTopicStatus(threadId, wrapName, "online");
         }
@@ -56339,6 +56372,34 @@ var SidecarServer = class {
             attached: this.#attachments.canSend(sessionId)
           }
         });
+        return;
+      }
+      case "wrap-redact": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === void 0 || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper redacts");
+          return;
+        }
+        const redact = this.#options.redactOwnerMessage;
+        if (redact === void 0) {
+          this.#respond(connection, id, "bad-request", "this sidecar can't redact messages");
+          return;
+        }
+        try {
+          if (!await redact(request.messageId, wrapper.threadId)) {
+            this.#respond(
+              connection,
+              id,
+              "bad-request",
+              "not one of the owner's messages in this session's chat"
+            );
+            return;
+          }
+        } catch (error2) {
+          this.#respond(connection, id, "send-failed", error2.message);
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "wrap-check": {
@@ -65034,6 +65095,19 @@ var MessageStore = class _MessageStore {
       update.run(at, row);
     }
   }
+  /**
+   * Blanks the text of a person's message and marks it deleted: it held a
+   * secret (a plugin option's value the wrapper took, `wrap-redact`), and no
+   * history may show it. Only a message `senderId` sent in that chat and
+   * thread (none: outside any topic); false when there is none.
+   */
+  eraseText(chatId, messageId, senderId, threadId, at = Date.now()) {
+    const result = this.#db.prepare(
+      `UPDATE messages SET text = NULL, deleted_at = COALESCE(deleted_at, ?)
+         WHERE chat_id = ? AND message_id = ? AND sender_id = ? AND thread_id IS ? AND action != 'sent'`
+    ).run(at, chatId, messageId, senderId, threadId ?? null);
+    return Number(result.changes) > 0;
+  }
   /** Records a press of a callback button. */
   recordPress(button, user, allowed, at = Date.now(), refused) {
     this.#db.prepare(
@@ -68138,7 +68212,7 @@ function nameOf2(user) {
   return name === void 0 || name === "" ? {} : { name };
 }
 __name(nameOf2, "nameOf");
-async function publishMenus(telegram, bot, commands, log2) {
+async function publishMenus(telegram, bot, commands, log2, wrapperCommands = false) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
   const configured = /* @__PURE__ */ __name((inGroups) => sorted.map(([command, { description, ephemeral }]) => ({
     command,
@@ -68152,6 +68226,9 @@ async function publishMenus(telegram, bot, commands, log2) {
     ...inGroups && { ephemeral: true }
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
+  const harness = wrapperCommands ? WRAPPER_COMMANDS.filter(
+    ({ command }) => !commands.has(command) && !Object.hasOwn(BOT_COMMANDS, command)
+  ).map(({ command, description }) => ({ command, description })) : [];
   const menus = [
     {
       commands: [...configured(false), ...toMenu(forEveryone, false)],
@@ -68164,7 +68241,7 @@ async function publishMenus(telegram, bot, commands, log2) {
     // No owner yet in setup mode, so no owner's menu either.
     ...bot.setupMode ? [] : [
       {
-        commands: [...configured(false), ...toMenu(entries, false)],
+        commands: [...configured(false), ...toMenu(entries, false), ...harness],
         scope: { type: "chat", chat_id: bot.ownerId }
       }
     ]
@@ -68357,8 +68434,9 @@ async function startSidecar(deps) {
     extensions.telegramCommands()
   ), "commands");
   let menus = Promise.resolve();
+  let wrapperCommands = false;
   const updateMenus = /* @__PURE__ */ __name(() => {
-    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2));
+    menus = menus.then(() => publishMenus(telegram, bot, commands(), log2, wrapperCommands));
   }, "updateMenus");
   let recentForward;
   const transcription = new Transcription(bot.transcribe, log2, deps.transcriptionInstall);
@@ -72212,6 +72290,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       log2(`menu: ${Object.keys(project2).length} command(s) from the attached session's project`);
       updateMenus();
     }, "onCommandsChange"),
+    redactOwnerMessage: /* @__PURE__ */ __name(async (messageId, threadId) => {
+      if (!store.eraseText(bot.ownerId, messageId, bot.ownerId, threadId)) {
+        return false;
+      }
+      await telegram.callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId });
+      log2(`deleted the owner's message ${messageId}: it held a secret for the wrapper`);
+      return true;
+    }, "redactOwnerMessage"),
+    onWrapperCommandsChange: /* @__PURE__ */ __name((offered) => {
+      log2(
+        `menu: the wrapper's harness commands ${offered ? "added to" : "removed from"} the owner's`
+      );
+      wrapperCommands = offered;
+      updateMenus();
+    }, "onWrapperCommandsChange"),
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
     idleTimeoutMs: deps.idleTimeoutMs,
     onIdle: deps.onIdle,
