@@ -260,10 +260,10 @@ export class AppCreator {
   /** Whether a mode can work here: undefined, or why not. */
   modeProblem(mode: AppMode): string | undefined {
     if (mode === "exposed" && this.#deps.publicUrl === undefined) {
-      return "needs the bot's listener with a public URL (webhooks: and apps.public-url)";
+      return "the bot has no public URL (webhooks: in config.yaml and apps.public-url)";
     }
     if (mode === "local" && this.modeFor(undefined) === "manual") {
-      return "no browser runs on the bot's machine";
+      return "the bot runs where no browser can open (no display)";
     }
     return undefined;
   }

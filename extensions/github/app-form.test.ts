@@ -180,7 +180,7 @@ describe("the /github_app form", () => {
     expect(html).toContain("📚 <b>Repositories</b>: <code>zmij/one</code>, <code>zmij/two</code>");
     expect(html).toContain("🔔 <b>Webhook</b>: on");
     expect(html).not.toContain("Sign-in apps");
-    expect(html).toContain("🛠 <b>Mode</b>: exposed");
+    expect(html).toContain("🛠 <b>How to create</b>: through the bot");
     expect(t.buttons().map((b) => b.text)).toEqual([
       "📛 Name",
       "👤 Owner",
@@ -188,7 +188,7 @@ describe("the /github_app form", () => {
       "📦 For",
       "📚 Repositories",
       "🔔 Webhook",
-      "🛠 Mode",
+      "🛠 How to create",
       "🐙 Create on GitHub",
       "✖️ Cancel",
     ]);
@@ -209,11 +209,16 @@ describe("the /github_app form", () => {
     const t = setup({ publicUrl: false });
     await t.open();
     expect(t.last().html).toContain("🔔 <b>Webhook</b>: off");
-    expect(t.last().html).toContain("🛠 <b>Mode</b>: local");
+    expect(t.last().html).toContain("🛠 <b>How to create</b>: in a browser on the bot's machine");
     expect(t.last().html).toContain("signed in as the account that will own the App (your own)");
     expect(await t.press("🔒 🔔 Webhook")).toMatch(/no public URL/);
-    await t.press("🛠 Mode");
-    expect(await t.press("🔒 exposed")).toMatch(/needs a public URL/);
+    await t.press("🛠 How to create");
+    // Each way is explained, and why one is locked is in the text, not only on a press.
+    expect(t.last().html).toContain("<b>through the bot</b>");
+    expect(t.last().html).toContain("🔒 <i>Not here: needs a public URL.</i>");
+    expect(await t.press("🔒 Through the bot")).toMatch(
+      /through the bot: not here, needs a public URL/,
+    );
   });
 
   it("checks a typed name: the form's limits, the config, GitHub, and couldn't check", async () => {
