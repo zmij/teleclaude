@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1:1 · one bot, one session — teleclaude</title>
+<meta name="description" content="The smallest teleclaude setup: one Telegram bot, one Claude Code session. Drive a long refactor from your phone, keep an agent running as a service, run your own little ops desk.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/solo.html">
+<meta property="og:title" content="One bot. One session. No terminal in sight. — teleclaude">
+<meta property="og:description" content="The smallest setup that works. Most people can stop here.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">1:1 · one bot, one session</p>
+  <h1 class="act-h">One bot. One session.<br><em>No terminal in sight.</em></h1>
+  <p class="act-lede">The smallest setup that works. Most people can stop here.</p>
+  <p class="shape-q">I have one agent. Why would I want it in a chat?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 200" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">One bot in front of one session</title>
+        <text x="10" y="24" class="lbl">bot</text>
+        <text x="350" y="24" class="lbl">session</text>
+        <path class="wire" d="M200 110 H350"/>
+        <g class="node hot"><rect x="10" y="85" width="190" height="50" rx="25"/><text x="105" y="116">@my_bot</text></g>
+        <g class="node"><rect x="350" y="85" width="200" height="50" rx="10"/><text x="450" y="106">api</text><text x="450" y="125" class="s">your project</text></g>
+      </svg>
+      <figcaption>Your private chat with the bot reaches one session, and the session answers there.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: a private chat with a service-backed session">
+        <div class="phone-bar"><span class="dot"></span>@my_bot <span class="sub">· teleclaude run · illustration</span></div>
+        <ol class="chat" data-chat="solo-chat"></ol>
+        <script type="application/json" id="solo-chat">
+[
+  { "from": "me", "text": "Still on the migration?" },
+  { "from": "bot", "who": "api", "kind": "draft", "text": "Batch 3 of 5. Two tests broke on the date parser, fixing them now" },
+  { "from": "bot", "who": "api", "kind": "ask", "text": "Allow `pnpm test`?", "buttons": ["Allow", "Deny"] },
+  { "from": "bot", "kind": "sys", "text": "✅ Allowed." },
+  { "from": "me", "kind": "voice", "len": "0:07", "text": "when it's green, open the PR and stop for today" },
+  { "from": "bot", "who": "api", "text": "Green. PR is up. Stopping here." }
+]
+        </script>
+      </div>
+      <p class="chat-note">An illustration of the service-backed setup, under
+        <code>teleclaude run</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> What it's for</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>You left the desk; the session didn't</h3>
+      <p>A long refactor is halfway done and you have a train to catch. Type
+        <code>/teleclaude connect</code>, leave the machine awake, and go. The session goes on answering
+        in Telegram. Turn on the permission relay and its prompts come too, as Allow and Deny buttons
+        that only count your press.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/permission-relay.md">Permission prompts</a></span>
+    </li>
+    <li>
+      <h3>An agent that's always there</h3>
+      <p><code>teleclaude run</code> keeps Claude Code running headless as a service. Your private chat
+        with the bot is its terminal: its answers stream as drafts with a Stop button, and a restart
+        picks the conversation up where it was.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md">Running as a service</a></span>
+    </li>
+    <li>
+      <h3>Your own little ops desk</h3>
+      <p>The same bot answers bot commands with your own programs and publishes Mini Apps: a board of
+        open PRs, a form, a dashboard. GitHub events land in the chat. Voice notes can be transcribed
+        on your machine, if you turn it on.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md">Mini Apps</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/transcription.md">Transcription</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li>An interactive session ends with its terminal. Only the service-backed one stays.</li>
+    <li>One session means one context: unrelated projects in one session will mix.</li>
+    <li>It's your bot. Other people get a fixed answer unless you let them in.</li>
+    <li>Your machine has to be on. A chat app doesn't change that.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code>claude plugin marketplace add zmij/teleclaude
+claude plugin install teleclaude@teleclaude
+
+<span class="c"># ~/.config/teleclaude/config.yaml: the bot's token and your Telegram id</span>
+telegram:
+  my_bot:
+    api-key: "123456789:AA…"   <span class="c"># from @BotFather</span>
+    owner-id: 123456789
+
+<span class="c"># in the session</span>
+/teleclaude connect</code></pre>
+    <p>Or run it as a service with <code>teleclaude run --bot my_bot</code> in the project folder.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md">Configuration</a></p>
+  </details>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Shapes">
+    <a class="back" href="./#shapes">← back to the story</a>
+    <a href="team.html">1:N · one bot, several sessions →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

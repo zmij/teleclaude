@@ -284,3 +284,45 @@ a.tag:hover { text-decoration: none; border-color: var(--acc2); }
 .coda p { margin: 0 auto; max-width: 30ch; font-size: clamp(1.5rem, 4.2vw, 2.6rem); line-height: 1.25; font-weight: 500; letter-spacing: -.01em; color: #d9e0da; }
 .coda em { display: block; margin-top: .4em; font-style: normal; color: var(--mute); }
 .timeline + .diagram { margin-top: 2.2rem; }
+
+/* shapes: the cards on the story page and the four shape pages */
+.node circle { fill: #0f1d15; stroke: var(--acc); stroke-width: 1.2; }
+.node.bot rect { stroke: var(--acc); fill: #0f1d15; }
+.shapes-grid { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; }
+@media (min-width: 640px) { .shapes-grid { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 960px) { .shapes-grid { grid-template-columns: repeat(4, 1fr); } }
+.shapes-grid a { display: flex; flex-direction: column; gap: .5rem; height: 100%; border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem 1.3rem; background: var(--panel); color: var(--ink); }
+.shapes-grid a:hover { border-color: var(--acc); text-decoration: none; }
+.shapes-grid svg { width: 100%; max-width: 220px; height: auto; display: block; margin-bottom: .3rem; }
+.shapes-grid .act-k { margin: 0; font-size: .75rem; letter-spacing: .1em; }
+.shapes-grid .d { color: #b8c2bb; font-size: .93rem; flex: 1; }
+.shapes-grid .go { font-family: var(--mono); font-size: .82rem; color: var(--acc); }
+.shape-hero { border-top: 0; padding-top: 3rem; }
+h1.act-h { font-size: clamp(2rem, 5.4vw, 3.4rem); }
+.shape-q { font-family: var(--mono); font-size: .88rem; color: var(--acc2); margin: -1rem 0 2.5rem; }
+.shape-fig { margin: 0; }
+.shape-fig svg { min-width: 0 !important; }
+.chat-note { color: var(--mute); font-size: .9rem; margin: 1rem 0 0; max-width: 380px; justify-self: center; }
+.shape-chat { display: grid; justify-items: center; }
+.cases { margin-bottom: 0; }
+@media (min-width: 960px) { .grid.cases.two { grid-template-columns: 1fr 1fr; } }
+.cases h3 { margin-bottom: .6rem; }
+.cases .refs { display: block; margin-top: .9rem; font-family: var(--mono); font-size: .8rem; }
+.cases .refs a + a::before { content: "· "; color: var(--mute); }
+.aside { color: var(--mute); font-size: .92rem; margin: 1.5rem 0 0; }
+.setup { padding: 2.5rem 0; }
+.pager-s { padding: 2.5rem 0; }
+.setup pre { margin: 0 0 1.3rem; }
+.pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: .75rem; font-family: var(--mono); font-size: .85rem; }
+.pager a { white-space: nowrap; }
+.pager .back { margin: 0 auto; }
+.pager .back:first-child, .pager .back:last-child { margin: 0; }
+@media (max-width: 760px) { .pager { flex-wrap: wrap; justify-content: center; } .pager .back { order: 3; margin: 0; } }
+.pager a { border: 1px solid var(--line); border-radius: 99px; padding: .45rem 1rem; }
+.pager a:hover { border-color: var(--acc); text-decoration: none; }
+.pager .back { color: var(--mute); }
+.closing { font-size: clamp(1.1rem, 2.4vw, 1.35rem); line-height: 1.45; max-width: 44rem; margin: 2.5rem 0 0; color: #d9e0da; }
+.shape-fig .node text { font-size: 18px; }
+.shape-fig .node text.s { font-size: 15px; }
+.shape-fig .lbl { font-size: 14px; }
+.chat .me > b { display: block; font-family: var(--mono); font-size: .75rem; color: #9fd3b5; font-weight: 500; }

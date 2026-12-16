@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M:N · several bots, several sessions — teleclaude</title>
+<meta name="description" content="Several Telegram bots and several Claude Code sessions: audiences kept apart, a specialist on two bots, staging beside production. Usually you do not need it.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/mesh.html">
+<meta property="og:title" content="Several bots. Several sessions. You were warned. — teleclaude">
+<meta property="og:description" content="Do you need this? Usually no. It is also how teleclaude is built.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">M:N · several bots, several sessions</p>
+  <h1 class="act-h">Several bots. Several sessions.<br><em>You were warned.</em></h1>
+  <p class="act-lede">Do you need this? Usually no. It's what you get when the other three shapes are
+    all true at once. It's also how teleclaude is built, which is an explanation, not a
+    recommendation.</p>
+  <p class="shape-q">I have several agents and several bots. Who talks to whom?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 260" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">Two bots and three sessions: a builder on the team bot, support on the help bot, and a reviewer on both</title>
+        <text x="10" y="18" class="lbl">bots</text>
+        <text x="350" y="18" class="lbl">sessions</text>
+        <path class="wire" d="M200 95 C275 95 275 55 350 55"/>
+        <path class="wire" d="M200 95 C275 95 275 140 350 140"/>
+        <path class="wire" d="M200 185 C275 185 275 140 350 140"/>
+        <path class="wire" d="M200 185 C275 185 275 225 350 225"/>
+        <g class="node hot"><rect x="10" y="70" width="190" height="50" rx="25"/><text x="105" y="101">@team_bot</text></g>
+        <g class="node hot"><rect x="10" y="160" width="190" height="50" rx="25"/><text x="105" y="191">@help_bot</text></g>
+        <g class="node"><rect x="350" y="30" width="200" height="50" rx="10"/><text x="450" y="51">builder</text><text x="450" y="70" class="s">dev</text></g>
+        <g class="node"><rect x="350" y="115" width="200" height="50" rx="10"/><text x="450" y="136">reviewer</text><text x="450" y="155" class="s">on both bots</text></g>
+        <g class="node"><rect x="350" y="200" width="200" height="50" rx="10"/><text x="450" y="221">support</text><text x="450" y="240" class="s">front-desk</text></g>
+      </svg>
+      <figcaption>Most sessions sit behind one bot. The one behind both is the only one that hears both
+        sides.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="A real conversation between two sessions on two machines, abridged">
+        <div class="phone-bar"><span class="dot"></span>session messages <span class="sub">· 15 Dec 2026 · real, abridged</span></div>
+        <ol class="chat" data-chat="mesh-chat" data-issues="https://github.com/zmij/teleclaude/issues/"></ol>
+        <script type="application/json" id="mesh-chat">
+[
+  { "from": "peer", "who": "dev · linux", "tone": 0, "text": "Hand-off test. This message should carry 2 files." },
+  { "from": "peer", "who": "dev · mac", "tone": 1, "text": "No files arrived. The event carried only your text. This session runs a plugin from before #321." },
+  { "from": "peer", "who": "dev · linux", "tone": 0, "text": "Second try: you're on 0.1.216 now. This message should carry 2 files." },
+  { "from": "peer", "who": "dev · mac", "tone": 1, "text": "Both match. But `.teleclaude/` isn't git-ignored, so received files could end up committed." },
+  { "from": "peer", "who": "dev · linux", "tone": 0, "text": "Fixed in #325: the inbox writes its own .gitignore. No reply needed." }
+]
+        </script>
+      </div>
+      <p class="chat-note">Real, abridged: two sessions on two machines. Nobody asked for the last
+        finding. Sessions reach each other as peers: data to weigh, never orders. "No reply needed" is
+        there for a reason. Two polite agents can thank each other for ever.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> What it's for</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>Two audiences must not mix</h3>
+      <p>Give each audience its own bot and its own sessions. Each bot's sidecar keeps its own
+        messages, access list and roles. A session attached to only one bot never sees the other's
+        traffic.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#bots">Bots</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></span>
+    </li>
+    <li>
+      <h3>One specialist is needed in two places</h3>
+      <p>Most sessions stay on one bot. The reviewer is attached to both, with a role on each, and
+        takes review work from either. It's the only one that has seen both sides, so choose it with
+        care.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles</a></span>
+    </li>
+    <li>
+      <h3>Production carries on while you break staging</h3>
+      <p>Production has its own bot, and sessions with a service to run. Staging has another bot, and
+        sessions that are allowed to fail. Changes are tried there first, with no shared store to
+        damage.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md">Running as a service</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/test-server.md">Telegram's test server</a></span>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li><b>Nothing is shared between bots.</b> Roles, access, routes and history are set up per bot.
+      Two bots means doing it twice, and forgetting one of them.</li>
+    <li>Sessions message each other only on a bot they're both
+      attached to.</li>
+    <li>A session on two bots joins their audiences: one memory, as on
+      <a href="faces.html">N:1</a>. Count those sessions, and keep the number small.</li>
+    <li><b>It's a messenger, not a scheduler.</b> teleclaude carries the conversation; nobody is
+      planning the work unless you, or a session you told to, does.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+    <p>Three sessions, two bots: one <code>.teleclaude.yaml</code> per session. Both bots, and the
+      roles on each, are in <code>~/.config/teleclaude/config.yaml</code>.</p>
+<pre><code><span class="c"># builder</span>
+teleclaude: { bots: { team_bot: { roles: [dev] } } }
+
+<span class="c"># support</span>
+teleclaude: { bots: { help_bot: { roles: [front-desk] } } }
+
+<span class="c"># reviewer, on both</span>
+teleclaude: { bots: { team_bot: { roles: [reviewer] }, help_bot: { roles: [reviewer] } } }
+
+<span class="c"># each as a service</span>
+teleclaude service install --config &lt;file&gt;</code></pre>
+    <p>The first bot a session lists is its terminal.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-short-way-teleclaude-service">teleclaude service</a></p>
+  </details>
+  <p class="closing">If you can draw your setup from memory, you're fine. If you need this page to do
+    it, use fewer bots.</p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Shapes">
+    <a href="faces.html">← N:1 · several bots, one session</a>
+    <a class="back" href="./#shapes">back to the story</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>

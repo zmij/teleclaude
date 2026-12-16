@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N:1 · several bots, one session — teleclaude</title>
+<meta name="description" content="One Claude Code session behind several Telegram bots: different names, different audiences, the same memory. What it is for, and where it stops.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/faces.html">
+<meta property="og:title" content="Several bots. One session. It has met all of them. — teleclaude">
+<meta property="og:description" content="Different names, different audiences, the same memory.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TeleClaude — Yet Another Communication Framework. Connecting things that were never meant to talk to each other. A retro poster of two people in sunglasses by a car, a laptop showing a Telegram logo linked to a Claude logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act1">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">N:1 · several bots, one session</p>
+  <h1 class="act-h">Several bots. One session.<br><em>It has met all of them.</em></h1>
+  <p class="act-lede">Different names, different audiences, the same memory. Useful when one agent
+    does the work but shouldn't look the same to everybody.</p>
+  <p class="shape-q">I have one agent and two audiences. Do I need two agents?</p>
+  <div class="split">
+    <figure class="diagram shape-fig">
+      <svg viewBox="0 0 560 260" role="img" aria-labelledby="shape-t">
+        <title id="shape-t">Two bots in front of one session: a dev bot and a help bot, each with its own role</title>
+        <text x="10" y="24" class="lbl">bots</text>
+        <text x="350" y="24" class="lbl">session</text>
+        <path class="wire" d="M200 95 C275 95 275 140 350 140"/>
+        <path class="wire" d="M200 185 C275 185 275 140 350 140"/>
+        <g class="node hot"><rect x="10" y="70" width="190" height="50" rx="25"/><text x="105" y="91">@my_dev_bot</text><text x="105" y="110" class="s">role: dev</text></g>
+        <g class="node hot"><rect x="10" y="160" width="190" height="50" rx="25"/><text x="105" y="181">@acme_help_bot</text><text x="105" y="200" class="s">role: support</text></g>
+        <g class="node"><rect x="350" y="115" width="200" height="50" rx="10"/><text x="450" y="136">api</text><text x="450" y="155" class="s">one memory</text></g>
+      </svg>
+      <figcaption>Each bot has its own config, sidecar, store and access list. Behind both is the same
+        session.</figcaption>
+    </figure>
+    <div class="shape-chat">
+      <div class="phone small" aria-label="Illustration: one session answering through two bots">
+        <div class="phone-bar"><span class="dot"></span>two bots <span class="sub">· one session · illustration</span></div>
+        <ol class="chat" data-chat="faces-chat"></ol>
+        <script type="application/json" id="faces-chat">
+[
+  { "from": "me", "who": "you", "via": "@my_dev_bot", "text": "Is the export fix in?" },
+  { "from": "bot", "who": "api", "via": "@my_dev_bot", "text": "Merged this morning, released at noon. `pnpm test` is green." },
+  { "from": "peer", "who": "Sam", "via": "@acme_help_bot", "tone": 1, "text": "CSV export gives me an empty file?" },
+  { "from": "bot", "who": "api", "via": "@acme_help_bot", "text": "That was a bug, and it's fixed in today's release. Please update and try again." }
+]
+        </script>
+      </div>
+      <p class="chat-note">Same session, two bots. It knew the answer because it wrote the fix. That is
+        the point, and also the warning.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">→</span> What it's for</h2>
+  <ul class="grid cases">
+    <li>
+      <h3>People ask the agent that does the work</h3>
+      <p>Your own bot is where you give orders. A second bot is where other people ask questions.
+        Both reach the session that knows the code. Each bot has its own access list, and strangers
+        get nowhere by default.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/messages.md#granting-access">Granting access</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Securing your bot</a></span>
+    </li>
+    <li>
+      <h3>It needs different manners in different rooms</h3>
+      <p>Instructions belong to a bot and its roles, so the same session can be terse with you and
+        patient with everyone else. Work that arrives through a role says which one, so the session
+        knows which instructions apply.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Roles in the config</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#roles">Roles in routing</a></span>
+    </li>
+    <li>
+      <h3>You want to change the bot without breaking the bot</h3>
+      <p>Attach the session to a test bot as well and try the new commands, routes or welcome message
+        there. Each bot has its own config, sidecar and store, so the real one keeps running. The
+        session behind both is still the real one, with its real tools.</p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/test-server.md">Telegram's test server</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#bots">Bots</a></span>
+    </li>
+  </ul>
+  <p class="aside">Three bots on one session once held a planning meeting. <a href="./#act3">Act iii</a></p>
+</section>
+
+<section>
+  <h2><span class="num">!!</span> Where it stops</h2>
+  <ul class="facts">
+    <li><b>One session is one memory.</b> What it hears through one bot, it still knows on the
+      others. Access rules decide who may talk to it, not what it remembers. If two audiences must
+      not mix, give them two sessions.</li>
+    <li><b>Tool rules add up.</b> A role's allow and deny rules count on every bot the session is
+      attached to, and a deny wins. You can't give it stricter tools on the public bot only.</li>
+    <li><b>One terminal.</b> Under the wrapper, only the session's own bot shows its turns, drafts
+      and permission prompts. On the others it answers like any attached session. More terminals
+      are <a class="tag" href="https://github.com/zmij/teleclaude/issues/287">planned</a>.</li>
+    <li><b>One queue.</b> It's still one agent: while it works for one audience, the others wait.</li>
+  </ul>
+</section>
+
+<section class="setup">
+  <details>
+    <summary>Set it up</summary>
+<pre><code><span class="c"># .teleclaude.yaml in the project folder; the first bot is the terminal</span>
+teleclaude:
+  bots:
+    my_dev_bot: { roles: [dev] }
+    acme_help_bot: { roles: [support] }
+
+<span class="c"># then</span>
+teleclaude run</code></pre>
+    <p>Both bots must be in <code>~/.config/teleclaude/config.yaml</code>, and each role defined on
+      its own bot. In an interactive session, <code>/teleclaude connect my_dev_bot</code>, then
+      <code>/teleclaude connect acme_help_bot</code>.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/running-as-a-service.md#the-wrapper-config">The wrapper config</a></p>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml</span>
+telegram:
+  my_dev_bot:
+    api-key: "123456789:AA…"
+    owner-id: 123456789
+    roles:
+      dev: { dispatch: one-active }
+  acme_help_bot:
+    api-key: "987654321:AA…"
+    owner-id: 123456789
+    instructions: Be patient. Answer questions about the product; change nothing.
+    roles:
+      support: { dispatch: one-active }</code></pre>
+  </details>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Shapes">
+    <a href="team.html">← 1:N · one bot, several sessions</a>
+    <a class="back" href="./#shapes">back to the story</a>
+    <a href="mesh.html">M:N · several bots, several sessions →</a>
+  </nav>
+</section>
+</main>
+
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./chat.js"></script>
+<script src="./version.js"></script>
+</body>
+</html>
