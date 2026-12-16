@@ -88,7 +88,7 @@ export function nextPlan(plans: readonly string[], current: string): string | un
   return undefined;
 }
 
-/** What `/plan` shows: the plan the session is on, the one it switches to, and its list. */
+/** What `/plans` shows: the plan the session is on, the one it switches to, and its list. */
 export function planText(plans: readonly string[], current: string, switching?: string): string {
   const head =
     switching === undefined || switching === current
@@ -100,7 +100,7 @@ export function planText(plans: readonly string[], current: string, switching?: 
     : `${head} This session's plans: ${plans.join(", ")}.`;
 }
 
-/** The buttons under `/plan`: one per other plan of the session's. */
+/** The buttons under `/plans`: one per other plan of the session's. */
 export function planButtons(
   plans: readonly string[],
   current: string,

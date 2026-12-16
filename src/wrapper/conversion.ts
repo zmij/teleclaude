@@ -104,7 +104,7 @@ export interface ConversionDeps {
 }
 
 /**
- * A session's custody plans as the conversation switches among them: the owner's `/plan`, and
+ * A session's custody plans as the conversation switches among them: the owner's `/plans`, and
  * the switch a usage-limit pause offers. A switch restarts claude (`--resume`d, on the other
  * plan's credentials) at a turn boundary.
  */
@@ -1144,7 +1144,7 @@ export class Conversation {
     if (plan !== null) {
       const name = plan[2] ?? "";
       if (plan[1] === undefined) {
-        // One of /plan's buttons.
+        // One of /plans's buttons.
         void this.#requestSwitch(name);
         return;
       }
@@ -1216,7 +1216,7 @@ export class Conversation {
       this.#stop();
       return;
     }
-    if (message.command?.name === "plan" && this.#deps.plans !== undefined) {
+    if (message.command?.name === "plans" && this.#deps.plans !== undefined) {
       // The wrapper's own command, only for a session on custody plans: never claude's.
       const args = message.command.args.trim().split(/\s+/).filter(Boolean);
       if (args.length === 0) {
@@ -1224,7 +1224,7 @@ export class Conversation {
       } else if (args.length === 1 && args[0] !== undefined) {
         void this.#requestSwitch(args[0]);
       } else {
-        this.#notify("/plan shows the session's plans; /plan <name> switches to one of them.");
+        this.#notify("/plans shows the session's plans; /plans <name> switches to one of them.");
       }
       return;
     }
@@ -1955,7 +1955,7 @@ export class Conversation {
     return true;
   }
 
-  /** `/plan`: the plan the session is on, and a button per other plan of its list. */
+  /** `/plans`: the plan the session is on, and a button per other plan of its list. */
   #showPlans(): void {
     const plans = this.#deps.plans;
     if (plans === undefined) {
@@ -1974,7 +1974,7 @@ export class Conversation {
   }
 
   /**
-   * The owner picked `plan` for the session (`/plan`, a button; `ranOut`: the plan a usage
+   * The owner picked `plan` for the session (`/plans`, a button; `ranOut`: the plan a usage
    * limit stopped, from the pause's button): claude starts again on it at the next turn
    * boundary, at once when none runs. A pause ends, going on there. Only the session's own
    * plans, and only one the custodian can serve now. `follow`: the switch another session's

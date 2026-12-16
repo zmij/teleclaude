@@ -2279,7 +2279,7 @@ describe("Conversation on custody plans: switching", () => {
     conversation.onOutput(apiFailure("rate_limit"));
     conversation.onOutput(result());
   };
-  const plan = (args = "") => owner(`/plan ${args}`.trim(), { command: { name: "plan", args } });
+  const plan = (args = "") => owner(`/plans ${args}`.trim(), { command: { name: "plans", args } });
   const flush = async (conversation: Conversation) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await conversation.settled();
@@ -2357,7 +2357,7 @@ describe("Conversation on custody plans: switching", () => {
     expect(out.sent[0]?.buttons).toEqual(pauseButtons(1));
   });
 
-  it("/plan shows the plan and a button per other one", async () => {
+  it("/plans shows the plan and a button per other one", async () => {
     const { out, stdin, conversation } = onPlans(["sfp", "max2", "pro"], "max2");
     await conversation.onOwnerMessage(plan());
     await conversation.settled();
@@ -2386,7 +2386,7 @@ describe("Conversation on custody plans: switching", () => {
     expect(stdin.at(-1)).toBe(userLine("next"));
   });
 
-  it("switches at once between turns, by /plan's button too", async () => {
+  it("switches at once between turns, by /plans' button too", async () => {
     const { out, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
     conversation.onButtonPress(press(1, "plan:max2"));
     await flush(conversation);
@@ -2451,9 +2451,21 @@ describe("Conversation on custody plans: switching", () => {
     expect(stdin.at(-1)).toBe(userLine(PLAN_CONTINUE_PROMPT));
   });
 
-  it("leaves /plan to claude in a session without custody plans", async () => {
+  it("leaves /plans to claude in a session without custody plans", async () => {
     const { stdin, conversation } = setup("none");
     await conversation.onOwnerMessage(plan());
-    expect(stdin).toEqual([userLine("/plan")]);
+    expect(stdin).toEqual([userLine("/plans")]);
+  });
+
+  it("leaves Claude Code's own /plan (plan mode) to claude in a session on plans", async () => {
+    const { out, stdin, plans, conversation } = onPlans(["sfp", "max2"], "sfp");
+    await conversation.onOwnerMessage(
+      owner("/plan max2", { command: { name: "plan", args: "max2" } }),
+    );
+    await flush(conversation);
+    expect(stdin).toEqual([userLine("/plan max2")]);
+    expect(plans.chosen).toBe("sfp");
+    expect(plans.relaunches).toBe(0);
+    expect(out.sent).toHaveLength(0);
   });
 });

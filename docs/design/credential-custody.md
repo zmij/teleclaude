@@ -320,9 +320,9 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
      custodian for the plan chosen by then (a back-off waiting on missing credentials is cut
      short). The owner's messages meanwhile wait for the new process. `claude` gets the plan's
      name in `TELECLAUDE_PLAN`.
-   - **Any session, any time:** `/plan` in the session's topic (the wrapper's command, only in a
+   - **Any session, any time:** `/plans` in the session's topic (the wrapper's command, only in a
      session on plans; elsewhere it goes to the session) shows the plan and a button per other plan
-     of the session's list; `/plan <name>` or a button switches. Only plans in the session's own
+     of the session's list; `/plans <name>` or a button switches. Only plans in the session's own
      list, and only one the custodian lists as ready (its `plans` answer, no secret); otherwise the
      owner is told why and the session stays.
    - **A plan runs out:** the usage-limit pause names the plan and offers 🔀 Switch to the next
@@ -393,8 +393,8 @@ The owner's answers:
   switches the sessions of the wrapper whose notice the owner pressed). A small way: the custodian
   records "plan X ran out, the owner chose Y" with a time, and each wrapper asks for it at its own
   sessions' next pause on X (or polls while one is paused).
-- `/plan` in the chat's command menu: the menu is the sidecar's, one list for every wrapped
-  session, and `/plan` means something only in sessions on plans.
+- `/plans` in the chat's command menu: the menu is the sidecar's, one list for every wrapped
+  session, and `/plans` means something only in sessions on plans.
 - Logins through the sidecar (callback, paste page).
 - Codex sign-in through Telegram.
 - API-key plans.
@@ -419,8 +419,8 @@ The owner's answers:
    `~/.claude`.
 7. A switch prompt names the plan that ran out; one press switches all its sessions (step 3: those
    of the same wrapper).
-8. The owner picks a session's plan from its topic (`/plan`, built in step 3) and sees plans in
-   `/plans`.
+8. The owner sees and picks a session's plan from its topic with `/plans` (built in step 3; not
+   `/plan`, which is Claude Code's plan mode and still goes to the session).
 9. The custodian's Telegram traffic (commands, prompts, replies) goes through the sidecar like any
    client's; the owner's reply with a code is deleted at once.
 10. The wrapper passes each turn's `rate_limit_event` reading to the custodian; a plan's next poll

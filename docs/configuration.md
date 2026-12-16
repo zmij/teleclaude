@@ -808,9 +808,10 @@ why, and the session stays). The choice is kept in the session's wrapper state f
 the list; `custody.yaml` and the wrapper config aren't touched. A session not yet switched runs on the first plan of its
 list.
 
-- **`/plan`** in the session's topic (or your private chat with the bot) shows the plan it is on
-  and its list, with a button per other plan; **`/plan <name>`** switches to one. They are the
-  wrapper's commands, only in sessions on plans: in others `/plan` goes to the session as before.
+- **`/plans`** in the session's topic (or your private chat with the bot) shows the plan it is on
+  and its list, with a button per other plan; **`/plans <name>`** switches to one. They are the
+  wrapper's commands, only in sessions on plans: in others `/plans` goes to the session as before.
+  `/plan` is Claude Code's own (plan mode) and always goes to the session.
 - **When a plan runs out**, the "⏸ Paused … (usage limit on plan sfp)" notice has a
   🔀 Switch to _next_ button beside Resume now and Cancel: the next plan of the session's list after
   the one that ran out (going round to the start). Your press switches the session, and every other
