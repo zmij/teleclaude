@@ -6,10 +6,16 @@
  * connection. The connection is made again when it drops.
  */
 import { type Reply, SidecarError } from "../shared/client.js";
-import type { RequestBody, SessionEvent, WrapResult } from "../shared/protocol.js";
+import {
+  MAX_WRAP_COMMANDS,
+  type RequestBody,
+  type SessionEvent,
+  type WrapResult,
+} from "../shared/protocol.js";
 import type { SpawnEvent, SpawnLifetime, SpawnResult } from "../shared/spawn.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
+import type { MenuEntry } from "./session-commands.js";
 
 function formatOf(options: {
   markdown?: boolean;
@@ -76,6 +82,8 @@ export class SidecarLink implements TelegramOut {
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
+  /** The session's `h_` commands for the menu, sent again after a reconnect. */
+  #menu: readonly MenuEntry[] | undefined;
   #sessionId: string | undefined;
   #wrapped: Wrapped | undefined;
   #waiters: (() => void)[] = [];
@@ -228,6 +236,9 @@ export class SidecarLink implements TelegramOut {
         }
         if (this.#limits !== undefined) {
           void this.#sendLimits(this.#wrapped, this.#limits);
+        }
+        if (this.#menu !== undefined && this.#harness) {
+          void this.#sendMenu(this.#wrapped, this.#menu);
         }
         failures = 0;
         for (const wake of this.#waiters.splice(0)) {
@@ -383,6 +394,36 @@ export class SidecarLink implements TelegramOut {
     const wrapped = this.#wrapped;
     if (wrapped !== undefined) {
       void this.#sendLimits(wrapped, reading);
+    }
+  }
+
+  /**
+   * The session's commands and skills as `h_` entries for the owner's menu
+   * (session-commands.ts), when it takes the harness commands. Sent again
+   * after a reconnect.
+   */
+  reportMenu(menu: readonly MenuEntry[]): void {
+    this.#menu = menu;
+    const wrapped = this.#wrapped;
+    if (wrapped !== undefined && this.#harness) {
+      void this.#sendMenu(wrapped, menu);
+    }
+  }
+
+  async #sendMenu(wrapped: Wrapped, menu: readonly MenuEntry[]): Promise<void> {
+    try {
+      await wrapped.connection.request({
+        type: "wrap-commands",
+        sessionId: wrapped.sessionId,
+        commands: menu.slice(0, MAX_WRAP_COMMANDS).map(({ command, description }) => ({
+          command,
+          description,
+        })),
+      });
+    } catch (error) {
+      this.#deps.log(
+        `sending the session's commands for the menu failed: ${(error as Error).message}`,
+      );
     }
   }
 

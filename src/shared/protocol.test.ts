@@ -29,6 +29,13 @@ describe("parseRequest", () => {
     { id: 14, type: "wrap", sessionId: "s", name: "project", spawnDefault: "transient" },
     { id: 17, type: "wrap", sessionId: "s", name: "project", harness: true },
     { id: 18, type: "wrap-redact", sessionId: "s", messageId: 42 },
+    {
+      id: 19,
+      type: "wrap-commands",
+      sessionId: "s",
+      commands: [{ command: "h_compact", description: "Free up context" }],
+    },
+    { id: 20, type: "wrap-commands", sessionId: "s", commands: [] },
     { id: 12, type: "wrap-status", sessionId: "s", status: "waiting" },
     { id: 15, type: "wrap-check", sessionId: "s" },
     { id: 16, type: "wrap-check", sessionId: "s", notify: true },
@@ -172,6 +179,26 @@ describe("parseRequest", () => {
     expect(() =>
       parseRequest({ id: 1, type: "wrap-redact", sessionId: "s", messageId: -1 }),
     ).toThrow(/messageId/);
+  });
+
+  it("takes only h_ commands Telegram can show from a wrapper's session", () => {
+    const wrapCommands = (commands: unknown) => () =>
+      parseRequest({ id: 1, type: "wrap-commands", sessionId: "s", commands });
+    const one = (command: unknown, description: unknown = "does it") =>
+      wrapCommands([{ command, description }]);
+    expect(one(`h_${"a".repeat(30)}`)).not.toThrow();
+    for (const name of ["compact", "h_", "h_Compact", "h_a-b", `h_${"a".repeat(31)}`, "/h_x", 1]) {
+      expect(one(name)).toThrow(/h_ and up to 30/);
+    }
+    for (const description of ["", " ", "two\nlines", "x".repeat(257), null]) {
+      expect(one("h_x", description)).toThrow(/description/);
+    }
+    expect(wrapCommands("h_x")).toThrow(/list/);
+    expect(
+      wrapCommands(
+        Array.from({ length: 101 }, (_, i) => ({ command: `h_${i}`, description: "d" })),
+      ),
+    ).toThrow(/at most 100/);
   });
 
   it("takes only a spawn lifetime as a wrapper's spawn default", () => {
