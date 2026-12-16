@@ -15,6 +15,7 @@ const facts = {
   root: "/work/spawns",
   host: "box",
   user: "me",
+  bot: "tcldbot",
 };
 
 function provider(claims?: FolderProvider["claims"]): FolderProvider {

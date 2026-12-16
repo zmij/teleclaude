@@ -316,6 +316,7 @@ extensions: # the extensions whose runner parts this runner runs (below); none w
     repo: owner/repo # else from the origin remote (a github.com URL)
     checkout: ~/src/project # the repository worktrees come from; default: the session's folder
     branch: "{type}/{number}-{slug}" # an issue's new branch; {number} is required
+    bot: my_bot # optional: whose GitHub extension lists issues and PRs; only the runner's own bot is reachable
 teleclaude:
   bots: # the bots to attach to, and the session's roles on each
     my_bot: { roles: [designer] } # the first is the runner's own: its owner's chat is the terminal
@@ -421,7 +422,10 @@ session's folder, or `checkout:`), at `<spawn.root>/<name>`. A session asks for 
 
 - `{"option": "ongoing"}`: a worktree detached at origin's default branch.
 - `{"option": "issue", "number": 292}`: a new branch from `branch:`, from origin's default branch.
-  For now it is `feat/292`: the issue's title, its type and its slug come with a later step.
+  `{type}` is the issue title's Conventional Commits prefix (`fix(runner): ...` makes `fix`; `feat`
+  without one) and `{slug}` a short slug of the title, which the bot's triage helper suggests
+  (`feat/292-bot-as-secretary`); both come from the bot's GitHub extension
+  ([below](#issues-and-pull-requests-from-the-bot)). Without it the branch is `feat/292`.
   `"branch": "fix/292-x"` names another.
 - `{"option": "pr", "number": 301}`: the pull request's branch when it is one of origin's, else a
   local `pr/301` from the fetched head (a fork's), tracking nothing.
@@ -436,6 +440,24 @@ shell, without prompts, with its errors scrubbed of credentials. Fetches use the
 credentials (`teleclaude git-credential`, when it is set up). At cleanup a transient spawn's
 worktree goes with `git worktree remove` (never forced) when it is clean, and a branch the part
 made goes only when it is merged (`git branch -d`).
+
+##### Issues and pull requests from the bot
+
+The runner part asks the bot's own GitHub extension (`extensions.github` in the bot config, with
+the repository in its `repos`) for what needs GitHub's API, so tokens stay in the switchboard and
+one cache serves every runner of the bot:
+
+- **Lists** of the repository's open issues and pull requests for the spawn form: the 300 most
+  recently updated of each, kept for a minute. When GitHub does not answer, the last list is shown
+  with its age; without one, the form asks for the number.
+- **An issue's branch:** the type and the slug above. The slug is the triage helper's suggestion
+  (it sees the title as data, and only a lowercase slug of up to five words is taken), cached per
+  issue; when the helper does not answer within 8 s, or no session is attached to answer, it is
+  the title's first words. `slug: false` in the bot's `extensions.github` turns the helper off,
+  and `slug: {model: haiku}` picks its model ([configuration](configuration.md#mini-apps-and-github-routes)).
+
+Without the bot's extension (it is off, the switchboard is older, or `bot:` names another bot),
+issues and pull requests are taken by number, and an issue's branch is `feat/<number>`.
 
 #### Credential custody
 

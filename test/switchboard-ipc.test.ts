@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
+import { ChannelError } from "../src/shared/extension-channel.js";
 import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { RoleDefinition } from "../src/shared/roles.js";
@@ -1446,6 +1447,179 @@ describe("switchboard IPC with several sessions", () => {
         await expect(
           other.request({ type: "spawn-models", sessionId: "m", models: [] }),
         ).rejects.toMatchObject({ code: "not-attached" });
+      });
+
+      it("carries calls and events between an extension's switchboard part and its runner parts", async () => {
+        await server.close();
+        const heard: unknown[] = [];
+        server = new SwitchboardServer({
+          messenger: owner,
+          ownerChatId: OWNER_CHAT,
+          canSendTo: (chatId) => chatId === OWNER_CHAT,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          parts: {
+            bot: "tcldbot",
+            head: () => ({
+              has: (extension) => extension === "github",
+              call: async (_extension, method, input, from) => {
+                if (method !== "echo") {
+                  throw new ChannelError("unknown-method", `no method ${method}`);
+                }
+                // The switchboard part may call the runner back while the runner's call waits.
+                const back = await server.partChannel.call("github", from.runner, "ping", {});
+                return { input, from, back };
+              },
+              event: (_extension, event, data, from) =>
+                heard.push({ event, data, from: from.name }),
+            }),
+          },
+        });
+        await server.listen(socketPath);
+        const hosted = await SwitchboardConnection.connect(socketPath);
+        open.push(hosted);
+        hosted.onEvent((event) => {
+          if (event.type === "part-call") {
+            void hosted.request({
+              type: "part-call-answer",
+              sessionId: "r",
+              call: event.call,
+              result: { pong: event.method, bot: event.bot },
+            });
+          }
+        });
+        await hosted.request({
+          type: "runner",
+          sessionId: "r",
+          name: "front",
+          spawnProtocol: 2,
+          extensions: [{ name: "github", version: 2 }],
+          busy: { instance: "one", runner: "front", seq: 1, folders: [] },
+        });
+        const reply = await hosted.request({
+          type: "part-call",
+          sessionId: "r",
+          extension: "github",
+          method: "echo",
+          input: { n: 1 },
+        });
+        expect(reply.partCall).toEqual({
+          result: {
+            input: { n: 1 },
+            from: {
+              runner: "r",
+              name: "front",
+              host: expect.any(String),
+              user: expect.any(String),
+              owner: true,
+              version: 2,
+            },
+            back: { pong: "ping", bot: "tcldbot" },
+          },
+        });
+        const unknown = await hosted.request({
+          type: "part-call",
+          sessionId: "r",
+          extension: "github",
+          method: "nope",
+          input: null,
+        });
+        expect(unknown.partCall).toMatchObject({ code: "unknown-method" });
+        // An extension that is off on the bot, and one the runner did not report.
+        await hosted.request({
+          type: "runner",
+          sessionId: "r",
+          name: "front",
+          spawnProtocol: 2,
+          extensions: [
+            { name: "github", version: 2 },
+            { name: "gitlab", version: 1 },
+          ],
+        });
+        const off = await hosted.request({
+          type: "part-call",
+          sessionId: "r",
+          extension: "gitlab",
+          method: "echo",
+          input: null,
+        });
+        expect(off.partCall).toMatchObject({ code: "no-head" });
+        const unreported = await hosted.request({
+          type: "part-call",
+          sessionId: "r",
+          extension: "jira",
+          method: "echo",
+          input: null,
+        });
+        expect(unreported.partCall).toMatchObject({ code: "no-part" });
+        await hosted.request({
+          type: "part-event",
+          sessionId: "r",
+          extension: "github",
+          event: "hello",
+          data: { x: 1 },
+        });
+        expect(heard).toEqual([{ event: "hello", data: { x: 1 }, from: "front" }]);
+        expect(server.partChannel.peers("github")).toHaveLength(1);
+        expect(server.partChannel.peers("gitlab")).toHaveLength(1);
+        hosted.close();
+        await vi.waitFor(() => expect(server.partChannel.peers("github")).toEqual([]));
+        await expect(server.partChannel.call("github", "r", "ping", {})).rejects.toMatchObject({
+          code: "no-part",
+        });
+      });
+
+      it("asks a runner the spawn form's queries and checks its answers", async () => {
+        const hosted = await SwitchboardConnection.connect(socketPath);
+        open.push(hosted);
+        const page = {
+          items: [{ id: "/w/a", label: "a", path: "/w/a" }],
+          more: false,
+          total: 1,
+        };
+        hosted.onEvent((event) => {
+          if (event.type === "spawn-query") {
+            const answer =
+              event.query.what === "list"
+                ? page
+                : {
+                    items: Array.from({ length: 30 }, (_, i) => ({ id: `${i}`, label: "x" })),
+                    more: false,
+                  };
+            void hosted.request({
+              type: "spawn-query-answer",
+              sessionId: "q",
+              request: event.request,
+              answer,
+            });
+          }
+        });
+        await hosted.request({ type: "runner", sessionId: "q", name: "front", spawnProtocol: 3 });
+        const [link] = server.spawnQueryLinks();
+        expect(link).toMatchObject({ hosted: "q", name: "front", spawnProtocol: 3 });
+        if (link === undefined) {
+          return;
+        }
+        expect(
+          await server.spawnQueries.list(link, {
+            extension: "github",
+            kind: "worktree",
+            option: "existing",
+            offset: 0,
+            limit: 8,
+          }),
+        ).toEqual(page);
+        // An options answer that is not one is refused, not shown.
+        await expect(server.spawnQueries.options(link)).rejects.toThrow();
+        // Only the link it went to answers.
+        await expect(
+          hosted.request({
+            type: "spawn-query-answer",
+            sessionId: "q",
+            request: "qunknown",
+            error: "late",
+          }),
+        ).rejects.toMatchObject({ code: "spawn-unknown" });
       });
 
       it("takes spawns only from attached sessions", async () => {

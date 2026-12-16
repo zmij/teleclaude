@@ -30,6 +30,18 @@ import {
   parseTagWatch,
   parseTopicWatch,
 } from "./config.js";
+import {
+  CALL_ID,
+  CHANNEL_NAME,
+  type ChannelAnswer,
+  type ChannelErrorCode,
+  channelCode,
+  MAX_CHANNEL_ERROR,
+  MAX_CHANNEL_TIMEOUT_MS,
+  type PartCallEvent,
+  type PartEventEvent,
+  payloadFits,
+} from "./extension-channel.js";
 import { type LinkPreview, parseLinkPreview, TEXT_FORMATS, type TextFormat } from "./format.js";
 import {
   GUARD_DECISIONS,
@@ -74,12 +86,14 @@ import {
   parseSpawnSpec,
   parseSpawnStarted,
   type RunnerExtensionInfo,
+  SPAWN_EXTENSION,
   SPAWN_LIFETIMES,
   type SpawnEvent,
   type SpawnLifetime,
   type SpawnResult,
   type SpawnSpec,
 } from "./spawn.js";
+import { SPAWN_QUERY_ID, type SpawnQueryEvent } from "./spawn-query.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
 import {
   MAX_TAG_OVERRIDES,
@@ -729,6 +743,20 @@ export type SessionEvent =
    * reads what is in them.
    */
   | { type: "busy-folders"; folders: OtherBusyFolder[] }
+  /**
+   * An extension's switchboard part calls a method of its runner part
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts):
+   * only to runners' links that run the part; answered with
+   * `part-call-answer` before the deadline.
+   */
+  | PartCallEvent
+  /** An event from an extension's switchboard part to its runner part: never answered. */
+  | PartEventEvent
+  /**
+   * The spawn form asks a runner (docs/design/runner-extensions.md#the-choices-exchange):
+   * only to a runner's link, which answers with `spawn-query-answer` before the deadline.
+   */
+  | SpawnQueryEvent
   /** On attach: the widgets in flight the session owns or takes over. */
   | WidgetsReportEvent
   /** An admin action that waited for the owner's confirmation finished (or did not). */
@@ -1046,6 +1074,48 @@ type RequestKind =
       sessionId: string;
       request: string;
       started?: Omit<SpawnResult, "runner">;
+      error?: string;
+    }
+  /**
+   * An extension's runner part calls a method its switchboard part registered
+   * (docs/design/runner-extensions.md#the-switchboard-part-and-its-runner-parts):
+   * only from a runner's link that reported the part. The reply is `partCall`.
+   */
+  | {
+      id: number;
+      type: "part-call";
+      sessionId: string;
+      extension: string;
+      method: string;
+      input: unknown;
+      timeoutMs?: number;
+    }
+  /** A runner part's answer to a `part-call` event: only on the link it went to. */
+  | {
+      id: number;
+      type: "part-call-answer";
+      sessionId: string;
+      call: string;
+      result?: unknown;
+      error?: string;
+      code?: ChannelErrorCode;
+    }
+  /** An event from an extension's runner part to its switchboard part: never answered. */
+  | {
+      id: number;
+      type: "part-event";
+      sessionId: string;
+      extension: string;
+      event: string;
+      data: unknown;
+    }
+  /** A runner's answer to a `spawn-query` event: only on the link it went to. */
+  | {
+      id: number;
+      type: "spawn-query-answer";
+      sessionId: string;
+      request: string;
+      answer?: unknown;
       error?: string;
     }
   /**
@@ -2562,6 +2632,8 @@ export type Response =
       extensions?: ExtensionsResult;
       /** On an extension-call or extension-command. */
       extensionAnswer?: ExtensionAnswer;
+      /** A `part-call`'s outcome. */
+      partCall?: ChannelAnswer;
       health?: HealthReport;
       metrics?: MetricData[];
       tags?: TagsResult;
@@ -3343,6 +3415,84 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       } catch (failure) {
         throw new ProtocolError((failure as Error).message);
       }
+    }
+    case "part-call": {
+      const { extension, method, input, timeoutMs } = record;
+      if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+        throw new ProtocolError("extension must be an extension's name");
+      }
+      if (typeof method !== "string" || !CHANNEL_NAME.test(method)) {
+        throw new ProtocolError("method must be a-z, 0-9 and - (up to 40)");
+      }
+      if (!payloadFits(input)) {
+        throw new ProtocolError("input must be JSON of up to 64 KB");
+      }
+      if (
+        timeoutMs !== undefined &&
+        (typeof timeoutMs !== "number" ||
+          !Number.isSafeInteger(timeoutMs) ||
+          timeoutMs < 1 ||
+          timeoutMs > MAX_CHANNEL_TIMEOUT_MS)
+      ) {
+        throw new ProtocolError(`timeoutMs must be 1 to ${MAX_CHANNEL_TIMEOUT_MS}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        extension,
+        method,
+        input: input ?? null,
+        ...(timeoutMs !== undefined && { timeoutMs: timeoutMs as number }),
+      };
+    }
+    case "part-call-answer": {
+      const { call, result, error } = record;
+      if (typeof call !== "string" || !CALL_ID.test(call)) {
+        throw new ProtocolError("call must be the id of a part-call event");
+      }
+      if (error !== undefined) {
+        if (typeof error !== "string" || error.length > MAX_CHANNEL_ERROR) {
+          throw new ProtocolError(`error must be a text of up to ${MAX_CHANNEL_ERROR} characters`);
+        }
+        return { id, type, sessionId, call, error, code: channelCode(record.code) };
+      }
+      if (!payloadFits(result)) {
+        throw new ProtocolError("result must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, call, result: result ?? null };
+    }
+    case "part-event": {
+      const { extension, event, data } = record;
+      if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
+        throw new ProtocolError("extension must be an extension's name");
+      }
+      if (typeof event !== "string" || !CHANNEL_NAME.test(event)) {
+        throw new ProtocolError("event must be a-z, 0-9 and - (up to 40)");
+      }
+      if (!payloadFits(data)) {
+        throw new ProtocolError("data must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, extension, event, data: data ?? null };
+    }
+    case "spawn-query-answer": {
+      const { request, answer, error } = record;
+      if (typeof request !== "string" || !SPAWN_QUERY_ID.test(request)) {
+        throw new ProtocolError("request must be the id of a spawn-query event");
+      }
+      if ((answer === undefined) === (error === undefined)) {
+        throw new ProtocolError("give answer or error");
+      }
+      if (error !== undefined) {
+        if (typeof error !== "string" || error.trim() === "" || error.length > 1000) {
+          throw new ProtocolError("error must be a non-empty text (up to 1000 characters)");
+        }
+        return { id, type, sessionId, request, error };
+      }
+      if (!payloadFits(answer)) {
+        throw new ProtocolError("answer must be JSON of up to 64 KB");
+      }
+      return { id, type, sessionId, request, answer };
     }
     case "handoff": {
       const { from, to } = record;

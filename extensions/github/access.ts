@@ -47,6 +47,11 @@ export interface GithubAccessConfig {
   repos: string[];
   /** People signing in to GitHub as themselves inside Mini Apps (`user-auth:`), when set. */
   userAuth?: GithubUserAuthConfig;
+  /**
+   * An issue branch's slug for the spawn form (`slug:`): suggested by the
+   * triage helper (with `model`, else the bot's), or off (`slug: false`).
+   */
+  slug?: { off: true } | { model?: string };
 }
 
 /** Write actions apps may offer signed-in people; only these exist. */
@@ -94,6 +99,7 @@ const KEYS = [
   "token-ttl-minutes",
   "repos",
   "user-auth",
+  "slug",
 ];
 /** user-auth's own keys, and the older client-id and client-secret-file (read with a warning). */
 const USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
@@ -201,6 +207,8 @@ export function parseGithubAccess(
     apps,
     repos: list,
     ...(userAuth !== undefined && { userAuth }),
+    ...(map.slug !== undefined &&
+      map.slug !== null && { slug: parseSlug(map.slug, `${where}.slug`) }),
   };
 }
 
@@ -354,4 +362,30 @@ function parseUserAuth(
     }
   }
   return { apps: signIn, keyFile, actions };
+}
+
+/** `slug`: false (off), or a map with the helper's `model`; on with the bot's model by default. */
+function parseSlug(value: unknown, where: string): { off: true } | { model?: string } {
+  if (value === undefined || value === null || value === true) {
+    return {};
+  }
+  if (value === false) {
+    return { off: true };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${where} must be false, or a map with model`);
+  }
+  const map = value as Record<string, unknown>;
+  for (const key of Object.keys(map)) {
+    if (key !== "model") {
+      throw new Error(`${where}: unknown ${key} (model)`);
+    }
+  }
+  if (map.model === undefined || map.model === null) {
+    return {};
+  }
+  if (typeof map.model !== "string" || !/^[\w.:-]{1,64}$/.test(map.model)) {
+    throw new Error(`${where}.model must be a model's name, such as haiku`);
+  }
+  return { model: map.model };
 }

@@ -12,7 +12,8 @@ Everything is per bot:
 - `extensions.github`, in the private config file only: the bot's GitHub Apps (`apps`, a list of
   `{name, app-id, key, client-id?, client-secret-file?}`, the one place an App is described), a
   token of the owner's choosing for a bot without Apps (`token-env`, `token-file` or
-  `token-command`), `repos`, and `user-auth` (`key-file` and `actions`). It was the bot's `github:`,
+  `token-command`), `repos`, `user-auth` (`key-file` and `actions`), and `slug` (the triage
+  helper's `model` for an issue branch's slug, or `false`). It was the bot's `github:`,
   which is still read, with a warning in status and doctor saying where it moved. There is no
   top-level `github:`: a config with one is refused, naming `extensions.github.apps`. The older
   `user-auth.client-id` and `client-secret-file` are still read, with a warning to move them to the
@@ -48,11 +49,26 @@ as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs
 `runner.ts` is the extension's runner part ([Runner extensions](../../docs/design/runner-extensions.md)):
 bundled into the runner, not the switchboard, and on when a runner config has `extensions.github`
 (`repo`, `checkout`, `branch`, `bot`; that section is the runner config's, not the bot config's).
-It offers the "worktree" folder kind for spawned sessions (`worktrees.ts`: ongoing work, an issue
-or a pull request by number, a new branch, an existing worktree), and judges root folders the
-runner made that are Git work trees of their own, at cleanup. It imports none of the switchboard part's
-modules: Git only (`git.ts`, through `execFile`), as the runner's user. The guide is
+It offers the "worktree" folder kind for spawned sessions (`worktrees.ts`: ongoing work, an issue,
+a pull request, a new branch, an existing worktree), and judges root folders the runner made that
+are Git work trees of their own, at cleanup. It imports none of the switchboard part's modules:
+Git only (`git.ts`, through `execFile`), as the runner's user. The guide is
 [Runner extensions](../../docs/running-as-a-service.md#runner-extensions).
+
+The two parts talk over the runners' links (`open-items.ts` on the switchboard's side, for the
+configured `repos` only):
+
+- `open-items` (`{repo, kind: issue | pr, offset, limit}`): a page of the repository's open issues
+  or pull requests, from a cache the switchboard part keeps for every runner of the bot (300 of
+  each, fresh for a minute, refreshed with `If-None-Match`; the old list with `asOf` when GitHub
+  fails, a `note` without one), fetched with the bot's App or token;
+- `issue-branch` (`{repo, number}`): the issue's type (its title's Conventional Commits prefix,
+  `feat` without one) and slug: the triage helper's suggestion (`helpers.ask`, the title as data,
+  only `^[a-z0-9]+(-[a-z0-9]+){0,4}$` up to 30 characters taken, cached per issue and title), else
+  the title's first words.
+
+Without them (the extension off on the bot, an older switchboard) the runner part takes issues and
+pull requests by number, and an issue's branch is `feat/<number>`.
 
 ## Apps and identity
 

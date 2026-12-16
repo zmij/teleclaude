@@ -1,7 +1,8 @@
 # Runner extensions and the spawn form's folder step: design
 
-Status: step 1 built ([Step 1, as built](#step-1-as-built)), the rest designed
-([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
+Status: step 1 built ([Step 1, as built](#step-1-as-built)); of step 2, the channel, the choices
+exchange and the GitHub switchboard part built ([Step 2, as built](#step-2-as-built)); the form and
+the rest designed ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 marked as the owner's are binding. Builds on [Spawning sessions](spawning.md),
 [Extensions](extensions.md), [the runner](headless-runner.md) and
 [Dialogues](dialogs.md). The **runner**, **runner config**, **bot config** and the other words are
@@ -276,14 +277,15 @@ never to another extension's switchboard part or parts. A runner reports the par
 versions, in `runner` (`extensions: [{name, version}]`); the core refuses traffic for an extension
 the runner did not report, or that is off on the bot.
 
-**On the link** it is three messages, opaque to the core:
+**On the link** it is three messages, opaque to the core (named `part-*`, since `extension-call` is
+the request for sessions' extension tools):
 
 ```
-runner → switchboard  {type: "extension-call", id, sessionId, extension, method, input, timeoutMs?}
-                   → reply {extensionCall: {result} | {error}}
-switchboard → runner  event {type: "extension-call", call, extension, method, input, deadline}
-runner → switchboard  {type: "extension-call-answer", id, sessionId, call, result? | error?}
-both ways          {type: "extension-event", extension, event, data}  (a request one way, an event the other)
+runner → switchboard  {type: "part-call", id, sessionId, extension, method, input, timeoutMs?}
+                   → reply {partCall: {result} | {error, code}}
+switchboard → runner  event {type: "part-call", call, extension, method, input, bot, deadline}
+runner → switchboard  {type: "part-call-answer", id, sessionId, call, result? | error?, code?}
+both ways          {type: "part-event", extension, event, data}  (a request one way, an event the other)
 ```
 
 - **Bounds:** method and event names `^[a-z][a-z0-9-]{0,39}$`; a payload (input, result, event
@@ -473,8 +475,8 @@ extension already keeps for its watches. The extra hop is local, or the ssh chan
 the 300 most recently updated of each (three REST pages of 100; issues without the PRs the issues
 endpoint mixes in). Kept for 60 s; refreshed with `If-None-Match`, so an unchanged list costs a
 `304`, which GitHub does not count against the rate limit. A refresh that fails keeps serving the
-old list, with `asOf`. The runner part pages over the list it gets back; a number typed beyond the
-300 is looked up on its own (`issue`, `pull` by number). Installation tokens allow 5,000 requests
+old list, with `asOf`. The runner part asks for a page at a time (`offset`, `limit`: a payload is
+at most 64 KB); a number typed beyond the 300 is looked up on its own (`issue`, `pull` by number). Installation tokens allow 5,000 requests
 an hour per installation; a form costs at most two or three requests a minute, so the cap is for
 watches, and a hit limit is treated as an outage.
 
@@ -630,11 +632,12 @@ Git:
    machine (`busy-folders`). Usable at once through the `spawn` tool ("a session for
    issue 292").
 2. **The channel, the choices exchange and the form.** The channel between a switchboard part and its runner
-   parts (`extension-call`, `extension-call-answer`, `extension-event`; `head`, `runners`,
+   parts (`part-call`, `part-call-answer`, `part-event`; `head`, `runners`,
    `methods`, `on` in the two SDKs); the GitHub switchboard part's `open-items` with its cache, `helpers.ask`
    and `issue-branch`; `spawn-query` on the link; the form in the switchboard,
    with the prototype's UX, paged lists merged across runners and dialogues for typed values,
-   behind a name of its own while it settles.
+   behind a name of its own while it settles. Built without the form, which goes with step 3
+   ([Step 2, as built](#step-2-as-built)).
 3. **`/spawn` is the form.** The bot's built-in `/spawn` (owner only) opens it, replacing the
    help text, and `/spawn` with arguments opens it when something is missing or unclear; the
    `/spawnw` prototype goes.
@@ -736,6 +739,65 @@ Git:
   a session of another runner of its group runs in; as before, it does not refuse its own
   runner's folders (`same` is that by choice), while the GitHub part locks worktrees busy in its
   own runner too.
+
+### Step 2, as built
+
+The channel, the choices exchange and the GitHub switchboard part. The form is not built: it comes
+with step 3, which makes it the bot's `/spawn` at once rather than behind a name of its own first.
+
+- **The wire names** are `part-call`, `part-call-answer` and `part-event` (the request, the event
+  and the answer), not `extension-call` and `extension-event`: `extension-call` is the request a
+  session's extension tool already uses. The reply field is `partCall`.
+- **The switchboard's side** (`src/switchboard/runner-channel.ts`): the server carries the channel
+  for every runner link and hands it to the extension host, which gives each switchboard part
+  `methods.register`, `on` and `runners` (`list`, `call`, `emit`). A `part-call` is answered when
+  the switchboard part has, without holding up the link's other requests, so a switchboard part may
+  call the runner back while the runner's call waits. Bounds and reasons as designed (`no-head`,
+  `no-part`, `unknown-method`, `timeout`; also `busy` past 16 calls in flight, `bad-payload` past
+  64 KB, `failed` for a handler's throw).
+  - **One peer per runner process:** a runner has one link per session it runs, so `runners.list()`
+    names each runner once, by the link of its own session (told apart by its busy report's
+    `instance`); `runners.call` takes the runner's identity, its session id or its name.
+  - **`RunnerPeer`** has `runner`, `name`, `host`, `user`, `owner` and `version`; `teleclaude` (the
+    runner's version) is left out until a part needs it, since `runner` does not carry it.
+- **The runner's side** (`src/runner/part-channel.ts`): each part's SDK gets `head` (`call`,
+  `emit`), `methods.register` and `on`. Its traffic goes over the runner's own session's link when
+  linked, else any linked one; a call while none is linked, or one an older switchboard refuses, is
+  `no-head`. `RunnerFacts` gains `bot`: the bot the runner's links go to.
+- **`helpers.ask`** is a code command's waiting push to `triage`, in the owner's private chat and
+  named after the extension (`CodeCommands.ask`); `timeoutMs` from 1 to 60 s.
+- **The choices exchange** (`src/shared/spawn-query.ts`, `src/switchboard/spawn-query.ts`,
+  `src/runner/spawn-query.ts`): `spawn-query` and `spawn-query-answer` as designed. A runner that
+  answers them declares `spawnProtocol: 3`, since step 1's runners declare 2 and would never
+  answer; the extended request still needs 2. The runner clips
+  its providers' answers to the bounds (a long title costs nothing but its tail); the switchboard
+  refuses an answer past them. `options.models` is the discovered list by provider
+  (`ProviderModels[]`), and `options.model` the runner config's `model.name` (absent when it names
+  none) with its provider. `resolve` passes the owner's `edit` to the provider
+  (`FolderProvider.resolve`'s input gains `edit`).
+  - **Merged lists:** `SpawnQueries.alike` finds the runners whose `options` offer the same
+    extension, kind and scope (the targeted one first, then the others in the order they linked),
+    and `listAcross` pages them as designed: page one asks everyone at once and shows after 3 s or
+    when all answered, a late answer comes through `onLate`; later pages ask only the runners they
+    cover, by their own offsets; items naming the same folder on one host and user collapse under
+    the targeted runner. Each item carries the runner that listed it, so a pick can change the
+    target (the form's, step 3).
+- **The GitHub switchboard part** (`extensions/github/open-items.ts`): `open-items` and
+  `issue-branch`, registered when the bot has `extensions.github`, for its `repos` only, with the
+  bot's App or token.
+  - **`open-items` pages,** deviation: it takes `{repo, kind, offset, limit}` (up to 20) and gives
+    `{items, total, asOf?, note?}`, since 300 titles do not fit a 64 KB payload. The cache is as
+    designed, per repository and kind, with one refresh at a time.
+  - **`issue-branch`** takes `{repo, number}` and gives `{type, slug?, title}`; the title from the
+    cache, else `GET /repos/{repo}/issues/{n}`. The slug's setting is the bot config's
+    `extensions.github.slug` (`false`, or `{model}`).
+- **The GitHub runner part** (`version` 2): `issue` and `pr` are lists now (`takes: "list"`, typed
+  still), from `open-items`; a pull request whose branch is checked out here says so, and is locked
+  when a session runs there. `resolve` and `prepare` of an issue ask `issue-branch` for the type
+  and slug, and without an answer make `feat/<n>` as in step 1. `bot` in its section is honoured
+  only when it is the runner's own bot: the runner's links go nowhere else, so another bot is
+  logged at start and the part works by number.
+- **`git status` in the GitHub extension** was done in step 1 (`claims`, `state`).
 
 ## Open questions
 
