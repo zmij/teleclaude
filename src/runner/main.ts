@@ -1,6 +1,7 @@
 // `teleclaude`: the runner. `teleclaude run` runs Claude Code with
 // JSON on stdin and stdout in the current folder, attached to a Telegram bot,
 // and keeps it running (see docs/design/headless-runner.md).
+
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
@@ -40,6 +41,7 @@ import {
   type RunnerStall,
   type Secret,
 } from "../shared/config.js";
+import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
@@ -54,6 +56,7 @@ import {
   SPAWN_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
+import type { SpawnQueryEvent } from "../shared/spawn-query.js";
 import {
   connectOrStartSwitchboard,
   connectToBot,
@@ -84,6 +87,7 @@ import { withoutFlags } from "./harness-args.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { RunnerPartChannel } from "./part-channel.js";
 import { RUNNER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
 import { descendants, killTool, matchTool, systemProcessTable } from "./processes.js";
@@ -110,6 +114,7 @@ import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
 import { join, type ShareDeps, share } from "./share.js";
+import { answerSpawnQuery } from "./spawn-query.js";
 import {
   prepareSpawn,
   revival,
@@ -629,6 +634,23 @@ async function runRunner(run: RunArgs): Promise<number> {
     busy.set(session, await resolvedFolder(folder));
     busyChanged();
   };
+  // The channel to the parts' switchboard parts: over the own session's link, else any linked one.
+  const partChannel = new RunnerPartChannel({
+    sender: () => {
+      const linked =
+        [sessions.get(name), ...sessions.values()].find((session) => session?.link.linked) ??
+        undefined;
+      const link = linked?.link;
+      return link === undefined
+        ? undefined
+        : {
+            call: (extension, method, input, timeoutMs) =>
+              link.partCall(extension, method, input, timeoutMs),
+            emit: (extension, event, data) => link.partEmit(extension, event, data),
+          };
+    },
+    log,
+  });
   // The extensions' runner parts the config turns on (docs/design/runner-extensions.md).
   const extensions = await RunnerExtensions.start({
     parts: RUNNER_PARTS,
@@ -639,8 +661,10 @@ async function runRunner(run: RunArgs): Promise<number> {
       root: effective.spawn.root,
       host: hostname(),
       user: userInfo().username,
+      bot: target.bot.name,
     },
     busy: () => busy.entries(),
+    channel: partChannel,
     log,
     debug,
   });
@@ -778,6 +802,25 @@ async function runRunner(run: RunArgs): Promise<number> {
     },
     spawnProtocol: SPAWN_PROTOCOL,
     extensions: () => extensions.list(),
+    onPartCall: (event) => partChannel.onCall(event),
+    onPartEvent: (event) => partChannel.onEvent(event),
+    onSpawnQuery: (event) =>
+      answerSpawnQuery(
+        {
+          providers: () => extensions.providers(),
+          folder: cwd,
+          root: effective.spawn.root,
+          lifetime: effective.spawn.lifetime,
+          roles,
+          model: {
+            ...(effective.model !== undefined && { name: effective.model }),
+            provider: effective.provider ?? "anthropic",
+          },
+          models: () => catalog.list(),
+          log,
+        },
+        event.query,
+      ),
     busy: () => busy.report(),
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
@@ -973,6 +1016,10 @@ interface SessionCommon {
   spawnProtocol: number;
   /** The extensions' runner parts it runs. */
   extensions(): RunnerExtensionInfo[];
+  /** A switchboard part calls a runner part; an event for them; the spawn form's queries. */
+  onPartCall(event: PartCallEvent): Promise<ChannelAnswer>;
+  onPartEvent(event: PartEventEvent): void;
+  onSpawnQuery(event: SpawnQueryEvent): Promise<unknown>;
   /** Its busy folders now. */
   busy(): BusyReport;
   /** The other runners' busy folders, as the switchboard tells them. */
@@ -1044,6 +1091,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       harness: true,
       spawnProtocol: common.spawnProtocol,
       extensions: common.extensions,
+      onPartCall: common.onPartCall,
+      onPartEvent: common.onPartEvent,
+      onSpawnQuery: common.onSpawnQuery,
       busy: common.busy,
       onBusy: common.onBusy,
       models: common.models,

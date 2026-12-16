@@ -518,6 +518,72 @@ export class CodeCommands {
     return `answered request ${request} (data only: nothing was sent)`;
   }
 
+  /**
+   * An extension's task for the triage helper (`helpers.ask`,
+   * docs/design/runner-extensions.md): a push that waits, in the owner's
+   * private chat, named after the extension. Rejects at once when no session
+   * is attached, and when no answer came within `timeoutMs`.
+   */
+  async ask(
+    extension: string,
+    request: { task: string; data?: unknown; model?: string; timeoutMs: number },
+  ): Promise<CommandAnswer> {
+    if (request.model !== undefined && !/^[\w.:-]{1,64}$/.test(request.model)) {
+      throw new Error("model must be a model name, such as haiku");
+    }
+    if (request.data !== undefined && JSON.stringify(request.data).length > MAX_PUSH_DATA * 4) {
+      throw new Error("data must be JSON of at most 128 KiB");
+    }
+    this.#prunePushes();
+    const id = `c${randomBytes(12).toString("base64url")}`;
+    const deadline = this.#now() + request.timeoutMs;
+    const chat = { id: this.#deps.ownerId, type: "private" };
+    const pending: PendingPush = {
+      command: extension,
+      target: {
+        chatId: chat.id,
+        threadId: undefined,
+        userId: this.#deps.ownerId,
+        replyToEphemeral: undefined,
+        by: `extension ${extension}`,
+      },
+      wait: true,
+      deadline,
+    };
+    const answer = new Promise<CommandAnswer | undefined>((resolve) => {
+      pending.resolve = resolve;
+      pending.timer = setTimeout(() => {
+        this.#pushes.delete(id);
+        resolve(undefined);
+      }, request.timeoutMs);
+      pending.timer.unref();
+    });
+    this.#pushes.set(id, pending);
+    const event: CommandRequestEvent = {
+      type: "command-request",
+      request: id,
+      command: extension,
+      handler: "triage",
+      ...(request.model !== undefined && { model: request.model }),
+      task: request.task.slice(0, 8000),
+      ...(request.data !== undefined && { data: request.data }),
+      chat,
+      user: { id: this.#deps.ownerId, access: "owner" },
+      wait: true,
+      deadline,
+    };
+    if (!this.#deps.host.notifySession(event)) {
+      this.#pushes.delete(id);
+      clearTimeout(pending.timer);
+      throw new Error("no Claude session is connected to answer it");
+    }
+    const got = await answer;
+    if (got === undefined) {
+      throw new Error("no answer came in time");
+    }
+    return got;
+  }
+
   /** Stops every run (the switchboard stops). */
   stop(): void {
     for (const child of this.#children) {

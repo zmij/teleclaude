@@ -4208,6 +4208,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             directLink: (appId, param) => apps?.directLink({ id: appId }, param),
           },
     events: events.child("extensions"),
+    // The channel to runner parts and the helpers: there once the server and the commands are.
+    runners: () => {
+      try {
+        return server.partChannel;
+      } catch {
+        return undefined; // asked while extensions start, before the server is made
+      }
+    },
+    ask: (extension, request) => codeCommands.ask(extension, request),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
     telegram: {
@@ -5640,6 +5649,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       telemetry.metered(meter, label, message);
     },
     usage: (range, by) => store.usage.report(range, by),
+    parts: { bot: bot.name, head: () => extensions.partsHead() },
     extensions: {
       list: () => ({
         tools: extensions.tools(),

@@ -6,6 +6,7 @@
  * connection. The connection is made again when it drops.
  */
 import { type Reply, SwitchboardError } from "../shared/client.js";
+import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import {
   MAX_WRAP_COMMANDS,
   type RequestBody,
@@ -21,6 +22,7 @@ import type {
   SpawnLifetime,
   SpawnResult,
 } from "../shared/spawn.js";
+import type { SpawnQueryEvent } from "../shared/spawn-query.js";
 import type { AskButton, ButtonPressEvent } from "./asks.js";
 import type { LimitsReading, OwnerMessage, TelegramOut } from "./conversion.js";
 import type { MenuEntry } from "./session-commands.js";
@@ -69,6 +71,9 @@ export const ATTACH_RETRY_MS = [500, 1_000, 2_000, 5_000] as const;
  */
 export const ATTACH_GRACE_MS = 60_000;
 
+/** Answers the spawn form's query: the answer, or rejects with why there is none. */
+export type SpawnQueryHandler = (event: SpawnQueryEvent) => Promise<unknown>;
+
 /** Starts a spawned session; resolves with what started, rejects with why nothing did. */
 export type SpawnHandler = (event: SpawnEvent) => Promise<Omit<SpawnResult, "runner">>;
 
@@ -92,6 +97,9 @@ export class SwitchboardLink implements TelegramOut {
   readonly #busy: (() => BusyReport) | undefined;
   readonly #onBusy: ((folders: OtherBusyFolder[]) => void) | undefined;
   readonly #models: (() => ProviderModels[]) | undefined;
+  readonly #onPartCall: ((event: PartCallEvent) => Promise<ChannelAnswer>) | undefined;
+  readonly #onPartEvent: ((event: PartEventEvent) => void) | undefined;
+  readonly #onSpawnQuery: SpawnQueryHandler | undefined;
   #waiting = false;
   /** The latest usage reading, sent again after a reconnect. */
   #limits: LimitsReading | undefined;
@@ -130,6 +138,12 @@ export class SwitchboardLink implements TelegramOut {
       onBusy?: (folders: OtherBusyFolder[]) => void;
       /** The models the runner offers for spawns now, told in `runner` (and with reportModels). */
       models?: () => ProviderModels[];
+      /** A switchboard part calls one of the runner's extension parts. */
+      onPartCall?: (event: PartCallEvent) => Promise<ChannelAnswer>;
+      /** A switchboard part's event for the runner's extension parts. */
+      onPartEvent?: (event: PartEventEvent) => void;
+      /** The spawn form asks (the choices exchange). */
+      onSpawnQuery?: SpawnQueryHandler;
     },
   ) {
     this.#deps = deps;
@@ -145,6 +159,107 @@ export class SwitchboardLink implements TelegramOut {
     this.#busy = options.busy;
     this.#onBusy = options.onBusy;
     this.#models = options.models;
+    this.#onPartCall = options.onPartCall;
+    this.#onPartEvent = options.onPartEvent;
+    this.#onSpawnQuery = options.onSpawnQuery;
+  }
+
+  /**
+   * An extension part's call to its switchboard part, on this link. Never
+   * rejects: a link that is down, or a switchboard that refuses the request
+   * (an older one), is `no-head`.
+   */
+  async partCall(
+    extension: string,
+    method: string,
+    input: unknown,
+    timeoutMs: number,
+  ): Promise<ChannelAnswer> {
+    const hosted = this.#hosted;
+    if (hosted === undefined) {
+      return { error: "the runner is not linked to its switchboard now", code: "no-head" };
+    }
+    try {
+      const reply = await hosted.connection.request({
+        type: "part-call",
+        sessionId: hosted.sessionId,
+        extension,
+        method,
+        input,
+        timeoutMs,
+      });
+      return reply.partCall ?? { error: "the switchboard sent no answer", code: "no-head" };
+    } catch (error) {
+      return {
+        error: `the switchboard refused the call: ${(error as Error).message}`.slice(0, 1000),
+        code: "no-head",
+      };
+    }
+  }
+
+  /** An extension part's event for its switchboard part; dropped when the link is down. */
+  partEmit(extension: string, event: string, data: unknown): void {
+    const hosted = this.#hosted;
+    if (hosted === undefined) {
+      return;
+    }
+    hosted.connection
+      .request({ type: "part-event", sessionId: hosted.sessionId, extension, event, data })
+      .catch((error: unknown) =>
+        this.#deps.debug(`an extension's event was refused: ${(error as Error).message}`),
+      );
+  }
+
+  /** Answers a switchboard part's call on the connection it came on. */
+  async #partCall(
+    connection: LinkConnection,
+    sessionId: string,
+    event: PartCallEvent,
+  ): Promise<void> {
+    const answer: ChannelAnswer =
+      this.#onPartCall === undefined
+        ? { error: "this runner runs no extension parts", code: "no-part" }
+        : await this.#onPartCall(event);
+    try {
+      await connection.request({
+        type: "part-call-answer",
+        sessionId,
+        call: event.call,
+        ...("error" in answer
+          ? { error: answer.error, code: answer.code }
+          : { result: answer.result }),
+      });
+    } catch (error) {
+      this.#deps.debug(`answering call ${event.call} failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Answers the spawn form's query on the connection it came on. */
+  async #spawnQuery(
+    connection: LinkConnection,
+    sessionId: string,
+    event: SpawnQueryEvent,
+  ): Promise<void> {
+    let answer: { answer: unknown } | { error: string };
+    if (this.#onSpawnQuery === undefined) {
+      answer = { error: "this runner answers no spawn queries" };
+    } else {
+      try {
+        answer = { answer: await this.#onSpawnQuery(event) };
+      } catch (error) {
+        answer = { error: (error as Error).message.slice(0, 1000) || "the query failed" };
+      }
+    }
+    try {
+      await connection.request({
+        type: "spawn-query-answer",
+        sessionId,
+        request: event.request,
+        ...answer,
+      });
+    } catch (error) {
+      this.#deps.debug(`answering query ${event.request} failed: ${(error as Error).message}`);
+    }
   }
 
   /** The runner's models for spawns changed: told to the switchboard (when linked; else at the next `runner`). */
@@ -272,6 +387,12 @@ export class SwitchboardLink implements TelegramOut {
             void this.#spawn(connection, sessionId, event);
           } else if (event.type === "busy-folders") {
             this.#onBusy?.(busyFoldersOf(event.folders));
+          } else if (event.type === "part-call" && connection !== undefined) {
+            void this.#partCall(connection, sessionId, event);
+          } else if (event.type === "part-event") {
+            this.#onPartEvent?.(event);
+          } else if (event.type === "spawn-query" && connection !== undefined) {
+            void this.#spawnQuery(connection, sessionId, event);
           }
         });
         const reply = await connection.request({

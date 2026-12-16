@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import type { AdminOutcome } from "./admin.js";
 import type { AppsOutcome } from "./apps.js";
 import type { ButtonPress } from "./buttons.js";
+import type { ChannelAnswer } from "./extension-channel.js";
 import type { GuardOutcome } from "./guard.js";
 import type { AttachIdentity } from "./identity.js";
 import { encode, NdjsonDecoder } from "./ndjson.js";
@@ -108,6 +109,8 @@ export interface Reply {
   usage?: UsageReport;
   extensions?: ExtensionsResult;
   extensionAnswer?: ExtensionAnswer;
+  /** A `part-call`'s outcome: its result, or why it failed. */
+  partCall?: ChannelAnswer;
   admin?: AdminOutcome;
   access?: AccessOutcome;
   bots?: BotsOutcome;
@@ -276,6 +279,7 @@ export class SwitchboardConnection {
         ...(message.presses !== undefined && { presses: message.presses }),
         ...(message.usage !== undefined && { usage: message.usage }),
         ...(message.extensions !== undefined && { extensions: message.extensions }),
+        ...(message.partCall !== undefined && { partCall: message.partCall }),
         ...(message.extensionAnswer !== undefined && {
           extensionAnswer: message.extensionAnswer,
         }),

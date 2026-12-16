@@ -13,6 +13,12 @@ import { AppCreator } from "./app-create.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
 import { type GithubConfig, parseGithubSection } from "./config.js";
 import { importHandoff } from "./handoff.js";
+import {
+  issueBranchOf,
+  OpenItems,
+  parseIssueBranchInput,
+  parseOpenItemsInput,
+} from "./open-items.js";
 import { fetchGet, type HttpGet } from "./poll.js";
 import { GithubProxy } from "./proxy.js";
 import { callbackPage, finishPage, githubReadRoute, githubUserRoute } from "./routes.js";
@@ -145,6 +151,11 @@ export function githubExtension(
         registerTokenTool(sdk, tokens);
         // Which configured repositories no App covers, for status; never in the way of starting.
         void tokens.checkCoverage();
+      }
+      if (access !== undefined) {
+        registerSpawnMethods(sdk, access.repos, access.slug ?? {}, options, (repo) =>
+          tokens === undefined ? Promise.resolve(undefined) : tokenFor(tokens, repo),
+        );
       }
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
@@ -364,6 +375,62 @@ export function githubExtension(
       usersDb?.close();
     },
   });
+}
+
+/** A token for a repository, as text for a request's header; undefined when there is none. */
+async function tokenFor(tokens: SessionTokens, repo: string): Promise<string | undefined> {
+  try {
+    return (await tokens.token(repo)).token.reveal();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What the runner parts call for the spawn form
+ * (docs/design/runner-extensions.md#how-the-github-extension-uses-it): only for
+ * the configured `repos`; a runner part's input is untrusted.
+ */
+function registerSpawnMethods(
+  sdk: ExtensionSdk<GithubConfig>,
+  repos: readonly string[],
+  slug: { off: true } | { model?: string },
+  options: GithubExtensionOptions,
+  token: (repo: string) => Promise<string | undefined>,
+): OpenItems {
+  const items = new OpenItems({
+    http: options.http ?? fetchGet(),
+    token,
+    log: sdk.log,
+    ...(options.now !== undefined && { now: options.now }),
+    ...(options.api !== undefined && { api: options.api }),
+  });
+  const allowed = (repo: string): void => {
+    if (!repos.includes(repo)) {
+      throw new Error(`${repo} is not in the bot's extensions.github.repos`);
+    }
+  };
+  sdk.methods.register("open-items", async (input) => {
+    const asked = parseOpenItemsInput(input);
+    allowed(asked.repo);
+    return items.page(asked.repo, asked.kind, asked.offset, asked.limit);
+  });
+  sdk.methods.register("issue-branch", async (input) => {
+    const asked = parseIssueBranchInput(input);
+    allowed(asked.repo);
+    return issueBranchOf(
+      {
+        items,
+        storage: sdk.storage,
+        slug,
+        ask: (request) => sdk.helpers.ask(request),
+        log: sdk.log,
+      },
+      asked.repo,
+      asked.number,
+    );
+  });
+  return items;
 }
 
 /** The help the sessions' `teleclaude:extensions` skill gets about tokens. */

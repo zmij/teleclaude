@@ -455,6 +455,93 @@ describe("SwitchboardLink", () => {
     await running;
   });
 
+  it("carries its extension parts' channel and the spawn form's queries", async () => {
+    const connections: FakeConnection[] = [];
+    const heard: unknown[] = [];
+    const link = new SwitchboardLink(
+      {
+        connect: async () => {
+          const connection = new FakeConnection({ chatId: 7 });
+          connections.push(connection);
+          return connection;
+        },
+        sleep: async () => {},
+        log: () => {},
+        debug: () => {},
+      },
+      {
+        name: "project",
+        onMessage: () => {},
+        onPartCall: async (event) =>
+          event.method === "ping" ? { result: "pong" } : { error: "no", code: "unknown-method" },
+        onPartEvent: (event) => heard.push(event.event),
+        onSpawnQuery: async (event) => {
+          if (event.query.what !== "options") {
+            throw new Error("only options here");
+          }
+          return { kinds: [] };
+        },
+      },
+    );
+    // Not linked yet: a call is no-head at once.
+    expect(await link.partCall("github", "open-items", {}, 1000)).toMatchObject({
+      code: "no-head",
+    });
+    const controller = new AbortController();
+    const running = link.run(controller.signal);
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    const connection = connections[0];
+    const base = { extension: "github", input: null, bot: "tcldbot", deadline: Date.now() + 5000 };
+    connection?.emit({ type: "part-call", call: "c1", method: "ping", ...base });
+    connection?.emit({ type: "part-call", call: "c2", method: "other", ...base });
+    connection?.emit({ type: "part-event", extension: "github", event: "hi", data: 1, bot: "b" });
+    connection?.emit({
+      type: "spawn-query",
+      request: "q1",
+      query: { what: "options" },
+      deadline: 0,
+    });
+    connection?.emit({
+      type: "spawn-query",
+      request: "q2",
+      query: { what: "resolve", extension: "github", kind: "worktree", option: "x" },
+      deadline: 0,
+    });
+    await vi.waitFor(() =>
+      expect(
+        connection?.requests.filter(
+          (r) => r.type === "part-call-answer" || r.type === "spawn-query-answer",
+        ),
+      ).toEqual([
+        { type: "part-call-answer", sessionId: "s1", call: "c1", result: "pong" },
+        {
+          type: "part-call-answer",
+          sessionId: "s1",
+          call: "c2",
+          error: "no",
+          code: "unknown-method",
+        },
+        { type: "spawn-query-answer", sessionId: "s1", request: "q1", answer: { kinds: [] } },
+        { type: "spawn-query-answer", sessionId: "s1", request: "q2", error: "only options here" },
+      ]),
+    );
+    expect(heard).toEqual(["hi"]);
+    // A call over the link: an older switchboard that sends no answer is no-head.
+    expect(await link.partCall("github", "open-items", { repo: "a/b" }, 1000)).toMatchObject({
+      code: "no-head",
+    });
+    expect(connection?.requests.at(-1)).toMatchObject({
+      type: "part-call",
+      sessionId: "s1",
+      extension: "github",
+      method: "open-items",
+      timeoutMs: 1000,
+    });
+    controller.abort();
+    await running;
+  });
+
   it("declares the spawn protocol, its runner parts and busy folders, and passes the others' on", async () => {
     const connections: FakeConnection[] = [];
     let seq = 1;

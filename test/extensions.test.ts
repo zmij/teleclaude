@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExtensionDefinition, SendOptions } from "../src/extension-sdk/index.js";
+import type { ExtensionDefinition, ExtensionSdk, SendOptions } from "../src/extension-sdk/index.js";
 import { parseAppSpec } from "../src/shared/apps.js";
 import { ConfigError, parseConfig, parseExtensionSections } from "../src/shared/config.js";
 import { parseRequest } from "../src/shared/protocol.js";
@@ -299,6 +299,95 @@ describe("ExtensionHost", () => {
       "extension probe: off (telegram.alpha_bot.extensions.probe: greeting is text)",
       "extension nothing: off (there is no extension named nothing)",
     ]);
+    await extensions.stop();
+  });
+});
+
+describe("ExtensionHost: the channel to runner parts and the helpers", () => {
+  let dir: string;
+  let store: MessageStore;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ext-parts-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const from = { runner: "id-1", name: "front", host: "box", user: "me", owner: true, version: 1 };
+
+  it("hands a switchboard part its runner parts, methods, events and helpers", async () => {
+    const events = new Logger({ level: "warn", sinks: [] });
+    const router = new EventRouter({
+      store: store.watch,
+      events,
+      toSession: () => true,
+      post: async () => {},
+    });
+    let sdk: ExtensionSdk | undefined;
+    const heard: unknown[] = [];
+    const definition: ExtensionDefinition = {
+      name: "parts",
+      activate: (given) => {
+        sdk = given;
+        given.methods.register("echo", async (input, peer) => ({ input, peer: peer.name }));
+        given.on("hello", (data) => heard.push(data));
+        expect(() => given.methods.register("Bad Name", async () => 1)).toThrow(/method name/);
+        expect(() => given.methods.register("echo", async () => 1)).toThrow(/twice/);
+      },
+    };
+    const channelCalls: unknown[][] = [];
+    const asks: unknown[][] = [];
+    const extensions = new ExtensionHost({
+      bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
+      sections: parseExtensionSections({ parts: {} }, "telegram.alpha_bot.extensions"),
+      load: async () => definition,
+      events,
+      dataDir: dir,
+      router,
+      telegram: { send: async () => [1] },
+      runners: () => ({
+        peers: (extension) => (extension === "parts" ? [from] : []),
+        call: async (...args) => {
+          channelCalls.push(args);
+          return "pong";
+        },
+        emit: (...args) => void channelCalls.push(["emit", ...args]),
+      }),
+      ask: async (...args) => {
+        asks.push(args);
+        return { text: "answer" };
+      },
+    });
+    await extensions.start();
+    const head = extensions.partsHead();
+    expect(head.has("parts")).toBe(true);
+    expect(head.has("other")).toBe(false);
+    expect(await head.call("parts", "echo", { a: 1 }, from)).toEqual({
+      input: { a: 1 },
+      peer: "front",
+    });
+    await expect(head.call("parts", "nope", null, from)).rejects.toMatchObject({
+      code: "unknown-method",
+    });
+    head.event("parts", "hello", 1, from);
+    head.event("parts", "other", 2, from);
+    expect(heard).toEqual([1]);
+    expect(sdk?.runners.list()).toEqual([from]);
+    expect(await sdk?.runners.call("id-1", "ping", {})).toBe("pong");
+    sdk?.runners.emit("merged", { n: 1 });
+    expect(channelCalls).toEqual([
+      ["parts", "id-1", "ping", {}, undefined],
+      ["emit", "parts", "merged", { n: 1 }, undefined],
+    ]);
+    expect(await sdk?.helpers.ask({ task: "t", data: { title: "x" }, timeoutMs: 8000 })).toEqual({
+      text: "answer",
+    });
+    expect(asks).toEqual([["parts", { task: "t", data: { title: "x" }, timeoutMs: 8000 }]]);
+    await expect(sdk?.helpers.ask({ task: "t", timeoutMs: 120_000 })).rejects.toThrow(/timeoutMs/);
     await extensions.stop();
   });
 });

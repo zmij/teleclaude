@@ -157,6 +157,11 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),
   "runner-commands": refuse("a sandbox link takes no runner topic"),
+  // The channel between extension parts and the spawn form's queries are runners' (#364).
+  "part-call": refuse("a sandbox link carries no extension channel"),
+  "part-call-answer": refuse("a sandbox link carries no extension channel"),
+  "part-event": refuse("a sandbox link carries no extension channel"),
+  "spawn-query-answer": refuse("a sandbox session answers no spawn queries"),
   // Roles: none, but the front desk on a profile that hosts it.
   roles: (request: Request & { type: "roles" }, context) =>
     request.roles.every((role) => role === "front-desk") &&
