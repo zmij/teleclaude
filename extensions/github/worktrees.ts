@@ -7,9 +7,11 @@
  * runner made when they are Git work trees of their own (`claims`), so the
  * runner's core keeps no Git.
  *
- * Step 1 of the design: no head yet, so issues and pull requests are taken by
- * number only (no lists), and an issue's branch has no slug (`feat/292`): its
- * title comes from the head in step 2.
+ * The lists of issues and pull requests, and an issue's type and slug, come
+ * from the extension's switchboard part (`open-items`, `issue-branch`) over the
+ * channel; without it (off on the bot, an older switchboard, GitHub down)
+ * issues and pull requests are taken by number, and an issue's branch has no
+ * slug (`feat/292`).
  *
  * Every spec, pick and typed value is untrusted (it came through Telegram or a
  * session's tool): checked here, where it is used.
@@ -28,6 +30,7 @@ import type {
   Resolved,
   RunnerFacts,
 } from "../../src/runner-sdk/index.js";
+import { ChannelError } from "../../src/runner-sdk/index.js";
 import { plainAbsolute, slugOf } from "../../src/shared/spawn.js";
 import {
   checkBranch,
@@ -47,7 +50,7 @@ export interface GithubRunnerConfig {
   checkout?: string;
   /** The template of an issue's branch. */
   branch: string;
-  /** Whose head it talks to (step 2); else the runner's own bot. */
+  /** Whose switchboard part it talks to; else the runner's own bot. */
   bot?: string;
 }
 
@@ -149,12 +152,88 @@ export function parseKept(value: unknown): WorktreeKept {
   };
 }
 
+/** The extension's switchboard part, as this part calls it (none: it is out of reach). */
+export interface GithubHead {
+  call: (method: string, input: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
+}
+
 export interface GithubWorktreesDeps {
   config: GithubRunnerConfig;
   runner: RunnerFacts;
   busy: () => BusyEntry[];
   git: GitRunner;
   log: ExtensionLog;
+  head?: GithubHead;
+}
+
+/** A page of open issues or pull requests from the switchboard part, checked: it is untrusted. */
+interface HeadItems {
+  items: { number: number; title: string; branch?: string; author?: string; draft?: boolean }[];
+  total: number;
+  asOf?: string;
+  note?: string;
+}
+
+function headItems(value: unknown, limit: number): HeadItems {
+  const page = record(value, "the open items");
+  if (!Array.isArray(page.items) || page.items.length > limit) {
+    throw new Error("the open items are not a page");
+  }
+  const total = page.total;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+    throw new Error("the open items have no total");
+  }
+  const items = page.items.map((value) => {
+    const item = record(value, "an open item");
+    const number = itemNumber(item.number);
+    if (number === undefined || typeof item.title !== "string") {
+      throw new Error("an open item has no number or title");
+    }
+    return {
+      number,
+      title: item.title.slice(0, 200),
+      ...(typeof item.branch === "string" && item.branch.length <= 255 && { branch: item.branch }),
+      ...(typeof item.author === "string" && { author: item.author.slice(0, 64) }),
+      ...(item.draft === true && { draft: true }),
+    };
+  });
+  return {
+    items,
+    total,
+    ...(typeof page.asOf === "string" &&
+      Number.isFinite(Date.parse(page.asOf)) && { asOf: page.asOf }),
+    ...(typeof page.note === "string" && { note: page.note.slice(0, 200) }),
+  };
+}
+
+/** What `issue-branch` answered, checked: a type and maybe a slug. */
+function headBranch(value: unknown): { type: string; slug?: string; title?: string } {
+  const answer = record(value, "the issue's branch");
+  if (typeof answer.type !== "string" || !/^[a-z]{1,16}$/.test(answer.type)) {
+    throw new Error("the issue's branch has no type");
+  }
+  const slug =
+    typeof answer.slug === "string" &&
+    answer.slug.length <= 30 &&
+    /^[a-z0-9]+(-[a-z0-9]+){0,4}$/.test(answer.slug)
+      ? answer.slug
+      : undefined;
+  return {
+    type: answer.type,
+    ...(slug !== undefined && { slug }),
+    ...(typeof answer.title === "string" && { title: answer.title.slice(0, 200) }),
+  };
+}
+
+/** Why a list is not there, in the owner's words. */
+function listNote(error: unknown): string {
+  if (
+    error instanceof ChannelError &&
+    (error.code === "no-head" || error.code === "unknown-method")
+  ) {
+    return "The bot's GitHub extension does not list these here: type the number";
+  }
+  return `No list now (${(error as Error).message.slice(0, 120)}): type the number`;
 }
 
 /** A folder through symbolic links; the path as it is when it can't be. */
@@ -289,15 +368,15 @@ export class GithubWorktrees implements FolderProvider {
         {
           id: "issue",
           label: "Issue",
-          about: "a new branch for an issue",
-          takes: "text",
+          about: "a new branch for an open issue",
+          takes: "list",
           typed: { ask: "Type the issue's number", placeholder: "292" },
         },
         {
           id: "pr",
           label: "Pull request",
           about: "the pull request's branch",
-          takes: "text",
+          takes: "list",
           typed: { ask: "Type the pull request's number", placeholder: "301" },
         },
         {
@@ -322,8 +401,7 @@ export class GithubWorktrees implements FolderProvider {
     const offset = Number.isSafeInteger(page.offset) && page.offset > 0 ? page.offset : 0;
     const limit = Number.isSafeInteger(page.limit) ? Math.min(Math.max(page.limit, 1), 20) : 8;
     if (option === "issue" || option === "pr") {
-      // Step 2 brings the lists from the extension's head.
-      return { items: [], more: false, total: 0, note: "No list here yet: type the number" };
+      return this.#openItems(option, offset, limit);
     }
     if (option !== "existing") {
       return { items: [], more: false, total: 0 };
@@ -343,9 +421,91 @@ export class GithubWorktrees implements FolderProvider {
     return { items, more: offset + limit < linked.length, total: linked.length };
   }
 
+  /** A page of the repository's open issues or pull requests, from the switchboard part. */
+  async #openItems(kind: "issue" | "pr", offset: number, limit: number): Promise<ChoicePage> {
+    const repo = await this.#repo();
+    const head = this.#deps.head;
+    if (repo === undefined || head === undefined) {
+      return {
+        items: [],
+        more: false,
+        total: 0,
+        note: "No list from this runner's bot: type the number",
+      };
+    }
+    let page: HeadItems;
+    try {
+      page = headItems(await head.call("open-items", { repo, kind, offset, limit }), limit);
+    } catch (error) {
+      return { items: [], more: false, total: 0, note: listNote(error) };
+    }
+    // What only the runner knows: a pull request's branch checked out here, and in use.
+    const entries: WorktreeEntry[] =
+      kind === "pr" ? ((await this.#worktrees().catch(() => undefined)) ?? []) : [];
+    const items: ChoiceItem[] = [];
+    for (const item of page.items) {
+      const there =
+        item.branch === undefined
+          ? undefined
+          : entries.find((entry) => entry.branch === item.branch);
+      const who = there === undefined ? undefined : await this.#busyIn(there.path);
+      const detail = [
+        item.draft === true ? "draft" : undefined,
+        item.author === undefined ? undefined : `by ${item.author}`,
+        there === undefined ? undefined : `worktree here: ${path.basename(there.path)}`,
+      ]
+        .filter((part) => part !== undefined)
+        .join(", ");
+      items.push({
+        id: String(item.number),
+        label: `#${item.number} ${item.title}`.slice(0, 64),
+        ...(detail !== "" && { detail: detail.slice(0, 200) }),
+        ...(who !== undefined && { unavailable: `in use by ${who}` }),
+      });
+    }
+    return {
+      items,
+      more: offset + items.length < page.total,
+      total: page.total,
+      ...(page.asOf !== undefined && { asOf: page.asOf }),
+      ...(page.note !== undefined && { note: page.note }),
+    };
+  }
+
+  /**
+   * An issue's branch from the template: the type and slug from the
+   * switchboard part (`issue-branch`), else `feat` and no slug.
+   */
+  async #issueBranch(number: number): Promise<{ branch: string; title?: string }> {
+    const repo = await this.#repo();
+    let made: { type: string; slug?: string; title?: string } = { type: "feat" };
+    if (repo !== undefined && this.#deps.head !== undefined) {
+      try {
+        made = headBranch(
+          await this.#deps.head.call("issue-branch", { repo, number }, { timeoutMs: 15_000 }),
+        );
+      } catch (error) {
+        this.#deps.log.debug(
+          "worktree.issue-branch",
+          "the issue's branch is made without its slug",
+          {
+            number,
+            error: (error as Error).message.slice(0, 160),
+          },
+        );
+      }
+    }
+    const branch = issueBranch(this.#deps.config.branch, {
+      type: made.type,
+      number,
+      ...(made.slug !== undefined && { slug: made.slug }),
+    });
+    return { branch, ...(made.title !== undefined && { title: made.title }) };
+  }
+
   async resolve(
     option: string,
-    input: { id?: string; text?: string },
+    input: { id?: string; text?: string; edit?: string },
   ): Promise<Resolved | { error: string }> {
     const value = (input.id ?? input.text ?? "").trim();
     try {
@@ -375,17 +535,18 @@ export class GithubWorktrees implements FolderProvider {
           if (number === undefined) {
             return { error: "type the issue's number" };
           }
-          const branch = await checkBranch(
-            this.#deps.git,
-            this.#checkout,
-            issueBranch(this.#deps.config.branch, { type: "feat", number }),
-          );
+          const made =
+            input.edit === undefined || input.edit.trim() === ""
+              ? await this.#issueBranch(number)
+              : { branch: input.edit.trim() };
+          const branch = await checkBranch(this.#deps.git, this.#checkout, made.branch);
           const there = await this.#branchWorktree(branch);
+          const about = "title" in made && made.title !== undefined ? ` (${made.title})` : "";
           return {
             spec: { option: "issue", number, branch },
             summary:
               there === undefined
-                ? `a new worktree for issue #${number}, on ${branch}`
+                ? `a new worktree for issue #${number}${about}, on ${branch}`
                 : `the worktree ${there.path}, where ${branch} for issue #${number} is checked out`,
             suggestName: `issue-${number}`,
             edit: {
@@ -498,9 +659,7 @@ export class GithubWorktrees implements FolderProvider {
           base,
         );
       case "issue": {
-        const branch =
-          wanted.branch ??
-          issueBranch(this.#deps.config.branch, { type: "feat", number: wanted.number });
+        const branch = wanted.branch ?? (await this.#issueBranch(wanted.number)).branch;
         return this.#onBranch(top, dir, await checkBranch(this.#deps.git, top, branch), base);
       }
       case "pr":

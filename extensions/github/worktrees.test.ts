@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { BusyEntry, ExtensionLog } from "../../src/runner-sdk/index.js";
+import { type BusyEntry, ChannelError, type ExtensionLog } from "../../src/runner-sdk/index.js";
 import {
   checkBranch,
   issueBranch,
@@ -14,7 +14,12 @@ import {
   scrubCredentials,
 } from "./git.js";
 import { parseGithubRunnerSection } from "./runner.js";
-import { DEFAULT_BRANCH_TEMPLATE, GithubWorktrees, parseWorktreeSpec } from "./worktrees.js";
+import {
+  DEFAULT_BRANCH_TEMPLATE,
+  type GithubHead,
+  GithubWorktrees,
+  parseWorktreeSpec,
+} from "./worktrees.js";
 
 /**
  * The GitHub runner part's provider against real Git: a temporary bare
@@ -35,13 +40,17 @@ function git(dir: string, ...args: string[]): string {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
 }
 
-function provider(config: { repo?: string; branch?: string } = { repo: "zmij/teleclaude" }) {
+function provider(
+  config: { repo?: string; branch?: string } = { repo: "zmij/teleclaude" },
+  head?: GithubHead,
+) {
   return new GithubWorktrees({
+    ...(head !== undefined && { head }),
     config: {
       branch: config.branch ?? DEFAULT_BRANCH_TEMPLATE,
       ...(config.repo !== undefined && { repo: config.repo }),
     },
-    runner: { name: "front", folder: checkout, root, host: "box", user: "owner" },
+    runner: { name: "front", folder: checkout, root, host: "box", user: "owner", bot: "tcldbot" },
     busy: () => busy,
     git: runGit,
     log: quiet,
@@ -113,7 +122,7 @@ describe("offer", () => {
     expect(await provider({}).offer()).toBeUndefined();
     const plain = new GithubWorktrees({
       config: { branch: DEFAULT_BRANCH_TEMPLATE, repo: "zmij/teleclaude", checkout: base },
-      runner: { name: "front", folder: base, root, host: "box", user: "owner" },
+      runner: { name: "front", folder: base, root, host: "box", user: "owner", bot: "tcldbot" },
       busy: () => [],
       git: runGit,
       log: quiet,
@@ -217,7 +226,43 @@ describe("prepare, state and remove", () => {
     }
   });
 
-  it("makes an issue's branch by number, without a slug until the head can name it", async () => {
+  it("makes an issue's branch with the type and slug its switchboard part names", async () => {
+    const calls: unknown[][] = [];
+    const head: GithubHead = {
+      call: async (...args) => {
+        calls.push(args);
+        return { type: "fix", slug: "the-loop", title: "fix: The loop" };
+      },
+    };
+    const worktrees = provider({ repo: "zmij/teleclaude" }, head);
+    expect(await worktrees.resolve("issue", { id: "301" })).toMatchObject({
+      spec: { option: "issue", number: 301, branch: "fix/301-the-loop" },
+      summary: "a new worktree for issue #301 (fix: The loop), on fix/301-the-loop",
+      edit: { value: "fix/301-the-loop" },
+    });
+    expect(calls[0]?.slice(0, 2)).toEqual([
+      "issue-branch",
+      { repo: "zmij/teleclaude", number: 301 },
+    ]);
+    // The owner's typed branch instead, checked as any typed one.
+    expect(await worktrees.resolve("issue", { id: "301", edit: "fix/my-loop" })).toMatchObject({
+      spec: { option: "issue", number: 301, branch: "fix/my-loop" },
+    });
+    expect(await worktrees.resolve("issue", { id: "301", edit: "-x" })).toMatchObject({
+      error: expect.stringMatching(/branch name/),
+    });
+    // A spawn tool's number alone asks too.
+    const made = await worktrees.prepare({ option: "issue", number: 301 }, { name: fresh(), root });
+    expect(made.label).toBe("worktree on fix/301-the-loop");
+    await worktrees.remove(made.kept);
+    // An answer that is not one is not taken: feat and no slug.
+    const odd = provider({ repo: "zmij/teleclaude" }, { call: async () => ({ type: "Fix; rm" }) });
+    expect(await odd.resolve("issue", { id: "302" })).toMatchObject({
+      spec: { branch: "feat/302" },
+    });
+  });
+
+  it("makes an issue's branch by number, without a slug when no switchboard part names it", async () => {
     const worktrees = provider();
     const resolved = await worktrees.resolve("issue", { text: "#292" });
     expect(resolved).toEqual({
@@ -331,11 +376,67 @@ describe("existing worktrees", () => {
     await worktrees.remove(b.kept);
   });
 
-  it("asks for numbers where step 1 has no list", async () => {
+  it("asks for numbers when its switchboard part has no list", async () => {
     expect(await provider().list("issue", { offset: 0, limit: 8 })).toMatchObject({
       items: [],
       note: expect.stringMatching(/type the number/),
     });
+    const off = provider(
+      { repo: "zmij/teleclaude" },
+      {
+        call: async () => {
+          throw new ChannelError("no-head", "the github extension is off on this bot");
+        },
+      },
+    );
+    expect(await off.list("pr", { offset: 0, limit: 8 })).toMatchObject({
+      items: [],
+      note: "The bot's GitHub extension does not list these here: type the number",
+    });
+  });
+
+  it("lists open issues and pull requests from its switchboard part, with what only it knows", async () => {
+    const worktrees = provider();
+    const wt = await worktrees.prepare(
+      { option: "branch", branch: "feat/listed" },
+      { name: fresh(), root },
+    );
+    busy = [{ name: "reviewer", folder: wt.path }];
+    const calls: unknown[] = [];
+    const listing = provider(
+      { repo: "zmij/teleclaude" },
+      {
+        call: async (method, input) => {
+          calls.push([method, input]);
+          return {
+            items: [
+              { number: 12, title: "Listed work", branch: "feat/listed", author: "someone" },
+              { number: 14, title: "x".repeat(300), branch: "feat/free", draft: true },
+            ],
+            total: 30,
+            asOf: "2026-12-16T10:00:00.000Z",
+          };
+        },
+      },
+    );
+    const page = await listing.list("pr", { offset: 8, limit: 8 });
+    expect(calls).toEqual([
+      ["open-items", { repo: "zmij/teleclaude", kind: "pr", offset: 8, limit: 8 }],
+    ]);
+    expect(page).toMatchObject({ more: true, total: 30, asOf: "2026-12-16T10:00:00.000Z" });
+    expect(page.items[0]).toEqual({
+      id: "12",
+      label: "#12 Listed work",
+      detail: `by someone, worktree here: ${path.basename(wt.path)}`,
+      unavailable: "in use by reviewer",
+    });
+    expect(page.items[1]?.label.length).toBe(64);
+    expect(page.items[1]?.detail).toBe("draft");
+    // A page that is not one is refused, as a note.
+    const bad = provider({ repo: "zmij/teleclaude" }, { call: async () => ({ items: "no" }) });
+    expect((await bad.list("issue", { offset: 0, limit: 8 })).note).toMatch(/No list now/);
+    busy = [];
+    await worktrees.remove(wt.kept);
   });
 });
 
