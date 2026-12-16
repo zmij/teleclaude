@@ -50,19 +50,46 @@ there is no gate. When no wrapper is attached, `/spawn` says so.
 
 ## The wizard
 
-`/spawn` in Telegram is a wizard: each step is a message with a reply keyboard of the choices. The
-steps (to be polished later):
+`/spawn` in Telegram is a wizard: each step is a message with buttons for its choices. The steps
+below come from a first dry run (16 Dec 2026), a prototype command answered by a session; nothing
+was spawned.
 
-1. **Wrapper:** which one takes the spawn ([above](#which-wrapper-takes-a-request)).
-2. **Folder:** the same one as the wrapper, a new one under the root, an explicit one, or an existing
-   worktree or folder from a list ([Folders](#folders)).
+1. **Wrapper:** which one takes the spawn ([above](#which-wrapper-takes-a-request)), shown with
+   its machine.
+2. **Folder:**
+   - 🌿 **Worktree** of the repository, for:
+     - 🏠 **Ongoing work**: a long-lived worktree named after the session, from the default
+       branch; the session's branches come and go inside it;
+     - 🐞 **an issue**: a new branch for it;
+     - 🔀 **a pull request**: its own branch;
+     - 🌱 **a new branch**, named by the owner;
+     - ♻️ **an existing worktree**.
+
+     Worktrees come from the GitHub extension ([the extension hook](#the-extension-hook)): it
+     offers the issues, pull requests and branches. The wrapper lists and creates the worktrees,
+     on its own machine.
+   - 📁 **New folder** under the root, 🔗 **the wrapper's folder**, or ✍️ **a path** the owner
+     types ([Folders](#folders)).
 3. **Session:** a fresh one, or one of that folder's earlier sessions to continue
    ([Continuing a session](#continuing-a-session)).
 4. **Lifetime:** persistent or transient ([Lifetime](#lifetime)).
-5. **Roles:** the spawned session's roles, by default the wrapper's.
+5. **Roles:** like the wrapper's session, none, or chosen: each role a toggle (☐/☑) with who holds
+   it now, then Done.
 6. **First message:** optional, the owner's words, sent to the new session as they are as its
    first input.
-7. **Name:** the wizard suggests one ([Naming](#naming)), and the owner can type another.
+7. **Name:** suggestions as buttons ([Naming](#naming)), or one the owner types.
+8. **Model:** the wrapper's, or a Codex model through the wrapper's
+   [Codex proxy](../codex.md). The spawn request needs a model for this.
+9. **Summary:** every choice, then 🚀 Spawn or ✖️ Cancel.
+
+How the steps look:
+
+- **The text explains the buttons one to one:** the same emoji and name, in the same order, and
+  nothing else. Paths go in code, so Telegram doesn't turn them into links.
+- **An answered step collapses** to one line, the question and the choice, without its buttons; the
+  next step is a new message. Every step has Back and Cancel.
+- **Typed answers** (a path, the first message, a name) use a forced reply, so a step needs no button
+  for them.
 
 Arguments skip steps: `/spawn transient root` asks only what is left. A request from a session or an
 extension fills in what it knows.
