@@ -36,6 +36,28 @@ import { type NameCheck, nameFormProblem, suggestNames } from "./app-name.js";
 import type { AppBinding, BotSetup } from "./config-edit.js";
 
 /** What the form needs from the extension. */
+/** The ways to create an App, as the form names and explains them. */
+const MODE_LABELS: Readonly<Record<AppMode, { button: string; label: string; about: string }>> = {
+  exposed: {
+    button: "Through the bot",
+    label: "through the bot",
+    about:
+      "the bot opens GitHub's page for you; GitHub sends the new App back to the bot's public URL, and the bot saves its key itself.",
+  },
+  local: {
+    button: "Browser on its machine",
+    label: "in a browser on the bot's machine",
+    about:
+      "for when you sit at the machine the bot runs on: a browser there opens GitHub's page, and GitHub comes back to it.",
+  },
+  manual: {
+    button: "By hand",
+    label: "by hand",
+    about:
+      "the bot gives you a form file; you create the App on GitHub with it and send the bot the App's key file.",
+  },
+};
+
 export interface AppFormDeps {
   /** The bot's name: the default App name starts with it. */
   bot: string;
@@ -443,8 +465,8 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
           ]
         : []),
       {
-        button: "🛠 Mode",
-        line: `🛠 <b>Mode</b>: ${state.mode}${modeProblem === undefined ? "" : ` ⚠️ ${esc(modeProblem)}`}`,
+        button: "🛠 How to create",
+        line: `🛠 <b>How to create</b>: ${MODE_LABELS[state.mode].label}${modeProblem === undefined ? "" : ` ⚠️ ${esc(modeProblem)}`}`,
         open: { id: "mode" },
       },
     ];
@@ -729,17 +751,19 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     },
     mode: (ctx) => ({
       html: [
-        head("How GitHub comes back"),
+        head("How to create the App"),
         "",
-        "<b>exposed</b>: the bot's page posts the form to GitHub, which comes back to the bot's public URL.",
-        "<b>local</b>: a form file opened in a browser on the bot's machine, and a listener on 127.0.0.1.",
-        "<b>manual</b>: you create it from a form file, and send the bot the App's key.",
-      ].join("\n"),
+        ...APP_MODES.map((mode) => {
+          const problem = deps.creator.modeProblem(mode);
+          const { label, about } = MODE_LABELS[mode];
+          return `<b>${esc(label)}</b>: ${esc(about)}${problem === undefined ? "" : `\n🔒 <i>Not here: ${esc(problem)}.</i>`}`;
+        }),
+      ].join("\n\n"),
       rows: [
         APP_MODES.map((mode) => {
           const problem = deps.creator.modeProblem(mode);
           return {
-            text: `${ctx.state.mode === mode ? "✅ " : ""}${mode}`,
+            text: `${ctx.state.mode === mode ? "✅ " : ""}${MODE_LABELS[mode].button}`,
             ...(problem === undefined
               ? {
                   run: (c: FormContext<AppFormState>) => {
@@ -747,7 +771,7 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
                     c.home();
                   },
                 }
-              : { locked: `${mode} ${problem}.` }),
+              : { locked: `${MODE_LABELS[mode].label}: not here, ${problem}.` }),
           };
         }),
       ],

@@ -40,9 +40,10 @@ it and to restart the switchboard. Start it as the owner:
 
 - in Telegram, in your private chat with the bot: `/github_app`. It opens a form with every field
   filled in (the name, the owner, the purpose, whom it is for, the repositories, the webhook, the
-  sign-in apps, the mode), a button per field to change it, and **Create on GitHub**.
-  `/github_app my-app` fills the name (and more: `org:<org>`, `mode:<mode>`, presets,
-  `for:<profile>[/<creator>]`, `repo:<owner/name>`), and goes straight to GitHub when everything is
+  sign-in apps, how to create it), a button per field to change it, and **Create on GitHub**.
+  `/github_app my-app` fills the name (and more: `org:<org>`, presets,
+  `for:<profile>[/<creator>]`, `repo:<owner/name>`, and `mode:exposed|local|manual`: through the
+  bot, in a browser on its machine, or by hand), and goes straight to GitHub when everything is
   clear;
 - in a session of yours: ask it to create the App (the `github_app_create` tool);
 - in a shell, in a session attached to the bot: `teleclaude github-app create --name=my-app
