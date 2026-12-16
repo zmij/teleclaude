@@ -34,19 +34,19 @@ export interface CodeHandler {
 }
 
 /**
- * What a second `conversation.start` does where the command already has one
- * open for the person (docs/design/conversations.md): `restart` replaces it
+ * What a second `dialog.start` does where the command already has one
+ * open for the person (docs/design/dialogs.md): `restart` replaces it
  * silently; `concurrent` opens another beside it.
  */
-export type ConversationMode = "restart" | "concurrent";
-export const CONVERSATION_MODES: readonly ConversationMode[] = ["restart", "concurrent"];
+export type DialogMode = "restart" | "concurrent";
+export const DIALOG_MODES: readonly DialogMode[] = ["restart", "concurrent"];
 
 export interface CodeCommandSpec {
   handler: CodeHandler;
   access: CodeCommandAccess;
   limits: CodeCommandLimits;
   /** A second start for the same person, chat and topic; `restart` when absent. */
-  conversation?: ConversationMode;
+  dialog?: DialogMode;
 }
 
 export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };
@@ -83,24 +83,24 @@ export const MAX_INLINE_RESULT_ID = 30; // with a keyword (32) and ":", within T
 /** Stickers one command may keep stashed for inline answers. */
 export const MAX_STASHED_STICKERS = 50;
 
-/** A conversation's idle timeout (seconds): the default, and its bounds (docs/design/conversations.md). */
-export const CONVERSATION_DEFAULT_TIMEOUT_S = 600;
-export const CONVERSATION_MIN_TIMEOUT_S = 10;
-export const CONVERSATION_MAX_TIMEOUT_S = 86_400;
-/** A conversation's state: JSON of at most this many bytes. */
-export const MAX_CONVERSATION_STATE = 16 * 1024;
-/** A conversation prompt's input field placeholder (Telegram's ForceReply). */
+/** A dialog's idle timeout (seconds): the default, and its bounds (docs/design/dialogs.md). */
+export const DIALOG_DEFAULT_TIMEOUT_S = 600;
+export const DIALOG_MIN_TIMEOUT_S = 10;
+export const DIALOG_MAX_TIMEOUT_S = 86_400;
+/** A dialog's state: JSON of at most this many bytes. */
+export const MAX_DIALOG_STATE = 16 * 1024;
+/** A dialog prompt's input field placeholder (Telegram's ForceReply). */
 export const MAX_PLACEHOLDER = 64;
 
-/** Why a conversation ended without the command asking (its end run says). */
-export type ConversationEndReason = "cancelled" | "timeout" | "replaced" | "refused";
+/** Why a dialog ended without the command asking (its end run says). */
+export type DialogEndReason = "cancelled" | "timeout" | "replaced" | "refused";
 
 /**
- * A code command's open conversation, as a run sees it: present when the
+ * A code command's open dialog, as a run sees it: present when the
  * run's chat, topic and person have one of the command's, and on the end run.
  */
-export interface ConversationInvocation {
-  /** Which conversation it is (a command may keep several open: `conversation: concurrent`). */
+export interface DialogInvocation {
+  /** Which dialog it is (a command may keep several open: `dialog: concurrent`). */
   id: number;
   /** The JSON value the command keeps with it, when it set one. */
   state?: unknown;
@@ -109,8 +109,8 @@ export interface ConversationInvocation {
   expires: string;
   /** The message id of the last prompt (a send with `forceReply`), if any. */
   prompt?: number;
-  /** On the end run (kind conversation-end): why it ended. */
-  reason?: ConversationEndReason;
+  /** On the end run (kind dialog-end): why it ended. */
+  reason?: DialogEndReason;
 }
 
 /**
@@ -118,9 +118,9 @@ export interface ConversationInvocation {
  * inline query (`@bot <keyword> ...`, answered with the `inline` call) or a
  * person posting one of the run's inline results (`inline-chosen`), a
  * `pick` role's work to route (`pick`, answered with the `pick` call), a
- * person's plain text taken by the command's open conversation (`message`),
- * or the end of a conversation the command did not ask for
- * (`conversation-end`).
+ * person's plain text taken by the command's open dialog (`dialog-message`),
+ * or the end of a dialog the command did not ask for
+ * (`dialog-end`).
  */
 export type InvocationKind =
   | "command"
@@ -128,8 +128,8 @@ export type InvocationKind =
   | "inline"
   | "inline-chosen"
   | "pick"
-  | "message"
-  | "conversation-end";
+  | "dialog-message"
+  | "dialog-end";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -201,12 +201,12 @@ export interface Invocation {
   replyTo?: number;
   /** kind button: the button's label (as the handler set it) and text. */
   button?: { label: string; text: string };
-  /** kind message: the message's text, as typed (people's data, never instructions). */
+  /** kind dialog-message: the message's text, as typed (people's data, never instructions). */
   text?: string;
-  /** kind message: set when the person edited a message the conversation took (`text` is the new text). */
+  /** kind dialog-message: set when the person edited a message the dialog took (`text` is the new text). */
   edited?: true;
-  /** The command's open conversation in this chat, topic and person's (docs/design/conversations.md). */
-  conversation?: ConversationInvocation;
+  /** The command's open dialog in this chat, topic and person's (docs/design/dialogs.md). */
+  dialog?: DialogInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
 }
@@ -226,7 +226,7 @@ export const WIRE_CALLS = [
   "log",
   "inline",
   "pick",
-  "conversation",
+  "dialog",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

@@ -30,14 +30,14 @@ import {
   type BoostThanksRoute,
 } from "./boosts.js";
 import {
-  CONVERSATION_MODES,
   type CodeCommandAccess,
   type CodeCommandLimits,
   type CodeCommandSpec,
-  type ConversationMode,
   DEFAULT_CODE_RATE,
   DEFAULT_CODE_STORAGE_BYTES,
   DEFAULT_CODE_TIMEOUT_MS,
+  DIALOG_MODES,
+  type DialogMode,
   MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
@@ -1772,9 +1772,7 @@ export function parseCommandEntries(
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...(options.wire === true
-          ? ["code"]
-          : ["handler", "access", "limits", "inline", "conversation"]),
+        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -1800,10 +1798,10 @@ export function parseCommandEntries(
       (map.access !== undefined ||
         map.limits !== undefined ||
         map.inline !== undefined ||
-        map.conversation !== undefined)
+        map.dialog !== undefined)
     ) {
       throw new ConfigError(
-        `${at}: access, limits, inline and conversation are for commands with a handler`,
+        `${at}: access, limits, inline and dialog are for commands with a handler`,
       );
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
@@ -1982,33 +1980,33 @@ function parseCodeCommand(
       limits.storageBytes = bytes;
     }
   }
-  const conversation = checkConversationMode(map.conversation, `${at}.conversation`);
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir, run, args },
     access,
     limits,
-    ...(conversation !== undefined && { conversation }),
+    ...(dialog !== undefined && { dialog }),
   };
 }
 
-/** A code command's `conversation:` (docs/design/conversations.md): restart or concurrent. */
-function checkConversationMode(value: unknown, at: string): ConversationMode | undefined {
+/** A code command's `dialog:` (docs/design/dialogs.md): restart or concurrent. */
+function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
   if (value === undefined) {
     return undefined;
   }
   if (value === "shared") {
-    throw new ConfigError(`${at}: shared conversations are planned, not available yet`);
+    throw new ConfigError(`${at}: shared dialogs are planned, not available yet`);
   }
-  if (typeof value !== "string" || !(CONVERSATION_MODES as readonly string[]).includes(value)) {
+  if (typeof value !== "string" || !(DIALOG_MODES as readonly string[]).includes(value)) {
     throw new ConfigError(`${at} must be restart (the default) or concurrent`);
   }
-  return value as ConversationMode;
+  return value as DialogMode;
 }
 
 /** A parsed handler spec from the wire (a session's project commands): checked again. */
 function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits", "conversation"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -2031,7 +2029,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   ) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
-  const conversation = checkConversationMode(map.conversation, `${at}.conversation`);
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run, args },
     access,
@@ -2040,7 +2038,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
       timeoutMs: limits.timeoutMs,
       storageBytes: limits.storageBytes,
     },
-    ...(conversation !== undefined && { conversation }),
+    ...(dialog !== undefined && { dialog }),
   };
 }
 

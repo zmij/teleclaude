@@ -37,7 +37,7 @@ import {
 } from "./app-store.js";
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
-import { CONVERSATIONS_SCHEMA, ConversationStore } from "./conversations.js";
+import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
 import { DM_TOPICS_SCHEMA, DmTopicStore } from "./dm-topics.js";
 import { FAN_OUT_SCHEMA, FanOutStore } from "./fan-out-store.js";
 import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
@@ -583,7 +583,7 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
     ...(row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } }),
     ...(row.action === "forward" && { delivered: true }),
     ...(row.action === "stale" && { stale: true }),
-    ...(row.action === "conversation" && row.reason !== null && { command: row.reason }),
+    ...(row.action === "dialog" && row.reason !== null && { command: row.reason }),
     ...(row.action === "collect" && row.read_at === null && { unread: true }),
     ...(row.kind !== null && { media: toDescription(toMediaInfo(row)) }),
     ...(row.sent_by !== null && { fromBot: row.sent_by }),
@@ -743,8 +743,8 @@ export class MessageStore {
   readonly allWatches: AllWatchStore;
   /** The budget alerts the owner was sent, so a restart doesn't send them again. */
   readonly budgetAlerts: BudgetAlertStore;
-  /** Code commands' open conversations (docs/design/conversations.md). */
-  readonly conversations: ConversationStore;
+  /** Code commands' open dialogs (docs/design/dialogs.md). */
+  readonly dialogs: DialogStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -770,7 +770,7 @@ export class MessageStore {
     this.settings = new BotSettingsStore(db);
     this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
-    this.conversations = new ConversationStore(db);
+    this.dialogs = new DialogStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -851,8 +851,8 @@ export class MessageStore {
       db.exec(ALL_WATCH_SCHEMA);
     }
     if (version < 56) {
-      // 55 → 56: code commands' open conversations (conversations.ts).
-      db.exec(CONVERSATIONS_SCHEMA);
+      // 55 → 56: code commands' open dialogs (dialogs.ts).
+      db.exec(DIALOGS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
@@ -881,11 +881,7 @@ export class MessageStore {
       senderName(from) ?? null,
       messageText(message) ?? serviceText(message) ?? null,
       route.action,
-      route.action === "ignore"
-        ? route.reason
-        : route.action === "conversation"
-          ? route.command
-          : null,
+      route.action === "ignore" ? route.reason : route.action === "dialog" ? route.command : null,
       message.is_topic_message ? (message.message_thread_id ?? null) : null,
       message.forward_origin !== undefined ? originName(message.forward_origin) : null,
       // A reply to an ephemeral message has no message id to point at (it is 0),
@@ -1268,14 +1264,14 @@ export class MessageStore {
   }
 
   /**
-   * A person's edit of a message a code command's conversation took
-   * (docs/design/conversations.md): the new text, marked edited.
+   * A person's edit of a message a code command's dialog took
+   * (docs/design/dialogs.md): the new text, marked edited.
    */
-  recordConversationEdit(chatId: number, messageId: number, text: string, at = Date.now()): void {
+  recordDialogEdit(chatId: number, messageId: number, text: string, at = Date.now()): void {
     this.#db
       .prepare(
         `UPDATE messages SET text = ?, edited_at = ?
-         WHERE chat_id = ? AND message_id = ? AND action = 'conversation'`,
+         WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`,
       )
       .run(text, at, chatId, messageId);
   }

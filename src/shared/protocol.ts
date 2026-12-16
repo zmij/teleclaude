@@ -1822,7 +1822,7 @@ export interface HistoryMessage {
    */
   stale?: true;
   /**
-   * Taken by a code command's open conversation (docs/design/conversations.md):
+   * Taken by a code command's open dialog (docs/design/dialogs.md):
    * the command's name. It went to the command, not to a session.
    */
   command?: string;

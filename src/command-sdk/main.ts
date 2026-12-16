@@ -29,18 +29,18 @@
  *     },
  *   });
  *
- * A run may open a conversation (docs/design/conversations.md), so that the
+ * A run may open a dialog (docs/design/dialogs.md), so that the
  * person's next plain-text messages in that chat come to the command:
  *
  *   await run({
  *     command: async (tc) => {
- *       await tc.conversation.start({ state: { step: "name" } });
+ *       await tc.dialog.start({ state: { step: "name" } });
  *       await tc.send("What should it be called?", { forceReply: { placeholder: "a name" } });
  *     },
- *     message: async (tc) => {                     // what they typed: tc.invocation.text
- *       await tc.conversation.end();
+ *     dialogMessage: async (tc) => {                     // what they typed: tc.invocation.text
+ *       await tc.dialog.end();
  *     },
- *     conversationEnd: async (tc) => { ... },      // cancelled, timed out, replaced, refused
+ *     dialogEnd: async (tc) => { ... },      // cancelled, timed out, replaced, refused
  *   });
  *
  * It speaks the wire protocol in docs/commands.md over the process's own
@@ -51,8 +51,8 @@ import { createInterface } from "node:readline";
 import type { ChatAction } from "../shared/chat-actions.js";
 import type {
   CommandAnswer,
-  ConversationEndReason,
-  ConversationInvocation,
+  DialogEndReason,
+  DialogInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -65,8 +65,8 @@ import type {
 export type {
   ChatAction,
   CommandAnswer,
-  ConversationEndReason,
-  ConversationInvocation,
+  DialogEndReason,
+  DialogInvocation,
   InlineInvocation,
   Invocation,
   InvocationKind,
@@ -156,7 +156,7 @@ export interface SendOptions {
    * only: a plain message is taken the same. In groups it is `selective`, so
    * it opens only for the person: it replies to their message, or (a button
    * run) starts with their name, linked to them. Its id is kept as the
-   * conversation's `prompt`; a reply to it answers that conversation. Not
+   * dialog's `prompt`; a reply to it answers that dialog. Not
    * with `buttons` or `ephemeral`.
    */
   forceReply?: boolean | { placeholder?: string };
@@ -175,9 +175,9 @@ export interface Sent {
 
 export type StorageScope = "command" | "user";
 
-/** Options for `conversation.start`. */
-export interface ConversationStartOptions {
-  /** Any JSON value up to 16 KB, kept with the conversation (`invocation.conversation.state`). */
+/** Options for `dialog.start`. */
+export interface DialogStartOptions {
+  /** Any JSON value up to 16 KB, kept with the dialog (`invocation.dialog.state`). */
   state?: unknown;
   /** Seconds it may stay idle before it ends (reason timeout): 10 to 86400, default 600. */
   timeout?: number;
@@ -271,20 +271,18 @@ export interface Client {
    */
   pick(holder: string): Promise<void>;
   /**
-   * The command's conversation with the run's person in its chat and topic
-   * (docs/design/conversations.md). While it is open, their plain-text
-   * messages there come to the command as runs of kind `message`.
+   * The command's dialog with the run's person in its chat and topic
+   * (docs/design/dialogs.md). While it is open, their plain-text
+   * messages there come to the command as runs of kind `dialog-message`.
    * `start` opens one (another command's open there ends, with reason
    * `replaced`; the command's own is replaced silently, or kept beside it
-   * when the command is declared `conversation: concurrent`), and the run is
-   * in it from then on. `set` replaces the state of the run's conversation;
+   * when the command is declared `dialog: concurrent`), and the run is
+   * in it from then on. `set` replaces the state of the run's dialog;
    * `end` ends it, with no end run. Not for inline or pick runs; an end run
    * cannot start one.
    */
-  conversation: {
-    start(
-      options?: ConversationStartOptions,
-    ): Promise<{ id: number; started: string; expires: string }>;
+  dialog: {
+    start(options?: DialogStartOptions): Promise<{ id: number; started: string; expires: string }>;
     set(state: unknown): Promise<void>;
     end(): Promise<{ ended: boolean }>;
   };
@@ -408,17 +406,17 @@ export function connect(
       pick: async (holder) => {
         await call("pick", { holder });
       },
-      conversation: {
+      dialog: {
         start: (options = {}) =>
-          call("conversation", { op: "start", ...options }) as Promise<{
+          call("dialog", { op: "start", ...options }) as Promise<{
             id: number;
             started: string;
             expires: string;
           }>,
         set: async (state) => {
-          await call("conversation", { op: "set", state });
+          await call("dialog", { op: "set", state });
         },
-        end: () => call("conversation", { op: "end" }) as Promise<{ ended: boolean }>,
+        end: () => call("dialog", { op: "end" }) as Promise<{ ended: boolean }>,
       },
       call,
       close: () => {
@@ -446,10 +444,10 @@ export interface Handlers {
   inlineChosen?: Handler;
   /** A `pick` role's work to route: name its holder with `tc.pick`. */
   pick?: Handler;
-  /** A plain-text message the command's open conversation took (`invocation.text`), or an edit of one (`invocation.edited`). */
-  message?: Handler;
-  /** A conversation ended without the command asking (`invocation.conversation.reason`). */
-  conversationEnd?: Handler;
+  /** A plain-text message the command's open dialog took (`invocation.text`), or an edit of one (`invocation.edited`). */
+  dialogMessage?: Handler;
+  /** A dialog ended without the command asking (`invocation.dialog.reason`). */
+  dialogEnd?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -458,8 +456,8 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   inline: "inline",
   "inline-chosen": "inlineChosen",
   pick: "pick",
-  message: "message",
-  "conversation-end": "conversationEnd",
+  "dialog-message": "dialogMessage",
+  "dialog-end": "dialogEnd",
 };
 
 /**

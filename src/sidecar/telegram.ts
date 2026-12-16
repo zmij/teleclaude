@@ -581,7 +581,7 @@ export interface TelegramPort {
     onInline?: (update: InlineUpdate) => Promise<void>,
     /** A user pressed Stop under one of the bot's drafts (Bot API 10.3). */
     onGenerationStopped?: (update: GenerationStopped) => Promise<void>,
-    /** An edited message (only code commands' conversations act on edits); given, it asks for them. */
+    /** An edited message (only code commands' dialogs act on edits); given, it asks for them. */
     onEdited?: (message: TgMessage) => Promise<void>,
   ): void;
   stopPolling(): Promise<void>;
@@ -1412,7 +1412,7 @@ export class Telegram implements TelegramPort {
           "stopped_message_generation" as "message",
           // Inline mode, only when configured (inline:), so a bot without it gets none.
           ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
-          // Edits, only when asked for (a code command's conversation takes edits of its answers).
+          // Edits, only when asked for (a code command's dialog takes edits of its answers).
           ...(onEdited === undefined ? [] : (["edited_message"] as const)),
         ],
       })

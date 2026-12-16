@@ -297,9 +297,9 @@ export type Route =
   | { action: "tagged" }
   /**
    * Set by the sidecar, never by route(): plain text taken by a code
-   * command's open conversation (docs/design/conversations.md), not routed.
+   * command's open dialog (docs/design/dialogs.md), not routed.
    */
-  | { action: "conversation"; command: string }
+  | { action: "dialog"; command: string }
   | { action: "refuse" }
   | { action: "ignore"; reason: IgnoreReason };
 

@@ -8,7 +8,7 @@ import type { AppsAction } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
 import {
   type CodeCommandSpec,
-  type ConversationEndReason,
+  type DialogEndReason,
   type Invocation,
   parseCodeButtonLabel,
 } from "../shared/code-commands.js";
@@ -103,12 +103,7 @@ import {
   RECENT_FORWARD_MS,
   ROLE_USAGE,
 } from "./commands.js";
-import {
-  type Conversation,
-  type ConversationKey,
-  Conversations,
-  conversationView,
-} from "./conversations.js";
+import { type Dialog, type DialogKey, Dialogs, dialogView } from "./dialogs.js";
 import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./dm-topics.js";
 import { EventRouter } from "./event-router.js";
 import {
@@ -3073,10 +3068,10 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
-    // An open conversation takes its person's plain text (and /cancel) before
+    // An open dialog takes its person's plain text (and /cancel) before
     // anything else routes it: tags, the front desk, delegation, watches, sessions.
     const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1000 <= bot.staleAfterMs;
-    if (fresh && takeByConversation(withMovedReply(received))) {
+    if (fresh && takeByDialog(withMovedReply(received))) {
       return;
     }
     const message = await moveTagged(withMovedReply(received));
@@ -3646,13 +3641,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         log(`a press on a button of /${codeButton.command}, which is no longer a code command`);
         return;
       }
-      // A press is for the conversation whose run sent the message under it, else the
+      // A press is for the dialog whose run sent the message under it, else the
       // command's newest with the presser here; it restarts that one's idle clock.
       const pressKey = { chatId: message.chat.id, threadId, userId: press.from.id };
       const pressed =
-        conversations.forPress(codeButton.command, pressKey, messageId) ??
-        conversations.newestOf(codeButton.command, pressKey);
-      const open = pressed === undefined ? undefined : conversations.touch(pressed.id);
+        dialogs.forPress(codeButton.command, pressKey, messageId) ??
+        dialogs.newestOf(codeButton.command, pressKey);
+      const open = pressed === undefined ? undefined : dialogs.touch(pressed.id);
       const running = codeCommands.run(
         codeButton.command,
         spec,
@@ -3672,14 +3667,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
             access: accessOf(press.from.id),
           },
           button: { label: codeButton.label, text: button.text },
-          ...(open !== undefined && { conversation: conversationView(open) }),
+          ...(open !== undefined && { dialog: dialogView(open) }),
         },
         {
           chatId: message.chat.id,
           threadId,
           userId: press.from.id,
           replyToEphemeral: undefined,
-          ...(open !== undefined && { conversation: open.id }),
+          ...(open !== undefined && { dialog: open.id }),
         },
       );
       void running
@@ -4640,15 +4635,15 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     remember: (chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()),
     log,
   });
-  // Code commands' conversations (docs/design/conversations.md): an ending the
-  // command did not ask for runs it once more (kind conversation-end).
-  const conversations = new Conversations({
-    store: store.conversations,
+  // Code commands' dialogs (docs/design/dialogs.md): an ending the
+  // command did not ask for runs it once more (kind dialog-end).
+  const dialogs = new Dialogs({
+    store: store.dialogs,
     now,
-    onEnd: (conversation, reason) => runConversationEnd(conversation, reason),
+    onEnd: (dialog, reason) => runDialogEnd(dialog, reason),
   });
   /**
-   * A prompt that names its person (docs/design/conversations.md): their name,
+   * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
    * so a `selective` ForceReply opens for them.
    */
@@ -4680,7 +4675,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     };
   };
   const codeCommands = new CodeCommands({
-    conversations,
+    dialogs,
     storage: store.apps,
     ownerId: bot.ownerId,
     stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
@@ -4709,7 +4704,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
               telegram.send(target.chatId, styled.formatted.text, {
                 threadId,
                 replyMarkup: keyboard,
-                // A prompt (docs/design/conversations.md): never with buttons, refused earlier.
+                // A prompt (docs/design/dialogs.md): never with buttons, refused earlier.
                 forceReply: options.forceReply,
                 entities,
                 silent: options.silent,
@@ -4818,13 +4813,13 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     }
     const threadId = threadOf(message);
     const reply = message.reply_to_message?.message_id;
-    // The command itself restarts the idle clock of its (newest) conversation with the person here.
-    const newest = conversations.newestOf(name, {
+    // The command itself restarts the idle clock of its (newest) dialog with the person here.
+    const newest = dialogs.newestOf(name, {
       chatId: message.chat.id,
       threadId,
       userId: message.from.id,
     });
-    const open = newest === undefined ? undefined : conversations.touch(newest.id);
+    const open = newest === undefined ? undefined : dialogs.touch(newest.id);
     const outcome = await codeCommands.run(
       name,
       spec,
@@ -4848,14 +4843,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           access: accessOf(message.from.id),
         },
         ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
-        ...(open !== undefined && { conversation: conversationView(open) }),
+        ...(open !== undefined && { dialog: dialogView(open) }),
       },
       {
         chatId: message.chat.id,
         threadId,
         userId: message.from.id,
         replyToEphemeral: message.ephemeral_message_id,
-        ...(open !== undefined && { conversation: open.id }),
+        ...(open !== undefined && { dialog: open.id }),
       },
     );
     if (!outcome.ok) {
@@ -4866,77 +4861,73 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
-   * A conversation's runs (its messages and its end run) go one at a time, in
+   * A dialog's runs (its messages and its end run) go one at a time, in
    * order, per chat, topic and person: a quick double answer is handled in turn.
    */
-  const conversationTurns = new Map<string, Promise<void>>();
-  const inTurn = (key: ConversationKey, work: () => Promise<void>): void => {
+  const dialogTurns = new Map<string, Promise<void>>();
+  const inTurn = (key: DialogKey, work: () => Promise<void>): void => {
     const id = `${key.chatId} ${key.threadId ?? 0} ${key.userId}`;
-    const turn = (conversationTurns.get(id) ?? Promise.resolve())
+    const turn = (dialogTurns.get(id) ?? Promise.resolve())
       .then(work)
-      .catch((error: unknown) => log(`a conversation's run failed: ${(error as Error).message}`))
+      .catch((error: unknown) => log(`a dialog's run failed: ${(error as Error).message}`))
       .finally(() => {
-        if (conversationTurns.get(id) === turn) {
-          conversationTurns.delete(id);
+        if (dialogTurns.get(id) === turn) {
+          dialogTurns.delete(id);
         }
       });
-    conversationTurns.set(id, turn);
+    dialogTurns.set(id, turn);
   };
 
-  /** A conversation ended without the command asking: its end run, to tidy up. */
-  const runConversationEnd = (conversation: Conversation, reason: ConversationEndReason): void => {
-    events.info("commands.conversation_ended", `a conversation of /${conversation.command} ended`, {
-      command: conversation.command,
-      chat_id: conversation.chatId,
+  /** A dialog ended without the command asking: its end run, to tidy up. */
+  const runDialogEnd = (dialog: Dialog, reason: DialogEndReason): void => {
+    events.info("commands.dialog_ended", `a dialog of /${dialog.command} ended`, {
+      command: dialog.command,
+      chat_id: dialog.chatId,
       reason,
     });
-    const spec = commands().get(conversation.command)?.code;
+    const spec = commands().get(dialog.command)?.code;
     if (spec === undefined) {
-      log(
-        `a conversation of /${conversation.command}, no longer a code command, ended (${reason})`,
-      );
+      log(`a dialog of /${dialog.command}, no longer a code command, ended (${reason})`);
       return;
     }
-    inTurn(conversation, async () => {
+    inTurn(dialog, async () => {
       const outcome = await codeCommands.run(
-        conversation.command,
+        dialog.command,
         spec,
         {
-          kind: "conversation-end",
+          kind: "dialog-end",
           args: "",
-          chat: { id: conversation.chatId, type: conversation.chatType },
-          ...(conversation.threadId !== undefined && { thread: conversation.threadId }),
+          chat: { id: dialog.chatId, type: dialog.chatType },
+          ...(dialog.threadId !== undefined && { thread: dialog.threadId }),
           user: {
-            id: conversation.userId,
-            ...conversation.user,
-            access: accessOf(conversation.userId),
+            id: dialog.userId,
+            ...dialog.user,
+            access: accessOf(dialog.userId),
           },
-          conversation: conversationView(conversation, reason),
+          dialog: dialogView(dialog, reason),
         },
         {
-          chatId: conversation.chatId,
-          threadId: conversation.threadId,
-          userId: conversation.userId,
+          chatId: dialog.chatId,
+          threadId: dialog.threadId,
+          userId: dialog.userId,
           replyToEphemeral: undefined,
-          conversation: conversation.id,
+          dialog: dialog.id,
         },
         { system: true },
       );
       if (!outcome.ok) {
-        log(
-          `the end run of a /${conversation.command} conversation was refused: ${outcome.refused}`,
-        );
+        log(`the end run of a /${dialog.command} dialog was refused: ${outcome.refused}`);
       }
     });
   };
 
   /**
-   * The person's text, as a conversation's `message` run (in turn, after its
-   * earlier runs). `edited`: an edit of a message the conversation took.
+   * The person's text, as a dialog's `dialog-message` run (in turn, after its
+   * earlier runs). `edited`: an edit of a message the dialog took.
    */
-  const runConversationMessage = (
+  const runDialogMessage = (
     message: TgMessage,
-    open: Conversation,
+    open: Dialog,
     spec: CodeCommandSpec,
     edited: boolean,
   ): void => {
@@ -4945,16 +4936,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       return;
     }
     const threadId = threadOf(message);
-    const touched = conversations.touch(open.id) ?? open;
+    const touched = dialogs.touch(open.id) ?? open;
     const reply = message.reply_to_message?.message_id;
     inTurn(open, async () => {
-      // The conversation may have changed (or ended) while an earlier message ran.
-      const current = conversations.byId(open.id) ?? touched;
+      // The dialog may have changed (or ended) while an earlier message ran.
+      const current = dialogs.byId(open.id) ?? touched;
       const outcome = await codeCommands.run(
         open.command,
         spec,
         {
-          kind: "message",
+          kind: "dialog-message",
           args: "",
           chat: {
             id: message.chat.id,
@@ -4972,14 +4963,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
           ...(reply !== undefined && reply !== threadId && { replyTo: reply }),
           text: message.text ?? "",
           ...(edited && { edited: true as const }),
-          conversation: conversationView(current),
+          dialog: dialogView(current),
         },
         {
           chatId: message.chat.id,
           threadId,
           userId: from.id,
           replyToEphemeral: undefined,
-          conversation: open.id,
+          dialog: open.id,
         },
       );
       if (!outcome.ok) {
@@ -4994,11 +4985,11 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   };
 
   /**
-   * The command of an open conversation, when the person may still run it
-   * (the chat's rules, then its access); else the conversation ends (refused).
+   * The command of an open dialog, when the person may still run it
+   * (the chat's rules, then its access); else the dialog ends (refused).
    */
-  const conversationSpec = (
-    open: Conversation,
+  const dialogSpec = (
+    open: Dialog,
     message: TgMessage,
     userId: number,
   ): CodeCommandSpec | undefined => {
@@ -5008,21 +4999,21 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       !allowedIn(message.chat.type, userId) ||
       !codeCommands.allows(spec, userId)
     ) {
-      conversations.close(open.id, "refused");
+      dialogs.close(open.id, "refused");
       return undefined;
     }
     return spec;
   };
 
   /**
-   * A message an open conversation takes (docs/design/conversations.md): the
+   * A message an open dialog takes (docs/design/dialogs.md): the
    * person's plain text, or their `/cancel`, in the chat and topic of their
-   * conversation: the one whose prompt it replies to, else the newest. True
+   * dialog: the one whose prompt it replies to, else the newest. True
    * when it took the message: stored and handed to the command, never routed.
    * A person no longer allowed to run the command ends it (reason refused),
    * and the message goes where it would have gone.
    */
-  const takeByConversation = (message: TgMessage): boolean => {
+  const takeByDialog = (message: TgMessage): boolean => {
     const from = message.from;
     if (
       from === undefined ||
@@ -5034,12 +5025,12 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     ) {
       return false;
     }
-    const key: ConversationKey = {
+    const key: DialogKey = {
       chatId: message.chat.id,
       threadId: threadOf(message),
       userId: from.id,
     };
-    const open = conversations.forMessage(key, message.reply_to_message?.message_id);
+    const open = dialogs.forMessage(key, message.reply_to_message?.message_id);
     if (open === undefined) {
       return false;
     }
@@ -5051,29 +5042,29 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       // Commands go where they go today.
       return false;
     }
-    const spec = conversationSpec(open, message, from.id);
+    const spec = dialogSpec(open, message, from.id);
     if (spec === undefined) {
       return false;
     }
     store.record(
       message,
-      { action: "conversation", command: open.command },
+      { action: "dialog", command: open.command },
       undefined,
       hashtagsOf(message),
     );
-    telemetry.routed("conversation");
+    telemetry.routed("dialog");
     if (command?.name === "cancel") {
-      conversations.close(open.id, "cancelled");
+      dialogs.close(open.id, "cancelled");
       return true;
     }
-    conversations.taken(open.id, message.message_id);
-    runConversationMessage(message, open, spec, false);
+    dialogs.taken(open.id, message.message_id);
+    runDialogMessage(message, open, spec, false);
     return true;
   };
 
   /**
-   * An edited message: an edit of one an open conversation took goes to it
-   * (a `message` run with `edited`), by the same person; other edits are not
+   * An edited message: an edit of one an open dialog took goes to it
+   * (a `dialog-message` run with `edited`), by the same person; other edits are not
    * acted on, as before.
    */
   const onEdited = async (message: TgMessage): Promise<void> => {
@@ -5081,16 +5072,16 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     if (from === undefined || message.text === undefined || message.message_id <= 0) {
       return;
     }
-    const open = conversations.takenBy(message.chat.id, message.message_id);
+    const open = dialogs.takenBy(message.chat.id, message.message_id);
     if (open === undefined || open.userId !== from.id) {
       return;
     }
-    const spec = conversationSpec(open, message, from.id);
+    const spec = dialogSpec(open, message, from.id);
     if (spec === undefined) {
       return;
     }
-    store.recordConversationEdit(message.chat.id, message.message_id, message.text);
-    runConversationMessage(message, open, spec, true);
+    store.recordDialogEdit(message.chat.id, message.message_id, message.text);
+    runDialogMessage(message, open, spec, true);
   };
 
   // Webhooks (webhooks:): GitHub's deliveries for the watches with source: webhook, and the apps.
@@ -6030,8 +6021,8 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
   updateMenus();
   await menus;
   polls.restore();
-  // Conversations that expired while the sidecar was down get their end runs now.
-  conversations.sweep();
+  // Dialogs that expired while the sidecar was down get their end runs now.
+  dialogs.sweep();
   startPolling();
   // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
   // the owner is told once, until something changes.
@@ -6106,7 +6097,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
       guard.stop();
       await extensions.stop();
       apps?.stop();
-      conversations.stop();
+      dialogs.stop();
       codeCommands.stop();
       await webhooks?.close();
       await statusBoard?.close();

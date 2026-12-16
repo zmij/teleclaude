@@ -14,19 +14,19 @@ import {
 import {
   CODE_STORAGE_MAX_KEYS,
   CODE_STORAGE_MAX_VALUE,
-  CONVERSATION_DEFAULT_TIMEOUT_S,
-  CONVERSATION_MAX_TIMEOUT_S,
-  CONVERSATION_MIN_TIMEOUT_S,
   type CodeCommandSpec,
   type CommandAnswer,
   type CommandRequestEvent,
   codeButtonLabel,
+  DIALOG_DEFAULT_TIMEOUT_S,
+  DIALOG_MAX_TIMEOUT_S,
+  DIALOG_MIN_TIMEOUT_S,
   INLINE_DEADLINE_MS,
   INLINE_RUNS_PER_MINUTE,
   type InlineInvocation,
   type Invocation,
   MAX_CODE_RUNS,
-  MAX_CONVERSATION_STATE,
+  MAX_DIALOG_STATE,
   MAX_INLINE_ANSWER_RESULTS,
   MAX_INLINE_RESULT_ID,
   MAX_PLACEHOLDER,
@@ -48,7 +48,7 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
-import type { Conversation, ConversationKey, Conversations } from "./conversations.js";
+import type { Dialog, DialogKey, Dialogs } from "./dialogs.js";
 
 /**
  * Runs bot commands handled by code (#165): one process per call (a
@@ -73,10 +73,10 @@ export interface RunTarget {
   inline?: InlineSlot;
   /** A pick run (kind pick): where its one answer goes. */
   pick?: PickSlot;
-  /** The last prompt (a send with forceReply) the run sent, kept by a conversation it opens later. */
+  /** The last prompt (a send with forceReply) the run sent, kept by a dialog it opens later. */
   prompt?: number;
-  /** The conversation the run is in (by id): a message or end run's, or one it opened. */
-  conversation?: number;
+  /** The dialog the run is in (by id): a message or end run's, or one it opened. */
+  dialog?: number;
 }
 
 /** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
@@ -202,8 +202,8 @@ export interface CodeCommandsDeps {
   stateRoot: string;
   /** The SDK module handlers import (TELECLAUDE_SDK), when the build has one. */
   sdkPath?: string;
-  /** Open conversations (docs/design/conversations.md), when the sidecar keeps them. */
-  conversations?: Conversations;
+  /** Open dialogs (docs/design/dialogs.md), when the sidecar keeps them. */
+  dialogs?: Dialogs;
   events: Logger;
   now?: () => number;
   /** How processes are started (tests swap it). */
@@ -275,7 +275,7 @@ export class CodeCommands {
   /**
    * Runs the handler for one call. Resolves when the process ended (or was
    * refused before it started: the reason, for the person). A `system` run (a
-   * conversation's end run, which the sidecar starts, not a person) skips the
+   * dialog's end run, which the sidecar starts, not a person) skips the
    * command's access and rate: it tidies up what the person's runs left.
    */
   async run(
@@ -779,8 +779,8 @@ export class CodeCommands {
         return this.#inline(name, invocation, target, args);
       case "send":
         return this.#send(name, invocation, target, args);
-      case "conversation":
-        return this.#conversation(name, spec, invocation, target, args);
+      case "dialog":
+        return this.#dialog(name, spec, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -971,60 +971,60 @@ export class CodeCommands {
     const promptId = forceReply === undefined ? undefined : sent.result.messages.at(-1);
     if (promptId !== undefined) {
       target.prompt = promptId;
-      const open = this.#runConversation(name, target);
+      const open = this.#runDialog(name, target);
       if (open !== undefined) {
-        this.#deps.conversations?.prompt(open.id, promptId);
+        this.#deps.dialogs?.prompt(open.id, promptId);
       }
     }
     return withWhere(sent.result, choice, sent.note);
   }
 
   /**
-   * Ties what a run sent in its chat to the run's conversation, so a press on
-   * a button under one of them is that conversation's (`concurrent`).
+   * Ties what a run sent in its chat to the run's dialog, so a press on
+   * a button under one of them is that dialog's (`concurrent`).
    */
   #noteSent(name: string, target: RunTarget, messageIds: number[]): void {
-    const open = this.#runConversation(name, target);
+    const open = this.#runDialog(name, target);
     if (open !== undefined) {
-      this.#deps.conversations?.sent(open.id, messageIds);
+      this.#deps.dialogs?.sent(open.id, messageIds);
     }
   }
 
   /**
-   * The run's conversation: the one it is in (a message or end run, or one it
+   * The run's dialog: the one it is in (a message or end run, or one it
    * opened), else the command's newest with the run's person here.
    */
-  #runConversation(name: string, target: RunTarget): Conversation | undefined {
-    const conversations = this.#deps.conversations;
-    if (conversations === undefined) {
+  #runDialog(name: string, target: RunTarget): Dialog | undefined {
+    const dialogs = this.#deps.dialogs;
+    if (dialogs === undefined) {
       return undefined;
     }
-    if (target.conversation !== undefined) {
-      const own = conversations.byId(target.conversation);
+    if (target.dialog !== undefined) {
+      const own = dialogs.byId(target.dialog);
       return own?.command === name && own.userId === target.userId ? own : undefined;
     }
-    const key = conversationKeyOf(target);
-    return key === undefined ? undefined : conversations.newestOf(name, key);
+    const key = dialogKeyOf(target);
+    return key === undefined ? undefined : dialogs.newestOf(name, key);
   }
 
   /**
-   * `conversation`: `{op: "start", state?, timeout?}` opens (or replaces) the
-   * command's conversation with the run's person in its chat and topic;
+   * `dialog`: `{op: "start", state?, timeout?}` opens (or replaces) the
+   * command's dialog with the run's person in its chat and topic;
    * `{op: "set", state}` replaces its state; `{op: "end"}` ends it, with no
    * end run.
    */
-  #conversation(
+  #dialog(
     name: string,
     spec: CodeCommandSpec,
     invocation: Invocation,
     target: RunTarget,
     args: Record<string, unknown>,
   ): unknown {
-    const conversations = this.#deps.conversations;
-    if (conversations === undefined) {
-      throw new CallError("this sidecar keeps no conversations");
+    const dialogs = this.#deps.dialogs;
+    if (dialogs === undefined) {
+      throw new CallError("this sidecar keeps no dialogs");
     }
-    const key = conversationKeyOf(target);
+    const key = dialogKeyOf(target);
     if (
       key === undefined ||
       invocation.chat === undefined ||
@@ -1032,26 +1032,26 @@ export class CodeCommands {
       invocation.kind === "inline-chosen" ||
       invocation.kind === "pick"
     ) {
-      throw new CallError("conversations are for runs in a chat, for a person");
+      throw new CallError("dialogs are for runs in a chat, for a person");
     }
     switch (args.op) {
       case "start": {
-        if (invocation.kind === "conversation-end") {
-          throw new CallError("a conversation's end run cannot start another one there");
+        if (invocation.kind === "dialog-end") {
+          throw new CallError("a dialog's end run cannot start another one there");
         }
-        const timeout = args.timeout ?? CONVERSATION_DEFAULT_TIMEOUT_S;
+        const timeout = args.timeout ?? DIALOG_DEFAULT_TIMEOUT_S;
         if (
           typeof timeout !== "number" ||
           !Number.isSafeInteger(timeout) ||
-          timeout < CONVERSATION_MIN_TIMEOUT_S ||
-          timeout > CONVERSATION_MAX_TIMEOUT_S
+          timeout < DIALOG_MIN_TIMEOUT_S ||
+          timeout > DIALOG_MAX_TIMEOUT_S
         ) {
           throw new CallError(
-            `timeout must be whole seconds from ${CONVERSATION_MIN_TIMEOUT_S} to ${CONVERSATION_MAX_TIMEOUT_S}`,
+            `timeout must be whole seconds from ${DIALOG_MIN_TIMEOUT_S} to ${DIALOG_MAX_TIMEOUT_S}`,
           );
         }
         const state = stateOf(args);
-        const opened = conversations.start(name, key, {
+        const opened = dialogs.start(name, key, {
           chatType: invocation.chat.type,
           user: {
             ...(invocation.user.name !== undefined && { name: invocation.user.name }),
@@ -1060,10 +1060,10 @@ export class CodeCommands {
           ...(state !== undefined && { state }),
           timeoutMs: timeout * 1000,
           ...(target.prompt !== undefined && { prompt: target.prompt }),
-          ...(spec.conversation !== undefined && { mode: spec.conversation }),
+          ...(spec.dialog !== undefined && { mode: spec.dialog }),
         });
-        // The run's conversation is the one it opened from here on.
-        target.conversation = opened.id;
+        // The run's dialog is the one it opened from here on.
+        target.dialog = opened.id;
         return {
           id: opened.id,
           started: new Date(opened.startedAt).toISOString(),
@@ -1074,15 +1074,15 @@ export class CodeCommands {
         if (!("state" in args)) {
           throw new CallError("give state (any JSON value)");
         }
-        const open = this.#runConversation(name, target);
-        if (open === undefined || !conversations.set(open.id, stateOf(args))) {
-          throw new CallError(`no conversation of /${name} is open here`);
+        const open = this.#runDialog(name, target);
+        if (open === undefined || !dialogs.set(open.id, stateOf(args))) {
+          throw new CallError(`no dialog of /${name} is open here`);
         }
         return {};
       }
       case "end": {
-        const open = this.#runConversation(name, target);
-        return { ended: open !== undefined && conversations.end(open.id) };
+        const open = this.#runDialog(name, target);
+        return { ended: open !== undefined && dialogs.end(open.id) };
       }
       default:
         throw new CallError("op must be start, set or end");
@@ -1559,17 +1559,17 @@ function withWhere<T>(result: T, choice: TopicChoice | undefined, extra?: string
   } as T;
 }
 
-/** The run's chat, topic and person, for its conversation; none for runs with no chat or person. */
-function conversationKeyOf(target: RunTarget): ConversationKey | undefined {
+/** The run's chat, topic and person, for its dialog; none for runs with no chat or person. */
+function dialogKeyOf(target: RunTarget): DialogKey | undefined {
   if (target.chatId === 0 || target.userId <= 0) {
     return undefined;
   }
   return { chatId: target.chatId, threadId: target.threadId, userId: target.userId };
 }
 
-/** The person's own message the run is for: the command, or the answer a conversation took. */
+/** The person's own message the run is for: the command, or the answer a dialog took. */
 function personalMessageOf(invocation: Invocation): number | undefined {
-  return invocation.kind === "command" || invocation.kind === "message"
+  return invocation.kind === "command" || invocation.kind === "dialog-message"
     ? invocation.message
     : undefined;
 }
@@ -1601,14 +1601,14 @@ function forceReplyOf(args: Record<string, unknown>): { placeholder?: string } |
   return { placeholder: requireText(placeholder, "forceReply.placeholder", MAX_PLACEHOLDER) };
 }
 
-/** A conversation's state: any JSON value up to MAX_CONVERSATION_STATE bytes (absent: none). */
+/** A dialog's state: any JSON value up to MAX_DIALOG_STATE bytes (absent: none). */
 function stateOf(args: Record<string, unknown>): unknown {
   if (args.state === undefined || args.state === null) {
     return undefined;
   }
   const json = JSON.stringify(args.state);
-  if (Buffer.byteLength(json) > MAX_CONVERSATION_STATE) {
-    throw new CallError(`state must be JSON of at most ${MAX_CONVERSATION_STATE} bytes`);
+  if (Buffer.byteLength(json) > MAX_DIALOG_STATE) {
+    throw new CallError(`state must be JSON of at most ${MAX_DIALOG_STATE} bytes`);
   }
   return args.state;
 }

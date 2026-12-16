@@ -3036,8 +3036,8 @@ lines.on("line", async (line) => {
       });
     });
 
-    describe("conversations (docs/design/conversations.md)", () => {
-      /** Asks for a name; takes answers until "done"; says how its conversation ended. */
+    describe("dialogs (docs/design/dialogs.md)", () => {
+      /** Asks for a name; takes answers until "done"; says how its dialog ended. */
       const script = `
 import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin });
@@ -3055,30 +3055,30 @@ lines.on("line", async (line) => {
   await null;
   const tagOf = (c) => (c && c.state && c.state.tag ? " in " + c.state.tag : "");
   if (inv.kind === "command" && inv.args.startsWith("btn-")) {
-    await call("conversation", { op: "start", state: { step: 1, tag: inv.args } });
+    await call("dialog", { op: "start", state: { step: 1, tag: inv.args } });
     await call("send", { text: "choose " + inv.args, buttons: [[{ text: "Pick", label: "pick" }]] });
   } else if (inv.kind === "button" && inv.button.label === "pick") {
-    const ended = await call("conversation", { op: "end" });
-    await call("send", { text: "picked " + inv.conversation.state.tag + " " + ended.result.ended });
+    const ended = await call("dialog", { op: "end" });
+    await call("send", { text: "picked " + inv.dialog.state.tag + " " + ended.result.ended });
   } else if (inv.kind === "command" && inv.args === "button") {
     await call("send", { text: "press it", buttons: [[{ text: "Go", label: "go" }]] });
   } else if (inv.kind === "command" || inv.kind === "button") {
-    await call("conversation", { op: "start", state: { step: 1, tag: inv.args || undefined } });
+    await call("dialog", { op: "start", state: { step: 1, tag: inv.args || undefined } });
     const what = inv.kind === "button" ? "pressed" : inv.command;
     await call("send", { text: what + ": name?" + (inv.args ? " " + inv.args : ""), forceReply: { placeholder: "a name" } });
-  } else if (inv.kind === "message") {
-    const c = inv.conversation;
-    // The conversation changes before the answer goes out: a test sends its next message as soon
+  } else if (inv.kind === "dialog-message") {
+    const c = inv.dialog;
+    // The dialog changes before the answer goes out: a test sends its next message as soon
     // as it sees the answer.
     if (inv.text === "done") {
-      await call("conversation", { op: "end" });
+      await call("dialog", { op: "end" });
     } else {
-      await call("conversation", { op: "set", state: { ...c.state, step: c.state.step + 1 } });
+      await call("dialog", { op: "set", state: { ...c.state, step: c.state.step + 1 } });
     }
     await call("send", { text: "got " + inv.text + " step " + c.state.step + " prompt " + (c.prompt !== undefined) + tagOf(c) + (inv.edited ? " (edited)" : "") });
-  } else if (inv.kind === "conversation-end") {
-    const again = await call("conversation", { op: "start" });
-    await call("send", { text: inv.command + tagOf(inv.conversation).replace(" in ", " ") + " ended " + inv.conversation.reason + " (" + again.error + ")" });
+  } else if (inv.kind === "dialog-end") {
+    const again = await call("dialog", { op: "start" });
+    await call("send", { text: inv.command + tagOf(inv.dialog).replace(" in ", " ") + " ended " + inv.dialog.reason + " (" + again.error + ")" });
   }
   lines.close();
 });
@@ -3110,7 +3110,7 @@ lines.on("line", async (line) => {
                 "multi",
                 {
                   description: "Ask several",
-                  code: { ...codeSpec(handlerDir), conversation: "concurrent" as const },
+                  code: { ...codeSpec(handlerDir), dialog: "concurrent" as const },
                 },
               ],
             ]),
@@ -3183,22 +3183,18 @@ lines.on("line", async (line) => {
           expect(messagesTo(events)[0]).toMatchObject({ command: { name: "hello" } }),
         );
         await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
-        await sentText(
-          "ask ended cancelled (a conversation's end run cannot start another one there)",
-        );
+        await sentText("ask ended cancelled (a dialog's end run cannot start another one there)");
         await telegram.receive(dm(OWNER, "now the session"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(2));
       });
 
-      it("ends one conversation when another opens at the same place (replaced)", async () => {
+      it("ends one dialog when another opens at the same place (replaced)", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
         await sentText("ask: name?");
         await telegram.receive(cmd(dm(OWNER, ""), "/ask2"));
         await sentText("ask2: name?");
-        await sentText(
-          "ask ended replaced (a conversation's end run cannot start another one there)",
-        );
+        await sentText("ask ended replaced (a dialog's end run cannot start another one there)");
         await telegram.receive(dm(OWNER, "Felix"));
         await sentText("got Felix step 1 prompt true");
       });
@@ -3221,7 +3217,7 @@ lines.on("line", async (line) => {
         await sentText("got Garfield step 1 prompt true");
         expect(telegram.sent.some((one) => one.text.startsWith("got chatter"))).toBe(false);
         expect(messagesTo(events)).toEqual([]);
-        // In a private chat, the same person is not in that conversation.
+        // In a private chat, the same person is not in that dialog.
         store.grant({ id: FRIEND }, "dm");
         await telegram.receive(dm(FRIEND, "private words"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
@@ -3234,9 +3230,7 @@ lines.on("line", async (line) => {
         await sentText("ask: name?");
         store.revoke(FRIEND, "group");
         await telegram.receive(inGroup(FRIEND, "Garfield"));
-        await sentText(
-          "ask ended refused (a conversation's end run cannot start another one there)",
-        );
+        await sentText("ask ended refused (a dialog's end run cannot start another one there)");
         expect(telegram.sent.some((one) => one.text.startsWith("got Garfield"))).toBe(false);
         // The message went where it would have: nowhere, without access.
         expect(messagesTo(events)).toEqual([]);
@@ -3265,7 +3259,7 @@ lines.on("line", async (line) => {
         reply_to_message: { message_id: to, date: 1_700_000_000, chat: message.chat },
       });
 
-      it("restarts the command's own conversation silently on a second /ask", async () => {
+      it("restarts the command's own dialog silently on a second /ask", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
         await sentText("ask: name?");
@@ -3282,7 +3276,7 @@ lines.on("line", async (line) => {
         await sentText("got Jerry step 1 prompt true");
         expect(telegram.sent.some((one) => one.text.includes("ended"))).toBe(false);
         expect(
-          store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER }),
+          store.dialogs.at({ chatId: OWNER, threadId: undefined, userId: OWNER }),
         ).toHaveLength(1);
       });
 
@@ -3306,19 +3300,19 @@ lines.on("line", async (line) => {
         // /cancel as a reply ends that one; a plain /cancel the newest.
         await telegram.receive(replyingTo(cmd(dm(OWNER, ""), "/cancel"), first));
         await sentText(
-          "multi one ended cancelled (a conversation's end run cannot start another one there)",
+          "multi one ended cancelled (a dialog's end run cannot start another one there)",
         );
         await telegram.receive(dm(OWNER, "still two"));
         await sentText("got still two step 2 prompt true in two");
         await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
         await sentText(
-          "multi two ended cancelled (a conversation's end run cannot start another one there)",
+          "multi two ended cancelled (a dialog's end run cannot start another one there)",
         );
         await telegram.receive(dm(OWNER, "to the session"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
       });
 
-      it("gives a press the concurrent conversation whose message carries the button", async () => {
+      it("gives a press the concurrent dialog whose message carries the button", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/multi btn-one"));
         await sentText("choose btn-one");
@@ -3337,7 +3331,7 @@ lines.on("line", async (line) => {
           data: data ?? "",
         });
         await sentText("picked btn-one true");
-        const open = store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER });
+        const open = store.dialogs.at({ chatId: OWNER, threadId: undefined, userId: OWNER });
         expect(open.map((one) => (one.state as { tag: string }).tag)).toEqual(["btn-two"]);
         // Plain text still goes to the newest, the one left.
         await telegram.receive(dm(OWNER, "hello"));
@@ -3411,26 +3405,22 @@ lines.on("line", async (line) => {
         expect(messagesTo(events)).toHaveLength(1);
       });
 
-      it("ends a conversation that expired while the sidecar was down (timeout)", async () => {
+      it("ends a dialog that expired while the sidecar was down (timeout)", async () => {
         await restartWithAsk();
         await telegram.receive(cmd(dm(OWNER, ""), "/ask"));
         await sentText("ask: name?");
-        const [open] = store.conversations.at({
+        const [open] = store.dialogs.at({
           chatId: OWNER,
           threadId: undefined,
           userId: OWNER,
         });
         expect(open).toMatchObject({ command: "ask", state: { step: 1 }, timeoutMs: 600_000 });
         if (open !== undefined) {
-          store.conversations.update({ ...open, expiresAt: Date.now() - 1 });
+          store.dialogs.update({ ...open, expiresAt: Date.now() - 1 });
         }
         await restartWithAsk();
-        await sentText(
-          "ask ended timeout (a conversation's end run cannot start another one there)",
-        );
-        expect(
-          store.conversations.at({ chatId: OWNER, threadId: undefined, userId: OWNER }),
-        ).toEqual([]);
+        await sentText("ask ended timeout (a dialog's end run cannot start another one there)");
+        expect(store.dialogs.at({ chatId: OWNER, threadId: undefined, userId: OWNER })).toEqual([]);
       });
     });
   });

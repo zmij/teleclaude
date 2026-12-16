@@ -155,19 +155,19 @@ describe("the command SDK", () => {
     expect(ran).toEqual(["inline fluffy", "command"]);
   });
 
-  it("opens, sets and ends a conversation, and sends prompts", async () => {
+  it("opens, sets and ends a dialog, and sends prompts", async () => {
     const { toHandler, fromHandler, written, answer } = pipes();
     answer(invocation);
     const client = await connect(toHandler, fromHandler);
-    const started = client.conversation.start({ state: { step: 1 }, timeout: 300 });
-    const set = client.conversation.set({ step: 2 });
-    const ended = client.conversation.end();
+    const started = client.dialog.start({ state: { step: 1 }, timeout: 300 });
+    const set = client.dialog.set({ step: 2 });
+    const ended = client.dialog.end();
     const prompt = client.send("Name?", { forceReply: { placeholder: "a name" } });
     await expect.poll(() => written.length).toBe(4);
     expect(written).toEqual([
-      { id: 1, call: "conversation", args: { op: "start", state: { step: 1 }, timeout: 300 } },
-      { id: 2, call: "conversation", args: { op: "set", state: { step: 2 } } },
-      { id: 3, call: "conversation", args: { op: "end" } },
+      { id: 1, call: "dialog", args: { op: "start", state: { step: 1 }, timeout: 300 } },
+      { id: 2, call: "dialog", args: { op: "set", state: { step: 2 } } },
+      { id: 3, call: "dialog", args: { op: "end" } },
       { id: 4, call: "send", args: { text: "Name?", forceReply: { placeholder: "a name" } } },
     ]);
     answer({ id: 1, ok: true, result: { started: "s", expires: "e" } });
@@ -181,22 +181,22 @@ describe("the command SDK", () => {
     client.close();
   });
 
-  it("calls the message and conversationEnd handlers for their kinds", async () => {
+  it("calls the message and dialogEnd handlers for their kinds", async () => {
     const ran: string[] = [];
     const handlers = {
       command: () => {
         ran.push("command");
       },
-      message: (tc: { invocation: { text?: string } }) => {
+      dialogMessage: (tc: { invocation: { text?: string } }) => {
         ran.push(`message ${tc.invocation.text}`);
       },
-      conversationEnd: (tc: { invocation: { conversation?: { reason?: string } } }) => {
-        ran.push(`end ${tc.invocation.conversation?.reason}`);
+      dialogEnd: (tc: { invocation: { dialog?: { reason?: string } } }) => {
+        ran.push(`end ${tc.invocation.dialog?.reason}`);
       },
     };
     for (const extra of [
-      { kind: "message", text: "Tom" },
-      { kind: "conversation-end", conversation: { started: "", expires: "", reason: "timeout" } },
+      { kind: "dialog-message", text: "Tom" },
+      { kind: "dialog-end", dialog: { started: "", expires: "", reason: "timeout" } },
     ]) {
       const { toHandler, fromHandler, answer } = pipes();
       answer({ ...invocation, ...extra });
