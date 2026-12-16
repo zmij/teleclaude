@@ -2626,6 +2626,24 @@ export class MessageStore {
    * rules (someone added the bot, the group's permissions) gate groups; who may
    * instruct the bot is decided separately, by access.
    */
+  /**
+   * The people seen writing in these chats (within retention): whom a sandbox
+   * session's contacts may list (docs/design/sandboxes.md).
+   */
+  sendersIn(chatIds: readonly number[]): Set<number> {
+    if (chatIds.length === 0) {
+      return new Set();
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT DISTINCT sender_id FROM messages WHERE sender_id IS NOT NULL AND chat_id IN (${chatIds
+          .map(() => "?")
+          .join(", ")})`,
+      )
+      .all(...chatIds) as { sender_id: number }[];
+    return new Set(rows.map((row) => row.sender_id));
+  }
+
   canReplyTo(chatId: number, ownerId: number): boolean {
     return (
       chatId === ownerId ||

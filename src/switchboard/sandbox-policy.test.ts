@@ -1,0 +1,262 @@
+import { describe, expect, it } from "vitest";
+import type { Request } from "../shared/protocol.js";
+import type { SandboxesConfig, SandboxProfile } from "../shared/sandboxes.js";
+import { type SandboxContext, sandboxVerdict } from "./sandbox-policy.js";
+
+const OWNER = 1000;
+const ALICE = 2001;
+const BOB = 2002;
+const GROUP = -100123;
+const OTHER_GROUP = -100999;
+
+function profile(extra: Partial<SandboxProfile> = {}): SandboxProfile {
+  return {
+    name: "playground",
+    per: "creator",
+    chats: [GROUP],
+    repos: ["me/shared"],
+    githubApp: "playground-bot",
+    talksTo: ["playground"],
+    ownerTerminal: false,
+    frontDesk: false,
+    ...extra,
+  };
+}
+
+function context(extra: Partial<SandboxProfile> = {}, creator: number | null = ALICE) {
+  const playground = profile(extra);
+  const config: SandboxesConfig = {
+    profiles: new Map([[playground.name, playground]]),
+    creators: new Map([
+      [ALICE, { id: ALICE, name: "Alice", sandbox: "playground", repos: [] }],
+      [
+        BOB,
+        { id: BOB, name: "Bob", sandbox: "playground", repos: ["me/bob"], githubApp: "bob-bot" },
+      ],
+    ]),
+  };
+  const sendTargets: string[] = [];
+  const ctx: SandboxContext = {
+    config,
+    profile: playground,
+    creator: creator ?? undefined,
+    ownerId: OWNER,
+    sendTarget: (to) => {
+      sendTargets.push(JSON.stringify(to));
+      return to === "front" ? undefined : "not a peer";
+    },
+    madePoll: (pollId) => pollId === "mine",
+  };
+  return ctx;
+}
+
+function verdict(request: Record<string, unknown>, ctx: SandboxContext = context()) {
+  return sandboxVerdict({ id: 1, sessionId: "s", ...request } as unknown as Request, ctx);
+}
+
+describe("the sandbox policy", () => {
+  it.each([
+    "shutdown",
+    "resume-polling",
+    "admin",
+    "access",
+    "bots",
+    "logs",
+    "guard-decide",
+    "welcome-post",
+    "inline",
+    "handoff",
+    "all-watch",
+    "runtime-settings",
+    "usage",
+    "metrics",
+    "info",
+    "stickers",
+    "commands",
+    "extension-command",
+    "widget",
+    "spawn",
+    "spawn-answer",
+    "spawn-models",
+    "busy-folders",
+    "runner",
+    "runner-status",
+    "runner-check",
+    "runner-redact",
+    "runner-commands",
+    "lead",
+    "role-pick-answer",
+    "command-answer",
+    "auth-challenge",
+    "auth-prove",
+    "auth-remote",
+  ])("refuses %s, whatever share.trusted says", (type) => {
+    expect(verdict({ type }).ok).toBe(false);
+  });
+
+  it("lets the front desk's profile answer commands and role picks", () => {
+    const ctx = context({ frontDesk: true }, null);
+    expect(verdict({ type: "command-answer" }, ctx).ok).toBe(true);
+    expect(verdict({ type: "role-pick-answer" }, ctx).ok).toBe(true);
+  });
+
+  it("gives no roles, but the front desk on a profile that hosts it", () => {
+    expect(verdict({ type: "roles", roles: ["reviewer"] }).ok).toBe(false);
+    expect(verdict({ type: "roles", roles: ["front-desk"] }).ok).toBe(false);
+    expect(verdict({ type: "roles", roles: [] }).ok).toBe(true);
+    expect(verdict({ type: "roles", roles: ["front-desk"] }, context({ frontDesk: true })).ok).toBe(
+      true,
+    );
+  });
+
+  it("posts only in its chats and its creator's DM, which is the default", () => {
+    expect(verdict({ type: "send", chatId: GROUP, text: "hi" }).ok).toBe(true);
+    expect(verdict({ type: "send", chatId: ALICE, text: "hi" }).ok).toBe(true);
+    expect(verdict({ type: "send", chatId: OTHER_GROUP, text: "hi" })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("outside sandbox playground"),
+    });
+    expect(verdict({ type: "send", chatId: BOB, text: "hi" }).ok).toBe(false);
+    expect(verdict({ type: "send", chatId: OWNER, text: "hi" }).ok).toBe(false);
+    const filled = verdict({ type: "send", text: "hi" });
+    expect(filled).toEqual({
+      ok: true,
+      request: expect.objectContaining({ chatId: ALICE }),
+    });
+    // A shared session has no creator: it names the chat.
+    expect(verdict({ type: "send", text: "hi" }, context({}, null)).ok).toBe(false);
+  });
+
+  it("posts in the owner's DM only with owner-terminal, and never reads it", () => {
+    const ctx = context({ ownerTerminal: true });
+    expect(verdict({ type: "send", chatId: OWNER, text: "hi" }, ctx).ok).toBe(true);
+    expect(verdict({ type: "history", chatId: OWNER }, ctx).ok).toBe(false);
+  });
+
+  it("refuses the owner's @all answers without an owner terminal", () => {
+    expect(verdict({ type: "send", chatId: GROUP, text: "x", fanOut: "f1" }).ok).toBe(false);
+    expect(verdict({ type: "send-media", chatId: GROUP, files: [], fanOut: "f1" }).ok).toBe(false);
+  });
+
+  it.each([
+    "edit",
+    "delete-own",
+    "draft",
+    "react",
+    "chat-action",
+    "button-presses",
+    "history",
+    "history-count",
+    "keep",
+    "pins",
+    "topics",
+    "download",
+    "transcribe",
+    "reactions-subscribe",
+    "reactions-unsubscribe",
+    "send-media",
+  ])("keeps %s to its chats", (type) => {
+    expect(verdict({ type, chatId: OTHER_GROUP }).ok).toBe(false);
+    expect(verdict({ type, chatId: GROUP }).ok).toBe(true);
+  });
+
+  it("forwards only between its chats", () => {
+    expect(verdict({ type: "forward", fromChatId: GROUP, chatId: ALICE, messageIds: [1] }).ok).toBe(
+      true,
+    );
+    expect(
+      verdict({ type: "forward", fromChatId: OTHER_GROUP, chatId: ALICE, messageIds: [1] }).ok,
+    ).toBe(false);
+    expect(
+      verdict({ type: "forward", fromChatId: GROUP, chatId: OTHER_GROUP, messageIds: [1] }).ok,
+    ).toBe(false);
+  });
+
+  it("makes polls in its chats, and closes and reads only its own", () => {
+    expect(verdict({ type: "poll-create", poll: { question: "?", options: ["a"] } })).toEqual({
+      ok: true,
+      request: expect.objectContaining({ poll: expect.objectContaining({ chatId: ALICE }) }),
+    });
+    expect(
+      verdict({ type: "poll-create", poll: { question: "?", options: ["a"], chatId: OTHER_GROUP } })
+        .ok,
+    ).toBe(false);
+    expect(verdict({ type: "poll-close", pollId: "mine" }).ok).toBe(true);
+    expect(verdict({ type: "poll-close", pollId: "owners" }).ok).toBe(false);
+    expect(verdict({ type: "poll-results", pollId: "owners" }).ok).toBe(false);
+  });
+
+  it("watches topics only in its chats, and no hashtags", () => {
+    const watch = (chatId: number) => ({ chatId, threadId: 3, route: "agent" });
+    expect(verdict({ type: "topic-watches", watches: [watch(GROUP)] }).ok).toBe(true);
+    expect(verdict({ type: "topic-watches", watches: [watch(OTHER_GROUP)] }).ok).toBe(false);
+    expect(verdict({ type: "tags", overrides: [{ tag: "bug" }] }).ok).toBe(false);
+    expect(verdict({ type: "tags" }).ok).toBe(true);
+  });
+
+  it("sends to other sessions only as the switchboard says it may", () => {
+    expect(verdict({ type: "session-send", to: "front", text: "hi" }).ok).toBe(true);
+    expect(verdict({ type: "session-send", to: "owners-session", text: "hi" })).toEqual({
+      ok: false,
+      reason: "not a peer",
+    });
+    // An answer to a multicast it got goes back to its sender only.
+    expect(verdict({ type: "session-send", replyTo: "m1", text: "hi" }).ok).toBe(true);
+  });
+
+  it("gets GitHub tokens only for its repositories, from its own App", () => {
+    const token = (input: unknown, ctx?: SandboxContext) =>
+      verdict({ type: "extension-call", tool: "github_token", input }, ctx);
+    expect(token({ repo: "me/shared" })).toEqual({
+      ok: true,
+      request: expect.objectContaining({ input: { repo: "me/shared", app: "playground-bot" } }),
+    });
+    expect(token({ repo: "me/private" }).ok).toBe(false);
+    expect(token({}).ok).toBe(false);
+    expect(token({ repo: "me/shared", app: "owners-app" }).ok).toBe(false);
+    // Bob's own repository, as his own App.
+    expect(token({ repo: "me/bob" }, context({}, BOB))).toEqual({
+      ok: true,
+      request: expect.objectContaining({ input: { repo: "me/bob", app: "bob-bot" } }),
+    });
+    expect(token({ repo: "me/bob" }).ok).toBe(false);
+    // Without an App, never the bot's configured token.
+    const { githubApp: _none, ...withoutApp } = profile();
+    const bare = context({});
+    const appless: SandboxContext = {
+      ...bare,
+      profile: { ...withoutApp },
+      config: { ...bare.config, profiles: new Map([["playground", { ...withoutApp }]]) },
+    };
+    expect(token({ repo: "me/shared" }, appless).ok).toBe(false);
+    expect(verdict({ type: "extension-call", tool: "github_app_create", input: {} }).ok).toBe(
+      false,
+    );
+  });
+
+  it("forces sandbox isolation on apps, with access no wider than the sandbox's", () => {
+    const publish = (action: Record<string, unknown>) =>
+      verdict({ type: "apps", action: { kind: "publish", dir: "/x", ...action } });
+    expect(publish({})).toEqual({
+      ok: true,
+      request: expect.objectContaining({
+        action: expect.objectContaining({
+          isolation: "sandbox",
+          access: { users: [ALICE], dm: false, group: false, chats: [GROUP] },
+        }),
+      }),
+    });
+    expect(publish({ isolation: "path" }).ok).toBe(false);
+    expect(publish({ access: "public" }).ok).toBe(false);
+    expect(publish({ access: { users: [], dm: true } }).ok).toBe(false);
+    expect(publish({ access: { users: [BOB] } }).ok).toBe(false);
+    expect(publish({ access: { chats: [GROUP] } }).ok).toBe(true);
+    expect(verdict({ type: "apps", action: { kind: "list" } }).ok).toBe(false);
+    expect(verdict({ type: "apps", action: { kind: "answer", request: "r" } }).ok).toBe(true);
+  });
+
+  it("forgets only its own identity", () => {
+    expect(verdict({ type: "forget" }).ok).toBe(true);
+    expect(verdict({ type: "forget", identity: "someone-else" }).ok).toBe(false);
+  });
+});

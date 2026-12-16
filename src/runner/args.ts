@@ -24,9 +24,11 @@ export const USAGE = `Usage:
   teleclaude join <bot> --ssh <[user@]host> [--command <teleclaude there>]
       Use the bot's switchboard on another host, over SSH: add it to this user's
       config as a remote bot and check the connection.
-  teleclaude relay <bot>
+  teleclaude relay <bot> [--sandbox <profile>]
       What a session on another host runs here over SSH: connect to the bot's
       switchboard as this account and pass the connection through stdin/stdout.
+      With --sandbox, to the sandbox profile's socket: a sandbox link, whatever
+      the other end says (force it in the SSH key's authorized_keys entry).
   teleclaude git-credential [--bot <name>] [--repo <owner/name>] [--app <name>] <get|store|erase>
       A git credential helper: a GitHub token from the bot's GitHub extension for the
       session it runs in: an installation token of the bot's GitHub App named by --app
@@ -152,7 +154,7 @@ export type Parsed =
   | { kind: "run"; run: RunArgs }
   | { kind: "share"; share: ShareArgs }
   | { kind: "join"; join: JoinArgs }
-  | { kind: "relay"; bot: string }
+  | { kind: "relay"; bot: string; sandbox?: string }
   | { kind: "git-credential"; credential: CredentialArgs }
   | { kind: "github-token"; credential: CredentialArgs }
   | { kind: "github-app"; githubApp: GithubAppArgs }
@@ -516,10 +518,22 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "relay") {
     const [bot, ...extra] = rest;
-    if (bot === undefined || bot.startsWith("-") || extra.length > 0) {
-      return { kind: "error", message: "relay takes the bot's name, and nothing else" };
+    if (bot === undefined || bot.startsWith("-")) {
+      return { kind: "error", message: "relay takes the bot's name, and --sandbox <profile>" };
     }
-    return { kind: "relay", bot };
+    if (extra.length === 0) {
+      return { kind: "relay", bot };
+    }
+    const [flag, value, ...more] = extra;
+    const inline =
+      flag?.startsWith("--sandbox=") === true ? flag.slice("--sandbox=".length) : undefined;
+    const sandbox = inline ?? (flag === "--sandbox" ? value : undefined);
+    const left =
+      inline === undefined ? more : [value, ...more].filter((item) => item !== undefined);
+    if (sandbox === undefined || sandbox === "" || sandbox.startsWith("-") || left.length > 0) {
+      return { kind: "error", message: "relay takes the bot's name, and --sandbox <profile>" };
+    }
+    return { kind: "relay", bot, sandbox };
   }
   if (command === "git-credential" || command === "github-token") {
     return parseCredentialArgs(command, rest);

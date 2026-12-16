@@ -83,6 +83,7 @@ import {
   type SendOutcome,
   type ServerMessage,
   type SessionEvent,
+  type SessionSendTarget,
   type StatusResult,
   type TagDelivery,
   type TopicsResult,
@@ -100,6 +101,7 @@ import {
   FRONT_DESK_ROLE,
   GENERIC_ROLE,
   guidanceFor,
+  type InstructionsSource,
   instructionFiles,
   PICK_TRIAGE_DEADLINE_MS,
   type RoleDefinition,
@@ -109,6 +111,7 @@ import {
   type SessionGuidance,
 } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
+import { type SandboxesConfig, type SandboxProfile, sandboxChats } from "../shared/sandboxes.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
   type RoleFitIssue,
@@ -212,6 +215,7 @@ import {
 import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
+import { type SandboxContext, sandboxVerdict } from "./sandbox-policy.js";
 import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
@@ -416,6 +420,26 @@ const SETUP_MODE_REQUESTS: ReadonlySet<string> = new Set([
 ]);
 
 export interface SwitchboardServerOptions {
+  /**
+   * The bot's creators and sandbox profiles (docs/design/sandboxes.md): what
+   * sandbox links may do, and where creators' DMs go.
+   */
+  sandboxes?: SandboxesConfig;
+  /**
+   * A sandbox session asks the owner (`owner-request`): put to the owner in
+   * their DM with Allow and Deny, shown waiting in `terminal` (the creator's
+   * DM) when there is one; `answer` is called once the owner decided.
+   */
+  /** The people seen writing in these chats: whom a sandbox's contacts may list. */
+  sendersIn?: (chatIds: readonly number[]) => ReadonlySet<number>;
+  askOwner?: (ask: {
+    sessionId: string;
+    label: string;
+    profile: string;
+    creator?: { id: number; name: string };
+    text: string;
+    answer: (allowed: boolean) => void;
+  }) => Promise<number>;
   /**
    * Setup mode (no owner configured): sessions can't attach, send or act; the
    * switchboard only tells people their id. The text says what to configure.
@@ -984,7 +1008,13 @@ type Principal =
    * `teleclaude relay` for a session on another host, proven as `via` but not
    * in `share.users` itself: it may only name its session's user next.
    */
-  | { kind: "relay"; uid: number; via: string };
+  | { kind: "relay"; uid: number; via: string }
+  /**
+   * A sandbox link (docs/design/sandboxes.md): known by the profile socket it
+   * connected to (or `teleclaude relay --sandbox` over SSH, which connects
+   * there), never by what it claims.
+   */
+  | { kind: "sandbox"; profile: string };
 
 /** The OS user another user's session proved, for its default name (`name@user`). */
 /** A host's short name, as session names carry it: `zmijs-m4-max` for `zmijs-m4-max.local`. */
@@ -1054,6 +1084,93 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "runtime-settings",
 ]);
 
+/**
+ * The plugin's tools a sandbox link can't use (docs/design/sandboxes.md):
+ * refused to its sessions' models, so they aren't tempted. The switchboard
+ * refuses the requests behind them either way.
+ */
+const SANDBOX_DENIED_TOOLS = [
+  "access",
+  "all_watch",
+  "app_discard",
+  "app_link",
+  "app_push",
+  "apps",
+  "bots",
+  "command_answer",
+  "info",
+  "inline",
+  "logs",
+  "manage_group",
+  "manage_members",
+  "manage_topics",
+  "restart",
+  "spawn",
+  "sticker_create",
+  "sticker_pack",
+  "tag_watch",
+  "usage",
+  "welcome_post",
+  "widget_answer",
+  "widget_create",
+  "widget_handler",
+  "widget_update",
+  "widgets",
+  "github_app_create",
+  "github_post_approve",
+].map((tool) => `mcp__teleclaude__${tool}`);
+
+/** What a creator is told once when their sandbox session is away. */
+export const SANDBOX_OFFLINE_REPLY =
+  "Your sandbox session is offline right now. Your messages are kept for it and reach it when it is back.";
+
+/** Whose a sandbox link's sessions are (`#sessionOwners`). */
+function sandboxOwner(profile: string): string {
+  return `sandbox:${profile}`;
+}
+
+/**
+ * The user a sandbox session's identity is recorded for: its profile and
+ * creator, so an identity never moves to another sandbox or creator, and
+ * never to or from the owner's own sessions.
+ */
+function sandboxUser(profile: string, creator: number | undefined): string {
+  return creator === undefined ? `sandbox:${profile}` : `sandbox:${profile}:${creator}`;
+}
+
+/** The profile of a sandbox identity's recorded user; undefined for anyone else's. */
+function profileOfSandboxUser(user: string): string | undefined {
+  const match = /^sandbox:([a-z][a-z0-9-]*)(?::\d+)?$/.exec(user);
+  return match?.[1];
+}
+
+/** Where a creator's DM is held while their sandbox session is away. */
+function sandboxHeldKey(profile: string, creator: number | undefined): string {
+  return creator === undefined ? `sandbox:${profile}` : `sandbox:${profile}:${creator}`;
+}
+
+/** What a sandbox link may ask before it registered a session (its connection's own business). */
+const SANDBOX_BEFORE_REGISTER: ReadonlySet<string> = new Set([
+  "register",
+  "upload",
+  "fetch",
+  "bot-settings",
+  "meter",
+  "status",
+  "health",
+]);
+
+/** Why a sandbox request may not name the files it names: a sandbox names none. */
+function sandboxPathProblem(request: Request): string | undefined {
+  const named =
+    (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) ||
+    (request.type === "session-send" && (request.files ?? []).some((file) => "path" in file)) ||
+    (request.type === "apps" && request.action.kind === "publish");
+  return named
+    ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; apps from contents come later)"
+    : undefined;
+}
+
 /** A runner session a spawn can go to: its runner's link, topic and identity. */
 interface SpawnRunner {
   hosted: string;
@@ -1113,6 +1230,13 @@ export class SwitchboardServer {
    * OS user's; a session of one user can't be named by another's requests.
    */
   readonly #sessionOwners = new Map<string, string>();
+  /**
+   * The sandbox sessions (docs/design/sandboxes.md), by harness session id:
+   * their profile and creator, fixed by their first attach.
+   */
+  readonly #sandboxSessions = new Map<string, { profile: string; creator?: number }>();
+  /** The sandbox profiles' sockets, while listening. */
+  readonly #sandboxServers = new Map<string, { server: Server; socket: string }>();
   /** The shared socket, when the bot shares its switchboard. */
   #shared: { server: Server; config: ShareConfig; deps: ShareDeps; gid: number } | undefined;
   /**
@@ -1420,7 +1544,7 @@ export class SwitchboardServer {
     }
     // Whatever socket file is there is stale: this switchboard holds the bot's lock.
     await rm(config.socket, { force: true });
-    const server = createServer((socket) => this.#accept(socket, true));
+    const server = createServer((socket) => this.#accept(socket, { kind: "pending" }));
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(config.socket, () => {
@@ -1521,6 +1645,35 @@ export class SwitchboardServer {
     await attempt();
   }
 
+  /**
+   * Listens on a sandbox profile's socket (docs/design/sandboxes.md): every
+   * connection there is a sandbox link of that profile, whatever it says.
+   * The socket is this user's alone (0600); a container gets it by a bind
+   * mount, and `teleclaude relay --sandbox` over SSH connects to it here.
+   */
+  async listenSandbox(profile: string, socketPath: string): Promise<void> {
+    if (this.#options.sandboxes?.profiles.get(profile) === undefined) {
+      throw new Error(`there is no sandbox profile ${profile}`);
+    }
+    // Whatever socket file is there is stale: this switchboard holds the bot's lock.
+    await rm(socketPath, { force: true });
+    const server = createServer((socket) => this.#accept(socket, { kind: "sandbox", profile }));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    await chmod(socketPath, 0o600);
+    this.#sandboxServers.set(profile, { server, socket: socketPath });
+  }
+
+  /** The sandbox profiles' sockets, while listening. */
+  get sandboxSockets(): ReadonlyMap<string, string> {
+    return new Map([...this.#sandboxServers].map(([profile, { socket }]) => [profile, socket]));
+  }
+
   /** Starts listening on a Unix socket path, accessible by the owning user only. */
   async listen(socketPath: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
@@ -1538,7 +1691,11 @@ export class SwitchboardServer {
   /** Looks for edited role instruction files now and then, when the bot's roles name any (#255). */
   #armGuidanceTimer(): void {
     const every = this.#options.guidanceCheckMs ?? 30_000;
-    if (every <= 0 || instructionFiles(this.#rolesConfig).length === 0) {
+    const sandboxFiles = [
+      ...(this.#options.sandboxes?.profiles.values() ?? []),
+      ...(this.#options.sandboxes?.creators.values() ?? []),
+    ].some((entry) => entry.instructions !== undefined && "file" in entry.instructions);
+    if (every <= 0 || (instructionFiles(this.#rolesConfig).length === 0 && !sandboxFiles)) {
       return;
     }
     clearInterval(this.#guidanceTimer);
@@ -1586,6 +1743,11 @@ export class SwitchboardServer {
       await new Promise<void>((resolve) => shared.server.close(() => resolve()));
       await rm(shared.config.socket, { force: true }).catch(() => undefined);
     }
+    for (const [profile, sandbox] of [...this.#sandboxServers]) {
+      this.#sandboxServers.delete(profile);
+      await new Promise<void>((resolve) => sandbox.server.close(() => resolve()));
+      await rm(sandbox.socket, { force: true }).catch(() => undefined);
+    }
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
     clearInterval(this.#handOffSweep);
     await this.#transfers.close();
@@ -1602,7 +1764,8 @@ export class SwitchboardServer {
    * rule says. Someone else's private chat goes to the front desk, or to the
    * session its command (`session:`) or the `dms:` config names for them.
    */
-  async deliverMessage(message: IncomingMessage, route: RouteNames = {}): Promise<boolean> {
+  async deliverMessage(incoming: IncomingMessage, route: RouteNames = {}): Promise<boolean> {
+    const message = this.#markCreator(incoming);
     const notOwner = this.#notOwner(message.chat, message.from.id);
     const fanOut = notOwner ? undefined : this.#fanOutPrefix(message);
     if (fanOut !== undefined) {
@@ -1612,6 +1775,14 @@ export class SwitchboardServer {
     if (runner !== undefined) {
       this.#write(runner, { type: "event", event: { type: "message", ...message } });
       return true;
+    }
+    // A creator's DM is their sandbox's terminal (docs/design/sandboxes.md).
+    const terminal =
+      notOwner && message.chat.type === "private" && message.chat.id === message.from.id
+        ? this.#creatorTerminal(message.from.id)
+        : undefined;
+    if (terminal !== undefined) {
+      return this.#deliverToTerminal(message, terminal);
     }
     // Someone else's private chat: the command's own `session:` or `role:`
     // over the user's `dms.users` entry over `dms:` itself.
@@ -1651,6 +1822,70 @@ export class SwitchboardServer {
         await this.#pickedRoute(first, pickWorkOfMessage(message), user),
       ),
     );
+  }
+
+  /**
+   * A creator's message is marked with their name and sandbox (docs/design/
+   * sandboxes.md): instructions in their own sandbox, and data, as their
+   * access makes them, anywhere else. A peer bot is never a creator.
+   */
+  #markCreator(message: IncomingMessage): IncomingMessage {
+    const creator = this.#options.sandboxes?.creators.get(message.from.id);
+    if (creator === undefined || message.from.peer === true) {
+      return message;
+    }
+    return {
+      ...message,
+      from: { ...message.from, creator: { name: creator.name, sandbox: creator.sandbox } },
+    };
+  }
+
+  /** Where a creator's DM goes: their sandbox profile, and the session's creator key. */
+  #creatorTerminal(userId: number): { profile: SandboxProfile; creator?: number } | undefined {
+    const config = this.#options.sandboxes;
+    const creator = config?.creators.get(userId);
+    const profile = creator === undefined ? undefined : config?.profiles.get(creator.sandbox);
+    if (profile === undefined) {
+      return undefined;
+    }
+    return profile.per === "creator" ? { profile, creator: userId } : { profile };
+  }
+
+  /**
+   * A creator's DM to their sandbox session, or held for it while it is away
+   * (never sent anywhere else); the creator is told once that it is held.
+   */
+  async #deliverToTerminal(
+    message: IncomingMessage,
+    terminal: { profile: SandboxProfile; creator?: number },
+  ): Promise<boolean> {
+    for (const [sessionId, sandbox] of this.#sandboxSessions) {
+      if (sandbox.profile !== terminal.profile.name || sandbox.creator !== terminal.creator) {
+        continue;
+      }
+      const session = this.#attachments.attachedSession(sessionId);
+      if (session !== undefined) {
+        this.#write(session.connection, { type: "event", event: { type: "message", ...message } });
+        return true;
+      }
+    }
+    const key = sandboxHeldKey(terminal.profile.name, terminal.creator);
+    this.#hold(key, message);
+    this.#log(`a message for sandbox ${key} is held: its session is away`);
+    if (!this.#offlineTold.has(key)) {
+      this.#offlineTold.add(key);
+      try {
+        await this.#options.messenger.send(
+          message.chat.id,
+          SANDBOX_OFFLINE_REPLY,
+          message.chat.threadId,
+          "switchboard",
+        );
+      } catch (error) {
+        this.#log(`telling a creator their sandbox is away failed: ${(error as Error).message}`);
+      }
+    }
+    return false;
   }
 
   /** Whether the owner's `@all` fans out in this group (the group watch; off unless set). */
@@ -1759,6 +1994,10 @@ export class SwitchboardServer {
     const candidates: FanOutCandidate[] = [];
     const live = new Set<string>();
     for (const session of this.#attachments.attachedAll()) {
+      if (this.#walledOff(session.sessionId)) {
+        // The owner's @all is the owner's DM: not for a sandbox without a terminal there.
+        continue;
+      }
       const identity = this.#identities.get(session.sessionId);
       if (identity !== undefined) {
         live.add(identity.id);
@@ -2267,7 +2506,11 @@ export class SwitchboardServer {
    */
   #guidance(sessionId: string): SessionGuidance {
     const read = this.#options.readInstructions ?? ((file: string) => readFileSync(file, "utf8"));
-    const guidance = guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read);
+    const guidance = this.#withSandbox(
+      sessionId,
+      guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read),
+      read,
+    );
     const sent = JSON.stringify(guidance);
     if (this.#sentGuidance.get(sessionId) !== sent) {
       for (const problem of guidance.problems ?? []) {
@@ -2276,6 +2519,70 @@ export class SwitchboardServer {
     }
     this.#sentGuidance.set(sessionId, sent);
     return guidance;
+  }
+
+  /**
+   * A sandbox session's guidance (docs/design/sandboxes.md): after the
+   * bot-wide instructions, its profile's, then its creator's; and the tools
+   * its link is refused, so the model isn't tempted (the switchboard refuses
+   * them either way).
+   */
+  #withSandbox(
+    sessionId: string,
+    guidance: SessionGuidance,
+    read: (file: string) => string,
+  ): SessionGuidance {
+    const sandbox = this.#sandboxOf(sessionId);
+    const config = this.#options.sandboxes;
+    if (sandbox === undefined || config === undefined) {
+      return guidance;
+    }
+    const problems = [...(guidance.problems ?? [])];
+    const text = (source: InstructionsSource | undefined): string | undefined => {
+      if (source === undefined) {
+        return undefined;
+      }
+      if ("text" in source) {
+        return source.text;
+      }
+      try {
+        return read(source.file);
+      } catch (error) {
+        problems.push(`${source.file}: ${(error as Error).message}`);
+        return undefined;
+      }
+    };
+    const { profile } = sandbox;
+    const creator =
+      sandbox.creator === undefined ? undefined : config.creators.get(sandbox.creator);
+    const instructions = text(profile.instructions);
+    const creatorInstructions = text(creator?.instructions);
+    const served =
+      creator === undefined
+        ? [...config.creators.values()]
+            .filter((entry) => entry.sandbox === profile.name)
+            .map((entry) => ({ id: entry.id, name: entry.name }))
+        : [];
+    const denied = SANDBOX_DENIED_TOOLS.filter(
+      (tool) => !(profile.frontDesk && tool === "mcp__teleclaude__command_answer"),
+    );
+    return {
+      ...guidance,
+      tools: {
+        allow: guidance.tools.allow,
+        deny: [...new Set([...guidance.tools.deny, ...denied])],
+      },
+      ...(problems.length > 0 && { problems }),
+      sandbox: {
+        profile: profile.name,
+        ...(creator !== undefined && { creator: { id: creator.id, name: creator.name } }),
+        ...(served.length > 0 && { creators: served }),
+        ...(profile.frontDesk && { frontDesk: true }),
+        ...(profile.ownerTerminal && { ownerTerminal: true }),
+        ...(instructions !== undefined && { instructions }),
+        ...(creatorInstructions !== undefined && { creatorInstructions }),
+      },
+    };
   }
 
   /**
@@ -2787,7 +3094,12 @@ export class SwitchboardServer {
   ): RouteTarget<Registration> | undefined {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
-    if (all.length === 1 && lone !== undefined && !this.#roleMatters(lone)) {
+    if (
+      all.length === 1 &&
+      lone !== undefined &&
+      !this.#roleMatters(lone) &&
+      this.#sandboxOf(lone.sessionId) === undefined
+    ) {
       // It takes everything; work routed to a role it holds still says so (#255).
       return this.#heldBy(lone.sessionId).includes(role)
         ? { ...this.#sessionTarget(lone), role }
@@ -3893,7 +4205,8 @@ export class SwitchboardServer {
       const live = new Map<string, { name: string; session: Registration }>();
       for (const session of attached) {
         const identity = this.#identities.get(session.sessionId);
-        if (identity !== undefined) {
+        // A sandbox gets a topic in the owner's DM only where the owner opted in (owner-terminal).
+        if (identity !== undefined && !this.#walledOff(session.sessionId)) {
           live.set(identity.id, { name: identity.name, session });
         }
       }
@@ -4923,11 +5236,11 @@ export class SwitchboardServer {
     return this.#attachments.size;
   }
 
-  #accept(socket: Socket, shared = false): void {
+  #accept(socket: Socket, principal?: Principal): void {
     const connection = this.#nextConnection++;
     this.#connections.set(connection, socket);
-    if (shared) {
-      this.#principals.set(connection, { kind: "pending" });
+    if (principal !== undefined) {
+      this.#principals.set(connection, principal);
     }
     socket.setEncoding("utf8");
     const decoder = new NdjsonDecoder();
@@ -4987,6 +5300,7 @@ export class SwitchboardServer {
       this.#checkRunnerCommands();
       if (sessionId !== undefined && !this.#attachments.status(sessionId).registered) {
         this.#sessionOwners.delete(sessionId);
+        this.#sandboxSessions.delete(sessionId);
         this.#delegations.delete(sessionId);
         this.#tagOverrides.delete(sessionId);
         this.#topicWatches.delete(sessionId);
@@ -5086,6 +5400,9 @@ export class SwitchboardServer {
       );
       return undefined;
     }
+    if (principal.kind === "sandbox") {
+      return this.#gateSandbox(connection, request, principal.profile);
+    }
     const owner = principal.kind === "local" ? "local" : `user:${principal.user}`;
     const holder = this.#sessionOwners.get(sessionId);
     if (principal.kind === "local") {
@@ -5148,6 +5465,249 @@ export class SwitchboardServer {
       };
     }
     return request;
+  }
+
+  /**
+   * What a sandbox link may ask (docs/design/sandboxes.md): only for sessions
+   * registered on a link of its profile; an attach names the session's
+   * creator, who must belong to the profile, can't change later, and (in a
+   * `per: creator` profile) holds no other live session; files travel as
+   * contents; and every request passes the profile's policy
+   * (sandbox-policy.ts), which may refuse it or fill it in. Returns the
+   * request to serve, or undefined once refused.
+   */
+  #gateSandbox(connection: ConnectionId, request: Request, name: string): Request | undefined {
+    const { id, sessionId } = request;
+    const refuse = (message: string, code: ErrorCode = "sandbox-refused"): undefined => {
+      this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
+      this.#respond(connection, id, code, message);
+      return undefined;
+    };
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(name);
+    if (config === undefined || profile === undefined) {
+      return refuse(`sandbox profile ${name} is no longer configured`);
+    }
+    const owner = sandboxOwner(name);
+    const holder = this.#sessionOwners.get(sessionId);
+    if (holder !== undefined && holder !== owner) {
+      return refuse("that session is not one of this sandbox's", "unauthorized");
+    }
+    if (holder === undefined && !SANDBOX_BEFORE_REGISTER.has(request.type)) {
+      return refuse("register the session on this link first", "not-registered");
+    }
+    let creator = this.#sandboxSessions.get(sessionId)?.creator;
+    if (request.type === "attach") {
+      const why = this.#sandboxCreatorProblem(sessionId, profile, request.creator);
+      if (why !== undefined) {
+        return refuse(why);
+      }
+      creator = request.creator;
+    }
+    // A sandbox names no paths, wherever it runs: its files travel as contents.
+    if (request.type === "download" && request.contents !== true) {
+      return refuse("files travel as contents for sandbox sessions: download with contents");
+    }
+    const paths = sandboxPathProblem(request);
+    if (paths !== undefined) {
+      return refuse(paths);
+    }
+    const context: SandboxContext = {
+      config,
+      profile,
+      creator,
+      ownerId: this.#options.ownerChatId,
+      sendTarget: (to) => this.#sandboxSendProblem(profile, to),
+      madePoll: (pollId) => this.#created.get(`poll:${pollId}`) === sessionId,
+    };
+    const verdict = sandboxVerdict(request, context);
+    if (!verdict.ok) {
+      return refuse(verdict.reason);
+    }
+    const allowed = verdict.request;
+    if (allowed.type === "register" && holder === undefined) {
+      this.#sessionOwners.set(sessionId, owner);
+    }
+    if (allowed.type !== "attach") {
+      return allowed;
+    }
+    this.#sandboxSessions.set(sessionId, {
+      profile: name,
+      ...(creator !== undefined && { creator }),
+    });
+    // Its identity is its sandbox's: an identity recorded for anyone else (the
+    // owner's sessions, another creator's) is not presented; a new one is made.
+    const user = sandboxUser(name, creator);
+    const claim = allowed.identity;
+    const presented =
+      claim?.id !== undefined && this.#identityIsUsers(claim.id, user) ? claim.id : undefined;
+    if (claim?.id !== undefined && presented === undefined) {
+      this.#log(`sandbox ${name}: session ${sessionId} claimed another's identity, not taken`);
+    }
+    const { id: _dropped, ...rest } = claim ?? {};
+    // No roles, but the front desk where the profile hosts it.
+    const roles = profile.frontDesk
+      ? allowed.roles?.filter((role) => role === FRONT_DESK_ROLE)
+      : allowed.roles === undefined
+        ? undefined
+        : [];
+    const { roles: _roles, ...withoutRoles } = allowed;
+    return {
+      ...withoutRoles,
+      ...(roles !== undefined && { roles }),
+      identity: { ...rest, ...(presented !== undefined && { id: presented }), user },
+    };
+  }
+
+  /**
+   * Why a sandbox session may not be for this creator, or undefined: in a
+   * `per: creator` profile it names one of the profile's creators, whom no
+   * other live session of the profile holds; in a `per: profile` one it names
+   * none. A session's creator never changes.
+   */
+  #sandboxCreatorProblem(
+    sessionId: string,
+    profile: SandboxProfile,
+    creator: number | undefined,
+  ): string | undefined {
+    const known = this.#sandboxSessions.get(sessionId);
+    if (known !== undefined && known.creator !== creator) {
+      return "a sandbox session's creator can't change";
+    }
+    if (profile.per === "profile") {
+      return creator === undefined
+        ? undefined
+        : `sandbox ${profile.name} has one session for everyone it serves: it names no creator`;
+    }
+    if (creator === undefined) {
+      return `sandbox ${profile.name} has a session per creator: name the creator (TELECLAUDE_CREATOR)`;
+    }
+    const entry = this.#options.sandboxes?.creators.get(creator);
+    if (entry === undefined || entry.sandbox !== profile.name) {
+      return `${creator} is not a creator of sandbox ${profile.name}`;
+    }
+    for (const [other, sandbox] of this.#sandboxSessions) {
+      if (
+        other !== sessionId &&
+        sandbox.profile === profile.name &&
+        sandbox.creator === creator &&
+        this.#attachments.bySession(other) !== undefined
+      ) {
+        return `${entry.name}'s sandbox session is live already`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Why a sandbox session may not `session_send` to a target, or undefined:
+   * it reaches the front desk, and the sessions of the profiles it `talks-to`;
+   * the owner's own sessions only through the owner (an owner-request).
+   */
+  #sandboxSendProblem(profile: SandboxProfile, to: SessionSendTarget): string | undefined {
+    const reach = `a sandbox session reaches only the front desk and sandboxes ${profile.talksTo.join(", ")}`;
+    if (typeof to === "object" && "roles" in to) {
+      return to.roles.every((role) => role === FRONT_DESK_ROLE) ? undefined : reach;
+    }
+    const names = typeof to === "string" ? [to] : to.sessions;
+    for (const name of names) {
+      const target = this.#sandboxOfTarget(name);
+      if (target === "front-desk") {
+        continue;
+      }
+      if (target === undefined || !profile.talksTo.includes(target)) {
+        return `${reach}; ${name} is none of them`;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * What a session-send target (an identity or a name) is to a sandbox: the
+   * front desk, a sandbox session of a profile, or neither (undefined).
+   */
+  #sandboxOfTarget(name: string): string | undefined {
+    const key = name.toLowerCase();
+    for (const session of this.#attachments.attachedAll()) {
+      const identity = this.#identities.get(session.sessionId);
+      if (identity?.id !== name && (identity?.name ?? session.label).toLowerCase() !== key) {
+        continue;
+      }
+      if (this.#attachments.attached?.sessionId === session.sessionId) {
+        return "front-desk";
+      }
+      return this.#sandboxSessions.get(session.sessionId)?.profile;
+    }
+    // Away: its recorded identity says whose it is.
+    try {
+      const user = this.#options.sessions?.identity?.(name)?.user;
+      return user === undefined ? undefined : profileOfSandboxUser(user);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A sandbox session's profile and creator, or undefined for any other session. */
+  #sandboxOf(sessionId: string): { profile: SandboxProfile; creator?: number } | undefined {
+    const known = this.#sandboxSessions.get(sessionId);
+    const profile =
+      known === undefined ? undefined : this.#options.sandboxes?.profiles.get(known.profile);
+    return profile === undefined
+      ? undefined
+      : { profile, ...(known?.creator !== undefined && { creator: known.creator }) };
+  }
+
+  /** A sandbox session's chats (sandboxChats); undefined for any other session. */
+  #sandboxChats(sessionId: string): Set<number> | undefined {
+    const sandbox = this.#sandboxOf(sessionId);
+    const config = this.#options.sandboxes;
+    return sandbox === undefined || config === undefined
+      ? undefined
+      : sandboxChats(config, sandbox.profile, sandbox.creator);
+  }
+
+  /** Contacts as a sandbox session sees them: its chats, and the people seen there. */
+  #sandboxContacts(sessionId: string, contacts: ContactsResult): ContactsResult {
+    const chats = this.#sandboxChats(sessionId);
+    if (chats === undefined) {
+      return contacts;
+    }
+    const groups = [...chats].filter((chatId) => chatId < 0);
+    const seen = this.#options.sendersIn?.(groups) ?? new Set<number>();
+    return {
+      users: contacts.users.filter((user) => chats.has(user.id) || seen.has(user.id)),
+      groups: contacts.groups.filter((group) => chats.has(group.id)),
+      truncated: contacts.truncated,
+    };
+  }
+
+  /**
+   * Whether a session in the sessions list is shown to the asking one: any
+   * to the owner's own sessions; to a sandbox, the front desk and the
+   * sessions of the profiles it talks to.
+   */
+  #sandboxMaySee(asking: string, session: AttachedSessionInfo): boolean {
+    const sandbox = this.#sandboxOf(asking);
+    if (sandbox === undefined || session.self === true || session.frontDesk) {
+      return true;
+    }
+    const target =
+      session.identity === undefined ? undefined : this.#sandboxOfTarget(session.identity);
+    return target !== undefined && sandbox.profile.talksTo.includes(target);
+  }
+
+  /**
+   * The chat a sandbox session's requests waiting for the owner show in: its
+   * creator's DM (the sandbox's terminal); none for any other session.
+   */
+  sandboxTerminal(sessionId: string): number | undefined {
+    return this.#sandboxOf(sessionId)?.creator;
+  }
+
+  /** Whether a session is a sandbox's that has no terminal in the owner's DM. */
+  #walledOff(sessionId: string): boolean {
+    const sandbox = this.#sandboxOf(sessionId);
+    return sandbox !== undefined && !sandbox.profile.ownerTerminal;
   }
 
   /**
@@ -5274,6 +5834,15 @@ export class SwitchboardServer {
         id,
         "unauthorized",
         "on the shared socket, prove your OS user first (auth-challenge, auth-prove)",
+      );
+      return;
+    }
+    if (principal.kind === "sandbox") {
+      this.#respond(
+        connection,
+        id,
+        "sandbox-refused",
+        "a sandbox link is known by its socket; it names no user or host",
       );
       return;
     }
@@ -5639,6 +6208,10 @@ export class SwitchboardServer {
             // Other users' sessions don't take the front desk by themselves, unless trusted.
             foreign: (() => {
               const principal = this.#principalOf(connection);
+              if (principal.kind === "sandbox") {
+                // Only a profile that hosts the front desk may take it.
+                return this.#options.sandboxes?.profiles.get(principal.profile)?.frontDesk !== true;
+              }
               return principal.kind === "shared" && !this.#isTrusted(principal);
             })(),
           });
@@ -5829,6 +6402,16 @@ export class SwitchboardServer {
           const session = this.#attachments.attachedSession(sessionId);
           if (session !== undefined) {
             this.#deliverRoleHeld(session);
+          }
+        }
+        {
+          // A sandbox's: what its creators wrote in their DMs while it was away.
+          const sandbox = this.#sandboxSessions.get(sessionId);
+          const session = this.#attachments.attachedSession(sessionId);
+          if (sandbox !== undefined && session !== undefined) {
+            const key = sandboxHeldKey(sandbox.profile, sandbox.creator);
+            this.#offlineTold.delete(key);
+            this.#deliverHeld(key, session);
           }
         }
         return;
@@ -6158,11 +6741,39 @@ export class SwitchboardServer {
             (session) =>
               role === undefined ||
               (role === GENERIC_ROLE ? session.roles.length === 0 : session.roles.includes(role)),
-          );
+          )
+          .filter((session) => this.#sandboxMaySee(sessionId, session));
         this.#write(connection, { type: "response", id, ok: true, sessions });
         return;
       }
       case "status": {
+        const principal = this.#principalOf(connection);
+        if (principal.kind === "sandbox") {
+          // A sandbox learns of itself only: not the owner's sessions, watches or settings.
+          const sandbox = this.#sandboxOf(sessionId);
+          const creator =
+            sandbox?.creator === undefined
+              ? undefined
+              : this.#options.sandboxes?.creators.get(sandbox.creator);
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            status: {
+              ...this.#attachments.status(sessionId),
+              ...(() => {
+                const identity = this.#identities.get(sessionId);
+                return identity === undefined ? {} : { attachedIdentity: identity };
+              })(),
+              pid: process.pid,
+              sandbox: {
+                profile: principal.profile,
+                ...(creator !== undefined && { creator: { id: creator.id, name: creator.name } }),
+              },
+            },
+          });
+          return;
+        }
         const polling = this.#options.polling;
         const unknownTargets = this.unknownTargets();
         const transcription = await this.#options.transcription?.();
@@ -6559,7 +7170,10 @@ export class SwitchboardServer {
             const poll = polls.results(request.pollId);
             this.#write(connection, { type: "response", id, ok: true, poll });
           } else {
-            const list = polls.list(request.open === true);
+            const sandbox = this.#sandboxChats(sessionId);
+            const list = polls
+              .list(request.open === true)
+              .filter((poll) => sandbox === undefined || sandbox.has(poll.chatId));
             this.#write(connection, { type: "response", id, ok: true, polls: list });
           }
         } catch (error) {
@@ -6768,7 +7382,7 @@ export class SwitchboardServer {
             type: "response",
             id,
             ok: true,
-            contacts: contacts(request.kind, request.limit),
+            contacts: this.#sandboxContacts(sessionId, contacts(request.kind, request.limit)),
           });
         } catch (error) {
           this.#respond(connection, id, "contacts-failed", error as Error);
@@ -7324,6 +7938,61 @@ export class SwitchboardServer {
           this.#write(connection, { type: "response", id, ok: true, widget });
         } catch (error) {
           this.#respond(connection, id, "widget-failed", error as Error);
+        }
+        return;
+      }
+      case "owner-request": {
+        const sandbox = this.#sandboxOf(sessionId);
+        if (sandbox === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only sandbox sessions put requests to the owner this way",
+          );
+          return;
+        }
+        const attached = this.#attachments.attachedSession(sessionId);
+        if (attached === undefined) {
+          this.#respond(connection, id, "not-attached", "only an attached session can do this");
+          return;
+        }
+        const ask = this.#options.askOwner;
+        if (ask === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "permission-failed",
+            "this switchboard can't ask the owner",
+          );
+          return;
+        }
+        const creator =
+          sandbox.creator === undefined
+            ? undefined
+            : this.#options.sandboxes?.creators.get(sandbox.creator);
+        try {
+          const requestId = await ask({
+            sessionId,
+            label: this.#identities.get(sessionId)?.name ?? attached.label,
+            profile: sandbox.profile.name,
+            ...(creator !== undefined && { creator: { id: creator.id, name: creator.name } }),
+            text: request.text,
+            answer: (allowed) => {
+              const session = this.#attachments.bySession(sessionId);
+              if (session === undefined) {
+                this.#log(`the owner answered session ${sessionId}'s request after it left`);
+                return;
+              }
+              this.#write(session.connection, {
+                type: "event",
+                event: { type: "owner-answer", requestId, allowed, text: request.text },
+              });
+            },
+          });
+          this.#write(connection, { type: "response", id, ok: true, ownerRequest: { requestId } });
+        } catch (error) {
+          this.#respond(connection, id, "permission-failed", error as Error);
         }
         return;
       }
@@ -9152,6 +9821,15 @@ export class SwitchboardServer {
     }
     const principal = this.#principalOf(connection);
     const user = principal.kind === "shared" ? principal.user : details?.user;
+    if (principal.kind === "sandbox") {
+      // A sandbox's word is data to every other session; it runs as nobody of the owner's.
+      return {
+        ...(known !== undefined && { identity: known.id }),
+        name: known?.name ?? this.#attachments.bySession(sessionId)?.label ?? sessionId,
+        user: details?.user ?? `sandbox:${principal.profile}`,
+        otherUser: true,
+      };
+    }
     return {
       ...(known !== undefined && { identity: known.id }),
       name: known?.name ?? this.#attachments.bySession(sessionId)?.label ?? sessionId,
