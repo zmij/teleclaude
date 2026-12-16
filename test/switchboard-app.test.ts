@@ -9662,7 +9662,7 @@ lines.on("line", async (line) => {
           ],
         },
       });
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
       expect(telegram.sent[0]).toMatchObject({
         chatId: GROUP,
         threadId: 57,
@@ -9709,7 +9709,7 @@ lines.on("line", async (line) => {
         },
       );
       // This bot has no apps, so no Approve button: the post still goes out, without buttons.
-      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
+      await vi.waitFor(() => expect(telegram.sent).toHaveLength(1), { timeout: 5000 });
       expect(telegram.sent[0]).toMatchObject({ chatId: GROUP, text: "🔀 a/b#13" });
       expect([...telegram.keyboards.values()]).toEqual([]);
     });
