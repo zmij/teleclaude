@@ -758,7 +758,7 @@ describe("CodeCommands", () => {
         await call("send", { text: [first.result.ended, again.result.ended, set.error].join(" | ") });
       `);
       await commands.run("ask", ender, call(), target());
-      expect(sent.at(-1)?.text).toBe("true | false | no dialog of /ask is open here");
+      expect(sent.at(-1)?.text).toBe("true | false | no dialogue of /ask is open here");
       expect(endings).toEqual([]);
     });
 
@@ -789,7 +789,7 @@ describe("CodeCommands", () => {
         { system: true },
       );
       expect(sent.at(-1)?.text).toBe(
-        "dialog-end timeout: a dialog's end run cannot start another one there",
+        "dialog-end timeout: a dialogue's end run cannot start another one there",
       );
       expect(dialogs.at(key)).toEqual([]);
     });

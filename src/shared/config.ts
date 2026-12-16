@@ -1995,7 +1995,7 @@ function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
     return undefined;
   }
   if (value === "shared") {
-    throw new ConfigError(`${at}: shared dialogs are planned, not available yet`);
+    throw new ConfigError(`${at}: shared dialogues are planned, not available yet`);
   }
   if (typeof value !== "string" || !(DIALOG_MODES as readonly string[]).includes(value)) {
     throw new ConfigError(`${at} must be restart (the default) or concurrent`);

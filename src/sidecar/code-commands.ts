@@ -1022,7 +1022,7 @@ export class CodeCommands {
   ): unknown {
     const dialogs = this.#deps.dialogs;
     if (dialogs === undefined) {
-      throw new CallError("this sidecar keeps no dialogs");
+      throw new CallError("this sidecar keeps no dialogues");
     }
     const key = dialogKeyOf(target);
     if (
@@ -1032,12 +1032,12 @@ export class CodeCommands {
       invocation.kind === "inline-chosen" ||
       invocation.kind === "pick"
     ) {
-      throw new CallError("dialogs are for runs in a chat, for a person");
+      throw new CallError("dialogues are for runs in a chat, for a person");
     }
     switch (args.op) {
       case "start": {
         if (invocation.kind === "dialog-end") {
-          throw new CallError("a dialog's end run cannot start another one there");
+          throw new CallError("a dialogue's end run cannot start another one there");
         }
         const timeout = args.timeout ?? DIALOG_DEFAULT_TIMEOUT_S;
         if (
@@ -1076,7 +1076,7 @@ export class CodeCommands {
         }
         const open = this.#runDialog(name, target);
         if (open === undefined || !dialogs.set(open.id, stateOf(args))) {
-          throw new CallError(`no dialog of /${name} is open here`);
+          throw new CallError(`no dialogue of /${name} is open here`);
         }
         return {};
       }

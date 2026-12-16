@@ -3183,7 +3183,7 @@ lines.on("line", async (line) => {
           expect(messagesTo(events)[0]).toMatchObject({ command: { name: "hello" } }),
         );
         await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
-        await sentText("ask ended cancelled (a dialog's end run cannot start another one there)");
+        await sentText("ask ended cancelled (a dialogue's end run cannot start another one there)");
         await telegram.receive(dm(OWNER, "now the session"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(2));
       });
@@ -3194,7 +3194,7 @@ lines.on("line", async (line) => {
         await sentText("ask: name?");
         await telegram.receive(cmd(dm(OWNER, ""), "/ask2"));
         await sentText("ask2: name?");
-        await sentText("ask ended replaced (a dialog's end run cannot start another one there)");
+        await sentText("ask ended replaced (a dialogue's end run cannot start another one there)");
         await telegram.receive(dm(OWNER, "Felix"));
         await sentText("got Felix step 1 prompt true");
       });
@@ -3230,7 +3230,7 @@ lines.on("line", async (line) => {
         await sentText("ask: name?");
         store.revoke(FRIEND, "group");
         await telegram.receive(inGroup(FRIEND, "Garfield"));
-        await sentText("ask ended refused (a dialog's end run cannot start another one there)");
+        await sentText("ask ended refused (a dialogue's end run cannot start another one there)");
         expect(telegram.sent.some((one) => one.text.startsWith("got Garfield"))).toBe(false);
         // The message went where it would have: nowhere, without access.
         expect(messagesTo(events)).toEqual([]);
@@ -3300,13 +3300,13 @@ lines.on("line", async (line) => {
         // /cancel as a reply ends that one; a plain /cancel the newest.
         await telegram.receive(replyingTo(cmd(dm(OWNER, ""), "/cancel"), first));
         await sentText(
-          "multi one ended cancelled (a dialog's end run cannot start another one there)",
+          "multi one ended cancelled (a dialogue's end run cannot start another one there)",
         );
         await telegram.receive(dm(OWNER, "still two"));
         await sentText("got still two step 2 prompt true in two");
         await telegram.receive(cmd(dm(OWNER, ""), "/cancel"));
         await sentText(
-          "multi two ended cancelled (a dialog's end run cannot start another one there)",
+          "multi two ended cancelled (a dialogue's end run cannot start another one there)",
         );
         await telegram.receive(dm(OWNER, "to the session"));
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(1));
@@ -3419,7 +3419,7 @@ lines.on("line", async (line) => {
           store.dialogs.update({ ...open, expiresAt: Date.now() - 1 });
         }
         await restartWithAsk();
-        await sentText("ask ended timeout (a dialog's end run cannot start another one there)");
+        await sentText("ask ended timeout (a dialogue's end run cannot start another one there)");
         expect(store.dialogs.at({ chatId: OWNER, threadId: undefined, userId: OWNER })).toEqual([]);
       });
     });

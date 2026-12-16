@@ -4869,7 +4869,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
     const id = `${key.chatId} ${key.threadId ?? 0} ${key.userId}`;
     const turn = (dialogTurns.get(id) ?? Promise.resolve())
       .then(work)
-      .catch((error: unknown) => log(`a dialog's run failed: ${(error as Error).message}`))
+      .catch((error: unknown) => log(`a dialogue's run failed: ${(error as Error).message}`))
       .finally(() => {
         if (dialogTurns.get(id) === turn) {
           dialogTurns.delete(id);
@@ -4880,14 +4880,14 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
 
   /** A dialog ended without the command asking: its end run, to tidy up. */
   const runDialogEnd = (dialog: Dialog, reason: DialogEndReason): void => {
-    events.info("commands.dialog_ended", `a dialog of /${dialog.command} ended`, {
+    events.info("commands.dialog_ended", `a dialogue of /${dialog.command} ended`, {
       command: dialog.command,
       chat_id: dialog.chatId,
       reason,
     });
     const spec = commands().get(dialog.command)?.code;
     if (spec === undefined) {
-      log(`a dialog of /${dialog.command}, no longer a code command, ended (${reason})`);
+      log(`a dialogue of /${dialog.command}, no longer a code command, ended (${reason})`);
       return;
     }
     inTurn(dialog, async () => {
@@ -4916,7 +4916,7 @@ export async function startSidecar(deps: SidecarDeps): Promise<Sidecar> {
         { system: true },
       );
       if (!outcome.ok) {
-        log(`the end run of a /${dialog.command} dialog was refused: ${outcome.refused}`);
+        log(`the end run of a /${dialog.command} dialogue was refused: ${outcome.refused}`);
       }
     });
   };

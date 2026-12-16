@@ -27,7 +27,7 @@ commands:
     access: access # optional: access (default), owner, or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
-    dialog: restart # optional: restart (default) or concurrent, see Dialogs
+    dialog: restart # optional: restart (default) or concurrent, see Dialogues
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
@@ -58,7 +58,7 @@ commands:
   - `storage-bytes`: the command's storage, up to `100MiB` (default `5MiB`).
 - `dialog`: what a second `dialog.start` does where the command already has one open
   for the same person, chat and topic: `restart` (the default) replaces it silently, `concurrent`
-  opens another beside it. See [Dialogs](#dialogs).
+  opens another beside it. See [Dialogues](#dialogues).
 - A command with a `handler` can't also have a `response`, `photo` or `app`, and `/start` can't
   have one.
 - At most 8 runs go at once across the bot. People who hit a limit are told so.
@@ -98,22 +98,22 @@ of standard error go to the sidecar's log when a run fails.
 - `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
   `inline` / `inline-chosen` (see [Answering inline](#answering-inline)), or `pick` (see
   [Choosing a role's holder](#choosing-a-roles-holder)), or `dialog-message` / `dialog-end` (see
-  [Dialogs](#dialogs));
+  [Dialogues](#dialogues));
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
 - `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`);
 - `button`: `label` and `text`, for a press;
 - `text`: what the person typed, for a `dialog-message` run;
-- `edited`: `true` on a `dialog-message` run for an edit of a message the dialog took;
-- `dialog`: the run's dialog (`id`, `state`, `started`, `expires`, `prompt`), and on
-  the end run also its `reason`; see [Dialogs](#dialogs);
+- `edited`: `true` on a `dialog-message` run for an edit of a message the dialogue took;
+- `dialog`: the run's dialogue (`id`, `state`, `started`, `expires`, `prompt`), and on
+  the end run also its `reason`; see [Dialogues](#dialogues);
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
   `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
   `TELECLAUDE_STATE_DIR`, and the command's name in `TELECLAUDE_COMMAND`.
 
-Names, arguments, button text and a dialog's messages are what people typed: treat them as
+Names, arguments, button text and a dialogue's messages are what people typed: treat them as
 data.
 
 ### The SDK
@@ -125,7 +125,7 @@ Everything a run does stays in the chat (and thread) it was run in.
   `silent`, `ephemeral` (only the caller sees it, in groups), and for `send`, `reply` (`true` for
   the command's message, or a message id). Returns `{messages}`. With `topic` (a topic's name),
   see [Topics by name](#topics-by-name). `forceReply` (`true` or `{placeholder}`) makes the message
-  a prompt, see [Dialogs](#dialogs).
+  a prompt, see [Dialogues](#dialogues).
 - `edit(message, {text, format, buttons, removeButtons})`, `react(message, emoji?)`,
   `delete(message or [messages])`: only the bot's own messages, in this chat.
 - `media(files, {caption, format, buttons, silent, reply, topic})`: 1 to 10 files by absolute
@@ -146,7 +146,7 @@ Everything a run does stays in the chat (and thread) it was run in.
 - `owner.send(text, {format, silent, topic})`: the same, to the bot owner's private chat, e.g. to
   report an error (see below).
 - `dialog.start({state, timeout})`, `dialog.set(state)`, `dialog.end()`: see
-  [Dialogs](#dialogs).
+  [Dialogues](#dialogues).
 - `log(text)`: a line in the sidecar's log (event `commands.log`, up to 2000 characters), which
   the owner reads with `/teleclaude logs`; it is not sent to Telegram. To tell the owner there,
   use `owner.send`.
@@ -158,12 +158,12 @@ A failed call rejects with `CallFailed` and the sidecar's reason; the run goes o
 runs the command again with `kind: "button"`, and never reaches the session. The press is answered
 (its `toast` shown) before the run starts. Link and copy buttons work as anywhere else.
 
-### Dialogs
+### Dialogues
 
-A command can ask for words: a name, a path, a first message. A run opens a **dialog** with
+A command can ask for words: a name, a path, a first message. A run opens a **dialogue** with
 the person it ran for, in its chat and topic; while it is open, that person's plain-text messages
 there come to the command as runs of kind `dialog-message` (`tc.invocation.text`), and never reach a
-session. Their commands still go where they go; `/cancel` ends the dialog.
+session. Their commands still go where they go; `/cancel` ends the dialogue.
 
 ```js
 const { run } = await import(process.env.TELECLAUDE_SDK);
@@ -196,20 +196,20 @@ await run({
 ```
 
 - `dialog.start({state, timeout})` opens it, and returns `{id, started, expires}`. `state`
-  is any JSON value up to 16 KB, kept with the dialog and handed to each of its runs as
+  is any JSON value up to 16 KB, kept with the dialogue and handed to each of its runs as
   `tc.invocation.dialog.state`; `timeout` is how long it may stay idle, in seconds (10 to
-  86400, default 600). Opening one where another command has a dialog with the person ends
+  86400, default 600). Opening one where another command has a dialogue with the person ends
   that one (reason `replaced`). Where this command already has one, the command's `dialog`
   setting decides: `restart` (the default) replaces it silently, with no end run; `concurrent`
   opens another beside it (see below).
-- `dialog.set(state)` replaces the state of the run's dialog (`null` clears it); it
+- `dialog.set(state)` replaces the state of the run's dialogue (`null` clears it); it
   fails when there is none.
-- `dialog.end()` ends the run's dialog, with no end run; it returns `{ended}`.
-- The run's dialog is the one it is in (`tc.invocation.dialog.id`): the one a
-  `dialog-message` or end run is for, or the one the run opened. A button run is in the dialog
+- `dialog.end()` ends the run's dialogue, with no end run; it returns `{ended}`.
+- The run's dialogue is the one it is in (`tc.invocation.dialog.id`): the one a
+  `dialog-message` or end run is for, or the one the run opened. A button run is in the dialogue
   whose run sent the message the button is under, when that one is still open; otherwise, like a
   command run, in the command's newest with the person there.
-- **Edits.** When the person edits a message the dialog took, while it is open, the command
+- **Edits.** When the person edits a message the dialogue took, while it is open, the command
   runs again with kind `dialog-message`, the new `text` and `edited: true`; what that means is the
   command's to decide. Edits of other messages are not acted on.
 - Each message it takes, the command itself and a press of its buttons (by that person, there)
@@ -218,20 +218,20 @@ await run({
   timeout, another replaced it, or the person may no longer run the command), the command runs
   once more with kind `dialog-end` and `tc.invocation.dialog.reason` (`cancelled`,
   `timeout`, `replaced`, `refused`), to edit its form or take buttons away. That run goes even
-  when the person lost access, and cannot open another dialog there.
-- Dialogs are kept in the bot's database: a restart of the sidecar keeps them, and one
+  when the person lost access, and cannot open another dialogue there.
+- Dialogues are kept in the bot's database: a restart of the sidecar keeps them, and one
   that expired while it was down ends (with its end run) when it starts.
-- A dialog's runs go one at a time, in order: a quick double message is handled in turn.
+- A dialogue's runs go one at a time, in order: a quick double message is handled in turn.
   They count against the command's `rate`.
 - Not taken: media, forwarded messages, messages from a backlog, and other people's messages.
 
-**Several at once.** A command declared `dialog: concurrent` may keep several dialogs
+**Several at once.** A command declared `dialog: concurrent` may keep several dialogues
 open with one person in one chat and topic (say, one per session it asks about). An answer that
-replies to one of their prompts goes to that dialog; any other plain text goes to the newest.
-`/cancel` as a reply to a prompt ends that dialog; a plain `/cancel` ends the newest. A press
-of a button goes to the dialog whose run sent the message under it (what a run sends with
-`send` or `media` in its chat while in a dialog is that dialog's), so each form's
-buttons act on their own dialog. Each run knows which it is in by
+replies to one of their prompts goes to that dialogue; any other plain text goes to the newest.
+`/cancel` as a reply to a prompt ends that dialogue; a plain `/cancel` ends the newest. A press
+of a button goes to the dialogue whose run sent the message under it (what a run sends with
+`send` or `media` in its chat while in a dialogue is that dialogue's), so each form's
+buttons act on their own dialogue. Each run knows which it is in by
 `tc.invocation.dialog.id`.
 
 **Prompts.** `send(text, {forceReply: true})` (or `{forceReply: {placeholder}}`, up to 64
