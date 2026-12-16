@@ -1,6 +1,8 @@
 # Creators and sandboxes: design
 
-Status: second pass, with the owner's answers under [Decided](#decided). Uses the names of the rename
+Status: step 1 built (the creator level, the sandbox link and its limits, creator routing, requests
+waiting for the owner, instructions); steps 2 to 4 to do. The owner's answers are under
+[Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
 **runner** (was the wrapper). Builds on [roles](roles.md), [multi-session](multi-session.md),
 [spawning](spawning.md), [the runner](headless-runner.md), [apps](apps-sdk.md),

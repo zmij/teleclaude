@@ -49,7 +49,7 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
     var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
     var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
@@ -87,7 +87,7 @@ var require_identity = __commonJS({
     exports.isAlias = isAlias;
     exports.isCollection = isCollection;
     exports.isDocument = isDocument;
-    exports.isMap = isMap2;
+    exports.isMap = isMap3;
     exports.isNode = isNode;
     exports.isPair = isPair;
     exports.isScalar = isScalar;
@@ -814,9 +814,9 @@ var require_createNode = __commonJS({
       if (identity.isNode(value))
         return value;
       if (identity.isPair(value)) {
-        const map = ctx.schema[identity.MAP].createNode?.(ctx.schema, null, ctx);
-        map.items.push(value);
-        return map;
+        const map2 = ctx.schema[identity.MAP].createNode?.(ctx.schema, null, ctx);
+        map2.items.push(value);
+        return map2;
       }
       if (value instanceof String || value instanceof Number || value instanceof Boolean || typeof BigInt !== "undefined" && value instanceof BigInt) {
         value = value.valueOf();
@@ -1038,14 +1038,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text4, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text5, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text4;
+        return text5;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text4.length <= endStep)
-        return text4;
+      if (text5.length <= endStep)
+        return text5;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1062,14 +1062,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text4, i, indent.length);
+        i = consumeMoreIndentedLines(text5, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text4[i += 1]; ) {
+      for (let ch; ch = text5[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text4[i + 1]) {
+          switch (text5[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1086,12 +1086,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text4, i, indent.length);
+            i = consumeMoreIndentedLines(text5, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text4[i + 1];
+            const next = text5[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1103,12 +1103,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text4[i += 1];
+                ch = text5[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text4;
+                return text5;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1123,40 +1123,40 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text4;
+        return text5;
       if (onFold)
         onFold();
-      let res = text4.slice(0, folds[0]);
+      let res = text5.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold = folds[i2];
-        const end2 = folds[i2 + 1] || text4.length;
+        const end2 = folds[i2 + 1] || text5.length;
         if (fold === 0)
           res = `
-${indent}${text4.slice(0, end2)}`;
+${indent}${text5.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
-            res += `${text4[fold]}\\`;
+            res += `${text5[fold]}\\`;
           res += `
-${indent}${text4.slice(fold + 1, end2)}`;
+${indent}${text5.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text4, i, indent) {
+    function consumeMoreIndentedLines(text5, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text4[start];
+      let ch = text5[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text4[++i];
+          ch = text5[++i];
         } else {
           do {
-            ch = text4[++i];
+            ch = text5[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text4[start];
+          ch = text5[start];
         }
       }
       return end;
@@ -1763,31 +1763,31 @@ var require_merge = __commonJS({
       stringify: /* @__PURE__ */ __name(() => MERGE_KEY, "stringify")
     };
     var isMergeKey = /* @__PURE__ */ __name((ctx, key) => (merge.identify(key) || identity.isScalar(key) && (!key.type || key.type === Scalar.Scalar.PLAIN) && merge.identify(key.value)) && ctx?.doc.schema.tags.some((tag) => tag.tag === merge.tag && tag.default), "isMergeKey");
-    function addMergeToJSMap(ctx, map, value) {
+    function addMergeToJSMap(ctx, map2, value) {
       const source = resolveAliasValue(ctx, value);
       if (identity.isSeq(source))
         for (const it of source.items)
-          mergeValue(ctx, map, it);
+          mergeValue(ctx, map2, it);
       else if (Array.isArray(source))
         for (const it of source)
-          mergeValue(ctx, map, it);
+          mergeValue(ctx, map2, it);
       else
-        mergeValue(ctx, map, source);
+        mergeValue(ctx, map2, source);
     }
     __name(addMergeToJSMap, "addMergeToJSMap");
-    function mergeValue(ctx, map, value) {
+    function mergeValue(ctx, map2, value) {
       const source = resolveAliasValue(ctx, value);
       if (!identity.isMap(source))
         throw new Error("Merge sources must be maps or map aliases");
       const srcMap = source.toJSON(null, ctx, Map);
       for (const [key, value2] of srcMap) {
-        if (map instanceof Map) {
-          if (!map.has(key))
-            map.set(key, value2);
-        } else if (map instanceof Set) {
-          map.add(key);
-        } else if (!Object.prototype.hasOwnProperty.call(map, key)) {
-          Object.defineProperty(map, key, {
+        if (map2 instanceof Map) {
+          if (!map2.has(key))
+            map2.set(key, value2);
+        } else if (map2 instanceof Set) {
+          map2.add(key);
+        } else if (!Object.prototype.hasOwnProperty.call(map2, key)) {
+          Object.defineProperty(map2, key, {
             value: value2,
             writable: true,
             enumerable: true,
@@ -1795,7 +1795,7 @@ var require_merge = __commonJS({
           });
         }
       }
-      return map;
+      return map2;
     }
     __name(mergeValue, "mergeValue");
     function resolveAliasValue(ctx, value) {
@@ -1817,32 +1817,32 @@ var require_addPairToJSMap = __commonJS({
     var stringify = require_stringify();
     var identity = require_identity();
     var toJS = require_toJS();
-    function addPairToJSMap(ctx, map, { key, value }) {
+    function addPairToJSMap(ctx, map2, { key, value }) {
       if (identity.isNode(key) && key.addToJSMap)
-        key.addToJSMap(ctx, map, value);
+        key.addToJSMap(ctx, map2, value);
       else if (merge.isMergeKey(ctx, key))
-        merge.addMergeToJSMap(ctx, map, value);
+        merge.addMergeToJSMap(ctx, map2, value);
       else {
         const jsKey = toJS.toJS(key, "", ctx);
-        if (map instanceof Map) {
-          map.set(jsKey, toJS.toJS(value, jsKey, ctx));
-        } else if (map instanceof Set) {
-          map.add(jsKey);
+        if (map2 instanceof Map) {
+          map2.set(jsKey, toJS.toJS(value, jsKey, ctx));
+        } else if (map2 instanceof Set) {
+          map2.add(jsKey);
         } else {
           const stringKey = stringifyKey(key, jsKey, ctx);
           const jsValue = toJS.toJS(value, stringKey, ctx);
-          if (stringKey in map)
-            Object.defineProperty(map, stringKey, {
+          if (stringKey in map2)
+            Object.defineProperty(map2, stringKey, {
               value: jsValue,
               writable: true,
               enumerable: true,
               configurable: true
             });
           else
-            map[stringKey] = jsValue;
+            map2[stringKey] = jsValue;
         }
       }
-      return map;
+      return map2;
     }
     __name(addPairToJSMap, "addPairToJSMap");
     function stringifyKey(key, jsKey, ctx) {
@@ -2113,14 +2113,14 @@ var require_YAMLMap = __commonJS({
        */
       static from(schema, obj, ctx) {
         const { keepUndefined, replacer } = ctx;
-        const map = new this(schema);
+        const map2 = new this(schema);
         const add = /* @__PURE__ */ __name((key, value) => {
           if (typeof replacer === "function")
             value = replacer.call(obj, key, value);
           else if (Array.isArray(replacer) && !replacer.includes(key))
             return;
           if (value !== void 0 || keepUndefined)
-            map.items.push(Pair.createPair(key, value, ctx));
+            map2.items.push(Pair.createPair(key, value, ctx));
         }, "add");
         if (obj instanceof Map) {
           for (const [key, value] of obj)
@@ -2130,9 +2130,9 @@ var require_YAMLMap = __commonJS({
             add(key, obj[key]);
         }
         if (typeof schema.sortMapEntries === "function") {
-          map.items.sort(schema.sortMapEntries);
+          map2.items.sort(schema.sortMapEntries);
         }
-        return map;
+        return map2;
       }
       /**
        * Adds a value to the collection.
@@ -2191,12 +2191,12 @@ var require_YAMLMap = __commonJS({
        * @returns Instance of Type, Map, or Object
        */
       toJSON(_, ctx, Type) {
-        const map = Type ? new Type() : ctx?.mapAsMap ? /* @__PURE__ */ new Map() : {};
+        const map2 = Type ? new Type() : ctx?.mapAsMap ? /* @__PURE__ */ new Map() : {};
         if (ctx?.onCreate)
-          ctx.onCreate(map);
+          ctx.onCreate(map2);
         for (const item of this.items)
-          addPairToJSMap.addPairToJSMap(ctx, map, item);
-        return map;
+          addPairToJSMap.addPairToJSMap(ctx, map2, item);
+        return map2;
       }
       toString(ctx, onComment, onChompKeep) {
         if (!ctx)
@@ -2227,19 +2227,19 @@ var require_map = __commonJS({
     "use strict";
     var identity = require_identity();
     var YAMLMap = require_YAMLMap();
-    var map = {
+    var map2 = {
       collection: "map",
       default: true,
       nodeClass: YAMLMap.YAMLMap,
       tag: "tag:yaml.org,2002:map",
-      resolve(map2, onError) {
-        if (!identity.isMap(map2))
+      resolve(map3, onError) {
+        if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
-        return map2;
+        return map3;
       },
       createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx), "createNode")
     };
-    exports.map = map;
+    exports.map = map2;
   }
 });
 
@@ -2570,7 +2570,7 @@ var require_int = __commonJS({
 var require_schema = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/core/schema.js"(exports) {
     "use strict";
-    var map = require_map();
+    var map2 = require_map();
     var _null = require_null();
     var seq = require_seq();
     var string = require_string();
@@ -2578,7 +2578,7 @@ var require_schema = __commonJS({
     var float = require_float();
     var int = require_int();
     var schema = [
-      map.map,
+      map2.map,
       seq.seq,
       string.string,
       _null.nullTag,
@@ -2599,7 +2599,7 @@ var require_schema2 = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/json/schema.js"(exports) {
     "use strict";
     var Scalar = require_Scalar();
-    var map = require_map();
+    var map2 = require_map();
     var seq = require_seq();
     function intIdentify(value) {
       return typeof value === "bigint" || Number.isInteger(value);
@@ -2657,7 +2657,7 @@ var require_schema2 = __commonJS({
         return str;
       }
     };
-    var schema = [map.map, seq.seq].concat(jsonScalars, jsonError);
+    var schema = [map2.map, seq.seq].concat(jsonScalars, jsonError);
     exports.schema = schema;
   }
 });
@@ -2837,9 +2837,9 @@ var require_omap = __commonJS({
       toJSON(_, ctx) {
         if (!ctx)
           return super.toJSON(_);
-        const map = /* @__PURE__ */ new Map();
+        const map2 = /* @__PURE__ */ new Map();
         if (ctx?.onCreate)
-          ctx.onCreate(map);
+          ctx.onCreate(map2);
         for (const pair of this.items) {
           let key, value;
           if (identity.isPair(pair)) {
@@ -2848,11 +2848,11 @@ var require_omap = __commonJS({
           } else {
             key = toJS.toJS(pair, "", ctx);
           }
-          if (map.has(key))
+          if (map2.has(key))
             throw new Error("Ordered maps must not include duplicate keys");
-          map.set(key, value);
+          map2.set(key, value);
         }
-        return map;
+        return map2;
       }
       static from(schema, iterable, ctx) {
         const pairs$1 = pairs.createPairs(schema, iterable, ctx);
@@ -3128,15 +3128,15 @@ var require_set = __commonJS({
       default: false,
       tag: "tag:yaml.org,2002:set",
       createNode: /* @__PURE__ */ __name((schema, iterable, ctx) => YAMLSet.from(schema, iterable, ctx), "createNode"),
-      resolve(map, onError) {
-        if (identity.isMap(map)) {
-          if (map.hasAllNullValues(true))
-            return Object.assign(new YAMLSet(), map);
+      resolve(map2, onError) {
+        if (identity.isMap(map2)) {
+          if (map2.hasAllNullValues(true))
+            return Object.assign(new YAMLSet(), map2);
           else
             onError("Set items must all have null values");
         } else
           onError("Expected a mapping for this tag");
-        return map;
+        return map2;
       }
     };
     exports.YAMLSet = YAMLSet;
@@ -3238,7 +3238,7 @@ var require_timestamp = __commonJS({
 var require_schema3 = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/yaml-1.1/schema.js"(exports) {
     "use strict";
-    var map = require_map();
+    var map2 = require_map();
     var _null = require_null();
     var seq = require_seq();
     var string = require_string();
@@ -3252,7 +3252,7 @@ var require_schema3 = __commonJS({
     var set = require_set();
     var timestamp = require_timestamp();
     var schema = [
-      map.map,
+      map2.map,
       seq.seq,
       string.string,
       _null.nullTag,
@@ -3282,7 +3282,7 @@ var require_schema3 = __commonJS({
 var require_tags = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/tags.js"(exports) {
     "use strict";
-    var map = require_map();
+    var map2 = require_map();
     var _null = require_null();
     var seq = require_seq();
     var string = require_string();
@@ -3300,7 +3300,7 @@ var require_tags = __commonJS({
     var timestamp = require_timestamp();
     var schemas = /* @__PURE__ */ new Map([
       ["core", schema.schema],
-      ["failsafe", [map.map, seq.seq, string.string]],
+      ["failsafe", [map2.map, seq.seq, string.string]],
       ["json", schema$1.schema],
       ["yaml11", schema$2.schema],
       ["yaml-1.1", schema$2.schema]
@@ -3316,7 +3316,7 @@ var require_tags = __commonJS({
       intHex: int.intHex,
       intOct: int.intOct,
       intTime: timestamp.intTime,
-      map: map.map,
+      map: map2.map,
       merge: merge.merge,
       null: _null.nullTag,
       omap: omap.omap,
@@ -3378,7 +3378,7 @@ var require_Schema = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/Schema.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var map = require_map();
+    var map2 = require_map();
     var seq = require_seq();
     var string = require_string();
     var tags = require_tags();
@@ -3393,7 +3393,7 @@ var require_Schema = __commonJS({
         this.knownTags = resolveKnownTags ? tags.coreKnownTags : {};
         this.tags = tags.getTags(customTags, this.name, merge);
         this.toStringOptions = toStringDefaults ?? null;
-        Object.defineProperty(this, identity.MAP, { value: map.map });
+        Object.defineProperty(this, identity.MAP, { value: map2.map });
         Object.defineProperty(this, identity.SCALAR, { value: string.string });
         Object.defineProperty(this, identity.SEQ, { value: seq.seq });
         this.sortMapEntries = typeof sortMapEntries === "function" ? sortMapEntries : sortMapEntries === true ? sortMapEntriesByKey : null;
@@ -4103,7 +4103,7 @@ var require_resolve_block_map = __commonJS({
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
       const NodeClass = tag?.nodeClass ?? YAMLMap.YAMLMap;
-      const map = new NodeClass(ctx.schema);
+      const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
       let offset = bm.offset;
@@ -4129,10 +4129,10 @@ var require_resolve_block_map = __commonJS({
           if (!keyProps.anchor && !keyProps.tag && !sep) {
             commentEnd = keyProps.end;
             if (keyProps.comment) {
-              if (map.comment)
-                map.comment += "\n" + keyProps.comment;
+              if (map2.comment)
+                map2.comment += "\n" + keyProps.comment;
               else
-                map.comment = keyProps.comment;
+                map2.comment = keyProps.comment;
             }
             continue;
           }
@@ -4148,7 +4148,7 @@ var require_resolve_block_map = __commonJS({
         if (ctx.schema.compat)
           utilFlowIndentCheck.flowIndentCheck(bm.indent, key, onError);
         ctx.atKey = false;
-        if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
+        if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
           onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
         const valueProps = resolveProps.resolveProps(sep ?? [], {
           indicator: "map-value-ind",
@@ -4173,7 +4173,7 @@ var require_resolve_block_map = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          map.items.push(pair);
+          map2.items.push(pair);
         } else {
           if (implicitKey)
             onError(keyNode.range, "MISSING_CHAR", "Implicit map keys need to be followed by map values");
@@ -4186,13 +4186,13 @@ var require_resolve_block_map = __commonJS({
           const pair = new Pair.Pair(keyNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          map.items.push(pair);
+          map2.items.push(pair);
         }
       }
       if (commentEnd && commentEnd < offset)
         onError(commentEnd, "IMPOSSIBLE", "Map comment with trailing content");
-      map.range = [bm.offset, offset, commentEnd ?? offset];
-      return map;
+      map2.range = [bm.offset, offset, commentEnd ?? offset];
+      return map2;
     }
     __name(resolveBlockMap, "resolveBlockMap");
     exports.resolveBlockMap = resolveBlockMap;
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap2 = fc.start.source === "{";
-      const fcName = isMap2 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap2 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap3 = fc.start.source === "{";
+      const fcName = isMap3 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap3 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap2 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap3 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap2 && !sep && !props.found) {
+        if (!isMap3 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap2 && !props.found && ctx.options.strict) {
+            if (!isMap3 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,23 +4443,23 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap2) {
-            const map = coll;
-            if (utilMapIncludes.mapIncludes(ctx, map.items, keyNode))
+          if (isMap3) {
+            const map2 = coll;
+            if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
-            map.items.push(pair);
+            map2.items.push(pair);
           } else {
-            const map = new YAMLMap.YAMLMap(ctx.schema);
-            map.flow = true;
-            map.items.push(pair);
+            const map2 = new YAMLMap.YAMLMap(ctx.schema);
+            map2.flow = true;
+            map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
-            map.range = [keyNode.range[0], endRange[1], endRange[2]];
-            coll.items.push(map);
+            map2.range = [keyNode.range[0], endRange[1], endRange[2]];
+            coll.items.push(map2);
           }
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap2 ? "}" : "]";
+      const expectedEnd = isMap3 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -6508,16 +6508,16 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list, type) {
-      for (let i = 0; i < list.length; ++i)
-        if (list[i].type === type)
+    function includesToken(list2, type) {
+      for (let i = 0; i < list2.length; ++i)
+        if (list2[i].type === type)
           return true;
       return false;
     }
     __name(includesToken, "includesToken");
-    function findNonEmptyIndex(list) {
-      for (let i = 0; i < list.length; ++i) {
-        switch (list[i].type) {
+    function findNonEmptyIndex(list2) {
+      for (let i = 0; i < list2.length; ++i) {
+        switch (list2[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -6891,14 +6891,14 @@ var require_parser = __commonJS({
             delete scalar.end;
           } else
             sep = [this.sourceToken];
-          const map = {
+          const map2 = {
             type: "block-map",
             offset: scalar.offset,
             indent: scalar.indent,
             items: [{ start, key: scalar, sep }]
           };
           this.onKeyLine = true;
-          this.stack[this.stack.length - 1] = map;
+          this.stack[this.stack.length - 1] = map2;
         } else
           yield* this.lineEnd(scalar);
       }
@@ -6928,8 +6928,8 @@ var require_parser = __commonJS({
             yield* this.step();
         }
       }
-      *blockMap(map) {
-        const it = map.items[map.items.length - 1];
+      *blockMap(map2) {
+        const it = map2.items[map2.items.length - 1];
         switch (this.type) {
           case "newline":
             this.onKeyLine = false;
@@ -6939,7 +6939,7 @@ var require_parser = __commonJS({
               if (last?.type === "comment")
                 end?.push(this.sourceToken);
               else
-                map.items.push({ start: [this.sourceToken] });
+                map2.items.push({ start: [this.sourceToken] });
             } else if (it.sep) {
               it.sep.push(this.sourceToken);
             } else {
@@ -6949,17 +6949,17 @@ var require_parser = __commonJS({
           case "space":
           case "comment":
             if (it.value) {
-              map.items.push({ start: [this.sourceToken] });
+              map2.items.push({ start: [this.sourceToken] });
             } else if (it.sep) {
               it.sep.push(this.sourceToken);
             } else {
-              if (this.atIndentedComment(it.start, map.indent)) {
-                const prev = map.items[map.items.length - 2];
+              if (this.atIndentedComment(it.start, map2.indent)) {
+                const prev = map2.items[map2.items.length - 2];
                 const end = prev?.value?.end;
                 if (Array.isArray(end)) {
                   arrayPushArray(end, it.start);
                   end.push(this.sourceToken);
-                  map.items.pop();
+                  map2.items.pop();
                   return;
                 }
               }
@@ -6967,8 +6967,8 @@ var require_parser = __commonJS({
             }
             return;
         }
-        if (this.indent >= map.indent) {
-          const atMapIndent = !this.onKeyLine && this.indent === map.indent;
+        if (this.indent >= map2.indent) {
+          const atMapIndent = !this.onKeyLine && this.indent === map2.indent;
           const atNextItem = atMapIndent && (it.sep || it.explicitKey) && this.type !== "seq-item-ind";
           let start = [];
           if (atNextItem && it.sep && !it.value) {
@@ -6982,7 +6982,7 @@ var require_parser = __commonJS({
                 case "space":
                   break;
                 case "comment":
-                  if (st.indent > map.indent)
+                  if (st.indent > map2.indent)
                     nl.length = 0;
                   break;
                 default:
@@ -6997,7 +6997,7 @@ var require_parser = __commonJS({
             case "tag":
               if (atNextItem || it.value) {
                 start.push(this.sourceToken);
-                map.items.push({ start });
+                map2.items.push({ start });
                 this.onKeyLine = true;
               } else if (it.sep) {
                 it.sep.push(this.sourceToken);
@@ -7011,7 +7011,7 @@ var require_parser = __commonJS({
                 it.explicitKey = true;
               } else if (atNextItem || it.value) {
                 start.push(this.sourceToken);
-                map.items.push({ start, explicitKey: true });
+                map2.items.push({ start, explicitKey: true });
               } else {
                 this.stack.push({
                   type: "block-map",
@@ -7037,7 +7037,7 @@ var require_parser = __commonJS({
                     });
                   }
                 } else if (it.value) {
-                  map.items.push({ start: [], key: null, sep: [this.sourceToken] });
+                  map2.items.push({ start: [], key: null, sep: [this.sourceToken] });
                 } else if (includesToken(it.sep, "map-value-ind")) {
                   this.stack.push({
                     type: "block-map",
@@ -7067,7 +7067,7 @@ var require_parser = __commonJS({
                 if (!it.sep) {
                   Object.assign(it, { key: null, sep: [this.sourceToken] });
                 } else if (it.value || atNextItem) {
-                  map.items.push({ start, key: null, sep: [this.sourceToken] });
+                  map2.items.push({ start, key: null, sep: [this.sourceToken] });
                 } else if (includesToken(it.sep, "map-value-ind")) {
                   this.stack.push({
                     type: "block-map",
@@ -7087,7 +7087,7 @@ var require_parser = __commonJS({
             case "double-quoted-scalar": {
               const fs = this.flowScalar(this.type);
               if (atNextItem || it.value) {
-                map.items.push({ start, key: fs, sep: [] });
+                map2.items.push({ start, key: fs, sep: [] });
                 this.onKeyLine = true;
               } else if (it.sep) {
                 this.stack.push(fs);
@@ -7098,7 +7098,7 @@ var require_parser = __commonJS({
               return;
             }
             default: {
-              const bv = this.startBlockValue(map);
+              const bv = this.startBlockValue(map2);
               if (bv) {
                 if (bv.type === "block-seq") {
                   if (!it.explicitKey && it.sep && !includesToken(it.sep, "newline")) {
@@ -7111,7 +7111,7 @@ var require_parser = __commonJS({
                     return;
                   }
                 } else if (atMapIndent) {
-                  map.items.push({ start });
+                  map2.items.push({ start });
                 }
                 this.stack.push(bv);
                 return;
@@ -7252,14 +7252,14 @@ var require_parser = __commonJS({
             fixFlowSeqItems(fc);
             const sep = fc.end.splice(1, fc.end.length);
             sep.push(this.sourceToken);
-            const map = {
+            const map2 = {
               type: "block-map",
               offset: fc.offset,
               indent: fc.indent,
               items: [{ start, key: fc, sep }]
             };
             this.onKeyLine = true;
-            this.stack[this.stack.length - 1] = map;
+            this.stack[this.stack.length - 1] = map2;
           } else {
             yield* this.lineEnd(fc);
           }
@@ -8338,8 +8338,8 @@ var require_context = __commonJS({
         const message = this.msg;
         if (message === void 0)
           return [];
-        const text4 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
-        if (text4 === void 0)
+        const text5 = (_a = message.text) !== null && _a !== void 0 ? _a : message.caption;
+        if (text5 === void 0)
           return [];
         let entities = (_b = message.entities) !== null && _b !== void 0 ? _b : message.caption_entities;
         if (entities === void 0)
@@ -8350,7 +8350,7 @@ var require_context = __commonJS({
         }
         return entities.map((entity) => ({
           ...entity,
-          text: text4.substring(entity.offset, entity.offset + entity.length)
+          text: text5.substring(entity.offset, entity.offset + entity.length)
         }));
       }
       /**
@@ -8599,7 +8599,7 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      reply(text4, other, signal) {
+      reply(text5, other, signal) {
         var _a;
         const msg = this.msg;
         const options2 = {
@@ -8610,7 +8610,7 @@ var require_context = __commonJS({
         };
         const ephemeral = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters;
         const callbackQueryId = (ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.receiver_user_id) === void 0 ? ephemeral === null || ephemeral === void 0 ? void 0 : ephemeral.callback_query_id : void 0;
-        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text4, options2, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text4, options2, signal);
+        return callbackQueryId !== void 0 ? this.api.sendMessageEphemeralForCallback(callbackQueryId, text5, options2, signal) : this.api.sendMessage(orThrow(this.chatId, "sendMessage"), text5, options2, signal);
       }
       /**
        * Context-aware alias for `api.sendRichMessage`. Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -9161,9 +9161,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      replyWithDraft(text4, other, signal) {
+      replyWithDraft(text5, other, signal) {
         const msg = this.msg;
-        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text4, {
+        return this.api.sendMessageDraft(orThrow(this.chatId, "sendMessageDraft"), this.update.update_id, text5, {
           ...(msg === null || msg === void 0 ? void 0 : msg.is_topic_message) ? { message_thread_id: msg.message_thread_id } : {},
           ...other
         }, signal);
@@ -10023,9 +10023,9 @@ var require_context = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#editmessagetext
        */
-      editMessageText(text4, other, signal) {
+      editMessageText(text5, other, signal) {
         const inlineId = this.inlineMessageId;
-        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text4, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text4, { business_connection_id: this.businessConnectionId, ...other }, signal);
+        return inlineId !== void 0 ? this.api.editMessageTextInline(inlineId, text5, { business_connection_id: this.businessConnectionId, ...other }, signal) : this.api.editMessageText(orThrow(this.chatId, "editMessageText"), orThrow(this.msgId, "editMessageText"), text5, { business_connection_id: this.businessConnectionId, ...other }, signal);
       }
       /**
        * Context-aware alias for `api.editMessageCaption`. Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited Message is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
@@ -10248,13 +10248,13 @@ var require_context = __commonJS({
        */
       deleteAllMessageReactions(other, signal) {
         var _a, _b, _c, _d;
-        const chatId = orThrow(this.chatId, "deleteAllMessageReactions");
+        const chatId2 = orThrow(this.chatId, "deleteAllMessageReactions");
         const actor = (_c = (_b = (_a = this.messageReaction) === null || _a === void 0 ? void 0 : _a.actor_chat) !== null && _b !== void 0 ? _b : this.senderChat) !== null && _c !== void 0 ? _c : (_d = this.pollAnswer) === null || _d === void 0 ? void 0 : _d.voter_chat;
         if (actor !== void 0) {
-          return this.api.deleteAllMessageReactionsChat(chatId, actor.id, other, signal);
+          return this.api.deleteAllMessageReactionsChat(chatId2, actor.id, other, signal);
         }
         const userId = orThrow(this.from, "deleteAllMessageReactions").id;
-        return this.api.deleteAllMessageReactionsUser(chatId, userId, other, signal);
+        return this.api.deleteAllMessageReactionsUser(chatId2, userId, other, signal);
       }
       /**
        * Use this method to remove up to 10000 recent reactions in a group or a supergroup chat added by a given user. The bot must have the 'can_delete_messages' administrator right in the chat. Returns True on success.
@@ -12243,11 +12243,11 @@ var require_platform_node = __commonJS({
     exports.itrToStream = itrToStream;
     var httpAgents = /* @__PURE__ */ new Map();
     var httpsAgents = /* @__PURE__ */ new Map();
-    function getCached(map, key, otherwise) {
-      let value = map.get(key);
+    function getCached(map2, key, otherwise) {
+      let value = map2.get(key);
       if (value === void 0) {
         value = otherwise();
-        map.set(key, value);
+        map2.set(key, value);
       }
       return value;
     }
@@ -15336,9 +15336,9 @@ var require_lib2 = __commonJS({
       }
     }
     __name(validateValue, "validateValue");
-    function find(map, name) {
+    function find(map2, name) {
       name = name.toLowerCase();
-      for (const key in map) {
+      for (const key in map2) {
         if (key.toLowerCase() === name) {
           return key;
         }
@@ -16800,8 +16800,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessage(chat_id, text4, other, signal) {
-        return this.raw.sendMessage({ chat_id, text: text4, ...other }, signal);
+      sendMessage(chat_id, text5, other, signal) {
+        return this.raw.sendMessage({ chat_id, text: text5, ...other }, signal);
       }
       /**
        * Use this method to send ephemeral text messages in reply to a callback query. On success, the sent Message is returned.
@@ -16813,13 +16813,13 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessage
        */
-      sendMessageEphemeralForCallback(callback_query_id, text4, other, signal) {
+      sendMessageEphemeralForCallback(callback_query_id, text5, other, signal) {
         var _a;
         const ephemeral_message_parameters = {
           callback_query_id,
           ...(_a = other === null || other === void 0 ? void 0 : other.ephemeral_message_parameters) !== null && _a !== void 0 ? _a : {}
         };
-        return this.raw.sendMessage({ text: text4, ...other, ephemeral_message_parameters }, signal);
+        return this.raw.sendMessage({ text: text5, ...other, ephemeral_message_parameters }, signal);
       }
       /**
        * Use this method to send rich messages. If the message contains a block with a media element, then the bot must have the right to send the media to the chat. On success, the sent Message is returned.
@@ -17492,8 +17492,8 @@ var require_api = __commonJS({
        *
        * **Official reference:** https://core.telegram.org/bots/api#sendmessagedraft
        */
-      sendMessageDraft(chat_id, draft_id, text4, other, signal) {
-        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text4, ...other }, signal);
+      sendMessageDraft(chat_id, draft_id, text5, other, signal) {
+        return this.raw.sendMessageDraft({ chat_id, draft_id, text: text5, ...other }, signal);
       }
       /**
        * Use this method to stream a partial rich message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call sendRichMessage with the complete message to persist it in the user's chat. Returns True on success.
@@ -20808,8 +20808,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      text(text4, options2) {
-        return this.add(_Keyboard.text(text4, options2));
+      text(text5, options2) {
+        return this.add(_Keyboard.text(text5, options2));
       }
       /**
        * Creates a new text button. This button will simply send the given text as
@@ -20818,8 +20818,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param options Optional styling information
        */
-      static text(text4, options2) {
-        return typeof options2 === "string" ? { text: text4, style: options2 } : { text: text4, ...options2 };
+      static text(text5, options2) {
+        return typeof options2 === "string" ? { text: text5, style: options2 } : { text: text5, ...options2 };
       }
       /**
        * Adds a new request users button. When the user presses the button, a list
@@ -20831,8 +20831,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestUsers(text4, requestId, options2 = {}) {
-        return this.add(_Keyboard.requestUsers(text4, requestId, options2));
+      requestUsers(text5, requestId, options2 = {}) {
+        return this.add(_Keyboard.requestUsers(text5, requestId, options2));
       }
       /**
        * Creates a new request users button. When the user presses the button, a
@@ -20844,9 +20844,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestUsers(text4, requestId, options2 = {}) {
+      static requestUsers(text5, requestId, options2 = {}) {
         const request_users = { request_id: requestId, ...options2 };
-        return typeof text4 === "string" ? { text: text4, request_users } : { ...text4, request_users };
+        return typeof text5 === "string" ? { text: text5, request_users } : { ...text5, request_users };
       }
       /**
        * Adds a new request chat button. When the user presses the button, a list
@@ -20858,10 +20858,10 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestChat(text4, requestId, options2 = {
+      requestChat(text5, requestId, options2 = {
         chat_is_channel: false
       }) {
-        return this.add(_Keyboard.requestChat(text4, requestId, options2));
+        return this.add(_Keyboard.requestChat(text5, requestId, options2));
       }
       /**
        * Creates a new request chat button. When the user presses the button, a
@@ -20873,11 +20873,11 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestChat(text4, requestId, options2 = {
+      static requestChat(text5, requestId, options2 = {
         chat_is_channel: false
       }) {
         const request_chat = { request_id: requestId, ...options2 };
-        return typeof text4 === "string" ? { text: text4, request_chat } : { ...text4, request_chat };
+        return typeof text5 === "string" ? { text: text5, request_chat } : { ...text5, request_chat };
       }
       /**
        * Adds a new contact request button. The user's phone number will be sent
@@ -20885,8 +20885,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestContact(text4) {
-        return this.add(_Keyboard.requestContact(text4));
+      requestContact(text5) {
+        return this.add(_Keyboard.requestContact(text5));
       }
       /**
        * Creates a new contact request button. The user's phone number will be
@@ -20895,9 +20895,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestContact(text4) {
+      static requestContact(text5) {
         const request_contact = true;
-        return typeof text4 === "string" ? { text: text4, request_contact } : { ...text4, request_contact };
+        return typeof text5 === "string" ? { text: text5, request_contact } : { ...text5, request_contact };
       }
       /**
        * Adds a new location request button. The user's current location will be
@@ -20905,8 +20905,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      requestLocation(text4) {
-        return this.add(_Keyboard.requestLocation(text4));
+      requestLocation(text5) {
+        return this.add(_Keyboard.requestLocation(text5));
       }
       /**
        * Creates a new location request button. The user's current location will
@@ -20914,9 +20914,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static requestLocation(text4) {
+      static requestLocation(text5) {
         const request_location = true;
-        return typeof text4 === "string" ? { text: text4, request_location } : { ...text4, request_location };
+        return typeof text5 === "string" ? { text: text5, request_location } : { ...text5, request_location };
       }
       /**
        * Adds a new poll request button. The user will be asked to create a poll
@@ -20927,8 +20927,8 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      requestPoll(text4, type) {
-        return this.add(_Keyboard.requestPoll(text4, type));
+      requestPoll(text5, type) {
+        return this.add(_Keyboard.requestPoll(text5, type));
       }
       /**
        * Creates a new poll request button. The user will be asked to create a
@@ -20939,9 +20939,9 @@ var require_keyboard = __commonJS({
        * @param type The type of permitted polls to create, omit if the user may
        * send a poll of any type
        */
-      static requestPoll(text4, type) {
+      static requestPoll(text5, type) {
         const request_poll = { type };
-        return typeof text4 === "string" ? { text: text4, request_poll } : { ...text4, request_poll };
+        return typeof text5 === "string" ? { text: text5, request_poll } : { ...text5, request_poll };
       }
       /**
        * Adds a new managed bot request button. The user will be asked to create
@@ -20954,8 +20954,8 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      requestManagedBot(text4, requestId, options2 = {}) {
-        return this.add(_Keyboard.requestManagedBot(text4, requestId, options2));
+      requestManagedBot(text5, requestId, options2 = {}) {
+        return this.add(_Keyboard.requestManagedBot(text5, requestId, options2));
       }
       /**
        * Creates a new managed bot request button. The user will be asked to
@@ -20968,9 +20968,9 @@ var require_keyboard = __commonJS({
        * @param requestId A signed 32-bit identifier of the request
        * @param options Options object for further requirements
        */
-      static requestManagedBot(text4, requestId, options2 = {}) {
+      static requestManagedBot(text5, requestId, options2 = {}) {
         const request_managed_bot = { request_id: requestId, ...options2 };
-        return typeof text4 === "string" ? { text: text4, request_managed_bot } : { ...text4, request_managed_bot };
+        return typeof text5 === "string" ? { text: text5, request_managed_bot } : { ...text5, request_managed_bot };
       }
       /**
        * Adds a new web app button. The Web App that will be launched when the
@@ -20980,8 +20980,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text4, url) {
-        return this.add(_Keyboard.webApp(text4, url));
+      webApp(text5, url) {
+        return this.add(_Keyboard.webApp(text5, url));
       }
       /**
        * Creates a new web app button. The Web App that will be launched when the
@@ -20991,9 +20991,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text4, url) {
+      static webApp(text5, url) {
         const web_app = { url };
-        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
+        return typeof text5 === "string" ? { text: text5, web_app } : { ...text5, web_app };
       }
       /**
        * Adds a style to the last added button of the keyboard.
@@ -21351,8 +21351,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      url(text4, url) {
-        return this.add(_InlineKeyboard.url(text4, url));
+      url(text5, url) {
+        return this.add(_InlineKeyboard.url(text5, url));
       }
       /**
        * Creates a new URL button. Telegram clients will open the provided URL
@@ -21361,8 +21361,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url HTTP or tg:// url to be opened when the button is pressed. Links tg://user?id=<user_id> can be used to mention a user by their ID without using a username, if this is allowed by their privacy settings.
        */
-      static url(text4, url) {
-        return typeof text4 === "string" ? { text: text4, url } : { ...text4, url };
+      static url(text5, url) {
+        return typeof text5 === "string" ? { text: text5, url } : { ...text5, url };
       }
       /**
        * Adds a new callback query button. The button contains a text and a custom
@@ -21382,8 +21382,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
-        return this.add(_InlineKeyboard.text(text4, data));
+      text(text5, data = typeof text5 === "string" ? text5 : text5.text) {
+        return this.add(_InlineKeyboard.text(text5, data));
       }
       /**
        * Creates a new callback query button. The button contains a text and a
@@ -21403,8 +21403,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param data The callback data to send back to your bot (default = text)
        */
-      static text(text4, data = typeof text4 === "string" ? text4 : text4.text) {
-        return typeof text4 === "string" ? { text: text4, callback_data: data } : { ...text4, callback_data: data };
+      static text(text5, data = typeof text5 === "string" ? text5 : text5.text) {
+        return typeof text5 === "string" ? { text: text5, callback_data: data } : { ...text5, callback_data: data };
       }
       /**
        * Adds a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21412,8 +21412,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      webApp(text4, url) {
-        return this.add(_InlineKeyboard.webApp(text4, url));
+      webApp(text5, url) {
+        return this.add(_InlineKeyboard.webApp(text5, url));
       }
       /**
        * Creates a new web app button, confer https://core.telegram.org/bots/webapps
@@ -21421,9 +21421,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param url An HTTPS URL of a Web App to be opened with additional data
        */
-      static webApp(text4, url) {
+      static webApp(text5, url) {
         const web_app = typeof url === "string" ? { url } : url;
-        return typeof text4 === "string" ? { text: text4, web_app } : { ...text4, web_app };
+        return typeof text5 === "string" ? { text: text5, web_app } : { ...text5, web_app };
       }
       /**
        * Adds a new login button. This can be used as a replacement for the
@@ -21433,8 +21433,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      login(text4, loginUrl) {
-        return this.add(_InlineKeyboard.login(text4, loginUrl));
+      login(text5, loginUrl) {
+        return this.add(_InlineKeyboard.login(text5, loginUrl));
       }
       /**
        * Creates a new login button. This can be used as a replacement for the
@@ -21444,25 +21444,25 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param loginUrl The login URL as string or `LoginUrl` object
        */
-      static login(text4, loginUrl) {
+      static login(text5, loginUrl) {
         const login_url = typeof loginUrl === "string" ? { url: loginUrl } : loginUrl;
-        return typeof text4 === "string" ? { text: text4, login_url } : { ...text4, login_url };
+        return typeof text5 === "string" ? { text: text5, login_url } : { ...text5, login_url };
       }
       /**
        * Adds a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      disabled(text4) {
-        return this.add(_InlineKeyboard.disabled(text4));
+      disabled(text5) {
+        return this.add(_InlineKeyboard.disabled(text5));
       }
       /**
        * Creates a new disabled button. It does nothing.
        *
        * @param text The text to display, and optional styling information
        */
-      static disabled(text4) {
-        return typeof text4 === "string" ? { text: text4, disabled: {} } : { ...text4, disabled: {} };
+      static disabled(text5) {
+        return typeof text5 === "string" ? { text: text5, disabled: {} } : { ...text5, disabled: {} };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21479,8 +21479,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInline(text4, query = "") {
-        return this.add(_InlineKeyboard.switchInline(text4, query));
+      switchInline(text5, query = "") {
+        return this.add(_InlineKeyboard.switchInline(text5, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21497,8 +21497,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInline(text4, query = "") {
-        return typeof text4 === "string" ? { text: text4, switch_inline_query: query } : { ...text4, switch_inline_query: query };
+      static switchInline(text5, query = "") {
+        return typeof text5 === "string" ? { text: text5, switch_inline_query: query } : { ...text5, switch_inline_query: query };
       }
       /**
        * Adds a new inline query button that acts on the current chat. The
@@ -21515,8 +21515,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      switchInlineCurrent(text4, query = "") {
-        return this.add(_InlineKeyboard.switchInlineCurrent(text4, query));
+      switchInlineCurrent(text5, query = "") {
+        return this.add(_InlineKeyboard.switchInlineCurrent(text5, query));
       }
       /**
        * Creates a new inline query button that acts on the current chat. The
@@ -21533,8 +21533,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The (optional) inline query string to prefill
        */
-      static switchInlineCurrent(text4, query = "") {
-        return typeof text4 === "string" ? { text: text4, switch_inline_query_current_chat: query } : { ...text4, switch_inline_query_current_chat: query };
+      static switchInlineCurrent(text5, query = "") {
+        return typeof text5 === "string" ? { text: text5, switch_inline_query_current_chat: query } : { ...text5, switch_inline_query_current_chat: query };
       }
       /**
        * Adds a new inline query button. Telegram clients will let the user pick a
@@ -21551,8 +21551,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      switchInlineChosen(text4, query = {}) {
-        return this.add(_InlineKeyboard.switchInlineChosen(text4, query));
+      switchInlineChosen(text5, query = {}) {
+        return this.add(_InlineKeyboard.switchInlineChosen(text5, query));
       }
       /**
        * Creates a new inline query button. Telegram clients will let the user pick a
@@ -21569,8 +21569,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param query The query object describing which chats can be picked
        */
-      static switchInlineChosen(text4, query = {}) {
-        return typeof text4 === "string" ? { text: text4, switch_inline_query_chosen_chat: query } : { ...text4, switch_inline_query_chosen_chat: query };
+      static switchInlineChosen(text5, query = {}) {
+        return typeof text5 === "string" ? { text: text5, switch_inline_query_chosen_chat: query } : { ...text5, switch_inline_query_chosen_chat: query };
       }
       /**
        * Adds a new copy text button. When clicked, the specified text will be
@@ -21579,8 +21579,8 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      copyText(text4, copyText) {
-        return this.add(_InlineKeyboard.copyText(text4, copyText));
+      copyText(text5, copyText) {
+        return this.add(_InlineKeyboard.copyText(text5, copyText));
       }
       /**
        * Creates a new copy text button. When clicked, the specified text will be
@@ -21589,9 +21589,9 @@ var require_keyboard = __commonJS({
        * @param text The text to display, and optional styling information
        * @param copyText The text to be copied to the clipboard
        */
-      static copyText(text4, copyText) {
+      static copyText(text5, copyText) {
         const copy_text = typeof copyText === "string" ? { text: copyText } : copyText;
-        return typeof text4 === "string" ? { text: text4, copy_text } : { ...text4, copy_text };
+        return typeof text5 === "string" ? { text: text5, copy_text } : { ...text5, copy_text };
       }
       /**
        * Adds a new game query button, confer
@@ -21601,8 +21601,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      game(text4) {
-        return this.add(_InlineKeyboard.game(text4));
+      game(text5) {
+        return this.add(_InlineKeyboard.game(text5));
       }
       /**
        * Creates a new game query button, confer
@@ -21612,9 +21612,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information
        */
-      static game(text4) {
+      static game(text5) {
         const callback_game = {};
-        return typeof text4 === "string" ? { text: text4, callback_game } : { ...text4, callback_game };
+        return typeof text5 === "string" ? { text: text5, callback_game } : { ...text5, callback_game };
       }
       /**
        * Adds a new payment button, confer
@@ -21625,8 +21625,8 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      pay(text4) {
-        return this.add(_InlineKeyboard.pay(text4));
+      pay(text5) {
+        return this.add(_InlineKeyboard.pay(text5));
       }
       /**
        * Create a new payment button, confer
@@ -21637,9 +21637,9 @@ var require_keyboard = __commonJS({
        *
        * @param text The text to display, and optional styling information. Substrings “⭐” and “XTR” in the buttons's text will be replaced with a Telegram Star icon.
        */
-      static pay(text4) {
+      static pay(text5) {
         const pay = true;
-        return typeof text4 === "string" ? { text: text4, pay } : { ...text4, pay };
+        return typeof text5 === "string" ? { text: text5, pay } : { ...text5, pay };
       }
       /**
        * Adds a style to the last added button of the inline keyboard.
@@ -22814,7 +22814,7 @@ var import_yaml = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile as readFile2, stat } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/identity.ts
@@ -22852,19 +22852,19 @@ function identityDir(env = process.env) {
 __name(identityDir, "identityDir");
 function identityPath(dir, bot, project, name) {
   const key = createHash("sha256").update(`${bot}\0${project}\0${name}`).digest("hex").slice(0, 16);
-  const safe = /* @__PURE__ */ __name((text4) => text4.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 40), "safe");
+  const safe = /* @__PURE__ */ __name((text5) => text5.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 40), "safe");
   return path.join(dir, `${safe(bot)}-${safe(name)}-${key}.json`);
 }
 __name(identityPath, "identityPath");
 async function readIdentity(file) {
-  let text4;
+  let text5;
   try {
-    text4 = await readFile(file, "utf8");
+    text5 = await readFile(file, "utf8");
   } catch {
     return void 0;
   }
   try {
-    const value = JSON.parse(text4);
+    const value = JSON.parse(text5);
     return isUuid(value.id) ? value.id : void 0;
   } catch {
     return void 0;
@@ -22945,9 +22945,9 @@ function note(message) {
   }
   sink.push(message);
   if (scope !== void 0 && scopedSink !== void 0) {
-    const list = scopedSink.get(scope) ?? [];
-    list.push(message);
-    scopedSink.set(scope, list);
+    const list2 = scopedSink.get(scope) ?? [];
+    list2.push(message);
+    scopedSink.set(scope, list2);
   }
 }
 __name(note, "note");
@@ -22955,29 +22955,29 @@ function noteWarning(message) {
   note(message);
 }
 __name(noteWarning, "noteWarning");
-function checkUnknownKeys(map, known, where, fail) {
-  for (const key of Object.keys(map)) {
-    if (known.includes(key)) {
+function checkUnknownKeys(map2, known2, where, fail) {
+  for (const key of Object.keys(map2)) {
+    if (known2.includes(key)) {
       continue;
     }
-    const near = closest(key, known);
+    const near = closest(key, known2);
     if (sink === void 0) {
       throw fail(
-        `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known.join(", ")})`
+        `${where}: unknown key "${key}"${near === void 0 ? "" : ` (did you mean "${near}"?)`} (expected: ${known2.join(", ")})`
       );
     }
-    delete map[key];
+    delete map2[key];
     note(
       `${where}: ignored unknown key "${key}"${near === void 0 ? " (written for a newer teleclaude?)" : ` (did you mean "${near}"?)`}`
     );
   }
 }
 __name(checkUnknownKeys, "checkUnknownKeys");
-function closest(key, known) {
+function closest(key, known2) {
   const limit = key.length <= 4 ? 1 : 2;
   let best;
   let bestDistance = limit + 1;
-  for (const candidate of known) {
+  for (const candidate of known2) {
     const distance = editDistance(key.toLowerCase(), candidate.toLowerCase());
     if (distance < bestDistance) {
       best = candidate;
@@ -23066,8 +23066,8 @@ var RouteError = class extends Error {
   }
   name = "RouteError";
 };
-function parseRouteSpec(map, where, options2) {
-  const route = map.route ?? options2.default;
+function parseRouteSpec(map2, where, options2) {
+  const route = map2.route ?? options2.default;
   if (typeof route !== "string" || !ROUTES.includes(route)) {
     throw new RouteError(`${where}.route must be one of ${options2.allowed.join(", ")}`);
   }
@@ -23078,24 +23078,24 @@ function parseRouteSpec(map, where, options2) {
     );
   }
   const spec = { route };
-  const session = parseRouteSession(map.session, where);
+  const session = parseRouteSession(map2.session, where);
   if (session !== void 0) {
     spec.session = session;
   }
-  const role = parseRouteRole(map.role, where, map.session);
+  const role = parseRouteRole(map2.role, where, map2.session);
   if (role !== void 0) {
     spec.role = role;
   }
   for (const helper of HELPER_ROUTES) {
-    if (map[helper] === void 0) {
+    if (map2[helper] === void 0) {
       continue;
     }
     if (!options2.allowed.includes(helper)) {
       throw new RouteError(`${where}.${helper}: route ${helper} is not allowed here`);
     }
-    spec[helper] = parseDefinition(map[helper], `${where}.${helper}`, options2);
+    spec[helper] = parseDefinition(map2[helper], `${where}.${helper}`, options2);
   }
-  const flat = parseFlatDefinition(map, where, options2);
+  const flat = parseFlatDefinition(map2, where, options2);
   if (flat !== void 0) {
     if (!isHelperRoute(spec.route)) {
       throw new RouteError(
@@ -23127,43 +23127,43 @@ function parseDefinition(value, where, options2) {
       `${where} must be a map with instructions or instructions-file, and model`
     );
   }
-  const map = value;
+  const map2 = value;
   checkUnknownKeys(
-    map,
+    map2,
     ["instructions", "instructions-file", "model"],
     where,
     (message) => new RouteError(message)
   );
-  const definition = parseFlatDefinition(map, where, options2);
+  const definition = parseFlatDefinition(map2, where, options2);
   if (definition === void 0) {
     throw new RouteError(`${where} needs instructions or instructions-file`);
   }
   return definition;
 }
 __name(parseDefinition, "parseDefinition");
-function parseFlatDefinition(map, where, options2) {
-  if (map["instructions-file"] !== void 0 && map.instructions !== void 0) {
+function parseFlatDefinition(map2, where, options2) {
+  if (map2["instructions-file"] !== void 0 && map2.instructions !== void 0) {
     throw new RouteError(`${where}: set instructions or instructions-file, not both`);
   }
   let instructions;
-  if (map["instructions-file"] !== void 0) {
-    const text4 = options2.readInstructions(map["instructions-file"], `${where}.instructions-file`);
-    if (text4.trim() === "") {
+  if (map2["instructions-file"] !== void 0) {
+    const text5 = options2.readInstructions(map2["instructions-file"], `${where}.instructions-file`);
+    if (text5.trim() === "") {
       throw new RouteError(`${where}.instructions-file is empty`);
     }
-    instructions = text4.trim();
-  } else if (map.instructions !== void 0) {
-    if (typeof map.instructions !== "string" || map.instructions.trim() === "") {
+    instructions = text5.trim();
+  } else if (map2.instructions !== void 0) {
+    if (typeof map2.instructions !== "string" || map2.instructions.trim() === "") {
       throw new RouteError(`${where}.instructions must be a non-empty text`);
     }
-    instructions = map.instructions.trim();
+    instructions = map2.instructions.trim();
   }
   let model;
-  if (map.model !== void 0) {
-    if (typeof map.model !== "string" || map.model.trim() === "") {
+  if (map2.model !== void 0) {
+    if (typeof map2.model !== "string" || map2.model.trim() === "") {
       throw new RouteError(`${where}.model must be a model name`);
     }
-    model = map.model.trim();
+    model = map2.model.trim();
   }
   if (instructions === void 0) {
     if (model !== void 0) {
@@ -23174,16 +23174,16 @@ function parseFlatDefinition(map, where, options2) {
   return { instructions, ...model !== void 0 && { model } };
 }
 __name(parseFlatDefinition, "parseFlatDefinition");
-function parseLooseRouteSpec(map, where, options2) {
+function parseLooseRouteSpec(map2, where, options2) {
   const loose = { ...options2, definitionOptional: true };
-  const modelOnly = map.model !== void 0 && map.instructions === void 0 && map["instructions-file"] === void 0;
+  const modelOnly = map2.model !== void 0 && map2.instructions === void 0 && map2["instructions-file"] === void 0;
   if (!modelOnly) {
-    return parseRouteSpec(map, where, loose);
+    return parseRouteSpec(map2, where, loose);
   }
-  if (typeof map.model !== "string" || map.model.trim() === "") {
+  if (typeof map2.model !== "string" || map2.model.trim() === "") {
     throw new RouteError(`${where}.model must be a model name`);
   }
-  const { model, ...rest } = map;
+  const { model, ...rest } = map2;
   const spec = parseRouteSpec(rest, where, loose);
   if (!isHelperRoute(spec.route)) {
     throw new RouteError(`${where}: model applies only to route triage or delegate`);
@@ -23380,21 +23380,21 @@ function parseAccess(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
   }
-  const map = value;
-  const unknown = Object.keys(map).filter(
+  const map2 = value;
+  const unknown = Object.keys(map2).filter(
     (key) => !["users", "dm", "group", "chats"].includes(key)
   );
   if (unknown.length > 0) {
     return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive2) => {
-    const list = map[key] ?? [];
-    if (!Array.isArray(list) || list.length > 200 || !list.every(
+    const list2 = map2[key] ?? [];
+    if (!Array.isArray(list2) || list2.length > 200 || !list2.every(
       (id) => typeof id === "number" && Number.isSafeInteger(id) && (positive2 ? id > 0 : id < 0)
     )) {
       return `access.${key} must be a list of ${positive2 ? "Telegram user ids" : "group chat ids (negative)"}`;
     }
-    return list;
+    return list2;
   }, "ids");
   const users = ids("users", true);
   const chats = ids("chats", false);
@@ -23405,11 +23405,11 @@ function parseAccess(value) {
     return { error: chats };
   }
   for (const key of ["dm", "group"]) {
-    if (map[key] !== void 0 && typeof map[key] !== "boolean") {
+    if (map2[key] !== void 0 && typeof map2[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map.dm === true, group: map.group === true, chats };
+  return { users, dm: map2.dm === true, group: map2.group === true, chats };
 }
 __name(parseAccess, "parseAccess");
 function parseRate(value) {
@@ -23451,9 +23451,9 @@ function parseAppsAction(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("action must be an object with kind");
   }
-  const map = value;
-  const text4 = /* @__PURE__ */ __name((key, max) => {
-    const entry = map[key];
+  const map2 = value;
+  const text5 = /* @__PURE__ */ __name((key, max) => {
+    const entry = map2[key];
     if (entry === void 0 || entry === null) {
       return void 0;
     }
@@ -23463,7 +23463,7 @@ function parseAppsAction(value) {
     return entry;
   }, "text");
   const integer2 = /* @__PURE__ */ __name((key) => {
-    const entry = map[key];
+    const entry = map2[key];
     if (entry === void 0 || entry === null) {
       return void 0;
     }
@@ -23473,24 +23473,24 @@ function parseAppsAction(value) {
     return entry;
   }, "integer");
   const app = /* @__PURE__ */ __name(() => {
-    const id = text4("app", 40);
+    const id = text5("app", 40);
     if (id === void 0) {
       throw new Error("app is required: the app's id");
     }
     return id;
   }, "app");
-  switch (map.kind) {
+  switch (map2.kind) {
     case "publish": {
-      const dir = text4("dir", 4096);
+      const dir = text5("dir", 4096);
       if (dir === void 0 || !dir.startsWith("/")) {
         throw new Error("dir must be the absolute path of the app's folder");
       }
-      if (map.replace !== void 0 && typeof map.replace !== "boolean") {
+      if (map2.replace !== void 0 && typeof map2.replace !== "boolean") {
         throw new Error("replace must be true or false");
       }
       let command;
-      if (map.command !== void 0 && map.command !== null) {
-        const entry = map.command;
+      if (map2.command !== void 0 && map2.command !== null) {
+        const entry = map2.command;
         if (typeof entry !== "object" || typeof entry.name !== "string" || !COMMAND_NAME.test(entry.name.replace(/^\//, "")) || typeof entry.description !== "string" || entry.description.trim() === "" || entry.description.length > 256) {
           throw new Error(
             "command must be {name, description}: a name of a-z, 0-9 and _ (up to 32), and a description of up to 256 characters"
@@ -23498,19 +23498,19 @@ function parseAppsAction(value) {
         }
         command = { name: entry.name.replace(/^\//, ""), description: entry.description.trim() };
       }
-      const id = text4("id", 40);
-      const mount = text4("mount", 200);
-      const title2 = text4("title", 64);
-      const isolation = text4("isolation", 20);
-      const expires = text4("expires", 40);
+      const id = text5("id", 40);
+      const mount = text5("mount", 200);
+      const title2 = text5("title", 64);
+      const isolation = text5("isolation", 20);
+      const expires = text5("expires", 40);
       return {
         kind: "publish",
         dir,
         ...id !== void 0 && { id },
         ...mount !== void 0 && { mount },
-        ...map.replace === true && { replace: true },
+        ...map2.replace === true && { replace: true },
         ...title2 !== void 0 && { title: title2 },
-        ...map.access !== void 0 && map.access !== null && { access: map.access },
+        ...map2.access !== void 0 && map2.access !== null && { access: map2.access },
         ...isolation !== void 0 && { isolation },
         ...expires !== void 0 && { expires },
         ...command !== void 0 && { command }
@@ -23521,28 +23521,28 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id");
       }
-      const chatId = integer2("chatId");
+      const chatId2 = integer2("chatId");
       const threadId = integer2("threadId");
-      const linkText = text4("text", 512);
-      const param = text4("param", 64);
+      const linkText = text5("text", 512);
+      const param = text5("param", 64);
       if (param !== void 0 && !/^[A-Za-z0-9_-]+$/.test(param)) {
         throw new Error("param must be up to 64 of A-Z, a-z, 0-9, _ and -");
       }
-      if (map.shared !== void 0 && typeof map.shared !== "boolean") {
+      if (map2.shared !== void 0 && typeof map2.shared !== "boolean") {
         throw new Error("shared must be true or false");
       }
-      if (map.shared === true && (chatId === void 0 || chatId >= 0 || userId !== void 0)) {
+      if (map2.shared === true && (chatId2 === void 0 || chatId2 >= 0 || userId !== void 0)) {
         throw new Error("shared goes with a group's chatId and no userId: anyone there may tap it");
       }
       return {
         kind: "link",
         app: app(),
         ...userId !== void 0 && { userId },
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...linkText !== void 0 && { text: linkText },
         ...param !== void 0 && { param },
-        ...map.shared === true && { shared: true }
+        ...map2.shared === true && { shared: true }
       };
     }
     case "menu": {
@@ -23550,25 +23550,25 @@ function parseAppsAction(value) {
       if (userId !== void 0 && userId <= 0) {
         throw new Error("userId must be a Telegram user id: menu buttons are for private chats");
       }
-      const id = text4("app", 40);
-      const menuText = text4("text", 64);
+      const id = text5("app", 40);
+      const menuText = text5("text", 64);
       if (menuText !== void 0 && menuText.trim() === "") {
         throw new Error("text must not be empty");
       }
-      for (const flag2 of ["default", "list"]) {
-        if (map[flag2] !== void 0 && typeof map[flag2] !== "boolean") {
-          throw new Error(`${flag2} must be true or false`);
+      for (const flag3 of ["default", "list"]) {
+        if (map2[flag3] !== void 0 && typeof map2[flag3] !== "boolean") {
+          throw new Error(`${flag3} must be true or false`);
         }
       }
-      const bot = map.default === true;
-      const list = map.list === true;
+      const bot = map2.default === true;
+      const list2 = map2.list === true;
       if (bot && userId !== void 0) {
         throw new Error("default is the bot-wide menu button: leave out userId");
       }
-      if (list && (!bot || id !== void 0)) {
+      if (list2 && (!bot || id !== void 0)) {
         throw new Error("list goes with default and no app: the button opens the list of apps");
       }
-      if (id === void 0 && !list && menuText !== void 0) {
+      if (id === void 0 && !list2 && menuText !== void 0) {
         throw new Error("text is the app button's; without an app the default menu comes back");
       }
       return {
@@ -23577,20 +23577,20 @@ function parseAppsAction(value) {
         ...userId !== void 0 && { userId },
         ...menuText !== void 0 && { text: menuText },
         ...bot && { default: true },
-        ...list && { list: true }
+        ...list2 && { list: true }
       };
     }
     case "direct_links":
       return { kind: "direct_links" };
     case "direct_link_set":
     case "direct_link_remove": {
-      const name = text4("name", 40);
+      const name = text5("name", 40);
       if (name === void 0 || !DIRECT_LINK_NAME.test(name)) {
         throw new Error(
           "name must be the Mini App's short name from BotFather (3-30 of A-Z, a-z, 0-9 and _)"
         );
       }
-      return map.kind === "direct_link_set" ? { kind: "direct_link_set", app: app(), name } : { kind: "direct_link_remove", name };
+      return map2.kind === "direct_link_set" ? { kind: "direct_link_set", app: app(), name } : { kind: "direct_link_remove", name };
     }
     case "direct_link_setup":
       return { kind: "direct_link_setup", app: app() };
@@ -23599,20 +23599,20 @@ function parseAppsAction(value) {
     case "list":
       return { kind: "list" };
     case "reload": {
-      const id = text4("app", 40);
+      const id = text5("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
     case "storage": {
-      const ns = text4("ns", 40);
+      const ns = text5("ns", 40);
       const nsError = checkNamespace(ns);
       if (nsError !== void 0) {
         throw new Error(`ns: ${nsError}`);
       }
-      const op = map.op;
+      const op = map2.op;
       if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
         throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
       }
-      const key = text4("key", 128);
+      const key = text5("key", 128);
       if (op !== "list" && checkStorageKey(key) !== void 0) {
         throw new Error(checkStorageKey(key));
       }
@@ -23620,11 +23620,11 @@ function parseAppsAction(value) {
       if (user !== void 0 && user <= 0) {
         throw new Error("user must be a Telegram user id");
       }
-      if ((op === "set" || op === "append") && map.value === void 0) {
+      if ((op === "set" || op === "append") && map2.value === void 0) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
       const by = integer2("by");
-      const prefix = text4("prefix", 128);
+      const prefix = text5("prefix", 128);
       const limit = integer2("limit");
       if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
         throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
@@ -23636,25 +23636,25 @@ function parseAppsAction(value) {
         op,
         ...op !== "list" && { key },
         ...user !== void 0 && { user },
-        ...map.value !== void 0 && { value: map.value },
+        ...map2.value !== void 0 && { value: map2.value },
         ...by !== void 0 && { by },
         ...prefix !== void 0 && { prefix },
         ...limit !== void 0 && { limit }
       };
     }
     case "push": {
-      const channel = text4("channel", 40);
+      const channel = text5("channel", 40);
       if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
         throw new Error(
           "channel must be app (everyone who may open the app), user (one person) or a name of a-z, 0-9 and - (up to 40, starting with a letter)"
         );
       }
-      const type = text4("type", 40);
+      const type = text5("type", 40);
       if (type === void 0 || !EVENT_TYPE.test(type)) {
         throw new Error("type must be up to 40 of a-z, 0-9, _, . and -, starting with a letter");
       }
-      if (map.data !== void 0) {
-        const size = Buffer.byteLength(JSON.stringify(map.data) ?? "");
+      if (map2.data !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map2.data) ?? "");
         if (size > MAX_PUSH_BYTES) {
           throw new Error(`data is ${size} bytes as JSON; at most ${MAX_PUSH_BYTES}`);
         }
@@ -23670,12 +23670,12 @@ function parseAppsAction(value) {
         throw new Error("user is only for the user channel");
       }
       let access3;
-      if (map.access !== void 0 && map.access !== null) {
+      if (map2.access !== void 0 && map2.access !== null) {
         if (channel === "app" || channel === "user") {
           throw new Error(`access is for named channels; ${channel} has its own`);
         }
         const errors = [];
-        access3 = parseRouteAccess(map.access, "access", errors);
+        access3 = parseRouteAccess(map2.access, "access", errors);
         if (errors.length > 0) {
           throw new Error(errors.join("; "));
         }
@@ -23685,27 +23685,27 @@ function parseAppsAction(value) {
         app: app(),
         channel,
         type,
-        ...map.data !== void 0 && { data: map.data },
+        ...map2.data !== void 0 && { data: map2.data },
         ...user !== void 0 && { user },
         ...access3 !== void 0 && { access: access3 }
       };
     }
     case "answer": {
-      const request2 = text4("request", 64);
+      const request2 = text5("request", 64);
       if (request2 === void 0 || !REQUEST_ID.test(request2)) {
         throw new Error("request is required: the request id the app request gave");
       }
-      const status = map.status ?? 200;
+      const status = map2.status ?? 200;
       if (!ANSWER_STATUSES.includes(status)) {
         throw new Error(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
       }
-      if (map.body !== void 0) {
-        const size = Buffer.byteLength(JSON.stringify(map.body) ?? "");
+      if (map2.body !== void 0) {
+        const size = Buffer.byteLength(JSON.stringify(map2.body) ?? "");
         if (size > MAX_ANSWER_BYTES) {
           throw new Error(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
         }
       }
-      const by = map.by;
+      const by = map2.by;
       if (by !== void 0 && !MODEL_ROUTE_TYPES.includes(by)) {
         throw new Error("by must be triage, delegate or agent");
       }
@@ -23713,7 +23713,7 @@ function parseAppsAction(value) {
         kind: "answer",
         request: request2,
         status,
-        ...map.body !== void 0 && { body: map.body },
+        ...map2.body !== void 0 && { body: map2.body },
         ...by !== void 0 && { by }
       };
     }
@@ -23746,23 +23746,23 @@ function parseCommandAnswer(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("the answer must be an object with request");
   }
-  const map = value;
-  if (typeof map.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map.request)) {
+  const map2 = value;
+  if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
     throw new Error("request must be the id from the command request");
   }
-  if (map.text !== void 0 && (typeof map.text !== "string" || map.text.length > 4096)) {
+  if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
     throw new Error("text must be a text of up to 4096 characters");
   }
-  if (map.text === void 0 && map.data === void 0) {
+  if (map2.text === void 0 && map2.data === void 0) {
     throw new Error("give text, data or both");
   }
-  if (map.data !== void 0 && JSON.stringify(map.data).length > 256 * 1024) {
+  if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
     throw new Error("data must be JSON of at most 256 KiB");
   }
   return {
-    request: map.request,
-    ...typeof map.text === "string" && { text: map.text },
-    ...map.data !== void 0 && { data: map.data }
+    request: map2.request,
+    ...typeof map2.text === "string" && { text: map2.text },
+    ...map2.data !== void 0 && { data: map2.data }
   };
 }
 __name(parseCommandAnswer, "parseCommandAnswer");
@@ -24193,27 +24193,27 @@ var LATER_TYPES = {
   model: "model answers are deferred (docs/design/inline-mode.md, section 6)"
 };
 function parseInlineConfig(value, where, options2 = {}) {
-  const map = expectMap(value, where);
-  rejectUnknown(map, KEYS, where);
-  const placeholder = map.placeholder;
+  const map2 = expectMap(value, where);
+  rejectUnknown(map2, KEYS, where);
+  const placeholder = map2.placeholder;
   if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
     throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
   }
-  const feedback = map.feedback;
+  const feedback = map2.feedback;
   if (feedback !== void 0 && (typeof feedback !== "number" || !INLINE_FEEDBACK_VALUES.includes(feedback))) {
     throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
   }
-  const groupUsers = flag(map["group-users"], `${where}.group-users`);
-  const menu = flag(map.menu, `${where}.menu`);
-  const cacheMs = map.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
-  if (map.discovery !== void 0 && map.discovery !== "keywords") {
+  const groupUsers = flag(map2["group-users"], `${where}.group-users`);
+  const menu = flag(map2.menu, `${where}.menu`);
+  const cacheMs = map2.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map2.cache, `${where}.cache`);
+  if (map2.discovery !== void 0 && map2.discovery !== "keywords") {
     throw new Error(
-      map.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
+      map2.discovery === "triage" ? `${where}.discovery: triage is not supported yet; keywords is the only discovery for now` : `${where}.discovery must be keywords`
     );
   }
   const handlers = /* @__PURE__ */ new Map();
-  if (map.handlers !== void 0 && map.handlers !== null) {
-    for (const [keyword, raw] of Object.entries(expectMap(map.handlers, `${where}.handlers`))) {
+  if (map2.handlers !== void 0 && map2.handlers !== null) {
+    for (const [keyword, raw] of Object.entries(expectMap(map2.handlers, `${where}.handlers`))) {
       const at = `${where}.handlers.${keyword}`;
       if (!INLINE_KEYWORD.test(keyword)) {
         throw new Error(`${at}: keywords are 1-32 lower-case letters, digits, _ or -`);
@@ -24224,13 +24224,13 @@ function parseInlineConfig(value, where, options2 = {}) {
   if (handlers.size === 0 && options2.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
   }
-  const fallback = map.default;
+  const fallback = map2.default;
   if (fallback !== void 0 && fallback !== "none") {
     if (typeof fallback !== "string" || !handlers.has(fallback)) {
       throw new Error(`${where}.default must be none or the keyword of a handler`);
     }
   }
-  const stash = map["sticker-stash"];
+  const stash = map2["sticker-stash"];
   let stickerStash = "owner";
   if (stash === "upload") {
     noteWarning(
@@ -24255,58 +24255,58 @@ function parseInlineConfig(value, where, options2 = {}) {
 }
 __name(parseInlineConfig, "parseInlineConfig");
 function parseHandler(keyword, value, where) {
-  const map = expectMap(value, where);
-  const type = map.type;
+  const map2 = expectMap(value, where);
+  const type = map2.type;
   if (typeof type === "string" && LATER_TYPES[type] !== void 0) {
     throw new Error(`${where}: type ${type} is not supported yet: ${LATER_TYPES[type]}`);
   }
   if (typeof type !== "string" || TYPE_KEYS[type] === void 0) {
     throw new Error(`${where}.type must be one of ${Object.keys(TYPE_KEYS).join(", ")}`);
   }
-  rejectUnknown(map, [...COMMON_KEYS, ...TYPE_KEYS[type]], where);
-  const description = map.description;
+  rejectUnknown(map2, [...COMMON_KEYS, ...TYPE_KEYS[type]], where);
+  const description = map2.description;
   if (description !== void 0 && (typeof description !== "string" || description.length > MAX_TITLE)) {
     throw new Error(`${where}.description must be text of at most ${MAX_TITLE} characters`);
   }
   const common = {
     keyword,
     ...typeof description === "string" && { description },
-    access: parseAccess2(map.access, `${where}.access`)
+    access: parseAccess2(map2.access, `${where}.access`)
   };
   switch (type) {
     case "static": {
-      if (!Array.isArray(map.results) || map.results.length === 0) {
+      if (!Array.isArray(map2.results) || map2.results.length === 0) {
         throw new Error(`${where}.results must be a list of at least one result`);
       }
-      if (map.results.length > MAX_INLINE_RESULTS) {
+      if (map2.results.length > MAX_INLINE_RESULTS) {
         throw new Error(`${where}.results: at most ${MAX_INLINE_RESULTS} results`);
       }
       return {
         ...common,
         type,
-        results: map.results.map((result, i) => parseResult(result, `${where}.results[${i}]`))
+        results: map2.results.map((result, i) => parseResult(result, `${where}.results[${i}]`))
       };
     }
     case "apps": {
-      const offer = map.offer ?? "both";
+      const offer = map2.offer ?? "both";
       if (!INLINE_APPS_OFFERS.includes(offer)) {
         throw new Error(`${where}.offer must be one of ${INLINE_APPS_OFFERS.join(", ")}`);
       }
       return { ...common, type, offer };
     }
     case "command": {
-      const command = map.command;
+      const command = map2.command;
       if (typeof command !== "string" || !/^[a-z0-9_]{1,32}$/.test(command)) {
         throw new Error(`${where}.command must name a command handled by code (commands:)`);
       }
       return { ...common, type, command };
     }
     default: {
-      const pack = map.pack;
+      const pack = map2.pack;
       if (typeof pack !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(pack)) {
         throw new Error(`${where}.pack must be the name of a sticker set the bot made`);
       }
-      const limit = map.limit ?? MAX_INLINE_RESULTS;
+      const limit = map2.limit ?? MAX_INLINE_RESULTS;
       if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_INLINE_RESULTS) {
         throw new Error(`${where}.limit must be a whole number from 1 to ${MAX_INLINE_RESULTS}`);
       }
@@ -24316,12 +24316,12 @@ function parseHandler(keyword, value, where) {
 }
 __name(parseHandler, "parseHandler");
 function parseResult(value, where) {
-  const map = expectMap(value, where);
-  rejectUnknown(map, RESULT_KEYS, where);
-  const title2 = text(map.title, `${where}.title`, MAX_TITLE);
-  const description = map.description === void 0 ? void 0 : text(map.description, `${where}.description`, MAX_TITLE);
-  const source = text(map.text, `${where}.text`, MAX_MESSAGE);
-  const format = map.format ?? "plain";
+  const map2 = expectMap(value, where);
+  rejectUnknown(map2, RESULT_KEYS, where);
+  const title2 = text(map2.title, `${where}.title`, MAX_TITLE);
+  const description = map2.description === void 0 ? void 0 : text(map2.description, `${where}.description`, MAX_TITLE);
+  const source = text(map2.text, `${where}.text`, MAX_MESSAGE);
+  const format = map2.format ?? "plain";
   if (!TEXT_FORMATS.includes(format)) {
     throw new Error(`${where}.format must be one of ${TEXT_FORMATS.join(", ")}`);
   }
@@ -24334,9 +24334,9 @@ function parseResult(value, where) {
   if (message.text.trim() === "") {
     throw new Error(`${where}.text must not be empty`);
   }
-  const url = map.url === void 0 ? void 0 : linkUrl(map.url, `${where}.url`);
-  const thumbnail = map.thumbnail === void 0 ? void 0 : linkUrl(map.thumbnail, `${where}.thumbnail`);
-  const button = map.button === void 0 ? void 0 : text(map.button, `${where}.button`, 64);
+  const url = map2.url === void 0 ? void 0 : linkUrl(map2.url, `${where}.url`);
+  const thumbnail = map2.thumbnail === void 0 ? void 0 : linkUrl(map2.thumbnail, `${where}.thumbnail`);
+  const button = map2.button === void 0 ? void 0 : text(map2.button, `${where}.button`, 64);
   if (button !== void 0 && url === void 0) {
     throw new Error(`${where}.button needs url`);
   }
@@ -24410,8 +24410,8 @@ function expectMap(value, where) {
   return value;
 }
 __name(expectMap, "expectMap");
-function rejectUnknown(map, keys, where) {
-  checkUnknownKeys(map, keys, where, (message) => new Error(message));
+function rejectUnknown(map2, keys, where) {
+  checkUnknownKeys(map2, keys, where, (message) => new Error(message));
 }
 __name(rejectUnknown, "rejectUnknown");
 
@@ -24511,6 +24511,321 @@ function isReactionEmoji(emoji) {
 __name(isReactionEmoji, "isReactionEmoji");
 var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
 
+// src/shared/paths.ts
+import { createHash as createHash2 } from "node:crypto";
+import { chmod, lstat, mkdir as mkdir2 } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path2 from "node:path";
+var MAX_SOCKET_PATH = 100;
+function runtimeDir(env = process.env) {
+  if (env.XDG_RUNTIME_DIR) {
+    return path2.join(env.XDG_RUNTIME_DIR, "teleclaude");
+  }
+  const uid = process.getuid?.() ?? "user";
+  return path2.join(tmpdir(), `teleclaude-${uid}`);
+}
+__name(runtimeDir, "runtimeDir");
+function botPaths(bot, dir = runtimeDir()) {
+  let socket = path2.join(dir, `${bot}.sock`);
+  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
+    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
+    socket = path2.join(dir, `${digest}.sock`);
+  }
+  return {
+    socket,
+    lock: path2.join(dir, `${bot}.lock`),
+    log: path2.join(dir, `${bot}.log`)
+  };
+}
+__name(botPaths, "botPaths");
+async function ensureRuntimeDir(dir = runtimeDir()) {
+  await mkdir2(dir, { recursive: true, mode: 448 });
+  const info = await lstat(dir);
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  const uid = process.getuid?.();
+  if (uid !== void 0 && info.uid !== uid) {
+    throw new Error(`${dir} belongs to another user`);
+  }
+  if ((info.mode & 63) !== 0) {
+    await chmod(dir, 448);
+  }
+  return dir;
+}
+__name(ensureRuntimeDir, "ensureRuntimeDir");
+
+// src/shared/sandboxes.ts
+var PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+var APP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var MODEL_PATTERN = /^[A-Za-z0-9._:[\]*?-]{1,100}$/;
+var PROFILE_KEYS = [
+  "per",
+  "chats",
+  "instructions",
+  "instructions-file",
+  "repos",
+  "github-app",
+  "talks-to",
+  "owner-terminal",
+  "front-desk",
+  "plan",
+  "model",
+  "models",
+  "digest",
+  "apps",
+  "socket"
+];
+var CREATOR_KEYS = [
+  "name",
+  "sandbox",
+  "instructions",
+  "instructions-file",
+  "repos",
+  "github-app"
+];
+function isMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isMap, "isMap");
+function map(value, where, help) {
+  if (!isMap(value)) {
+    help.fail(`${where} must be a mapping`);
+  }
+  return value;
+}
+__name(map, "map");
+function known(value, keys, where, help) {
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) {
+      help.fail(`${where}: unknown key ${key} (known: ${keys.join(", ")})`);
+    }
+  }
+}
+__name(known, "known");
+function list(value, where, help) {
+  if (value === void 0 || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    help.fail(`${where} must be a list`);
+  }
+  return value;
+}
+__name(list, "list");
+function text2(value, where, help, pattern) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    help.fail(`${where} must be text`);
+  }
+  const trimmed = value.trim();
+  if (pattern !== void 0 && !pattern.test(trimmed)) {
+    help.fail(`${where}: "${trimmed}" is not valid`);
+  }
+  return trimmed;
+}
+__name(text2, "text");
+function flag2(value, where, help) {
+  if (value === void 0 || value === null) {
+    return false;
+  }
+  if (typeof value !== "boolean") {
+    help.fail(`${where} must be true or false`);
+  }
+  return value;
+}
+__name(flag2, "flag");
+function repos(value, where, help) {
+  return list(value, where, help).map((item, index) => {
+    const repo = text2(item, `${where}[${index}]`, help, REPO);
+    if (repo === void 0) {
+      help.fail(`${where}[${index}] must be a repository, owner/name`);
+    }
+    return repo;
+  });
+}
+__name(repos, "repos");
+function chatId(value, where, help) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value === 0) {
+    help.fail(`${where} must be a chat id (a group's is negative)`);
+  }
+  return value;
+}
+__name(chatId, "chatId");
+function parseModels(value, where, help) {
+  const filter = map(value, where, help);
+  known(filter, ["allow", "deny"], where, help);
+  const patterns = /* @__PURE__ */ __name((key) => filter[key] === void 0 || filter[key] === null ? void 0 : list(filter[key], `${where}.${key}`, help).map((item, index) => {
+    const pattern = text2(item, `${where}.${key}[${index}]`, help, MODEL_PATTERN);
+    if (pattern === void 0) {
+      help.fail(`${where}.${key}[${index}] must be a model pattern`);
+    }
+    return pattern;
+  }), "patterns");
+  const allow = patterns("allow");
+  const deny = patterns("deny");
+  return { ...allow !== void 0 && { allow }, ...deny !== void 0 && { deny } };
+}
+__name(parseModels, "parseModels");
+function parseDigest(value, where, help) {
+  const digest = map(value, where, help);
+  known(digest, ["at", "to"], where, help);
+  const at = text2(digest.at, `${where}.at`, help, /^([01]\d|2[0-3]):[0-5]\d$/);
+  if (at === void 0) {
+    help.fail(`${where}.at is required: a time, HH:MM`);
+  }
+  const to = digest.to === void 0 || digest.to === null || digest.to === "dm" ? "dm" : chatId(digest.to, `${where}.to`, help);
+  return { at, to };
+}
+__name(parseDigest, "parseDigest");
+function parseApps(value, where, help) {
+  const apps = map(value, where, help);
+  known(apps, ["max", "max-size"], where, help);
+  const max = apps.max;
+  if (max !== void 0 && (typeof max !== "number" || !Number.isSafeInteger(max) || max < 0)) {
+    help.fail(`${where}.max must be a whole number from 0`);
+  }
+  return {
+    ...typeof max === "number" && { max },
+    ...apps["max-size"] !== void 0 && {
+      maxSize: help.size(apps["max-size"], `${where}.max-size`)
+    }
+  };
+}
+__name(parseApps, "parseApps");
+function parseProfile(name, value, where, help) {
+  if (!PROFILE_NAME.test(name)) {
+    help.fail(`${where}: profile names are lower-case letters, digits and -, from a letter`);
+  }
+  const profile = value === null ? {} : map(value, where, help);
+  known(profile, PROFILE_KEYS, where, help);
+  const per = profile.per ?? "creator";
+  if (per !== "creator" && per !== "profile") {
+    help.fail(`${where}.per must be creator or profile`);
+  }
+  const chats = list(profile.chats, `${where}.chats`, help).map(
+    (item, index) => chatId(item, `${where}.chats[${index}]`, help)
+  );
+  const talksTo = list(profile["talks-to"], `${where}.talks-to`, help).map((item, index) => {
+    const target = text2(item, `${where}.talks-to[${index}]`, help, PROFILE_NAME);
+    if (target === void 0) {
+      help.fail(`${where}.talks-to[${index}] must name a profile`);
+    }
+    return target;
+  });
+  const instructions = help.instructions(profile, where);
+  const githubApp = text2(profile["github-app"], `${where}.github-app`, help, APP_NAME);
+  const plan = text2(profile.plan, `${where}.plan`, help);
+  const model = text2(profile.model, `${where}.model`, help, MODEL_PATTERN);
+  const frontDesk = flag2(profile["front-desk"], `${where}.front-desk`, help);
+  return {
+    name,
+    // The front desk is one session, whoever it serves.
+    per: frontDesk ? "profile" : per,
+    chats: [...new Set(chats)],
+    ...instructions !== void 0 && { instructions },
+    repos: repos(profile.repos, `${where}.repos`, help),
+    ...githubApp !== void 0 && { githubApp },
+    talksTo: profile["talks-to"] === void 0 ? [name] : [...new Set(talksTo)],
+    ownerTerminal: flag2(profile["owner-terminal"], `${where}.owner-terminal`, help),
+    frontDesk,
+    ...plan !== void 0 && { plan },
+    ...model !== void 0 && { model },
+    ...profile.models !== void 0 && profile.models !== null && { models: parseModels(profile.models, `${where}.models`, help) },
+    ...profile.digest !== void 0 && profile.digest !== null && { digest: parseDigest(profile.digest, `${where}.digest`, help) },
+    ...profile.apps !== void 0 && profile.apps !== null && { apps: parseApps(profile.apps, `${where}.apps`, help) },
+    ...profile.socket !== void 0 && profile.socket !== null && { socket: help.socket(profile.socket, `${where}.socket`) }
+  };
+}
+__name(parseProfile, "parseProfile");
+function parseCreator(key, value, where, help) {
+  const id = Number(key);
+  if (!/^\d{1,15}$/.test(key) || !Number.isSafeInteger(id) || id <= 0) {
+    help.fail(`${where}: creators are keyed by their Telegram user id`);
+  }
+  const creator = map(value, where, help);
+  known(creator, CREATOR_KEYS, where, help);
+  const name = text2(creator.name, `${where}.name`, help);
+  if (name === void 0 || name.length > 64) {
+    help.fail(`${where}.name is required: how sessions call them (at most 64 characters)`);
+  }
+  const sandbox = text2(creator.sandbox, `${where}.sandbox`, help);
+  if (sandbox === void 0) {
+    help.fail(`${where}.sandbox is required: the profile of their sandbox`);
+  }
+  const instructions = help.instructions(creator, where);
+  const githubApp = text2(creator["github-app"], `${where}.github-app`, help, APP_NAME);
+  return {
+    id,
+    name,
+    sandbox,
+    ...instructions !== void 0 && { instructions },
+    repos: repos(creator.repos, `${where}.repos`, help),
+    ...githubApp !== void 0 && { githubApp }
+  };
+}
+__name(parseCreator, "parseCreator");
+function parseSandboxes(creatorsValue, sandboxesValue, where, ownerId, help) {
+  const noCreators = creatorsValue === void 0 || creatorsValue === null;
+  const noProfiles = sandboxesValue === void 0 || sandboxesValue === null;
+  if (noCreators && noProfiles) {
+    return void 0;
+  }
+  const profiles = /* @__PURE__ */ new Map();
+  if (!noProfiles) {
+    for (const [name, value] of Object.entries(map(sandboxesValue, `${where}.sandboxes`, help))) {
+      profiles.set(name, parseProfile(name, value, `${where}.sandboxes.${name}`, help));
+    }
+  }
+  const creators = /* @__PURE__ */ new Map();
+  if (!noCreators) {
+    for (const [key, value] of Object.entries(map(creatorsValue, `${where}.creators`, help))) {
+      const at = `${where}.creators.${key}`;
+      const creator = parseCreator(key, value, at, help);
+      const profile = profiles.get(creator.sandbox);
+      if (profile === void 0) {
+        help.fail(
+          `${at}.sandbox: there is no sandbox profile ${creator.sandbox}` + (profiles.size === 0 ? " (sandboxes: names none)" : ` (${[...profiles.keys()].join(", ")})`)
+        );
+      }
+      if (profile.frontDesk) {
+        help.fail(`${at}.sandbox: ${profile.name} hosts the front desk, which serves no creators`);
+      }
+      if (creator.id === ownerId) {
+        help.fail(
+          `${at}: the owner needs no creator entry: their messages are instructions everywhere`
+        );
+      }
+      creators.set(creator.id, creator);
+    }
+  }
+  for (const profile of profiles.values()) {
+    for (const target of profile.talksTo) {
+      if (!profiles.has(target)) {
+        help.fail(
+          `${where}.sandboxes.${profile.name}.talks-to: there is no sandbox profile ${target}`
+        );
+      }
+    }
+  }
+  const sockets = /* @__PURE__ */ new Map();
+  for (const profile of profiles.values()) {
+    if (profile.socket === void 0) {
+      continue;
+    }
+    const other = sockets.get(profile.socket);
+    if (other !== void 0) {
+      help.fail(`${where}.sandboxes.${profile.name}.socket: ${other} uses that socket already`);
+    }
+    sockets.set(profile.socket, profile.name);
+  }
+  return { creators, profiles };
+}
+__name(parseSandboxes, "parseSandboxes");
+
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
   "os",
@@ -24525,11 +24840,11 @@ var VALUE = /^[^\s=,|]{1,64}$/;
 var MAX_CONDITIONS = 16;
 function parseFilter(value, where) {
   const parts = [];
-  const add = /* @__PURE__ */ __name((text4, at) => {
-    if (typeof text4 !== "string") {
+  const add = /* @__PURE__ */ __name((text5, at) => {
+    if (typeof text5 !== "string") {
       throw new Error(`${at} must be conditions such as os=darwin or capability=xcode`);
     }
-    parts.push(...text4.split(","));
+    parts.push(...text5.split(","));
   }, "add");
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -24574,8 +24889,8 @@ __name(parseFilter, "parseFilter");
 
 // src/shared/share.ts
 import { execFile } from "node:child_process";
-import { lstat, open, rm as rm2 } from "node:fs/promises";
-import path2 from "node:path";
+import { lstat as lstat2, open, rm as rm2 } from "node:fs/promises";
+import path3 from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile);
 var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
@@ -24627,7 +24942,7 @@ function sshArgs(ssh, bot) {
 }
 __name(sshArgs, "sshArgs");
 function proofPath(socket, nonce) {
-  return path2.join(path2.dirname(socket), `.proof-${nonce}`);
+  return path3.join(path3.dirname(socket), `.proof-${nonce}`);
 }
 __name(proofPath, "proofPath");
 async function writeProof(socket, nonce) {
@@ -24703,7 +25018,7 @@ function folderGivesGroup(facts, uid, gid) {
 __name(folderGivesGroup, "folderGivesGroup");
 async function shareDirFacts(dir) {
   try {
-    const info = await lstat(dir);
+    const info = await lstat2(dir);
     return {
       isDirectory: info.isDirectory(),
       isSymbolicLink: info.isSymbolicLink(),
@@ -24810,11 +25125,11 @@ var WELCOME_PLACEHOLDERS = [
   "link_name"
 ];
 var PLACEHOLDER = /\{(\w+)\}/g;
-function unknownPlaceholders(template, known = WELCOME_PLACEHOLDERS) {
+function unknownPlaceholders(template, known2 = WELCOME_PLACEHOLDERS) {
   const unknown = /* @__PURE__ */ new Set();
   for (const match of template.matchAll(PLACEHOLDER)) {
     const name = match[1];
-    if (!known.includes(name)) {
+    if (!known2.includes(name)) {
       unknown.add(name);
     }
   }
@@ -24860,7 +25175,7 @@ var WidgetError = class extends Error {
   }
   name = "WidgetError";
 };
-var bytes = /* @__PURE__ */ __name((text4) => Buffer.byteLength(text4, "utf8"), "bytes");
+var bytes = /* @__PURE__ */ __name((text5) => Buffer.byteLength(text5, "utf8"), "bytes");
 function checkData(name, value, limit = WIDGET_LIMITS.data) {
   if (typeof value !== "string") {
     throw new WidgetError(`${name} must be a string (often JSON)`);
@@ -25049,15 +25364,15 @@ function parseHandlerConfig(record2, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap(value) {
+function isMap2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap2, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
-  if (!isMap(value)) {
+  if (!isMap2(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -25069,14 +25384,14 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
-    if (!isMap(value.default)) {
+    if (!isMap2(value.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
-    if (!isMap(value.types)) {
+    if (!isMap2(value.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value.types)) {
@@ -25086,7 +25401,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap(entry)) {
+      if (!isMap2(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -25278,9 +25593,9 @@ function parseSize(value, where) {
 }
 __name(parseSize, "parseSize");
 function parseTelemetry(value, base, where) {
-  const map = expectMap2(value, where);
+  const map2 = expectMap2(value, where);
   rejectUnknownKeys(
-    map,
+    map2,
     [
       "dir",
       "log-level",
@@ -25294,48 +25609,48 @@ function parseTelemetry(value, base, where) {
     where
   );
   const out = { ...base };
-  if (map.dir !== void 0) {
-    if (typeof map.dir !== "string" || map.dir.trim() === "") {
+  if (map2.dir !== void 0) {
+    if (typeof map2.dir !== "string" || map2.dir.trim() === "") {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
-    const dir = expandHome(map.dir.trim());
-    if (!path3.isAbsolute(dir)) {
+    const dir = expandHome(map2.dir.trim());
+    if (!path4.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
   }
-  if (map["log-level"] !== void 0) {
-    if (typeof map["log-level"] !== "string" || !LOG_LEVELS.includes(map["log-level"])) {
+  if (map2["log-level"] !== void 0) {
+    if (typeof map2["log-level"] !== "string" || !LOG_LEVELS.includes(map2["log-level"])) {
       throw new ConfigError(`${where}.log-level must be one of ${LOG_LEVELS.join(", ")}`);
     }
-    out.logLevel = map["log-level"];
+    out.logLevel = map2["log-level"];
   }
-  if (map["include-names"] !== void 0) {
-    if (typeof map["include-names"] !== "boolean") {
+  if (map2["include-names"] !== void 0) {
+    if (typeof map2["include-names"] !== "boolean") {
       throw new ConfigError(`${where}.include-names must be true or false`);
     }
-    out.includeNames = map["include-names"];
+    out.includeNames = map2["include-names"];
   }
-  if (map["log-max-size"] !== void 0) {
-    out.logMaxBytes = parseSize(map["log-max-size"], `${where}.log-max-size`);
+  if (map2["log-max-size"] !== void 0) {
+    out.logMaxBytes = parseSize(map2["log-max-size"], `${where}.log-max-size`);
   }
-  if (map["log-files"] !== void 0) {
-    const files = map["log-files"];
+  if (map2["log-files"] !== void 0) {
+    const files = map2["log-files"];
     if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0 || files > 20) {
       throw new ConfigError(`${where}.log-files must be a whole number from 0 to 20`);
     }
     out.logFiles = files;
   }
   for (const key of ["metrics", "traces"]) {
-    if (map[key] !== void 0) {
-      if (typeof map[key] !== "boolean") {
+    if (map2[key] !== void 0) {
+      if (typeof map2[key] !== "boolean") {
         throw new ConfigError(`${where}.${key} must be true or false`);
       }
-      out[key] = map[key];
+      out[key] = map2[key];
     }
   }
-  if (map["metrics-interval"] !== void 0) {
-    out.metricsIntervalMs = parseInterval(map["metrics-interval"], `${where}.metrics-interval`);
+  if (map2["metrics-interval"] !== void 0) {
+    out.metricsIntervalMs = parseInterval(map2["metrics-interval"], `${where}.metrics-interval`);
   }
   return out;
 }
@@ -25389,12 +25704,12 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path3.join(homedir2(), ".config");
-  return path3.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path4.join(homedir2(), ".config");
+  return path4.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path3.join(path3.dirname(configFile), "managed-bots.yaml");
+  return path4.join(path4.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
@@ -25418,11 +25733,11 @@ async function readPrivate(file, optional) {
 }
 __name(readPrivate, "readPrivate");
 async function loadConfig(file = defaultConfigPath()) {
-  const text4 = await readPrivate(file, false);
+  const text5 = await readPrivate(file, false);
   const managedFile = managedBotsPath(file);
   const managed = await readPrivate(managedFile, true);
   return parseConfig(
-    text4,
+    text5,
     file,
     managed === void 0 ? void 0 : { text: managed, source: managedFile }
   );
@@ -25487,9 +25802,9 @@ function warningsFor(config, botName) {
     return [...all];
   }
   const others = /* @__PURE__ */ new Set();
-  for (const [name, list] of config.botWarnings) {
+  for (const [name, list2] of config.botWarnings) {
     if (name !== botName) {
-      for (const warning of list) {
+      for (const warning of list2) {
         others.add(warning);
       }
     }
@@ -25497,18 +25812,18 @@ function warningsFor(config, botName) {
   return all.filter((warning) => !others.has(warning));
 }
 __name(warningsFor, "warningsFor");
-function parseConfig(text4, source = "config", managed, options2 = {}) {
+function parseConfig(text5, source = "config", managed, options2 = {}) {
   const { value, warnings, scoped } = collectUnknownKeys(
-    () => parseConfigBody(text4, source, managed, options2)
+    () => parseConfigBody(text5, source, managed, options2)
   );
   return warnings.length === 0 ? value : { ...value, warnings, ...scoped.size > 0 && { botWarnings: scoped } };
 }
 __name(parseConfig, "parseConfig");
-function parseConfigBody(text4, source, managed, options2) {
+function parseConfigBody(text5, source, managed, options2) {
   const readSettings = options2.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml.parse)(text5);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -25630,6 +25945,8 @@ function parseConfigBody(text4, source, managed, options2) {
             "inline",
             "runner",
             "share",
+            "creators",
+            "sandboxes",
             "roles",
             "instructions",
             "instructions-file",
@@ -25645,7 +25962,7 @@ function parseConfigBody(text4, source, managed, options2) {
         const guard = bot.guard === void 0 || bot.guard === null ? void 0 : parseGuard(bot.guard, `${where}.guard`, baseOf("guard"));
         const webhooks = bot.webhooks === void 0 || bot.webhooks === null ? void 0 : parseWebhooks(bot.webhooks, `${where}.webhooks`);
         const watch = bot.watch === void 0 || bot.watch === null ? void 0 : parseWatch(bot.watch, `${where}.watch`, baseOf("watch"));
-        const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps(bot.apps, `${where}.apps`, baseOf("apps"));
+        const apps = bot.apps === void 0 || bot.apps === null ? void 0 : parseApps2(bot.apps, `${where}.apps`, baseOf("apps"));
         const extensions = bot.extensions === void 0 || bot.extensions === null ? void 0 : parseExtensionSections(bot.extensions, `${where}.extensions`, baseOf("extensions"));
         const githubAccess = githubAccessOf(bot.github, extensions, where);
         for (const repoWatch of (watch?.github?.repos ?? []).flatMap((entry) => [
@@ -25786,6 +26103,19 @@ function parseConfigBody(text4, source, managed, options2) {
           );
         }
         const transcribe = bot.transcribe === false ? void 0 : bot.transcribe === void 0 ? defaultTranscribe : parseTranscribe(bot.transcribe, `${where}.transcribe`, baseOf("transcribe"));
+        const sandboxes = parseSandboxes(bot.creators, bot.sandboxes, where, ownerId, {
+          fail: /* @__PURE__ */ __name((message) => {
+            throw new ConfigError(message);
+          }, "fail"),
+          instructions: /* @__PURE__ */ __name((entry, at) => parseInstructionsSource(
+            entry,
+            at,
+            baseOf(at.startsWith(`${where}.creators`) ? "creators" : "sandboxes")
+          ), "instructions"),
+          size: parseSize,
+          socket: /* @__PURE__ */ __name((value2, at) => parseSocketPath(value2, at), "socket")
+        });
+        checkCreatorDms(sandboxes, dms, where);
         const parsedBot = {
           name: canonical,
           environment,
@@ -25839,6 +26169,7 @@ function parseConfigBody(text4, source, managed, options2) {
           })(),
           ...inline2 !== void 0 && { inline: inline2 },
           ...share !== void 0 && { share },
+          ...sandboxes !== void 0 && { sandboxes },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkRouteRoles(parsedBot, where);
@@ -25881,6 +26212,17 @@ function parseConfigBody(text4, source, managed, options2) {
   };
 }
 __name(parseConfigBody, "parseConfigBody");
+function checkCreatorDms(sandboxes, dms, where) {
+  for (const userId of dms?.users.keys() ?? []) {
+    const creator = sandboxes?.creators.get(userId);
+    if (creator !== void 0) {
+      throw new ConfigError(
+        `${where}.dms.users.${userId}: ${creator.name} is a creator; their DM goes to their sandbox (${creator.sandbox})`
+      );
+    }
+  }
+}
+__name(checkCreatorDms, "checkCreatorDms");
 function invalidBotError(config, name) {
   const reason = config.invalidBots?.get(name);
   return reason === void 0 ? void 0 : new ConfigError(`bot "${name}" is not usable: its configuration is invalid: ${reason}`);
@@ -25903,10 +26245,10 @@ function resolveBot(config, options2 = {}) {
     return choose(env.TELECLAUDE_BOT, "TELECLAUDE_BOT");
   }
   if (projectDir !== void 0) {
-    const dir = path3.resolve(projectDir);
+    const dir = path4.resolve(projectDir);
     let best;
     for (const candidate of config.projects.keys()) {
-      const contains = dir === candidate || dir.startsWith(candidate + path3.sep);
+      const contains = dir === candidate || dir.startsWith(candidate + path4.sep);
       if (contains && (best === void 0 || candidate.length > best.length)) {
         best = candidate;
       }
@@ -25949,9 +26291,9 @@ function parseCommandEntries(value, where, options2 = {}) {
         `${at}: /${name} is one of teleclaude's own commands, which the switchboard answers itself (reserved: ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" ")})`
       );
     }
-    const map = spec === null ? {} : expectMap2(spec, at);
+    const map2 = spec === null ? {} : expectMap2(spec, at);
     rejectUnknownKeys(
-      map,
+      map2,
       [
         "description",
         "response",
@@ -25965,53 +26307,53 @@ function parseCommandEntries(value, where, options2 = {}) {
       ],
       at
     );
-    const code = options2.wire === true ? map.code === void 0 ? void 0 : checkCodeSpec(map.code, `${at}.code`) : map.handler === void 0 ? void 0 : parseCodeCommand(map, at, options2.baseDir);
-    if (code !== void 0 && (name === "start" || map.response !== void 0 || map.photo !== void 0)) {
+    const code = options2.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options2.baseDir);
+    if (code !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0 || map.dialog !== void 0)) {
+    if (code === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
     }
-    const inlineKeyword = map.inline === true ? name : map.inline;
+    const inlineKeyword = map2.inline === true ? name : map2.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
       throw new ConfigError(
         `${at}.inline must be true (the command's name) or a keyword: 1-32 lower-case letters, digits, _ or -`
       );
     }
-    if (map.app !== void 0) {
-      if (typeof map.app !== "string" || checkAppId(map.app) !== void 0) {
+    if (map2.app !== void 0) {
+      if (typeof map2.app !== "string" || checkAppId(map2.app) !== void 0) {
         throw new ConfigError(`${at}.app must be the id of an app`);
       }
-      if (map.response !== void 0 || map.photo !== void 0 || name === "start") {
+      if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
       if (code !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
-    const description = map.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
+    const description = map2.description ?? (name === "start" ? DEFAULT_START_DESCRIPTION : void 0);
     if (typeof description !== "string" || description.trim() === "" || description.length > 256) {
       throw new ConfigError(`${at}.description must be a text of up to 256 characters`);
     }
-    if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
+    if (map2.response !== void 0 && (typeof map2.response !== "string" || map2.response.trim() === "")) {
       throw new ConfigError(`${at}.response must be a non-empty text`);
     }
-    if (map.ephemeral !== void 0 && typeof map.ephemeral !== "boolean") {
+    if (map2.ephemeral !== void 0 && typeof map2.ephemeral !== "boolean") {
       throw new ConfigError(`${at}.ephemeral must be true or false`);
     }
-    const photo = map.photo === void 0 ? void 0 : checkPhoto(map.photo, `${at}.photo`, options2.baseDir);
-    const session = asConfigError(() => parseRouteSession(map.session, at));
-    const role = asConfigError(() => parseRouteRole(map.role, at, map.session));
+    const photo = map2.photo === void 0 ? void 0 : checkPhoto(map2.photo, `${at}.photo`, options2.baseDir);
+    const session = asConfigError(() => parseRouteSession(map2.session, at));
+    const role = asConfigError(() => parseRouteRole(map2.role, at, map2.session));
     commands.set(name, {
       description: description.trim(),
-      ...typeof map.response === "string" && { response: map.response },
+      ...typeof map2.response === "string" && { response: map2.response },
       ...photo !== void 0 && { photo },
-      ...map.ephemeral === true && { ephemeral: true },
-      ...typeof map.app === "string" && { app: map.app },
+      ...map2.ephemeral === true && { ephemeral: true },
+      ...typeof map2.app === "string" && { app: map2.app },
       ...code !== void 0 && { code },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
@@ -26031,10 +26373,10 @@ function checkHandlerFiles(dir, run2, at) {
   if (!info.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run2 !== "string" || run2.trim() === "" || path3.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
+  if (typeof run2 !== "string" || run2.trim() === "" || path4.isAbsolute(run2) || run2.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path3.join(dir, run2.trim());
+  const file = path4.join(dir, run2.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -26067,8 +26409,8 @@ function checkCodeAccess(value, at) {
   throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
-function parseCodeCommand(map, at, baseDir) {
-  const handler = expectMap2(map.handler, `${at}.handler`);
+function parseCodeCommand(map2, at, baseDir) {
+  const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
@@ -26078,23 +26420,23 @@ function parseCodeCommand(map, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path3.isAbsolute(expanded)) {
+  if (path4.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path3.resolve(baseDir, expanded);
+    dir = path4.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
   const run2 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access3 = checkCodeAccess(map.access, `${at}.access`);
+  const access3 = checkCodeAccess(map2.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
     storageBytes: DEFAULT_CODE_STORAGE_BYTES
   };
-  if (map.limits !== void 0) {
-    const given = expectMap2(map.limits, `${at}.limits`);
+  if (map2.limits !== void 0) {
+    const given = expectMap2(map2.limits, `${at}.limits`);
     rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
     if (given.rate !== void 0) {
       const rate = parseRate(given.rate);
@@ -26120,7 +26462,7 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes2;
     }
   }
-  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir, run: run2, args },
     access: access3,
@@ -26143,23 +26485,23 @@ function checkDialogMode(value, at) {
 }
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
-  const map = expectMap2(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
-  const handler = expectMap2(map.handler, `${at}.handler`);
+  const map2 = expectMap2(value, at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
+  const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path3.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path4.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run2 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
-  const access3 = checkCodeAccess(map.access, `${at}.access`);
-  const limits = expectMap2(map.limits, `${at}.limits`);
+  const access3 = checkCodeAccess(map2.access, `${at}.access`);
+  const limits = expectMap2(map2.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive2 = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
   if (rate === void 0 || typeof rate !== "object" || !positive2(rate.count, 1e6) || !positive2(rate.windowMs, 36e5) || !positive2(limits.timeoutMs, 6e5) || !positive2(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
-  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args },
     access: access3,
@@ -26180,14 +26522,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path3.isAbsolute(expanded)) {
+  if (path4.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path3.resolve(baseDir, expanded);
+    file = path4.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path3.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path4.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info;
@@ -26206,19 +26548,19 @@ function checkPhoto(value, where, baseDir) {
 }
 __name(checkPhoto, "checkPhoto");
 function parseDelegate(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  if (map.model !== void 0) {
+  const map2 = expectMap2(value, where);
+  if (map2.model !== void 0) {
     throw new ConfigError(
       `${where}.model is now a model per helper: ${where}.delegate.model and ${where}.triage.model`
     );
   }
-  if (map.instructions !== void 0) {
+  if (map2.instructions !== void 0) {
     throw new ConfigError(
       `${where}.instructions is now an instructions-file per helper: ${where}.delegate.instructions-file and ${where}.triage.instructions-file`
     );
   }
-  rejectUnknownKeys(map, ["mode", "triage", "delegate"], where);
-  const mode = map.mode ?? "delegate";
+  rejectUnknownKeys(map2, ["mode", "triage", "delegate"], where);
+  const mode = map2.mode ?? "delegate";
   if (typeof mode === "string" && OLD_DELEGATE_MODES[mode] !== void 0) {
     throw new ConfigError(`${where}: mode: ${mode} is now mode: ${OLD_DELEGATE_MODES[mode]}`);
   }
@@ -26227,7 +26569,7 @@ function parseDelegate(value, where, baseDir) {
   }
   const definitions = {};
   for (const helper of ["triage", "delegate"]) {
-    const given = map[helper];
+    const given = map2[helper];
     if (given === void 0 || given === null) {
       continue;
     }
@@ -26268,34 +26610,34 @@ function parseSocketPath(value, where) {
 }
 __name(parseSocketPath, "parseSocketPath");
 function parseShare(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket", "group", "users", "trusted"], where);
-  const socket = parseSocketPath(map.socket, where);
-  if (typeof map.group !== "string" || !OS_NAME.test(map.group)) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["socket", "group", "users", "trusted"], where);
+  const socket = parseSocketPath(map2.socket, where);
+  if (typeof map2.group !== "string" || !OS_NAME.test(map2.group)) {
     throw new ConfigError(`${where}: group must name an OS group`);
   }
   let users;
-  if (map.users !== void 0) {
-    if (!Array.isArray(map.users) || map.users.length === 0 || !map.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+  if (map2.users !== void 0) {
+    if (!Array.isArray(map2.users) || map2.users.length === 0 || !map2.users.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
       throw new ConfigError(
         `${where}: users must list OS users: user, user@host, with * for any part (alice@*, *@laptop)`
       );
     }
-    users = map.users;
+    users = map2.users;
   }
   let trusted;
-  if (map.trusted === "*" || Array.isArray(map.trusted) && map.trusted.includes("*")) {
-    if (Array.isArray(map.trusted) && map.trusted.length > 1) {
+  if (map2.trusted === "*" || Array.isArray(map2.trusted) && map2.trusted.includes("*")) {
+    if (Array.isArray(map2.trusted) && map2.trusted.length > 1) {
       throw new ConfigError(`${where}: trusted is "*" or a list of OS user names, not both`);
     }
     trusted = "*";
-  } else if (map.trusted !== void 0) {
-    if (!Array.isArray(map.trusted) || !map.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
+  } else if (map2.trusted !== void 0) {
+    if (!Array.isArray(map2.trusted) || !map2.trusted.every((user) => typeof user === "string" && SHARE_ENTRY.test(user))) {
       throw new ConfigError(
         `${where}: trusted must list OS users (user, user@host, with * for any part), or be "*"`
       );
     }
-    trusted = map.trusted;
+    trusted = map2.trusted;
     const outside = users === void 0 ? [] : trusted.filter((user) => !user.includes("*") && !coveredByUsers(user, users ?? []));
     if (outside.length > 0) {
       throw new ConfigError(
@@ -26305,25 +26647,25 @@ function parseShare(value, where) {
   }
   return {
     socket,
-    group: map.group,
+    group: map2.group,
     ...users !== void 0 && { users },
     ...trusted !== void 0 && trusted.length > 0 && { trusted }
   };
 }
 __name(parseShare, "parseShare");
 function parseRemote(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["socket", "ssh", "command"], where);
-  if (map.ssh !== void 0) {
-    if (map.socket !== void 0) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["socket", "ssh", "command"], where);
+  if (map2.ssh !== void 0) {
+    if (map2.socket !== void 0) {
       throw new ConfigError(`${where}: give socket (this host) or ssh (another host), not both`);
     }
-    return { ssh: parseSshRemote(map.ssh, map.command, where) };
+    return { ssh: parseSshRemote(map2.ssh, map2.command, where) };
   }
-  if (map.command !== void 0) {
+  if (map2.command !== void 0) {
     throw new ConfigError(`${where}: command goes with ssh`);
   }
-  return { socket: parseSocketPath(map.socket, where) };
+  return { socket: parseSocketPath(map2.socket, where) };
 }
 __name(parseRemote, "parseRemote");
 function parseSshRemote(destination, command, where) {
@@ -26382,9 +26724,9 @@ function parseFacts(value, where) {
       `${where} must be a map: every, dir-size-every, dir-size-budget, budget-every`
     );
   }
-  const map = value;
-  rejectUnknownKeys(map, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
-  const duration = /* @__PURE__ */ __name((key, fallback) => map[key] === void 0 ? fallback : parseShortDuration(map[key], `${where}.${key}`), "duration");
+  const map2 = value;
+  rejectUnknownKeys(map2, ["every", "dir-size-every", "dir-size-budget", "budget-every"], where);
+  const duration = /* @__PURE__ */ __name((key, fallback) => map2[key] === void 0 ? fallback : parseShortDuration(map2[key], `${where}.${key}`), "duration");
   return {
     everyMs: duration("every", DEFAULT_FACTS.everyMs),
     dirSizeEveryMs: duration("dir-size-every", DEFAULT_FACTS.dirSizeEveryMs),
@@ -26422,15 +26764,15 @@ function withRemoteFromEnv(config, env = process.env) {
 }
 __name(withRemoteFromEnv, "withRemoteFromEnv");
 function parseSwitchboard(value, base, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["scope"], where);
-  if (map.scope === void 0) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["scope"], where);
+  if (map2.scope === void 0) {
     return base;
   }
-  if (typeof map.scope !== "boolean") {
+  if (typeof map2.scope !== "boolean") {
     throw new ConfigError(`${where}: scope must be true or false`);
   }
-  return map.scope;
+  return map2.scope;
 }
 __name(parseSwitchboard, "parseSwitchboard");
 var EXTENSION_SECTION_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -26448,12 +26790,12 @@ function githubAccessOf(legacy, extensions, where) {
     );
   }
   if (section !== void 0) {
-    const map = section.value;
-    if (typeof map !== "object" || map === null || Object.keys(map).length === 0) {
+    const map2 = section.value;
+    if (typeof map2 !== "object" || map2 === null || Object.keys(map2).length === 0) {
       return {};
     }
-    warnOlderUserAuth(map, section.where);
-    return { value: map, at: section.where };
+    warnOlderUserAuth(map2, section.where);
+    return { value: map2, at: section.where };
   }
   if (hasLegacy) {
     noteWarning(`${where}.github has moved to ${where}.extensions.github (still read; move it)`);
@@ -26492,9 +26834,9 @@ function withGithubSection(extensions, watch, webhooks, github, where) {
 }
 __name(withGithubSection, "withGithubSection");
 function parseExtensionSections(value, where, baseDir) {
-  const map = expectMap2(value, where);
+  const map2 = expectMap2(value, where);
   const sections = [];
-  for (const [name, section] of Object.entries(map)) {
+  for (const [name, section] of Object.entries(map2)) {
     if (!EXTENSION_SECTION_NAME.test(name)) {
       throw new ConfigError(
         `${where}: ${name} is not an extension name (a-z, 0-9 and -, starting with a letter)`
@@ -26513,8 +26855,8 @@ function parseExtensionSections(value, where, baseDir) {
   return sections;
 }
 __name(parseExtensionSections, "parseExtensionSections");
-function rejectUnknownKeys(map, known, where) {
-  checkUnknownKeys(map, known, where, (message) => new ConfigError(message));
+function rejectUnknownKeys(map2, known2, where) {
+  checkUnknownKeys(map2, known2, where, (message) => new ConfigError(message));
 }
 __name(rejectUnknownKeys, "rejectUnknownKeys");
 var SHORT_UNITS = { s: 1e3, m: 60 * 1e3, h: 60 * 60 * 1e3 };
@@ -26549,10 +26891,10 @@ function parseTags(value, where, options2 = {}) {
   if (value === void 0 || value === null) {
     return [];
   }
-  const map = expectMap2(value, where);
+  const map2 = expectMap2(value, where);
   const watches = [];
   const seen = /* @__PURE__ */ new Set();
-  for (const [name, entry] of Object.entries(map)) {
+  for (const [name, entry] of Object.entries(map2)) {
     const tag = normalizeTag(name);
     const at = `${where}.${name}`;
     if (tag === void 0) {
@@ -26568,15 +26910,15 @@ function parseTags(value, where, options2 = {}) {
 }
 __name(parseTags, "parseTags");
 function parseTagWatch(tag, value, where, options2 = {}) {
-  const map = expectMap2(value, where);
-  if (map.to !== void 0) {
-    const route = typeof map.to === "string" ? OLD_TAG_TARGETS[map.to] : void 0;
+  const map2 = expectMap2(value, where);
+  if (map2.to !== void 0) {
+    const route = typeof map2.to === "string" ? OLD_TAG_TARGETS[map2.to] : void 0;
     throw new ConfigError(
-      route !== void 0 ? `${where}: to: ${map.to} is now route: ${route}` : `${where}: to: is now route: (agent, delegate or triage)`
+      route !== void 0 ? `${where}: to: ${map2.to} is now route: ${route}` : `${where}: to: is now route: (agent, delegate or triage)`
     );
   }
   rejectUnknownKeys(
-    map,
+    map2,
     options2.files === true ? [...TAG_KEYS, ...TAG_FILE_KEYS] : TAG_KEYS,
     where
   );
@@ -26589,8 +26931,8 @@ function parseTagWatch(tag, value, where, options2 = {}) {
     }
   }, "readInstructions");
   const watch = { tag, from: "all" };
-  if (map.route !== void 0 || map.session !== void 0 || map.role !== void 0) {
-    const spec = looseRouteSpecOf(map, where, {
+  if (map2.route !== void 0 || map2.session !== void 0 || map2.role !== void 0) {
+    const spec = looseRouteSpecOf(map2, where, {
       allowed: TAG_ROUTES,
       default: "agent",
       refused: {
@@ -26609,52 +26951,52 @@ function parseTagWatch(tag, value, where, options2 = {}) {
     Object.assign(watch, routeNames(spec));
   } else {
     const given = ["instructions", "instructions-file", "model", "triage", "delegate"].find(
-      (key) => map[key] !== void 0
+      (key) => map2[key] !== void 0
     );
     if (given !== void 0) {
       throw new ConfigError(`${where}.${given} needs route: triage or route: delegate`);
     }
   }
-  if (map.from !== void 0) {
-    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+  if (map2.from !== void 0) {
+    if (typeof map2.from !== "string" || !TAG_FROM.includes(map2.from)) {
       throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
     }
-    watch.from = map.from;
+    watch.from = map2.from;
   }
-  if (map.chats !== void 0) {
-    if (!Array.isArray(map.chats) || map.chats.length === 0 || !map.chats.every((chat) => typeof chat === "number" && Number.isSafeInteger(chat))) {
+  if (map2.chats !== void 0) {
+    if (!Array.isArray(map2.chats) || map2.chats.length === 0 || !map2.chats.every((chat) => typeof chat === "number" && Number.isSafeInteger(chat))) {
       throw new ConfigError(`${where}.chats must be a non-empty list of numeric chat ids`);
     }
-    watch.chats = [...new Set(map.chats)];
+    watch.chats = [...new Set(map2.chats)];
   }
-  if (map.retention !== void 0) {
-    watch.retention = map.retention === "forever" ? "forever" : parseDuration(map.retention, `${where}.retention`);
+  if (map2.retention !== void 0) {
+    watch.retention = map2.retention === "forever" ? "forever" : parseDuration(map2.retention, `${where}.retention`);
   }
-  if (map.priority !== void 0) {
-    if (typeof map.priority !== "number" || !Number.isSafeInteger(map.priority)) {
+  if (map2.priority !== void 0) {
+    if (typeof map2.priority !== "number" || !Number.isSafeInteger(map2.priority)) {
       throw new ConfigError(`${where}.priority must be a whole number`);
     }
-    watch.priority = map.priority;
+    watch.priority = map2.priority;
   }
-  if (map.stranger !== void 0) {
-    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  if (map2.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map2.stranger, `${where}.stranger`, readInstructions);
   }
-  if (map.actions !== void 0) {
+  if (map2.actions !== void 0) {
     if (watch.chats === void 0) {
       throw new ConfigError(
         `${where}.actions needs chats: a topic id belongs to a group, so list the group`
       );
     }
-    watch.actions = parseTagActions(map.actions, `${where}.actions`);
+    watch.actions = parseTagActions(map2.actions, `${where}.actions`);
   }
   return watch;
 }
 __name(parseTagWatch, "parseTagWatch");
-function routeKeysOf(map) {
+function routeKeysOf(map2) {
   const spec = {};
   for (const key of ROUTE_SPEC_KEYS) {
-    if (map[key] !== void 0) {
-      spec[key] = map[key];
+    if (map2[key] !== void 0) {
+      spec[key] = map2[key];
     }
   }
   return spec;
@@ -26671,20 +27013,20 @@ function asConfigError(parse3) {
   }
 }
 __name(asConfigError, "asConfigError");
-function looseRouteSpecOf(map, where, options2) {
-  return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map), where, options2));
+function looseRouteSpecOf(map2, where, options2) {
+  return asConfigError(() => parseLooseRouteSpec(routeKeysOf(map2), where, options2));
 }
 __name(looseRouteSpecOf, "looseRouteSpecOf");
 function parseTagStranger(value, where, readInstructions) {
   if (value === "off") {
     return {};
   }
-  const map = expectMap2(value, where);
-  if (map.to !== void 0) {
+  const map2 = expectMap2(value, where);
+  if (map2.to !== void 0) {
     throw new ConfigError(`${where}: to: is now route: (only triage for strangers)`);
   }
-  rejectUnknownKeys(map, [...ROUTE_SPEC_KEYS], where);
-  const spec = looseRouteSpecOf(map, where, {
+  rejectUnknownKeys(map2, [...ROUTE_SPEC_KEYS], where);
+  const spec = looseRouteSpecOf(map2, where, {
     allowed: ["triage"],
     default: "triage",
     refused: {
@@ -26704,13 +27046,13 @@ function parseTagStranger(value, where, readInstructions) {
 }
 __name(parseTagStranger, "parseTagStranger");
 function parseTagActions(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["move-to-topic", "moved-note"], where);
-  const topic = map["move-to-topic"];
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["move-to-topic", "moved-note"], where);
+  const topic = map2["move-to-topic"];
   if (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0) {
     throw new ConfigError(`${where}.move-to-topic must be a forum topic's thread id`);
   }
-  const note2 = map["moved-note"] ?? "ephemeral";
+  const note2 = map2["moved-note"] ?? "ephemeral";
   if (typeof note2 !== "string" || !MOVED_NOTES.includes(note2)) {
     throw new ConfigError(`${where}.moved-note must be one of ${MOVED_NOTES.join(", ")}`);
   }
@@ -26727,11 +27069,11 @@ function parseAlerts(value, where) {
       kinds: { polling: false, "telegram-errors": false, transcription: false, store: false }
     };
   }
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["cooldown", ...ALERT_KINDS], where);
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
-    const on = map[kind];
+    const on = map2[kind];
     if (on === void 0) {
       continue;
     }
@@ -26742,7 +27084,7 @@ function parseAlerts(value, where) {
   }
   return {
     kinds,
-    cooldownMs: map.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map.cooldown, `${where}.cooldown`)
+    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`)
   };
 }
 __name(parseAlerts, "parseAlerts");
@@ -26750,10 +27092,10 @@ function parsePeerLimits(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_PEER_LIMITS;
   }
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["rate-per-minute", "max-chain"], where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["rate-per-minute", "max-chain"], where);
   const count = /* @__PURE__ */ __name((key, fallback) => {
-    const n = map[key];
+    const n = map2[key];
     if (n === void 0) {
       return fallback;
     }
@@ -26770,12 +27112,12 @@ function parsePeerLimits(value, where) {
 __name(parsePeerLimits, "parsePeerLimits");
 var DMS_LEVEL_KEYS = [...ROUTE_SPEC_KEYS, "response", "photo"];
 function parseDms(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, [...DMS_LEVEL_KEYS, "users"], where);
-  const base = parseDmsLevel(map, where, baseDir);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, [...DMS_LEVEL_KEYS, "users"], where);
+  const base = parseDmsLevel(map2, where, baseDir);
   const users = /* @__PURE__ */ new Map();
-  if (map.users !== void 0 && map.users !== null) {
-    for (const [key, entry] of Object.entries(expectMap2(map.users, `${where}.users`))) {
+  if (map2.users !== void 0 && map2.users !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map2.users, `${where}.users`))) {
       const at = `${where}.users.${key}`;
       const id = Number(key);
       if (!Number.isSafeInteger(id) || id <= 0) {
@@ -26789,14 +27131,14 @@ function parseDms(value, where, baseDir) {
   return { ...base, users };
 }
 __name(parseDms, "parseDms");
-function parseDmsLevel(map, where, baseDir) {
-  const session = asConfigError(() => parseRouteSession(map.session, where));
-  const role = asConfigError(() => parseRouteRole(map.role, where, map.session));
+function parseDmsLevel(map2, where, baseDir) {
+  const session = asConfigError(() => parseRouteSession(map2.session, where));
+  const role = asConfigError(() => parseRouteRole(map2.role, where, map2.session));
   const level = routeNames({
     ...session !== void 0 && { session },
     ...role !== void 0 && { role }
   });
-  if (map.route === void 0) {
+  if (map2.route === void 0) {
     const given = [
       "instructions",
       "instructions-file",
@@ -26805,14 +27147,14 @@ function parseDmsLevel(map, where, baseDir) {
       "delegate",
       "response",
       "photo"
-    ].find((key) => map[key] !== void 0);
+    ].find((key) => map2[key] !== void 0);
     if (given !== void 0) {
       throw new ConfigError(`${where}.${given} needs a route`);
     }
     return level;
   }
   const spec = asConfigError(
-    () => parseRouteSpec(map, where, {
+    () => parseRouteSpec(map2, where, {
       allowed: ROUTES,
       default: "agent",
       readInstructions: /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, baseDir), "readInstructions")
@@ -26827,19 +27169,19 @@ function parseDmsLevel(map, where, baseDir) {
     route.model = definition.model;
   }
   if (spec.route === "deterministic") {
-    if (map.response !== void 0 && (typeof map.response !== "string" || map.response.trim() === "")) {
+    if (map2.response !== void 0 && (typeof map2.response !== "string" || map2.response.trim() === "")) {
       throw new ConfigError(`${where}.response must be a non-empty text`);
     }
-    if (typeof map.response === "string") {
-      route.response = map.response;
+    if (typeof map2.response === "string") {
+      route.response = map2.response;
     }
-    if (map.photo !== void 0) {
-      route.photo = checkPhoto(map.photo, `${where}.photo`, baseDir);
+    if (map2.photo !== void 0) {
+      route.photo = checkPhoto(map2.photo, `${where}.photo`, baseDir);
     }
     if (route.response === void 0 && route.photo === void 0) {
       throw new ConfigError(`${where}: a deterministic route needs a response or a photo`);
     }
-  } else if (map.response !== void 0 || map.photo !== void 0) {
+  } else if (map2.response !== void 0 || map2.photo !== void 0) {
     throw new ConfigError(`${where}: response and photo apply only to route deterministic`);
   }
   level.route = route;
@@ -26850,31 +27192,31 @@ function parseStrangers(value, where) {
   if (value === void 0 || value === null) {
     return DEFAULT_STRANGERS;
   }
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
-  const base = parseStrangerRules(map, DEFAULT_STRANGERS, where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["route", "refusal", "rate-per-hour", "ask-owner", "groups"], where);
+  const base = parseStrangerRules(map2, DEFAULT_STRANGERS, where);
   const groups = /* @__PURE__ */ new Map();
-  if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
-      const chatId = Number(key);
+  if (map2.groups !== void 0 && map2.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
+      const chatId2 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, ["route", "refusal", "rate-per-hour"], at);
-      groups.set(chatId, parseStrangerRules(rules, base, at));
+      groups.set(chatId2, parseStrangerRules(rules, base, at));
     }
   }
   return {
     ...base,
-    askOwner: optionalBoolean(map["ask-owner"], `${where}.ask-owner`) ?? DEFAULT_STRANGERS.askOwner,
+    askOwner: optionalBoolean(map2["ask-owner"], `${where}.ask-owner`) ?? DEFAULT_STRANGERS.askOwner,
     groups
   };
 }
 __name(parseStrangers, "parseStrangers");
-function parseStrangerRules(map, fallback, where) {
-  const route = map.route ?? fallback.route;
+function parseStrangerRules(map2, fallback, where) {
+  const route = map2.route ?? fallback.route;
   if (route === "agent") {
     throw new ConfigError(
       `${where}.route: agent is not allowed (strangers never reach the main session); use refuse or ignore`
@@ -26888,11 +27230,11 @@ function parseStrangerRules(map, fallback, where) {
   if (!STRANGER_ROUTES.includes(route)) {
     throw new ConfigError(`${where}.route must be refuse or ignore`);
   }
-  const refusal = map.refusal ?? fallback.refusal;
+  const refusal = map2.refusal ?? fallback.refusal;
   if (refusal !== void 0 && (typeof refusal !== "string" || refusal.trim() === "")) {
     throw new ConfigError(`${where}.refusal must be a non-empty text`);
   }
-  const rate = map["rate-per-hour"] ?? fallback.ratePerHour;
+  const rate = map2["rate-per-hour"] ?? fallback.ratePerHour;
   if (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate <= 0) {
     throw new ConfigError(`${where}.rate-per-hour must be a positive whole number`);
   }
@@ -26906,47 +27248,47 @@ __name(parseStrangerRules, "parseStrangerRules");
 var BOOST_RULE_KEYS = ["thanks", "notify-owner"];
 var BOOST_THANKS_KEYS = ["text", "format", "visibility", "topic", ...ROUTE_SPEC_KEYS];
 function parseBoosts(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, [...BOOST_RULE_KEYS, "groups"], where);
-  const hasDefault = Object.keys(map).some((key) => key !== "groups");
-  const base = parseBoostRules(map, void 0, where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, [...BOOST_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map2).some((key) => key !== "groups");
+  const base = parseBoostRules(map2, void 0, where);
   const groups = /* @__PURE__ */ new Map();
-  if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
-      const chatId = Number(key);
+  if (map2.groups !== void 0 && map2.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
+      const chatId2 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, BOOST_RULE_KEYS, at);
-      groups.set(chatId, parseBoostRules(rules, hasDefault ? base : void 0, at));
+      groups.set(chatId2, parseBoostRules(rules, hasDefault ? base : void 0, at));
     }
   }
   return { ...hasDefault && { default: base }, groups };
 }
 __name(parseBoosts, "parseBoosts");
-function parseBoostRules(map, fallback, where) {
+function parseBoostRules(map2, fallback, where) {
   let thanks = fallback?.thanks;
-  if ("thanks" in map) {
-    const entry = map.thanks;
+  if ("thanks" in map2) {
+    const entry = map2.thanks;
     thanks = entry === "off" || entry === false || entry === null ? void 0 : parseBoostThanks(entry, `${where}.thanks`);
   }
   let notifyOwner = fallback?.notifyOwner ?? false;
-  if (map["notify-owner"] !== void 0) {
-    if (typeof map["notify-owner"] !== "boolean") {
+  if (map2["notify-owner"] !== void 0) {
+    if (typeof map2["notify-owner"] !== "boolean") {
       throw new ConfigError(`${where}.notify-owner must be true or false`);
     }
-    notifyOwner = map["notify-owner"];
+    notifyOwner = map2["notify-owner"];
   }
   return { ...thanks !== void 0 && { thanks }, notifyOwner };
 }
 __name(parseBoostRules, "parseBoostRules");
 function parseBoostThanks(value, where) {
-  const map = typeof value === "string" ? { text: value } : expectMap2(value, where);
-  rejectUnknownKeys(map, BOOST_THANKS_KEYS, where);
+  const map2 = typeof value === "string" ? { text: value } : expectMap2(value, where);
+  rejectUnknownKeys(map2, BOOST_THANKS_KEYS, where);
   const spec = asConfigError(
-    () => parseRouteSpec(map, where, {
+    () => parseRouteSpec(map2, where, {
       allowed: BOOST_THANKS_ROUTES,
       default: "deterministic",
       refused: {
@@ -26959,31 +27301,31 @@ function parseBoostThanks(value, where) {
       }, "readInstructions")
     })
   );
-  if (typeof map.text !== "string" || map.text.trim() === "") {
+  if (typeof map2.text !== "string" || map2.text.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(map.text, BOOST_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(map2.text, BOOST_PLACEHOLDERS);
   if (unknown.length > 0) {
-    const known = BOOST_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
-    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+    const known2 = BOOST_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
   }
-  const format = map.format;
+  const format = map2.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
     throw new ConfigError(`${where}.format must be plain, markdown or html`);
   }
-  const visibility = map.visibility ?? "ephemeral";
+  const visibility = map2.visibility ?? "ephemeral";
   if (visibility !== "public" && visibility !== "ephemeral") {
     throw new ConfigError(`${where}.visibility must be public or ephemeral`);
   }
-  if (map.topic !== void 0 && (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0)) {
+  if (map2.topic !== void 0 && (typeof map2.topic !== "number" || !Number.isSafeInteger(map2.topic) || map2.topic <= 0)) {
     throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
   }
   return {
     ...spec,
-    text: map.text.trim(),
+    text: map2.text.trim(),
     ...format !== void 0 && { format },
     visibility,
-    ...typeof map.topic === "number" && { topic: map.topic }
+    ...typeof map2.topic === "number" && { topic: map2.topic }
   };
 }
 __name(parseBoostThanks, "parseBoostThanks");
@@ -27000,33 +27342,33 @@ var WELCOME_ANSWER_KEYS = [
   ...ROUTE_SPEC_KEYS
 ];
 function parseWelcome(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
-  const hasDefault = Object.keys(map).some((key) => key !== "groups");
-  const base = parseWelcomeRules(map, void 0, where, baseDir);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map2).some((key) => key !== "groups");
+  const base = parseWelcomeRules(map2, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
-  if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
-      const chatId = Number(key);
+  if (map2.groups !== void 0 && map2.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
+      const chatId2 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...WELCOME_RULE_KEYS], at);
-      groups.set(chatId, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
+      groups.set(chatId2, parseWelcomeRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
   }
   return { ...hasDefault && { default: base }, groups };
 }
 __name(parseWelcome, "parseWelcome");
-function parseWelcomeRules(map, fallback, where, baseDir) {
+function parseWelcomeRules(map2, fallback, where, baseDir) {
   const levels = new Map(fallback?.levels ?? []);
   for (const level of WELCOME_LEVELS) {
-    if (!(level in map)) {
+    if (!(level in map2)) {
       continue;
     }
-    const entry = map[level];
+    const entry = map2[level];
     if (entry === "off" || entry === false || entry === null) {
       levels.delete(level);
       continue;
@@ -27034,20 +27376,20 @@ function parseWelcomeRules(map, fallback, where, baseDir) {
     levels.set(level, parseWelcomeAnswer(entry, `${where}.${level}`, baseDir));
   }
   let topic = fallback?.topic;
-  if (map.topic !== void 0) {
-    if (typeof map.topic !== "number" || !Number.isSafeInteger(map.topic) || map.topic <= 0) {
+  if (map2.topic !== void 0) {
+    if (typeof map2.topic !== "number" || !Number.isSafeInteger(map2.topic) || map2.topic <= 0) {
       throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
     }
-    topic = map.topic;
+    topic = map2.topic;
   }
-  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`) ?? fallback?.visibility ?? "public";
+  const visibility = parseWelcomeVisibility(map2.visibility, `${where}.visibility`) ?? fallback?.visibility ?? "public";
   let retentionMs = fallback?.retentionMs;
-  if (map.retention !== void 0) {
-    retentionMs = parseWelcomeRetention(map.retention, `${where}.retention`);
+  if (map2.retention !== void 0) {
+    retentionMs = parseWelcomeRetention(map2.retention, `${where}.retention`);
   }
   let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_WELCOME_MAX_PER_MINUTE;
-  if (map["max-per-minute"] !== void 0) {
-    const max = map["max-per-minute"];
+  if (map2["max-per-minute"] !== void 0) {
+    const max = map2["max-per-minute"];
     if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
       throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
     }
@@ -27094,21 +27436,21 @@ function parseWelcomeRetention(value, where) {
   return ms;
 }
 __name(parseWelcomeRetention, "parseWelcomeRetention");
-function parseWelcomePhotos(map, where, baseDir) {
-  if (map.photo !== void 0 && map.photos !== void 0) {
+function parseWelcomePhotos(map2, where, baseDir) {
+  if (map2.photo !== void 0 && map2.photos !== void 0) {
     throw new ConfigError(`${where}: set photo or photos, not both`);
   }
-  let list = [];
-  if (map.photo !== void 0) {
-    list = [map.photo];
-  } else if (map.photos !== void 0) {
-    if (!Array.isArray(map.photos) || map.photos.length === 0) {
+  let list2 = [];
+  if (map2.photo !== void 0) {
+    list2 = [map2.photo];
+  } else if (map2.photos !== void 0) {
+    if (!Array.isArray(map2.photos) || map2.photos.length === 0) {
       throw new ConfigError(`${where}.photos must be a list of paths`);
     }
-    list = map.photos;
+    list2 = map2.photos;
   }
-  return list.map((photo, i) => {
-    const at = map.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
+  return list2.map((photo, i) => {
+    const at = map2.photo !== void 0 ? `${where}.photo` : `${where}.photos[${i}]`;
     const file = resolvePath(photo, at, baseDir);
     let ok = false;
     try {
@@ -27123,9 +27465,9 @@ function parseWelcomePhotos(map, where, baseDir) {
   });
 }
 __name(parseWelcomePhotos, "parseWelcomePhotos");
-function parseWelcomeRoute(map, where, baseDir) {
+function parseWelcomeRoute(map2, where, baseDir) {
   try {
-    return parseRouteSpec(map, where, {
+    return parseRouteSpec(map2, where, {
       allowed: WELCOME_ROUTES,
       default: "deterministic",
       readInstructions: /* @__PURE__ */ __name((value, at) => readInstructionsFile(value, at, baseDir), "readInstructions")
@@ -27148,14 +27490,14 @@ function readInstructionsFile(value, where, baseDir) {
 }
 __name(readInstructionsFile, "readInstructionsFile");
 function parseWelcomeSources(value, level, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, [...WELCOME_SOURCE_KEYS], where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, [...WELCOME_SOURCE_KEYS], where);
   const sources = /* @__PURE__ */ new Map();
   for (const key of WELCOME_SOURCE_KEYS) {
-    if (!(key in map)) {
+    if (!(key in map2)) {
       continue;
     }
-    const entry = map[key];
+    const entry = map2[key];
     const at = `${where}.${key}`;
     if (entry === "off" || entry === false || entry === null) {
       sources.set(key, "off");
@@ -27177,41 +27519,41 @@ function parseWelcomeSources(value, level, where, baseDir) {
 }
 __name(parseWelcomeSources, "parseWelcomeSources");
 function parseWelcomeAnswer(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, WELCOME_ANSWER_KEYS, where);
-  const sources = map.sources === void 0 ? void 0 : parseWelcomeSources(map.sources, map, `${where}.sources`, baseDir);
-  const spec = parseWelcomeRoute(map, where, baseDir);
-  let text4;
-  if (map.text !== void 0) {
-    if (typeof map.text !== "string" || map.text.trim() === "") {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, WELCOME_ANSWER_KEYS, where);
+  const sources = map2.sources === void 0 ? void 0 : parseWelcomeSources(map2.sources, map2, `${where}.sources`, baseDir);
+  const spec = parseWelcomeRoute(map2, where, baseDir);
+  let text5;
+  if (map2.text !== void 0) {
+    if (typeof map2.text !== "string" || map2.text.trim() === "") {
       throw new ConfigError(`${where}.text must be a non-empty text`);
     }
-    const unknown = unknownPlaceholders(map.text);
+    const unknown = unknownPlaceholders(map2.text);
     if (unknown.length > 0) {
-      const known = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
-      throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+      const known2 = WELCOME_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+      throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
     }
-    text4 = map.text.trim();
+    text5 = map2.text.trim();
   }
-  const format = map.format;
+  const format = map2.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
     throw new ConfigError(`${where}.format must be plain, markdown or html`);
   }
-  const photos = parseWelcomePhotos(map, where, baseDir);
-  const mode = map.mode ?? "alternate";
+  const photos = parseWelcomePhotos(map2, where, baseDir);
+  const mode = map2.mode ?? "alternate";
   if (mode !== "alternate" && mode !== "album") {
     throw new ConfigError(`${where}.mode must be alternate or album`);
   }
   if (mode === "album" && photos.length > 10) {
     throw new ConfigError(`${where}.photos: an album holds at most 10 pictures`);
   }
-  if (spec.route === "deterministic" && text4 === void 0 && photos.length === 0) {
+  if (spec.route === "deterministic" && text5 === void 0 && photos.length === 0) {
     throw new ConfigError(`${where}: a deterministic welcome needs text or a photo`);
   }
-  const visibility = parseWelcomeVisibility(map.visibility, `${where}.visibility`);
+  const visibility = parseWelcomeVisibility(map2.visibility, `${where}.visibility`);
   return {
     ...spec,
-    ...text4 !== void 0 && { text: text4 },
+    ...text5 !== void 0 && { text: text5 },
     ...format !== void 0 && { format },
     photos,
     photoMode: mode,
@@ -27223,35 +27565,35 @@ __name(parseWelcomeAnswer, "parseWelcomeAnswer");
 var GUARD_RULE_KEYS = ["notify-owner", "notify-sound", "max-per-minute"];
 var GUARD_ANSWER_KEYS = ["decision", "sources", ...ROUTE_SPEC_KEYS];
 function parseGuard(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
-  const hasDefault = Object.keys(map).some((key) => key !== "groups");
-  const base = parseGuardRules(map, void 0, where, baseDir);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS, "groups"], where);
+  const hasDefault = Object.keys(map2).some((key) => key !== "groups");
+  const base = parseGuardRules(map2, void 0, where, baseDir);
   const groups = /* @__PURE__ */ new Map();
-  if (map.groups !== void 0 && map.groups !== null) {
-    for (const [key, entry] of Object.entries(expectMap2(map.groups, `${where}.groups`))) {
-      const chatId = Number(key);
+  if (map2.groups !== void 0 && map2.groups !== null) {
+    for (const [key, entry] of Object.entries(expectMap2(map2.groups, `${where}.groups`))) {
+      const chatId2 = Number(key);
       const at = `${where}.groups.${key}`;
-      if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+      if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
         throw new ConfigError(`${at}: groups are keyed by their (negative) chat id`);
       }
       const rules = entry === null ? {} : expectMap2(entry, at);
       rejectUnknownKeys(rules, [...WELCOME_LEVELS, ...GUARD_RULE_KEYS], at);
-      groups.set(chatId, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
+      groups.set(chatId2, parseGuardRules(rules, hasDefault ? base : void 0, at, baseDir));
     }
   }
   return { ...hasDefault && { default: base }, groups };
 }
 __name(parseGuard, "parseGuard");
-function parseGuardRules(map, fallback, where, baseDir) {
+function parseGuardRules(map2, fallback, where, baseDir) {
   const levels = new Map(fallback?.levels ?? []);
   for (const level of WELCOME_LEVELS) {
-    if (level in map) {
-      levels.set(level, parseGuardAnswer(map[level], `${where}.${level}`, baseDir));
+    if (level in map2) {
+      levels.set(level, parseGuardAnswer(map2[level], `${where}.${level}`, baseDir));
     }
   }
   let notifyOwner = fallback?.notifyOwner ?? "queued";
-  const notify = map["notify-owner"];
+  const notify = map2["notify-owner"];
   if (notify !== void 0) {
     if (notify === false || notify === "off") {
       notifyOwner = "off";
@@ -27262,15 +27604,15 @@ function parseGuardRules(map, fallback, where, baseDir) {
     }
   }
   let notifySound = fallback?.notifySound ?? false;
-  if (map["notify-sound"] !== void 0) {
-    if (typeof map["notify-sound"] !== "boolean") {
+  if (map2["notify-sound"] !== void 0) {
+    if (typeof map2["notify-sound"] !== "boolean") {
       throw new ConfigError(`${where}.notify-sound must be true or false`);
     }
-    notifySound = map["notify-sound"];
+    notifySound = map2["notify-sound"];
   }
   let maxPerMinute = fallback?.maxPerMinute ?? DEFAULT_GUARD_MAX_PER_MINUTE;
-  if (map["max-per-minute"] !== void 0) {
-    const max = map["max-per-minute"];
+  if (map2["max-per-minute"] !== void 0) {
+    const max = map2["max-per-minute"];
     if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
       throw new ConfigError(`${where}.max-per-minute must be a positive whole number`);
     }
@@ -27290,11 +27632,11 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
   if (typeof value === "string") {
     return { route: "deterministic", decision: parseGuardDecision(value, where) };
   }
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, GUARD_ANSWER_KEYS, where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, GUARD_ANSWER_KEYS, where);
   let spec;
   try {
-    spec = parseRouteSpec(map, where, {
+    spec = parseRouteSpec(map2, where, {
       allowed: GUARD_ROUTES,
       default: "deterministic",
       refused: {
@@ -27309,18 +27651,18 @@ function parseGuardAnswer(value, where, baseDir, nested = false) {
     }
     throw error;
   }
-  if (spec.route === "deterministic" && map.decision === void 0) {
+  if (spec.route === "deterministic" && map2.decision === void 0) {
     throw new ConfigError(
       `${where}: a deterministic guard needs a decision (approve, decline or queue)`
     );
   }
-  const decision = map.decision === void 0 ? "queue" : parseGuardDecision(map.decision, `${where}.decision`);
+  const decision = map2.decision === void 0 ? "queue" : parseGuardDecision(map2.decision, `${where}.decision`);
   let sources;
-  if (map.sources !== void 0) {
+  if (map2.sources !== void 0) {
     if (nested) {
       throw new ConfigError(`${where}: sources cannot be nested`);
     }
-    const own = expectMap2(map.sources, `${where}.sources`);
+    const own = expectMap2(map2.sources, `${where}.sources`);
     rejectUnknownKeys(own, [...GUARD_SOURCE_KEYS], `${where}.sources`);
     sources = /* @__PURE__ */ new Map();
     for (const key of GUARD_SOURCE_KEYS) {
@@ -27350,12 +27692,12 @@ var REPO_WATCH_KEYS = [
 ];
 var REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function parseWatch(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, WATCH_KEYS, where);
-  const topics = map.topics === void 0 || map.topics === null ? [] : parseTopicWatches(map.topics, `${where}.topics`, baseDir);
-  const all = map.all === void 0 || map.all === null ? [] : parseAllWatch(map.all, `${where}.all`);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, WATCH_KEYS, where);
+  const topics = map2.topics === void 0 || map2.topics === null ? [] : parseTopicWatches(map2.topics, `${where}.topics`, baseDir);
+  const all = map2.all === void 0 || map2.all === null ? [] : parseAllWatch(map2.all, `${where}.all`);
   return {
-    ...map.github !== void 0 && map.github !== null && { github: parseGithubWatch(map.github, `${where}.github`, baseDir) },
+    ...map2.github !== void 0 && map2.github !== null && { github: parseGithubWatch(map2.github, `${where}.github`, baseDir) },
     ...topics.length > 0 && { topics },
     ...all.length > 0 && { all }
   };
@@ -27365,15 +27707,15 @@ function parseAllWatch(value, where) {
   const groups = [];
   for (const [chatKey, on] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
-    const chatId = Number(chatKey);
-    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+    const chatId2 = Number(chatKey);
+    if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
       throw new ConfigError(`${at}: the group watch is keyed by a group's chat id (negative)`);
     }
     if (typeof on !== "boolean") {
       throw new ConfigError(`${at}: must be true (the owner's @all fans out here) or false`);
     }
     if (on) {
-      groups.push(chatId);
+      groups.push(chatId2);
     }
   }
   return groups;
@@ -27383,8 +27725,8 @@ function parseTopicWatches(value, where, baseDir) {
   const watches = [];
   for (const [chatKey, topics] of Object.entries(expectMap2(value, where))) {
     const at = `${where}.${chatKey}`;
-    const chatId = Number(chatKey);
-    if (!Number.isSafeInteger(chatId) || chatId >= 0) {
+    const chatId2 = Number(chatKey);
+    if (!Number.isSafeInteger(chatId2) || chatId2 >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
     for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
@@ -27394,7 +27736,7 @@ function parseTopicWatches(value, where, baseDir) {
         throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
       }
       watches.push(
-        parseTopicWatch(chatId, threadId, entry ?? {}, entryAt, { files: true, baseDir })
+        parseTopicWatch(chatId2, threadId, entry ?? {}, entryAt, { files: true, baseDir })
       );
     }
   }
@@ -27403,15 +27745,15 @@ function parseTopicWatches(value, where, baseDir) {
 __name(parseTopicWatches, "parseTopicWatches");
 var TOPIC_WATCH_KEYS = ["route", "instructions", "model", "session", "role", "from", "events"];
 var TOPIC_WATCH_FILE_KEYS = ["instructions-file", "triage", "delegate", "stranger"];
-function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
-  const map = expectMap2(value, where);
+function parseTopicWatch(chatId2, threadId, value, where, options2 = {}) {
+  const map2 = expectMap2(value, where);
   rejectUnknownKeys(
-    map,
+    map2,
     options2.files === true ? [...TOPIC_WATCH_KEYS, ...TOPIC_WATCH_FILE_KEYS] : TOPIC_WATCH_KEYS,
     where
   );
   const readInstructions = /* @__PURE__ */ __name((file, at) => readInstructionsFile(file, at, options2.baseDir), "readInstructions");
-  const spec = looseRouteSpecOf(map, where, {
+  const spec = looseRouteSpecOf(map2, where, {
     allowed: TAG_ROUTES,
     default: "agent",
     refused: {
@@ -27421,7 +27763,7 @@ function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
   });
   const definition = looseRouteDefinition(spec);
   const watch = {
-    chatId,
+    chatId: chatId2,
     threadId,
     route: spec.route,
     from: "all",
@@ -27430,18 +27772,18 @@ function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
     ...definition?.model !== void 0 && { model: definition.model },
     ...routeNames(spec)
   };
-  if (map.from !== void 0) {
-    if (typeof map.from !== "string" || !TAG_FROM.includes(map.from)) {
+  if (map2.from !== void 0) {
+    if (typeof map2.from !== "string" || !TAG_FROM.includes(map2.from)) {
       throw new ConfigError(`${where}.from must be one of ${TAG_FROM.join(", ")}`);
     }
-    watch.from = map.from;
+    watch.from = map2.from;
   }
-  if (map.events !== void 0) {
-    if (!Array.isArray(map.events) || map.events.length === 0) {
+  if (map2.events !== void 0) {
+    if (!Array.isArray(map2.events) || map2.events.length === 0) {
       throw new ConfigError(`${where}.events must list events: ${TOPIC_EVENTS.join(", ")}`);
     }
     const events = [];
-    for (const event of map.events) {
+    for (const event of map2.events) {
       if (!TOPIC_EVENTS.includes(event)) {
         throw new ConfigError(
           `${where}.events: unknown event ${String(event)}; known: ${TOPIC_EVENTS.join(", ")}`
@@ -27453,48 +27795,48 @@ function parseTopicWatch(chatId, threadId, value, where, options2 = {}) {
     }
     watch.events = events;
   }
-  if (map.stranger !== void 0) {
-    watch.stranger = parseTagStranger(map.stranger, `${where}.stranger`, readInstructions);
+  if (map2.stranger !== void 0) {
+    watch.stranger = parseTagStranger(map2.stranger, `${where}.stranger`, readInstructions);
   }
   return watch;
 }
 __name(parseTopicWatch, "parseTopicWatch");
 function parseGithubWatch(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, GITHUB_WATCH_KEYS, where);
-  const intervalMs = map.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map.interval, `${where}.interval`);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, GITHUB_WATCH_KEYS, where);
+  const intervalMs = map2.interval === void 0 ? DEFAULT_WATCH_INTERVAL_MS : parseShortDuration(map2.interval, `${where}.interval`);
   if (intervalMs < MIN_WATCH_INTERVAL_MS) {
     throw new ConfigError(`${where}.interval must be at least 1m`);
   }
-  const repos = [];
-  const entries = map.repos === void 0 ? {} : expectMap2(map.repos, `${where}.repos`);
+  const repos2 = [];
+  const entries = map2.repos === void 0 ? {} : expectMap2(map2.repos, `${where}.repos`);
   for (const [name, entry] of Object.entries(entries)) {
     const at = `${where}.repos.${name}`;
     if (!REPO_NAME.test(name)) {
       throw new ConfigError(`${at}: repositories are keyed by owner/name`);
     }
     const repo = name.toLowerCase();
-    if (repos.some((watch) => watch.repo === repo)) {
+    if (repos2.some((watch) => watch.repo === repo)) {
       throw new ConfigError(`${at}: ${repo} is listed twice`);
     }
-    repos.push(parseRepoWatch(repo, entry === null ? {} : expectMap2(entry, at), at, baseDir));
+    repos2.push(parseRepoWatch(repo, entry === null ? {} : expectMap2(entry, at), at, baseDir));
   }
-  if (repos.length === 0) {
+  if (repos2.length === 0) {
     throw new ConfigError(`${where}.repos must list at least one owner/name`);
   }
-  const budget = map.budget ?? DEFAULT_GITHUB_BUDGET_PER_HOUR;
+  const budget = map2.budget ?? DEFAULT_GITHUB_BUDGET_PER_HOUR;
   if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget <= 0 || budget > GITHUB_ANONYMOUS_LIMIT_PER_HOUR) {
     throw new ConfigError(
       `${where}.budget must be a number of requests an hour, 1 to ${GITHUB_ANONYMOUS_LIMIT_PER_HOUR} (GitHub's limit without a token)`
     );
   }
-  return { intervalMs, budgetPerHour: budget, repos };
+  return { intervalMs, budgetPerHour: budget, repos: repos2 };
 }
 __name(parseGithubWatch, "parseGithubWatch");
-function parseRepoWatch(repo, map, where, baseDir) {
-  rejectUnknownKeys(map, REPO_WATCH_KEYS, where);
+function parseRepoWatch(repo, map2, where, baseDir) {
+  rejectUnknownKeys(map2, REPO_WATCH_KEYS, where);
   const spec = asConfigError(
-    () => parseRouteSpec(map, where, {
+    () => parseRouteSpec(map2, where, {
       allowed: ["agent", "delegate", "triage", "deterministic"],
       default: "agent",
       readInstructions: /* @__PURE__ */ __name((v, at) => readInstructionsFile(v, at, baseDir), "readInstructions")
@@ -27502,10 +27844,10 @@ function parseRepoWatch(repo, map, where, baseDir) {
   );
   let events = [...DEFAULT_GITHUB_EVENTS];
   let byEvent;
-  const isEventMap = map.events !== null && typeof map.events === "object" && !Array.isArray(map.events);
-  if (map.events !== void 0) {
-    const listed = isEventMap ? Object.keys(map.events) : map.events;
-    if (!Array.isArray(map.events) && !isEventMap || listed.length === 0) {
+  const isEventMap = map2.events !== null && typeof map2.events === "object" && !Array.isArray(map2.events);
+  if (map2.events !== void 0) {
+    const listed = isEventMap ? Object.keys(map2.events) : map2.events;
+    if (!Array.isArray(map2.events) && !isEventMap || listed.length === 0) {
       throw new ConfigError(
         `${where}.events must list events (or map them to their own routes): ${GITHUB_EVENTS.join(", ")}`
       );
@@ -27523,7 +27865,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     }
   }
   if (isEventMap) {
-    for (const [event, value] of Object.entries(map.events)) {
+    for (const [event, value] of Object.entries(map2.events)) {
       const at = `${where}.events.${event}`;
       const own = value === null ? {} : expectMap2(value, at);
       if (Object.keys(own).length === 0) {
@@ -27533,17 +27875,17 @@ function parseRepoWatch(repo, map, where, baseDir) {
       byEvent ??= {};
       byEvent[event] = parseRepoWatch(
         repo,
-        { ...eventRouteBase(map, own), ...own, events: [event] },
+        { ...eventRouteBase(map2, own), ...own, events: [event] },
         at,
         baseDir
       );
     }
   }
-  const chat = map.chat;
+  const chat = map2.chat;
   if (chat !== void 0 && (typeof chat !== "number" || !Number.isSafeInteger(chat))) {
     throw new ConfigError(`${where}.chat must be a chat id`);
   }
-  const topic = map.topic;
+  const topic = map2.topic;
   if (topic !== void 0 && (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)) {
     throw new ConfigError(`${where}.topic must be a forum topic's thread id`);
   }
@@ -27553,30 +27895,30 @@ function parseRepoWatch(repo, map, where, baseDir) {
   if (spec.route === "deterministic" && chat === void 0) {
     throw new ConfigError(`${where}: a deterministic watch posts to a chat; set chat`);
   }
-  if (spec.route !== "deterministic" && (map.text !== void 0 || map.format !== void 0)) {
+  if (spec.route !== "deterministic" && (map2.text !== void 0 || map2.format !== void 0)) {
     throw new ConfigError(`${where}: text and format apply only to route deterministic`);
   }
-  const text4 = map.text ?? DEFAULT_WATCH_TEXT;
-  if (typeof text4 !== "string" || text4.trim() === "") {
+  const text5 = map2.text ?? DEFAULT_WATCH_TEXT;
+  if (typeof text5 !== "string" || text5.trim() === "") {
     throw new ConfigError(`${where}.text must be a non-empty text`);
   }
-  const unknown = unknownPlaceholders(text4, WATCH_PLACEHOLDERS);
+  const unknown = unknownPlaceholders(text5, WATCH_PLACEHOLDERS);
   if (unknown.length > 0) {
-    const known = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
-    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known}`);
+    const known2 = WATCH_PLACEHOLDERS.map((p) => `{${p}}`).join(", ");
+    throw new ConfigError(`${where}.text: unknown placeholder {${unknown[0]}}; known: ${known2}`);
   }
-  const format = map.format;
+  const format = map2.format;
   if (format !== void 0 && format !== "plain" && format !== "markdown" && format !== "html") {
     throw new ConfigError(`${where}.format must be plain, markdown or html`);
   }
-  const source = map.source;
+  const source = map2.source;
   if (source !== void 0 && source !== "poll" && source !== "webhook") {
     throw new ConfigError(`${where}.source must be poll or webhook`);
   }
   let approveButton;
-  if (map["approve-button"] !== void 0) {
+  if (map2["approve-button"] !== void 0) {
     const at = `${where}.approve-button`;
-    const button = expectMap2(map["approve-button"], at);
+    const button = expectMap2(map2["approve-button"], at);
     rejectUnknownKeys(button, ["app"], at);
     if (typeof button.app !== "string") {
       throw new ConfigError(`${at}.app must be the id of the app whose GitHub sign-in approves`);
@@ -27599,7 +27941,7 @@ function parseRepoWatch(repo, map, where, baseDir) {
     events,
     ...typeof chat === "number" && { chat },
     ...typeof topic === "number" && { topic },
-    text: text4.trim(),
+    text: text5.trim(),
     ...format !== void 0 && { format },
     ...approveButton !== void 0 && { approveButton },
     ...byEvent !== void 0 && { byEvent }
@@ -27641,9 +27983,9 @@ __name(eventRouteBase, "eventRouteBase");
 var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
 function parseWebhooks(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, WEBHOOKS_KEYS, where);
-  const listen = map.listen ?? "127.0.0.1:8470";
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, WEBHOOKS_KEYS, where);
+  const listen = map2.listen ?? "127.0.0.1:8470";
   if (typeof listen !== "string") {
     throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
   }
@@ -27653,21 +27995,21 @@ function parseWebhooks(value, where) {
     throw new ConfigError(`${where}.listen must be host:port, such as 127.0.0.1:8470`);
   }
   const host = match[1] ?? match[2];
-  if (map.public !== void 0 && typeof map.public !== "boolean") {
+  if (map2.public !== void 0 && typeof map2.public !== "boolean") {
     throw new ConfigError(`${where}.public must be true or false`);
   }
-  if (!LOOPBACK_HOSTS.includes(host) && map.public !== true) {
+  if (!LOOPBACK_HOSTS.includes(host) && map2.public !== true) {
     throw new ConfigError(
       `${where}.listen: ${host} is not a loopback address; put a tunnel in front of 127.0.0.1, or set public: true to listen there anyway`
     );
   }
-  const basePath = map["base-path"] ?? "";
+  const basePath = map2["base-path"] ?? "";
   if (typeof basePath !== "string" || basePath !== "" && !/^(\/[A-Za-z0-9._~-]+)+$/.test(basePath)) {
     throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
   }
   let github;
-  if (map.github !== void 0 && map.github !== null) {
-    const entry = expectMap2(map.github, `${where}.github`);
+  if (map2.github !== void 0 && map2.github !== null) {
+    const entry = expectMap2(map2.github, `${where}.github`);
     rejectUnknownKeys(entry, GITHUB_WEBHOOK_KEYS, `${where}.github`);
     const secret = entry.secret;
     const file = entry["secret-file"];
@@ -27713,9 +28055,9 @@ function parsePermanentManifest(value, at) {
 }
 __name(parsePermanentManifest, "parsePermanentManifest");
 function parsePermanentFiles(value, at) {
-  const map = expectMap2(value, at);
+  const map2 = expectMap2(value, at);
   const files = {};
-  for (const [name, content] of Object.entries(map)) {
+  for (const [name, content] of Object.entries(map2)) {
     const why = checkFilePath(name);
     if (why !== void 0) {
       throw new ConfigError(`${at}: ${why}`);
@@ -27735,40 +28077,40 @@ function parsePermanentFiles(value, at) {
   return files;
 }
 __name(parsePermanentFiles, "parsePermanentFiles");
-function parseApps(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, APPS_KEYS, where);
-  const publicUrl = map["public-url"];
+function parseApps2(value, where, baseDir) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, APPS_KEYS, where);
+  const publicUrl = map2["public-url"];
   if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
     throw new ConfigError(
       `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
     );
   }
-  const maxApps = map["max-apps"] ?? DEFAULT_MAX_APPS;
+  const maxApps = map2["max-apps"] ?? DEFAULT_MAX_APPS;
   if (typeof maxApps !== "number" || !Number.isSafeInteger(maxApps) || maxApps < 1 || maxApps > 500) {
     throw new ConfigError(`${where}.max-apps must be a number from 1 to 500`);
   }
-  const maxAppBytes = map["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
+  const maxAppBytes = map2["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map2["max-app-bytes"]);
   if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
   }
-  const storageBytes = map["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
+  const storageBytes = map2["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map2["storage-bytes"]);
   if (storageBytes === void 0 || storageBytes > 1024 * 1024 * 1024) {
     throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
-  const unusedAfterMs = map["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map["unused-after"], `${where}.unused-after`);
+  const unusedAfterMs = map2["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map2["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
     throw new ConfigError(`${where}.unused-after must be at least 2d`);
   }
-  const directLink = map["direct-link"];
+  const directLink = map2["direct-link"];
   if (directLink !== void 0 && directLink !== null && (typeof directLink !== "string" || !isDirectLink(directLink))) {
     throw new ConfigError(
       `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`
     );
   }
   const permanent = [];
-  if (map.permanent !== void 0 && map.permanent !== null) {
-    for (const [id, raw] of Object.entries(expectMap2(map.permanent, `${where}.permanent`))) {
+  if (map2.permanent !== void 0 && map2.permanent !== null) {
+    for (const [id, raw] of Object.entries(expectMap2(map2.permanent, `${where}.permanent`))) {
       const at = `${where}.permanent.${id}`;
       const why = checkAppId(id);
       if (why !== void 0) {
@@ -27824,7 +28166,7 @@ function parseApps(value, where, baseDir) {
     permanent
   };
 }
-__name(parseApps, "parseApps");
+__name(parseApps2, "parseApps");
 function checkWebhookListeners(bots, source) {
   const seen = /* @__PURE__ */ new Map();
   for (const bot of bots.values()) {
@@ -27873,12 +28215,12 @@ function parseStatusMessage(value, where) {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigError(`${where} must be true, false, or a map with pin and disconnected-after`);
   }
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["enabled", "pin", "disconnected-after"], where);
-  const after = map["disconnected-after"];
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["enabled", "pin", "disconnected-after"], where);
+  const after = map2["disconnected-after"];
   return {
-    enabled: optionalBoolean(map.enabled, `${where}.enabled`) ?? true,
-    pin: optionalBoolean(map.pin, `${where}.pin`) ?? DEFAULT_STATUS_MESSAGE.pin,
+    enabled: optionalBoolean(map2.enabled, `${where}.enabled`) ?? true,
+    pin: optionalBoolean(map2.pin, `${where}.pin`) ?? DEFAULT_STATUS_MESSAGE.pin,
     disconnectedAfterMs: after === void 0 ? DEFAULT_STATUS_MESSAGE.disconnectedAfterMs : after === 0 || after === "0" || after === false || after === "off" ? 0 : parseShortDuration(after, `${where}.disconnected-after`)
   };
 }
@@ -27893,22 +28235,22 @@ __name(parseStaleAfter, "parseStaleAfter");
 var MANAGED_KEYS = ["venv", "model", "device", "gpu-libraries", "language"];
 var BEHAVIOUR_KEYS = ["auto", "video-notes", "max-duration", "timeout"];
 function parseTranscribe(value, where, baseDir) {
-  const map = value === null ? {} : expectMap2(value, where);
-  rejectUnknownKeys(map, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
+  const map2 = value === null ? {} : expectMap2(value, where);
+  rejectUnknownKeys(map2, ["command", ...MANAGED_KEYS, ...BEHAVIOUR_KEYS], where);
   const behaviour = {
-    ...map.auto !== void 0 && map.auto !== false && { autoMaxMs: parseShortDuration(map.auto, `${where}.auto`) },
-    videoNotes: optionalBoolean(map["video-notes"], `${where}.video-notes`) ?? false,
-    maxDurationMs: map["max-duration"] === void 0 ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS : parseShortDuration(map["max-duration"], `${where}.max-duration`),
-    timeoutMs: map.timeout === void 0 ? DEFAULT_TRANSCRIBE_TIMEOUT_MS : parseShortDuration(map.timeout, `${where}.timeout`)
+    ...map2.auto !== void 0 && map2.auto !== false && { autoMaxMs: parseShortDuration(map2.auto, `${where}.auto`) },
+    videoNotes: optionalBoolean(map2["video-notes"], `${where}.video-notes`) ?? false,
+    maxDurationMs: map2["max-duration"] === void 0 ? DEFAULT_TRANSCRIBE_MAX_DURATION_MS : parseShortDuration(map2["max-duration"], `${where}.max-duration`),
+    timeoutMs: map2.timeout === void 0 ? DEFAULT_TRANSCRIBE_TIMEOUT_MS : parseShortDuration(map2.timeout, `${where}.timeout`)
   };
-  if (map.command !== void 0) {
-    const managed = MANAGED_KEYS.filter((key) => map[key] !== void 0);
+  if (map2.command !== void 0) {
+    const managed = MANAGED_KEYS.filter((key) => map2[key] !== void 0);
     if (managed.length > 0) {
       throw new ConfigError(
         `${where}: command replaces the managed environment; drop ${managed.join(", ")}`
       );
     }
-    const command = map.command;
+    const command = map2.command;
     if (!Array.isArray(command) || command.length === 0 || !command.every((arg) => typeof arg === "string" && arg !== "")) {
       throw new ConfigError(`${where}.command must be a list: the program, then its arguments`);
     }
@@ -27918,23 +28260,23 @@ function parseTranscribe(value, where, baseDir) {
     const [program, ...args] = command;
     return { kind: "command", command: [expandHome(program), ...args], ...behaviour };
   }
-  const venv = map.venv ?? DEFAULT_TRANSCRIBE_VENV;
+  const venv = map2.venv ?? DEFAULT_TRANSCRIBE_VENV;
   if (typeof venv !== "string" || venv.trim() === "") {
     throw new ConfigError(`${where}.venv must be a folder`);
   }
-  const model = map.model ?? DEFAULT_TRANSCRIBE_MODEL;
+  const model = map2.model ?? DEFAULT_TRANSCRIBE_MODEL;
   if (typeof model !== "string" || !/^[\w./-]{1,200}$/.test(model)) {
     throw new ConfigError(`${where}.model must be a model name such as large-v3-turbo or small`);
   }
-  const device = map.device ?? "auto";
+  const device = map2.device ?? "auto";
   if (device !== "auto" && device !== "cuda" && device !== "cpu") {
     throw new ConfigError(`${where}.device must be auto, cuda or cpu`);
   }
-  const gpu = map["gpu-libraries"] ?? "auto";
+  const gpu = map2["gpu-libraries"] ?? "auto";
   if (gpu !== "auto" && typeof gpu !== "boolean") {
     throw new ConfigError(`${where}.gpu-libraries must be auto, true or false`);
   }
-  const language = map.language;
+  const language = map2.language;
   if (language !== void 0 && (typeof language !== "string" || !/^[a-z]{2,3}$/.test(language))) {
     throw new ConfigError(`${where}.language must be a language code such as ru or en`);
   }
@@ -27957,7 +28299,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path3.join(homedir2(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path4.join(homedir2(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, invalidBots, where) {
@@ -27971,22 +28313,22 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path3.isAbsolute(expanded)) {
-    return path3.resolve(expanded);
+  if (path4.isAbsolute(expanded)) {
+    return path4.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path3.resolve(baseDir, expanded);
+  return path4.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 var RENAMED_KEYS = {
   sidecar: "switchboard",
   wrapper: "runner"
 };
-function refuseRenamedKeys(map, keys, where) {
+function refuseRenamedKeys(map2, keys, where) {
   for (const key of keys) {
-    if (Object.hasOwn(map, key)) {
+    if (Object.hasOwn(map2, key)) {
       throw new ConfigError(
         `${where}: ${key}: is now ${RENAMED_KEYS[key]}:; run \`teleclaude migrate\` to rewrite the config files`
       );
@@ -28002,9 +28344,9 @@ var DEFAULT_RUNNER_STALL = {
   background: 30 * 6e4
 };
 function parseRoles(value, where, baseDir) {
-  const map = expectMap2(value, where);
+  const map2 = expectMap2(value, where);
   const defined2 = /* @__PURE__ */ new Map([[FRONT_DESK_ROLE, FRONT_DESK_DEFINITION]]);
-  for (const [name, entry] of Object.entries(map)) {
+  for (const [name, entry] of Object.entries(map2)) {
     if (name === "default") {
       continue;
     }
@@ -28084,7 +28426,7 @@ function parseRoles(value, where, baseDir) {
       ...tools !== void 0 && { tools }
     });
   }
-  const fallback = map.default ?? GENERIC_ROLE;
+  const fallback = map2.default ?? GENERIC_ROLE;
   if (typeof fallback !== "string") {
     throw new ConfigError(`${where}.default must be a role's name`);
   }
@@ -28096,10 +28438,10 @@ function parseRoles(value, where, baseDir) {
   return { default: fallback, defined: defined2 };
 }
 __name(parseRoles, "parseRoles");
-function parseInstructionsSource(map, where, baseDir) {
-  const text4 = map.instructions;
-  const file = map["instructions-file"];
-  if (text4 !== void 0 && text4 !== null && file !== void 0 && file !== null) {
+function parseInstructionsSource(map2, where, baseDir) {
+  const text5 = map2.instructions;
+  const file = map2["instructions-file"];
+  if (text5 !== void 0 && text5 !== null && file !== void 0 && file !== null) {
     throw new ConfigError(`${where}: give instructions or instructions-file, not both`);
   }
   if (file !== void 0 && file !== null) {
@@ -28107,29 +28449,29 @@ function parseInstructionsSource(map, where, baseDir) {
     readInstructionsFile(resolved, `${where}.instructions-file`, void 0);
     return { file: resolved };
   }
-  if (text4 === void 0 || text4 === null) {
+  if (text5 === void 0 || text5 === null) {
     return void 0;
   }
-  if (typeof text4 !== "string" || text4.trim() === "") {
+  if (typeof text5 !== "string" || text5.trim() === "") {
     throw new ConfigError(
       `${where}.instructions must be text (or use instructions-file for a path)`
     );
   }
-  return { text: text4.trim() };
+  return { text: text5.trim() };
 }
 __name(parseInstructionsSource, "parseInstructionsSource");
 function parseRoleTools(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["allow", "deny"], where);
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["allow", "deny"], where);
   const rules = /* @__PURE__ */ __name((key) => {
-    const list = map[key];
-    if (list === void 0 || list === null) {
+    const list2 = map2[key];
+    if (list2 === void 0 || list2 === null) {
       return [];
     }
-    if (!Array.isArray(list)) {
+    if (!Array.isArray(list2)) {
       throw new ConfigError(`${where}.${key} must be a list of tool rules`);
     }
-    return list.map((rule, index) => {
+    return list2.map((rule, index) => {
       if (typeof rule !== "string" || !TOOL_RULE.test(rule.trim())) {
         throw new ConfigError(
           `${where}.${key}[${index}] must be a tool rule: a tool name (* matches any characters) with an optional (specifier), as Bash(git push:*)`
@@ -28143,16 +28485,16 @@ function parseRoleTools(value, where) {
 __name(parseRoleTools, "parseRoleTools");
 var TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 function parseRolePick(value, where, baseDir) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["route", "triage", "instructions", "model", "handler", "limits"], where);
-  if (map.route === void 0) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["route", "triage", "instructions", "model", "handler", "limits"], where);
+  if (map2.route === void 0) {
     throw new ConfigError(`${where}.route is required: deterministic or triage`);
   }
-  const { handler, limits, ...routeFields } = map;
-  if ((handler !== void 0 || limits !== void 0) && map.route !== "deterministic") {
+  const { handler, limits, ...routeFields } = map2;
+  if ((handler !== void 0 || limits !== void 0) && map2.route !== "deterministic") {
     throw new ConfigError(`${where}: handler and limits are for route deterministic`);
   }
-  if (map.route === "deterministic" && handler === void 0 && limits !== void 0) {
+  if (map2.route === "deterministic" && handler === void 0 && limits !== void 0) {
     throw new ConfigError(`${where}.limits: limits are for a handler`);
   }
   const spec = asConfigError(
@@ -28201,34 +28543,34 @@ function parseRunnerStall(value, where) {
   if (value === true || value === void 0 || value === null) {
     return { ...DEFAULT_RUNNER_STALL };
   }
-  const map = expectMap2(value, where);
+  const map2 = expectMap2(value, where);
   const keys = ["model", "tool", "quick", "background"];
-  rejectUnknownKeys(map, [...keys], where);
+  rejectUnknownKeys(map2, [...keys], where);
   const out = { ...DEFAULT_RUNNER_STALL };
   for (const key of keys) {
-    if (map[key] !== void 0) {
-      out[key] = parseShortDuration(map[key], `${where}.${key}`);
+    if (map2[key] !== void 0) {
+      out[key] = parseShortDuration(map2[key], `${where}.${key}`);
     }
   }
   return out;
 }
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
-  const map = expectMap2(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall"], where);
-  const progress = map.progress ?? "line";
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall"], where);
+  const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
   }
-  const drafts = map.drafts ?? true;
+  const drafts = map2.drafts ?? true;
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map.updates ?? true;
+  const updates = map2.updates ?? true;
   if (typeof updates !== "boolean") {
     throw new ConfigError(`${where}.updates must be true or false`);
   }
-  const stall = parseRunnerStall(map.stall, `${where}.stall`);
+  const stall = parseRunnerStall(map2.stall, `${where}.stall`);
   return { progress, drafts, updates, stall };
 }
 __name(parseRunner, "parseRunner");
@@ -28249,17 +28591,17 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings,
     at,
-    path3.isAbsolute(source) ? path3.dirname(source) : void 0
+    path4.isAbsolute(source) ? path4.dirname(source) : void 0
   );
-  let text4;
+  let text5;
   try {
-    text4 = read(file);
+    text5 = read(file);
   } catch (error) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error.message}`);
   }
   let raw;
   try {
-    raw = (0, import_yaml.parse)(text4);
+    raw = (0, import_yaml.parse)(text5);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -28281,16 +28623,16 @@ function withSettings(entry, where, source, read) {
   return {
     bot: { ...own, ...values2 },
     keys: new Set(Object.keys(values2)),
-    dir: path3.dirname(file)
+    dir: path4.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path3.join(homedir2(), dir.slice(1)) : dir;
-  if (!path3.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path4.join(homedir2(), dir.slice(1)) : dir;
+  if (!path4.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path3.resolve(expanded);
+  return path4.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 function botList(config) {
@@ -28453,14 +28795,14 @@ function parseAdminAction(value) {
     }
     return v;
   }, "userId");
-  const text4 = /* @__PURE__ */ __name((name, min, max) => {
+  const text5 = /* @__PURE__ */ __name((name, min, max) => {
     const v = r[name];
     if (typeof v !== "string" || v.length < min || v.length > max) {
       throw new AdminActionError(`${name} must be a text of ${min}-${max} characters`);
     }
     return v;
   }, "text");
-  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text4(name, min, max), "optText");
+  const optText = /* @__PURE__ */ __name((name, min, max) => r[name] === void 0 ? void 0 : text5(name, min, max), "optText");
   const optBool = /* @__PURE__ */ __name((name) => {
     const v = r[name];
     if (v === void 0) {
@@ -28498,7 +28840,7 @@ function parseAdminAction(value) {
     return v;
   }, "emoji");
   const link = /* @__PURE__ */ __name(() => {
-    const v = text4("link", 1, 256);
+    const v = text5("link", 1, 256);
     if (!/^https:\/\/t\.me\/\S+$/.test(v)) {
       throw new AdminActionError("link must be a https://t.me/\u2026 invite link");
     }
@@ -28527,7 +28869,7 @@ function parseAdminAction(value) {
       }
       return {
         kind: "topic-create",
-        name: text4("name", 1, 128),
+        name: text5("name", 1, 128),
         ...defined("iconColor", iconColor),
         ...defined("iconEmoji", emoji()),
         ...defined("watch", watch)
@@ -28546,7 +28888,7 @@ function parseAdminAction(value) {
     case "topic-unpin-all":
       return { kind, threadId: int("threadId") };
     case "general-edit":
-      return { kind: "general-edit", name: text4("name", 1, 128) };
+      return { kind: "general-edit", name: text5("name", 1, 128) };
     case "general-close":
     case "general-reopen":
     case "general-hide":
@@ -28601,11 +28943,11 @@ function parseAdminAction(value) {
     case "member":
       return { kind, userId: userId() };
     case "set-title":
-      return { kind: "set-title", title: text4("title", 1, 128) };
+      return { kind: "set-title", title: text5("title", 1, 128) };
     case "set-description":
-      return { kind: "set-description", description: text4("description", 0, 255) };
+      return { kind: "set-description", description: text5("description", 0, 255) };
     case "set-photo": {
-      const path14 = text4("path", 1, 4096);
+      const path14 = text5("path", 1, 4096);
       if (!path14.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
@@ -28718,15 +29060,15 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
-  const unknown = Object.keys(button).filter((key) => !known.includes(key));
+  const known2 = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const unknown = Object.keys(button).filter((key) => !known2.includes(key));
   if (button.approve !== void 0) {
     throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
   }
   if (unknown.length > 0) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
-  const text4 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const text5 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -28742,7 +29084,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text4, app: button.app };
+    return { text: text5, app: button.app };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -28752,7 +29094,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text4, url };
+    return { text: text5, url };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -28760,14 +29102,14 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text4, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return { text: text5, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
   const reply = button.reply === void 0 ? void 0 : textField(button.reply, `${where} reply`, BUTTON_LIMITS.reply);
   const who = button.who === void 0 ? void 0 : parseButtonWho(button.who, `${where} who`);
   return {
-    text: text4,
+    text: text5,
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
@@ -28812,15 +29154,15 @@ var CHAT_ACTION_MAX_MS = 5 * 60 * 1e3;
 // src/shared/cli-launcher.ts
 import {
   access,
-  chmod,
+  chmod as chmod2,
   constants,
-  mkdir as mkdir2,
+  mkdir as mkdir3,
   readFile as readFile3,
   realpath,
   rm as rm3,
   writeFile as writeFile2
 } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 var LAUNCHER_MARKER = "# teleclaude launcher, written by /teleclaude install-cli";
 var RESOLVER = [
   'const fs = require("fs"), p = require("path"), os = require("os");',
@@ -28864,7 +29206,7 @@ function launcherScript(nodePath) {
 }
 __name(launcherScript, "launcherScript");
 function isTransientDir(dir) {
-  const normal = path4.resolve(dir);
+  const normal = path5.resolve(dir);
   const under = /* @__PURE__ */ __name((root) => normal === root || normal.startsWith(`${root}/`), "under");
   return normal.split("/").includes("fnm_multishells") || ["/run", "/var/run", "/private/var/run", "/tmp", "/private/tmp", "/var/folders"].some(under) || ["/private/var/folders", "/System/Volumes/Preboot/Cryptexes"].some(under);
 }
@@ -28872,15 +29214,15 @@ __name(isTransientDir, "isTransientDir");
 function wellKnownNodeDirs(home, env = {}) {
   const fnm = [
     env.FNM_DIR,
-    path4.join(home, ".local", "share", "fnm"),
-    path4.join(home, "Library", "Application Support", "fnm"),
-    path4.join(home, ".fnm")
+    path5.join(home, ".local", "share", "fnm"),
+    path5.join(home, "Library", "Application Support", "fnm"),
+    path5.join(home, ".fnm")
   ].filter((dir) => dir !== void 0 && dir !== "");
   return [
-    ...fnm.map((dir) => path4.join(dir, "aliases", "default", "bin")),
+    ...fnm.map((dir) => path5.join(dir, "aliases", "default", "bin")),
     "/opt/homebrew/bin",
     "/usr/local/bin",
-    path4.join(home, ".local", "bin"),
+    path5.join(home, ".local", "bin"),
     "/usr/bin"
   ];
 }
@@ -28893,10 +29235,10 @@ async function stableNodePath(execPath, pathList, resolve = realpath, executable
     return execPath;
   }
   for (const dir of [...(pathList ?? "").split(":"), ...extraDirs]) {
-    if (dir === "" || !path4.isAbsolute(dir) || isTransientDir(dir)) {
+    if (dir === "" || !path5.isAbsolute(dir) || isTransientDir(dir)) {
       continue;
     }
-    const candidate = path4.join(dir, "node");
+    const candidate = path5.join(dir, "node");
     if (candidate === target) {
       continue;
     }
@@ -28916,11 +29258,11 @@ function shellQuote(value) {
 }
 __name(shellQuote, "shellQuote");
 function launcherPath(home) {
-  return path4.join(home, ".local", "bin", "teleclaude");
+  return path5.join(home, ".local", "bin", "teleclaude");
 }
 __name(launcherPath, "launcherPath");
 function isOnPath(dir, pathList) {
-  return (pathList ?? "").split(":").some((entry) => entry !== "" && path4.resolve(entry) === path4.resolve(dir));
+  return (pathList ?? "").split(":").some((entry) => entry !== "" && path5.resolve(entry) === path5.resolve(dir));
 }
 __name(isOnPath, "isOnPath");
 async function readIfThere(file) {
@@ -28945,19 +29287,19 @@ function foreign(file) {
 __name(foreign, "foreign");
 async function installLauncher(options2) {
   const file = launcherPath(options2.home);
-  const text4 = launcherScript(options2.nodePath);
+  const text5 = launcherScript(options2.nodePath);
   const existing = await readIfThere(file);
   if (existing !== void 0 && !existing.includes(LAUNCHER_MARKER)) {
     return foreign(file);
   }
-  const onPath = isOnPath(path4.dirname(file), options2.pathList);
-  if (existing === text4) {
-    await chmod(file, 493);
+  const onPath = isOnPath(path5.dirname(file), options2.pathList);
+  if (existing === text5) {
+    await chmod2(file, 493);
     return { ok: true, path: file, changed: false, onPath };
   }
-  await mkdir2(path4.dirname(file), { recursive: true });
-  await writeFile2(file, text4, { mode: 493 });
-  await chmod(file, 493);
+  await mkdir3(path5.dirname(file), { recursive: true });
+  await writeFile2(file, text5, { mode: 493 });
+  await chmod2(file, 493);
   return { ok: true, path: file, changed: true, onPath };
 }
 __name(installLauncher, "installLauncher");
@@ -29141,7 +29483,7 @@ function parsePollSpec(value) {
     throw new PollSpecError("poll must be an object");
   }
   const raw = value;
-  const known = /* @__PURE__ */ new Set([
+  const known2 = /* @__PURE__ */ new Set([
     "question",
     "options",
     "chatId",
@@ -29162,11 +29504,11 @@ function parsePollSpec(value) {
     "minAnswers",
     "notifyVotes"
   ]);
-  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  const unknown = Object.keys(raw).filter((key) => !known2.has(key));
   if (unknown.length > 0) {
     throw new PollSpecError(`unknown poll setting(s): ${unknown.join(", ")}`);
   }
-  const question = text2(raw.question, "question", 1, POLL_LIMITS.question);
+  const question = text3(raw.question, "question", 1, POLL_LIMITS.question);
   if (!Array.isArray(raw.options) || raw.options.length < 1) {
     throw new PollSpecError("options must be a list of 1 to 12 texts");
   }
@@ -29174,7 +29516,7 @@ function parsePollSpec(value) {
     throw new PollSpecError(`a poll has at most ${POLL_LIMITS.options} options`);
   }
   const options2 = raw.options.map(
-    (option, index) => text2(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
+    (option, index) => text3(option, `option ${index + 1}`, 1, POLL_LIMITS.option)
   );
   const type = raw.type ?? "regular";
   if (type !== "regular" && type !== "quiz") {
@@ -29208,10 +29550,10 @@ function parsePollSpec(value) {
     }
   }
   if (raw.description !== void 0) {
-    spec.description = text2(raw.description, "description", 0, POLL_LIMITS.description);
+    spec.description = text3(raw.description, "description", 0, POLL_LIMITS.description);
   }
   if (raw.explanation !== void 0) {
-    spec.explanation = text2(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
+    spec.explanation = text3(raw.explanation, "explanation", 0, POLL_LIMITS.explanation);
     if ((spec.explanation.match(/\n/g) ?? []).length > 2) {
       throw new PollSpecError("explanation may have at most 2 line breaks");
     }
@@ -29259,7 +29601,7 @@ function parsePollSpec(value) {
   return spec;
 }
 __name(parsePollSpec, "parsePollSpec");
-function text2(value, name, min, max) {
+function text3(value, name, min, max) {
   if (typeof value !== "string") {
     throw new PollSpecError(`${name} must be a text`);
   }
@@ -29271,7 +29613,7 @@ function text2(value, name, min, max) {
   }
   return trimmed;
 }
-__name(text2, "text");
+__name(text3, "text");
 var SPAN = /^\s*(\d+)\s*(s|sec|m|min|h|d|w)\s*$/i;
 var SPAN_UNITS = {
   s: 1e3,
@@ -29291,7 +29633,7 @@ function parsePollDuration(value) {
 }
 __name(parsePollDuration, "parsePollDuration");
 function pollSpecFromTool(input) {
-  const map = {
+  const map2 = {
     question: "question",
     options: "options",
     chat_id: "chatId",
@@ -29323,7 +29665,7 @@ function pollSpecFromTool(input) {
       spec.closeAfterMs = typeof value === "number" ? value * 1e3 : parsePollDuration(String(value));
       continue;
     }
-    const name = map[key];
+    const name = map2[key];
     if (name === void 0) {
       throw new PollSpecError(`unknown poll setting: ${key}`);
     }
@@ -29487,9 +29829,9 @@ function collectFacts(sources) {
   const { env } = sources;
   const facts = {};
   const put = /* @__PURE__ */ __name((key, value) => {
-    const text4 = value?.trim();
-    if (text4 !== void 0 && text4 !== "") {
-      facts[key] = text4.slice(0, MAX_FACT);
+    const text5 = value?.trim();
+    if (text5 !== void 0 && text5 !== "") {
+      facts[key] = text5.slice(0, MAX_FACT);
     }
   }, "put");
   put("os", sources.platform);
@@ -29779,33 +30121,33 @@ var MAX_EMOJI = 20;
 var MAX_KEYWORDS = 20;
 var MAX_PATH = 4096;
 function parseStickersAction(value) {
-  const map = object(value, "action");
-  const kind = map.kind;
+  const map2 = object(value, "action");
+  const kind = map2.kind;
   if (kind === "create") {
-    const dir = text3(map, "dir", MAX_PATH, true);
+    const dir = text4(map2, "dir", MAX_PATH, true);
     if (!dir.startsWith("/")) {
       throw new Error("dir must be an absolute path");
     }
     return {
       kind,
-      source: parseSource(map.source),
+      source: parseSource(map2.source),
       dir,
-      ...map.cleanup !== void 0 && map.cleanup !== null && { cleanup: parseCleanup(map.cleanup) }
+      ...map2.cleanup !== void 0 && map2.cleanup !== null && { cleanup: parseCleanup(map2.cleanup) }
     };
   }
   if (kind !== "pack") {
     throw new Error("kind must be create or pack");
   }
-  const op = map.op;
+  const op = map2.op;
   if (typeof op !== "string" || !PACK_OPS.includes(op)) {
     throw new Error(`op must be one of ${PACK_OPS.join(", ")}`);
   }
   if (op === "list") {
     return { kind, op };
   }
-  const name = text3(map, "name", 64, true);
+  const name = text4(map2, "name", 64, true);
   const position = /* @__PURE__ */ __name(() => {
-    const entry = map.position;
+    const entry = map2.position;
     if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < -200 || entry > 200) {
       throw new Error("position must be a sticker's place in the set (0 first, -1 last)");
     }
@@ -29813,11 +30155,11 @@ function parseStickersAction(value) {
   }, "position");
   switch (op) {
     case "create": {
-      const stickers = map.stickers;
+      const stickers = map2.stickers;
       if (!Array.isArray(stickers) || stickers.length < 1 || stickers.length > MAX_SET_STICKERS_AT_CREATE) {
         throw new Error(`stickers must list 1 to ${MAX_SET_STICKERS_AT_CREATE} stickers`);
       }
-      const userId = map.userId;
+      const userId = map2.userId;
       if (userId !== void 0 && userId !== null && (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0)) {
         throw new Error("userId must be a Telegram user id");
       }
@@ -29825,57 +30167,57 @@ function parseStickersAction(value) {
         kind,
         op: "create",
         name,
-        title: title(map),
+        title: title(map2),
         stickers: stickers.map(parseInput),
         ...typeof userId === "number" && { userId }
       };
     }
     case "add":
-      return { kind, op: "add", name, sticker: parseInput(map.sticker) };
+      return { kind, op: "add", name, sticker: parseInput(map2.sticker) };
     case "remove":
       return { kind, op: "remove", name, position: position() };
     case "move": {
-      const to = map.to;
+      const to = map2.to;
       if (typeof to !== "number" || !Number.isSafeInteger(to) || to < 0 || to > 200) {
         throw new Error("to must be the new place (0 first)");
       }
       return { kind, op: "move", name, position: position(), to };
     }
     case "replace":
-      return { kind, op: "replace", name, position: position(), sticker: parseInput(map.sticker) };
+      return { kind, op: "replace", name, position: position(), sticker: parseInput(map2.sticker) };
     case "emoji":
-      return { kind, op: "emoji", name, position: position(), emoji: emojiList(map.emoji) ?? [] };
+      return { kind, op: "emoji", name, position: position(), emoji: emojiList(map2.emoji) ?? [] };
     case "keywords":
       return {
         kind,
         op: "keywords",
         name,
         position: position(),
-        keywords: keywordList(map.keywords) ?? []
+        keywords: keywordList(map2.keywords) ?? []
       };
     case "title":
-      return { kind, op: "title", name, title: title(map) };
+      return { kind, op: "title", name, title: title(map2) };
     case "thumbnail":
       return {
         kind,
         op: "thumbnail",
         name,
-        ...map.source !== void 0 && map.source !== null && { source: parseSource(map.source) }
+        ...map2.source !== void 0 && map2.source !== null && { source: parseSource(map2.source) }
       };
     case "delete":
       return { kind, op: "delete", name };
     case "info":
       return { kind, op: "info", name };
     case "send": {
-      const chatId = optionalInteger(map, "chatId");
-      const threadId = optionalInteger(map, "threadId");
-      const replyTo = optionalInteger(map, "replyTo");
+      const chatId2 = optionalInteger(map2, "chatId");
+      const threadId = optionalInteger(map2, "threadId");
+      const replyTo = optionalInteger(map2, "replyTo");
       return {
         kind,
         op: "send",
         name,
         position: position(),
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...replyTo !== void 0 && { replyTo }
       };
@@ -29892,8 +30234,8 @@ function object(value, what) {
   return value;
 }
 __name(object, "object");
-function text3(map, key, max, required) {
-  const entry = map[key];
+function text4(map2, key, max, required) {
+  const entry = map2[key];
   if (entry === void 0 || entry === null) {
     if (required) {
       throw new Error(`${key} is required`);
@@ -29905,13 +30247,13 @@ function text3(map, key, max, required) {
   }
   return entry;
 }
-__name(text3, "text");
-function title(map) {
-  return text3(map, "title", 64, true);
+__name(text4, "text");
+function title(map2) {
+  return text4(map2, "title", 64, true);
 }
 __name(title, "title");
-function optionalInteger(map, key) {
-  const entry = map[key];
+function optionalInteger(map2, key) {
+  const entry = map2[key];
   if (entry === void 0 || entry === null) {
     return void 0;
   }
@@ -29922,36 +30264,36 @@ function optionalInteger(map, key) {
 }
 __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
-  const map = object(value, "source");
-  if (map.path !== void 0) {
-    const path14 = text3(map, "path", MAX_PATH, true);
+  const map2 = object(value, "source");
+  if (map2.path !== void 0) {
+    const path14 = text4(map2, "path", MAX_PATH, true);
     if (!path14.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
     return { path: path14 };
   }
-  const messageId = optionalInteger(map, "messageId");
+  const messageId = optionalInteger(map2, "messageId");
   if (messageId === void 0 || messageId <= 0) {
     throw new Error("source must be {path} or {messageId, chatId?}");
   }
-  const chatId = optionalInteger(map, "chatId");
-  return { messageId, ...chatId !== void 0 && { chatId } };
+  const chatId2 = optionalInteger(map2, "chatId");
+  return { messageId, ...chatId2 !== void 0 && { chatId: chatId2 } };
 }
 __name(parseSource, "parseSource");
 function parseCleanup(value) {
-  const map = object(value, "cleanup");
+  const map2 = object(value, "cleanup");
   const cleanup = {};
-  if (map.trim !== void 0) {
-    if (typeof map.trim !== "boolean") {
+  if (map2.trim !== void 0) {
+    if (typeof map2.trim !== "boolean") {
       throw new Error("cleanup.trim must be true or false");
     }
-    cleanup.trim = map.trim;
+    cleanup.trim = map2.trim;
   }
-  if (map.cutout !== void 0 && map.cutout !== false) {
-    if (map.cutout === true) {
+  if (map2.cutout !== void 0 && map2.cutout !== false) {
+    if (map2.cutout === true) {
       cleanup.cutout = true;
     } else {
-      const cut = object(map.cutout, "cleanup.cutout");
+      const cut = object(map2.cutout, "cleanup.cutout");
       const tolerance = cut.tolerance;
       if (tolerance !== void 0 && (typeof tolerance !== "number" || !Number.isInteger(tolerance) || tolerance < 0 || tolerance > 255)) {
         throw new Error("cleanup.cutout.tolerance must be 0 to 255");
@@ -29959,8 +30301,8 @@ function parseCleanup(value) {
       cleanup.cutout = typeof tolerance === "number" ? { tolerance } : true;
     }
   }
-  if (map.outline !== void 0) {
-    const outline = map.outline;
+  if (map2.outline !== void 0) {
+    const outline = map2.outline;
     if (typeof outline !== "number" || !Number.isInteger(outline) || outline < 0 || outline > 32) {
       throw new Error("cleanup.outline must be 0 to 32 pixels");
     }
@@ -29970,11 +30312,11 @@ function parseCleanup(value) {
 }
 __name(parseCleanup, "parseCleanup");
 function parseInput(value) {
-  const map = object(value, "sticker");
-  const emoji = emojiList(map.emoji);
-  const keywords = keywordList(map.keywords);
+  const map2 = object(value, "sticker");
+  const emoji = emojiList(map2.emoji);
+  const keywords = keywordList(map2.keywords);
   return {
-    source: parseSource(map.source),
+    source: parseSource(map2.source),
     ...emoji !== void 0 && { emoji },
     ...keywords !== void 0 && { keywords }
   };
@@ -29984,13 +30326,13 @@ function emojiList(value) {
   if (value === void 0 || value === null) {
     return void 0;
   }
-  const list = typeof value === "string" ? [value] : value;
-  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_EMOJI || !list.every(
+  const list2 = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(list2) || list2.length < 1 || list2.length > MAX_EMOJI || !list2.every(
     (entry) => typeof entry === "string" && entry.length > 0 && entry.length <= 16 && !/\s/.test(entry)
   )) {
     throw new Error(`emoji must list 1 to ${MAX_EMOJI} emoji`);
   }
-  return list;
+  return list2;
 }
 __name(emojiList, "emojiList");
 function keywordList(value) {
@@ -30191,10 +30533,10 @@ function parseLogsQuery(value) {
       throw new ProtocolError("ids must be an object");
     }
     const ids = q.ids;
-    const chatId = optionalInteger2(ids, "chatId");
+    const chatId2 = optionalInteger2(ids, "chatId");
     const userId = optionalInteger2(ids, "userId");
     out.ids = {
-      ...chatId !== void 0 && { chatId },
+      ...chatId2 !== void 0 && { chatId: chatId2 },
       ...userId !== void 0 && { userId },
       ...typeof ids.session === "string" && ids.session.length <= 200 && { session: ids.session },
       ...typeof ids.requestId === "string" && ids.requestId.length <= 200 && { requestId: ids.requestId }
@@ -30417,6 +30759,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.apps !== void 0 && { apps: message.apps },
         ...message.stickers !== void 0 && { stickers: message.stickers },
         ...message.commandAnswer !== void 0 && { commandAnswer: message.commandAnswer },
+        ...message.ownerRequest !== void 0 && { ownerRequest: message.ownerRequest },
         ...message.runner !== void 0 && { runner: message.runner },
         ...message.attached !== void 0 && { attached: message.attached },
         ...message.challenge !== void 0 && { challenge: message.challenge },
@@ -30445,8 +30788,8 @@ var SwitchboardConnection = class _SwitchboardConnection {
 };
 
 // src/shared/contents.ts
-import { mkdir as mkdir3, open as open2, stat as stat2 } from "node:fs/promises";
-import path5 from "node:path";
+import { mkdir as mkdir4, open as open2, stat as stat2 } from "node:fs/promises";
+import path6 from "node:path";
 var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 async function othersMayRead(file) {
   const info = await stat2(file).catch(() => void 0);
@@ -30454,7 +30797,7 @@ async function othersMayRead(file) {
 }
 __name(othersMayRead, "othersMayRead");
 async function uploadFile(connection, sessionId, file) {
-  if (!path5.isAbsolute(file)) {
+  if (!path6.isAbsolute(file)) {
     throw new Error(`${file}: paths must be absolute`);
   }
   const info = await stat2(file).catch(() => void 0);
@@ -30481,7 +30824,7 @@ async function uploadFile(connection, sessionId, file) {
         type: "upload",
         sessionId,
         data: buffer.subarray(0, bytesRead).toString("base64"),
-        ...upload === void 0 ? { name: path5.basename(file) } : { upload }
+        ...upload === void 0 ? { name: path6.basename(file) } : { upload }
       });
       if (reply.transfer === void 0) {
         throw new Error("the switchboard did not take the upload");
@@ -30496,7 +30839,7 @@ async function uploadFile(connection, sessionId, file) {
 }
 __name(uploadFile, "uploadFile");
 async function fetchDownload(connection, sessionId, transfer, dir, name) {
-  const destination = path5.join(dir, path5.basename(name));
+  const destination = path6.join(dir, path6.basename(name));
   const handle = await open2(destination, "wx");
   let offset = 0;
   try {
@@ -30532,7 +30875,7 @@ async function sessionFiles(json) {
     throw new Error(`files must list 1 to ${MAX_SESSION_FILES} paths`);
   }
   for (const file of parsed) {
-    if (!path5.isAbsolute(file)) {
+    if (!path6.isAbsolute(file)) {
       throw new Error(`${file}: paths must be absolute`);
     }
     const info = await stat2(file).catch(() => void 0);
@@ -30559,7 +30902,7 @@ async function sessionFiles(json) {
 __name(sessionFiles, "sessionFiles");
 async function ignoreInGit(inbox) {
   try {
-    const handle = await open2(path5.join(inbox, ".gitignore"), "wx", 384);
+    const handle = await open2(path6.join(inbox, ".gitignore"), "wx", 384);
     try {
       await handle.writeFile("# Files other sessions handed to this one (teleclaude).\n*\n");
     } finally {
@@ -30573,16 +30916,16 @@ async function ignoreInGit(inbox) {
 }
 __name(ignoreInGit, "ignoreInGit");
 async function fetchHandOff(connection, sessionId, handOff, inbox) {
-  const dir = path5.join(inbox, handOff.id);
-  await mkdir3(dir, { recursive: true, mode: 448 });
+  const dir = path6.join(inbox, handOff.id);
+  await mkdir4(dir, { recursive: true, mode: 448 });
   await ignoreInGit(inbox);
   const files = [];
   for (const [index, file] of handOff.files.entries()) {
-    const name = path5.basename(file.name);
+    const name = path6.basename(file.name);
     if (name === "" || name.startsWith(".")) {
       throw new Error(`the hand-off names a file ${JSON.stringify(file.name)}, which is not safe`);
     }
-    const destination = path5.join(dir, name);
+    const destination = path6.join(dir, name);
     const handle = await open2(destination, "wx", 384);
     let offset = 0;
     try {
@@ -30616,7 +30959,7 @@ async function fetchHandOff(connection, sessionId, handOff, inbox) {
 }
 __name(fetchHandOff, "fetchHandOff");
 async function checkDownloadDir(dir) {
-  if (!path5.isAbsolute(dir)) {
+  if (!path6.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
   const info = await stat2(dir).catch(() => void 0);
@@ -30628,16 +30971,16 @@ __name(checkDownloadDir, "checkDownloadDir");
 
 // src/shared/doctor.ts
 import { constants as constants2 } from "node:fs";
-import { access as access2, lstat as lstat2, readdir, readFile as readFile4, stat as stat3 } from "node:fs/promises";
-import path8 from "node:path";
+import { access as access2, lstat as lstat3, readdir, readFile as readFile4, stat as stat3 } from "node:fs/promises";
+import path9 from "node:path";
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 var SCOPE_PREFIX = "teleclaude-switchboard-";
-function escapeUnitName(text4) {
+function escapeUnitName(text5) {
   let out = "";
-  const bytes2 = Buffer.from(text4, "utf8");
+  const bytes2 = Buffer.from(text5, "utf8");
   for (let i = 0; i < bytes2.length; i++) {
     const byte = bytes2[i];
     const char = String.fromCharCode(byte);
@@ -30669,26 +31012,26 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path6.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path7.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path7 from "node:path";
+import path8 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path7.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path8.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath(import.meta.url)) {
-  let dir = path7.dirname(fromFile);
+  let dir = path8.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path7.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path8.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path7.dirname(dir);
+    dir = path8.dirname(dir);
   }
   return void 0;
 }
@@ -30703,7 +31046,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release2 = readFileSync2(path7.join(root, "RELEASE"), "utf8");
+    const release2 = readFileSync2(path8.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release2);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -30734,9 +31077,9 @@ function compareVersions(a, b) {
   return comparePrerelease(left.pre, right.pre);
 }
 __name(compareVersions, "compareVersions");
-function parseVersion(text4) {
+function parseVersion(text5) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    text4.trim()
+    text5.trim()
   );
   if (match === null) {
     return void 0;
@@ -30964,11 +31307,11 @@ function checkNode(version) {
 }
 __name(checkNode, "checkNode");
 async function checkBuild(root, build) {
-  const dist = path8.join(root, "dist");
+  const dist = path9.join(root, "dist");
   const missing = [];
   let oldest = Number.POSITIVE_INFINITY;
   for (const bundle of BUNDLES) {
-    const info = await stat3(path8.join(dist, bundle)).catch(() => void 0);
+    const info = await stat3(path9.join(dist, bundle)).catch(() => void 0);
     if (info === void 0) {
       missing.push(bundle);
     } else {
@@ -30984,7 +31327,7 @@ async function checkBuild(root, build) {
     };
   }
   if (build.source === void 0) {
-    const newer = await newestMtime(path8.join(root, "src"));
+    const newer = await newestMtime(path9.join(root, "src"));
     if (newer > oldest) {
       return {
         name: "build",
@@ -31002,7 +31345,7 @@ async function newestMtime(dir) {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.isFile() && entry.name.endsWith(".ts")) {
-      const info = await stat3(path8.join(entry.parentPath, entry.name)).catch(() => void 0);
+      const info = await stat3(path9.join(entry.parentPath, entry.name)).catch(() => void 0);
       newest = Math.max(newest, info?.mtimeMs ?? 0);
     }
   }
@@ -31010,7 +31353,7 @@ async function newestMtime(dir) {
 }
 __name(newestMtime, "newestMtime");
 async function checkPrivateDir(name, dir, uid) {
-  const info = await lstat2(dir).catch(() => void 0);
+  const info = await lstat3(dir).catch(() => void 0);
   if (info === void 0) {
     return { name, status: "pass", detail: `${dir} does not exist yet (created on first use)` };
   }
@@ -31061,8 +31404,8 @@ async function checkTelemetryDir(dir, uid) {
 __name(checkTelemetryDir, "checkTelemetryDir");
 async function checkStartupLog(file, now) {
   const name = "plugin start";
-  const text4 = await readFile4(file, "utf8").catch(() => void 0);
-  if (text4 === void 0) {
+  const text5 = await readFile4(file, "utf8").catch(() => void 0);
+  if (text5 === void 0) {
     return {
       name,
       status: "warn",
@@ -31070,7 +31413,7 @@ async function checkStartupLog(file, now) {
       hint: "start Claude Code with the plugin installed; if it is, the plugin's code never ran: see docs/troubleshooting.md"
     };
   }
-  const starts = text4.split("\n").filter((line) => line.trim() !== "").map((line) => {
+  const starts = text5.split("\n").filter((line) => line.trim() !== "").map((line) => {
     try {
       return JSON.parse(line);
     } catch {
@@ -31243,7 +31586,7 @@ async function checkShare(bot, deps) {
     return [];
   }
   const name = "share";
-  const dir = path8.dirname(share.socket);
+  const dir = path9.dirname(share.socket);
   const fix = `teleclaude share ${bot.name}`;
   const gid = await (deps.share?.groupId ?? groupId)(share.group);
   if (gid === void 0) {
@@ -31328,7 +31671,7 @@ async function checkRemote(bot, deps) {
     () => false
   ));
   if (!await canConnect(socket)) {
-    const exists = await lstat2(socket).catch(() => void 0) !== void 0;
+    const exists = await lstat3(socket).catch(() => void 0) !== void 0;
     return [
       {
         name,
@@ -31465,8 +31808,8 @@ async function checkTranscription(bot, deps) {
   }
 }
 __name(checkTranscription, "checkTranscription");
-function redact(text4) {
-  return text4.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
+function redact(text5) {
+  return text5.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
 }
 __name(redact, "redact");
 function shortAge(ms) {
@@ -31583,59 +31926,15 @@ function historyRange(options2, now = Date.now()) {
 }
 __name(historyRange, "historyRange");
 
-// src/shared/paths.ts
-import { createHash as createHash2 } from "node:crypto";
-import { chmod as chmod2, lstat as lstat3, mkdir as mkdir4 } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path9 from "node:path";
-var MAX_SOCKET_PATH = 100;
-function runtimeDir(env = process.env) {
-  if (env.XDG_RUNTIME_DIR) {
-    return path9.join(env.XDG_RUNTIME_DIR, "teleclaude");
-  }
-  const uid = process.getuid?.() ?? "user";
-  return path9.join(tmpdir(), `teleclaude-${uid}`);
-}
-__name(runtimeDir, "runtimeDir");
-function botPaths(bot, dir = runtimeDir()) {
-  let socket = path9.join(dir, `${bot}.sock`);
-  if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
-    const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path9.join(dir, `${digest}.sock`);
-  }
-  return {
-    socket,
-    lock: path9.join(dir, `${bot}.lock`),
-    log: path9.join(dir, `${bot}.log`)
-  };
-}
-__name(botPaths, "botPaths");
-async function ensureRuntimeDir(dir = runtimeDir()) {
-  await mkdir4(dir, { recursive: true, mode: 448 });
-  const info = await lstat3(dir);
-  if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw new Error(`${dir} is not a directory`);
-  }
-  const uid = process.getuid?.();
-  if (uid !== void 0 && info.uid !== uid) {
-    throw new Error(`${dir} belongs to another user`);
-  }
-  if ((info.mode & 63) !== 0) {
-    await chmod2(dir, 448);
-  }
-  return dir;
-}
-__name(ensureRuntimeDir, "ensureRuntimeDir");
-
 // src/shared/project.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 var FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-function parseProjectFile(text4, where, baseDir) {
-  if (Buffer.byteLength(text4) > MAX_PROJECT_FILE_BYTES) {
+function parseProjectFile(text5, where, baseDir) {
+  if (Buffer.byteLength(text5) > MAX_PROJECT_FILE_BYTES) {
     throw new ConfigError(`${where} is larger than 64 KiB`);
   }
-  let body = text4.replace(/^﻿/, "");
+  let body = text5.replace(/^﻿/, "");
   let commands = /* @__PURE__ */ new Map();
   let warnings = [];
   const match = FRONTMATTER.exec(body);
@@ -31652,10 +31951,10 @@ function parseProjectFile(text4, where, baseDir) {
       if (typeof front !== "object" || Array.isArray(front)) {
         throw new ConfigError(`${where}: the frontmatter must be a map`);
       }
-      const map = front;
+      const map2 = front;
       ({ value: commands, warnings } = collectUnknownKeys(() => {
-        checkUnknownKeys(map, ["commands"], `${where} frontmatter`, (m) => new ConfigError(m));
-        return parseCommandEntries(map.commands, `${where} commands`, { baseDir });
+        checkUnknownKeys(map2, ["commands"], `${where} frontmatter`, (m) => new ConfigError(m));
+        return parseCommandEntries(map2.commands, `${where} commands`, { baseDir });
       }));
     }
     body = body.slice(match[0].length);
@@ -31732,8 +32031,8 @@ async function restartSwitchboard(target, deps) {
 }
 __name(restartSwitchboard, "restartSwitchboard");
 async function lockPid(file) {
-  const text4 = await readFile5(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text4.trim(), 10);
+  const text5 = await readFile5(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text5.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(lockPid, "lockPid");
@@ -31961,8 +32260,8 @@ async function delegateSettings(projectDir, botName, projectFile) {
   };
 }
 __name(delegateSettings, "delegateSettings");
-function cleanInstructions(text4) {
-  return text4.replace(/<!--[\s\S]*?-->/g, "").trim();
+function cleanInstructions(text5) {
+  return text5.replace(/<!--[\s\S]*?-->/g, "").trim();
 }
 __name(cleanInstructions, "cleanInstructions");
 function namedBot(config, name) {
@@ -32155,8 +32454,8 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text4 = await readFile6(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text4.trim(), 10);
+  const text5 = await readFile6(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text5.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
 __name(readPid, "readPid");
@@ -32571,8 +32870,8 @@ async function folderSize(dir) {
   return total;
 }
 __name(folderSize, "folderSize");
-function lastLines(text4) {
-  return text4.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
+function lastLines(text5) {
+  return text5.trim().split("\n").slice(-3).join(" / ").slice(0, 500);
 }
 __name(lastLines, "lastLines");
 
@@ -32890,6 +33189,17 @@ function parseCommandLine() {
 }
 __name(parseCommandLine, "parseCommandLine");
 var { values, positionals } = parseCommandLine();
+function sandboxCreator(value) {
+  if (value === void 0 || value.trim() === "") {
+    return {};
+  }
+  const creator = Number(value.trim());
+  if (!Number.isSafeInteger(creator) || creator <= 0) {
+    throw new Error("TELECLAUDE_CREATOR must be the creator's Telegram user id");
+  }
+  return { creator };
+}
+__name(sandboxCreator, "sandboxCreator");
 function keepUntil(value) {
   if (value === void 0) {
     throw new Error("--for is required: a duration such as 30d, forever, or default");
@@ -32902,8 +33212,8 @@ function keepUntil(value) {
 __name(keepUntil, "keepUntil");
 function withFactsText(sessions) {
   return sessions.map((session) => {
-    const text4 = session.facts === void 0 ? "" : factsSummary(session.facts);
-    return text4 === "" ? session : { ...session, factsText: text4 };
+    const text5 = session.facts === void 0 ? "" : factsSummary(session.facts);
+    return text5 === "" ? session : { ...session, factsText: text5 };
   });
 }
 __name(withFactsText, "withFactsText");
@@ -33072,7 +33382,9 @@ async function request(verb, sessionId) {
         ...values.leads !== void 0 && values.leads !== "" && { leads: parseRoleList(values.leads) },
         ...values.model !== void 0 && values.model !== "" && { model: values.model },
         // What this build's plugin does with the switchboard's events (it receives hand-offs).
-        features: [...SESSION_FEATURES]
+        features: [...SESSION_FEATURES],
+        // A sandbox session's creator, as its runner named it (docs/design/sandboxes.md).
+        ...sandboxCreator(process.env.TELECLAUDE_CREATOR)
       };
     case "session-model":
       if (values.model === void 0 || values.model === "") {
@@ -33210,12 +33522,12 @@ async function request(verb, sessionId) {
         ...values.scope !== void 0 && { scope: values.scope }
       };
     case "all-watch": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "all-watch",
         sessionId,
         action: values.action ?? "list",
-        ...chatId !== void 0 && { chatId }
+        ...chatId2 !== void 0 && { chatId: chatId2 }
       };
     }
     case "inline":
@@ -33256,7 +33568,7 @@ async function request(verb, sessionId) {
     }
     case "history":
     case "history-count": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const range = historyRange({
         afterInstruction: values["after-instruction"],
@@ -33272,7 +33584,7 @@ async function request(verb, sessionId) {
         type: verb,
         sessionId,
         range,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...values.unread === true && { unread: true },
         ...values.kept === true && { kept: true },
@@ -33281,7 +33593,7 @@ async function request(verb, sessionId) {
       };
     }
     case "keep": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const ephemeralId = integer("ephemeral", values.ephemeral);
       const rangeOptions = {
@@ -33308,7 +33620,7 @@ async function request(verb, sessionId) {
         // An ephemeral message is found by its id alone, anywhere in the chat.
         range: ephemeralId !== void 0 ? { kind: "ids" } : historyRange(rangeOptions),
         ...ephemeralId !== void 0 && { ephemeralId },
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         until: keepUntil(values.for)
       };
@@ -33318,7 +33630,7 @@ async function request(verb, sessionId) {
       if (!PINS_ACTIONS.includes(action)) {
         throw new Error(`--action must be one of ${PINS_ACTIONS.join(", ")}`);
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const limit = integer("limit", values.limit);
       const messageIds = values.ids === void 0 || values.ids === "" ? void 0 : values.ids.split(",").map((part) => {
         const id = integer("ids", part.trim());
@@ -33332,7 +33644,7 @@ async function request(verb, sessionId) {
         type: "pins",
         sessionId,
         action,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...messageIds !== void 0 && { messageIds },
         ...before !== void 0 && { before },
         ...limit !== void 0 && { limit }
@@ -33346,13 +33658,13 @@ async function request(verb, sessionId) {
       if (!values.dir) {
         throw new Error("--dir is required: the directory to write the file to");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "download",
         sessionId,
         messageId,
         dir: values.dir,
-        ...chatId !== void 0 && { chatId }
+        ...chatId2 !== void 0 && { chatId: chatId2 }
       };
     }
     case "transcribe": {
@@ -33360,12 +33672,12 @@ async function request(verb, sessionId) {
       if (messageId === void 0) {
         throw new Error("--message is required");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "transcribe",
         sessionId,
         messageId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...values.retry === true && { retry: true }
       };
     }
@@ -33376,13 +33688,13 @@ async function request(verb, sessionId) {
       } catch {
         throw new Error("send-media reads a JSON object on stdin");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       return {
         ...body,
         type: "send-media",
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...ephemeralOptions(),
         ...replyOptions(false)
@@ -33425,11 +33737,11 @@ async function request(verb, sessionId) {
       return { type: "contacts", sessionId, kind, limit: limit ?? 50 };
     }
     case "logs": {
-      const text4 = (await readStdin()).trim();
+      const text5 = (await readStdin()).trim();
       let raw = {};
-      if (text4 !== "") {
+      if (text5 !== "") {
         try {
-          raw = JSON.parse(text4);
+          raw = JSON.parse(text5);
         } catch {
           throw new Error("the logs query on stdin must be JSON");
         }
@@ -33443,19 +33755,19 @@ async function request(verb, sessionId) {
       return { type: "logs", sessionId, query: parseLogsQuery(raw) };
     }
     case "topics": {
-      const chatId = integer("chat", values.chat);
-      return { type: "topics", sessionId, ...chatId !== void 0 && { chatId } };
+      const chatId2 = integer("chat", values.chat);
+      return { type: "topics", sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
     }
     case "info": {
-      const chatId = integer("chat", values.chat);
-      return { type: "info", sessionId, ...chatId !== void 0 && { chatId } };
+      const chatId2 = integer("chat", values.chat);
+      return { type: "info", sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };
     }
     case "react": {
       const messageId = integer("message", values.message);
       if (messageId === void 0) {
         throw new Error("--message is required");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const custom = values["custom-emoji"];
       if (custom !== void 0 && custom !== "" && !CUSTOM_EMOJI_ID.test(custom)) {
         throw new Error("--custom-emoji must be a custom emoji id (digits)");
@@ -33467,13 +33779,13 @@ async function request(verb, sessionId) {
         type: "react",
         sessionId,
         messageId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...values.emoji !== void 0 && values.emoji !== "" && { emoji: values.emoji },
         ...values["custom-emoji"] !== void 0 && values["custom-emoji"] !== "" && { customEmojiId: values["custom-emoji"] }
       };
     }
     case "chat-action": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const stop = values.stop === true;
       const action = values.action;
@@ -33491,7 +33803,7 @@ async function request(verb, sessionId) {
       return {
         type: "chat-action",
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...stop || !isChatAction(action) ? { stop: true } : { action },
         ...seconds !== void 0 && !stop && { durationMs: seconds * 1e3 }
@@ -33499,24 +33811,24 @@ async function request(verb, sessionId) {
     }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const messageId = integer("message", values.message);
       return {
         type: verb,
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...messageId !== void 0 && { messageId }
       };
     }
     case "send": {
-      const text4 = await readStdin();
-      const chatId = integer("chat", values.chat);
+      const text5 = await readStdin();
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       return {
         type: "send",
         sessionId,
-        text: text4,
-        ...chatId !== void 0 && { chatId },
+        text: text5,
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...values["notify-reactions"] === true && { notifyReactions: true },
         ...ephemeralOptions(),
@@ -33529,17 +33841,17 @@ async function request(verb, sessionId) {
       };
     }
     case "session-send": {
-      const text4 = await readStdin();
+      const text5 = await readStdin();
       const replyTo = values["reply-to"];
       let to;
       if (values.targets !== void 0) {
-        let list;
+        let list2;
         try {
-          list = JSON.parse(values.targets);
+          list2 = JSON.parse(values.targets);
         } catch {
           throw new Error("--targets must be a JSON array of session names or identities");
         }
-        to = parseSendTarget(list);
+        to = parseSendTarget(list2);
       } else if (values.target !== void 0 && values.target.trim() !== "") {
         to = parseSendTarget(values.target);
       } else if (replyTo === void 0) {
@@ -33553,7 +33865,7 @@ async function request(verb, sessionId) {
         type: "session-send",
         sessionId,
         ...to !== void 0 && { to },
-        text: text4,
+        text: text5,
         ...values.hold === false && { hold: false },
         ...replyTo !== void 0 && { replyTo },
         ...files !== void 0 && { files: files.map((file) => ({ path: file })) },
@@ -33608,7 +33920,7 @@ async function request(verb, sessionId) {
       return { type: "handoff", sessionId, from: values["from-session"], to: values.target };
     }
     case "welcome-post": {
-      const text4 = await readStdin();
+      const text5 = await readStdin();
       const welcomeId = integer("welcome", values.welcome);
       if (welcomeId === void 0) {
         throw new Error("--welcome is required: the welcome request's id");
@@ -33620,7 +33932,7 @@ async function request(verb, sessionId) {
         type: "welcome-post",
         sessionId,
         welcomeId,
-        text: text4,
+        text: text5,
         by: values.by,
         ...values.photo !== void 0 && { photo: values.photo }
       };
@@ -33714,22 +34026,22 @@ async function request(verb, sessionId) {
       if (body === null || typeof body !== "object" || Array.isArray(body)) {
         throw new Error("edit reads a JSON object on stdin");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         ...body,
         type: "edit",
         sessionId,
-        ...chatId !== void 0 && { chatId }
+        ...chatId2 !== void 0 && { chatId: chatId2 }
       };
     }
     case "delete-own": {
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const ephemeralId = integer("ephemeral", values.ephemeral);
       const ids = values.ids === void 0 ? void 0 : values.ids.split(",").map((id) => integer("ids", id.trim()));
       return {
         type: "delete-own",
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...ids !== void 0 && { messageIds: ids },
         ...ephemeralId !== void 0 && { ephemeralId }
       };
@@ -33739,7 +34051,7 @@ async function request(verb, sessionId) {
         throw new Error("--ids is required: the message ids to forward, such as 42,43");
       }
       const fromChatId = integer("from-chat", values["from-chat"]);
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       const messageIds = values.ids.split(",").map((id) => integer("ids", id.trim()));
       return {
@@ -33747,7 +34059,7 @@ async function request(verb, sessionId) {
         sessionId,
         messageIds,
         ...fromChatId !== void 0 && { fromChatId },
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId },
         ...values.copy === true && { copy: true },
         ...values.protect === true && { protect: true },
@@ -33755,19 +34067,19 @@ async function request(verb, sessionId) {
       };
     }
     case "draft": {
-      const text4 = await readStdin();
+      const text5 = await readStdin();
       const draftId = integer("draft-id", values["draft-id"]);
       if (draftId === void 0) {
         throw new Error("--draft-id is required: a positive number naming the draft");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       const threadId = integer("thread", values.thread);
       return {
         type: "draft",
         sessionId,
         draftId,
-        text: text4,
-        ...chatId !== void 0 && { chatId },
+        text: text5,
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         ...threadId !== void 0 && { threadId }
       };
     }
@@ -33780,11 +34092,11 @@ async function request(verb, sessionId) {
           'admin reads the action as JSON on stdin, such as {"kind":"pin","messageId":42}'
         );
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "admin",
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         action: parseAdminAction(action)
       };
     }
@@ -33797,14 +34109,21 @@ async function request(verb, sessionId) {
           'widget reads the action as JSON on stdin, such as {"kind":"create","layoutPath":"/tmp/w.html"}'
         );
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "widget",
         sessionId,
-        ...chatId !== void 0 && { chatId },
+        ...chatId2 !== void 0 && { chatId: chatId2 },
         action: parseWidgetAction(action),
         ...replyOptions(false)
       };
+    }
+    case "owner-request": {
+      const text5 = (await readStdin()).trim();
+      if (text5 === "") {
+        throw new Error("owner-request reads what to ask the owner on stdin");
+      }
+      return { type: "owner-request", sessionId, text: text5 };
     }
     case "permission": {
       let action;
@@ -33822,12 +34141,12 @@ async function request(verb, sessionId) {
       if (messageId === void 0) {
         throw new Error("--message is required: the bot's message with the buttons");
       }
-      const chatId = integer("chat", values.chat);
+      const chatId2 = integer("chat", values.chat);
       return {
         type: "button-presses",
         sessionId,
         messageId,
-        ...chatId !== void 0 && { chatId }
+        ...chatId2 !== void 0 && { chatId: chatId2 }
       };
     }
     default:
