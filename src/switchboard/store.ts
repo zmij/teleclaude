@@ -44,6 +44,7 @@ import { GUARD_SCHEMA, GuardStore } from "./guard-store.js";
 import { handoffPath, writeHandoff } from "./handoff.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import { POLL_SCHEMA, PollStore } from "./poll-store.js";
+import { PRIVATE_CHATS_BACKFILL, PRIVATE_CHATS_SCHEMA, PrivateChatStore } from "./private-chats.js";
 import {
   type Access,
   isEphemeral,
@@ -111,7 +112,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 57;
+const SCHEMA_VERSION = 58;
 
 /**
  * Schema 39's GitHub sign-ins, for upgrading older stores in order: the GitHub
@@ -745,6 +746,8 @@ export class MessageStore {
   readonly budgetAlerts: BudgetAlertStore;
   /** Code commands' open dialogs (docs/design/dialogs.md). */
   readonly dialogs: DialogStore;
+  /** The people who opened their private chat with the bot (sandboxes' creators). */
+  readonly privateChats: PrivateChatStore;
   readonly #insert;
   readonly #insertMedia;
   readonly #forwardedInChat;
@@ -771,6 +774,7 @@ export class MessageStore {
     this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
     this.dialogs = new DialogStore(db);
+    this.privateChats = new PrivateChatStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -860,6 +864,12 @@ export class MessageStore {
         UPDATE messages SET sent_by = 'switchboard' WHERE sent_by = 'sidecar';
         UPDATE message_edits SET by = 'switchboard' WHERE by = 'sidecar';
       `);
+    }
+    if (version < 58) {
+      // 57 → 58: who opened their private chat with the bot (private-chats.ts), from the
+      // messages kept so far.
+      db.exec(PRIVATE_CHATS_SCHEMA);
+      db.exec(PRIVATE_CHATS_BACKFILL);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
