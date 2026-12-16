@@ -3068,12 +3068,14 @@ lines.on("line", async (line) => {
     await call("send", { text: what + ": name?" + (inv.args ? " " + inv.args : ""), forceReply: { placeholder: "a name" } });
   } else if (inv.kind === "message") {
     const c = inv.conversation;
-    await call("send", { text: "got " + inv.text + " step " + c.state.step + " prompt " + (c.prompt !== undefined) + tagOf(c) + (inv.edited ? " (edited)" : "") });
+    // The conversation changes before the answer goes out: a test sends its next message as soon
+    // as it sees the answer.
     if (inv.text === "done") {
       await call("conversation", { op: "end" });
     } else {
       await call("conversation", { op: "set", state: { ...c.state, step: c.state.step + 1 } });
     }
+    await call("send", { text: "got " + inv.text + " step " + c.state.step + " prompt " + (c.prompt !== undefined) + tagOf(c) + (inv.edited ? " (edited)" : "") });
   } else if (inv.kind === "conversation-end") {
     const again = await call("conversation", { op: "start" });
     await call("send", { text: inv.command + tagOf(inv.conversation).replace(" in ", " ") + " ended " + inv.conversation.reason + " (" + again.error + ")" });
