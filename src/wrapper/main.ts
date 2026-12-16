@@ -64,6 +64,7 @@ import {
   custodianRunning,
   keyWarning,
   OVERRIDING_KEYS,
+  planProblem,
   plansFor,
 } from "./custody.js";
 import { githubApp } from "./github-app.js";
@@ -95,6 +96,8 @@ import {
 } from "./spawns.js";
 import {
   type ClaudeProcess,
+  PLAN_ENV,
+  Relaunch,
   type SpawnRequest,
   type SupervisorDeps,
   supervise,
@@ -614,7 +617,15 @@ async function runWrapper(run: RunArgs): Promise<number> {
     onSpawn: takeSpawn,
     ...(custodian !== undefined && {
       credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
+      planProblem: (plan: string) => planProblem(plan, (request) => custodian.ask(request)),
     }),
+    // A plan ran out and the owner switched one session off it: the others on it follow.
+    ranOut: (origin, from, to) =>
+      [...sessions]
+        .filter(
+          ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true,
+        )
+        .map(([session]) => session),
     spawnDefault: effective.spawn.lifetime,
     ...((codexEnvironment !== undefined || effective.capabilities !== undefined) && {
       env: {
@@ -781,6 +792,10 @@ interface SessionCommon {
   onSpawn(from: string): SpawnHandler;
   /** A custody plan's credentials for claude's environment, from the custodian. */
   credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
+  /** Why a custody plan can't be switched to now, from the custodian. */
+  planProblem?: (plan: string) => Promise<string | undefined>;
+  /** The session `origin` switched off plan `from`, which ran out: the names of those that follow. */
+  ranOut(origin: string, from: string, to: string): string[];
   /** A spawn's lifetime when it names none (`spawn.default`), told to the sidecar. */
   spawnDefault: SpawnLifetime;
   /** More of claude's environment: Codex's. */
@@ -810,6 +825,8 @@ interface SessionSpec {
 interface RunningSession {
   /** Its custody plans, which the sessions it spawns inherit. */
   plans?: string[];
+  /** Follows another session's switch off a plan that ran out (see Conversation.followSwitch). */
+  followSwitch?: (from: string, to: string) => boolean;
   link: SidecarLink;
   conversation: Conversation;
   /** Resolves once it stopped and what its last turn left went out. */
@@ -842,9 +859,15 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       harness: true,
     },
   );
-  // claude's environment, which its bridges read the budget with.
+  // The custody plan it runs on: the owner's choice (kept in its state) while in its list.
+  const credentials = common.credentials;
+  const onPlans = spec.plans !== undefined && spec.plans.length > 0 && credentials !== undefined;
+  let plan = currentPlan(spec.plans, spec.saved.plan);
+  const relaunch = new Relaunch();
+  // claude's environment, which its bridges read the budget with. On a plan there is none to
+  // read: `/usage` would read the account-wide login's, so the pause trusts the turns' readings.
   const readBudget = budgetReader(
-    { ...process.env, ...common.env },
+    { ...process.env, ...common.env, ...(onPlans && plan !== undefined && { [PLAN_ENV]: plan }) },
     (common.target.bot.facts ?? DEFAULT_FACTS).budgetEveryMs,
     log,
   );
@@ -862,6 +885,24 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       processes: claudeProcesses(),
       plugins: pluginCli(common.claude, spec.cwd, common.env),
       ...(readBudget !== undefined && { readBudget }),
+      ...(onPlans &&
+        spec.plans !== undefined &&
+        plan !== undefined && {
+          plans: {
+            list: () => spec.plans ?? [],
+            chosen: () => plan ?? "",
+            choose: (next: string) => {
+              if (next !== plan) {
+                plan = next;
+                void state.update({ plan: next });
+              }
+            },
+            problem: (next: string) =>
+              common.planProblem?.(next) ?? Promise.resolve("the custodian isn't in use"),
+            relaunch: () => relaunch.request(),
+            ranOut: (from: string, to: string) => common.ranOut(spec.name, from, to),
+          },
+        }),
     },
     {
       progress: common.progress,
@@ -907,11 +948,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     conversation: talk,
     done: Promise.resolve(),
     ...(spec.plans !== undefined && { plans: spec.plans }),
+    ...(onPlans && { followSwitch: (from: string, to: string) => talk.followSwitch(from, to) }),
   };
-  // The plan it runs on (switching among its plans comes later).
-  const plan = currentPlan(spec.plans);
-  const credentials = common.credentials;
-  if (plan !== undefined && credentials !== undefined) {
+  if (onPlans) {
     log(`on custody plan ${plan}`);
   }
   // A key in the wrapper's environment would win over the plan's token: told once per condition.
@@ -948,8 +987,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
           ...(common.env !== undefined && { env: common.env }),
-          ...(plan !== undefined &&
-            credentials !== undefined && { credentials: () => credentials(plan) }),
+          ...(onPlans && {
+            // Asked at each launch: the plan chosen by then, its token as it is now.
+            credentials: async () => {
+              const launchPlan = plan ?? "";
+              return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+            },
+            relaunch,
+          }),
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),

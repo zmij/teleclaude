@@ -13,6 +13,7 @@ import { clockText } from "../shared/clock.js";
 import type { WrapperProgress } from "../shared/config.js";
 import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
+import { nextPlan, planButtons, planText } from "./custody.js";
 import {
   addMarketplace,
   HARNESS_USAGE,
@@ -110,6 +111,31 @@ export interface ConversionDeps {
    * pause before the reset (the login moved to another subscription, say).
    */
   readBudget?(): Promise<BudgetFact | undefined>;
+  /** The session's custody plans, when it runs on them (docs/design/credential-custody.md). */
+  plans?: PlanControl;
+}
+
+/**
+ * A session's custody plans as the conversation switches among them: the owner's `/plans`, and
+ * the switch a usage-limit pause offers. A switch restarts claude (`--resume`d, on the other
+ * plan's credentials) at a turn boundary.
+ */
+export interface PlanControl {
+  /** The session's plans, in order: only these may be picked. */
+  list(): readonly string[];
+  /** The plan its next launch runs on. */
+  chosen(): string;
+  /** Picks the plan its next launch runs on (kept in the session's state). */
+  choose(plan: string): void;
+  /** Why a plan can't be used now (the custodian's word), or undefined when it can. */
+  problem(plan: string): Promise<string | undefined>;
+  /** Starts claude again now, on the chosen plan: the conversation calls it between turns. */
+  relaunch(): void;
+  /**
+   * The owner switched this session off a plan that ran out: the wrapper's other sessions on
+   * it follow, those that have `to` in their list. Their names.
+   */
+  ranOut?(from: string, to: string): string[];
 }
 
 /**
@@ -355,6 +381,8 @@ export const LIMIT_CHECK_MS = 60_000;
 interface Pause {
   n: number;
   until: number | undefined;
+  /** The plan that ran out, when the session runs on custody plans. */
+  plan?: string | undefined;
   /** When it started: only a reading taken after it may end it. */
   startedAt: number;
   /** Whether a usage reading may end it before the reset. */
@@ -373,9 +401,15 @@ export function usageAvailable(fact: BudgetFact): boolean {
   return !fact.limited && fact.windows.length > 0;
 }
 
-/** The buttons under the "paused until" notice of a usage limit. */
-export function pauseButtons(pause: number): AskButton[][] {
+/**
+ * The buttons under the "paused until" notice of a usage limit; with `next`, the custody plan
+ * to switch to first.
+ */
+export function pauseButtons(pause: number, next?: string): AskButton[][] {
   return [
+    ...(next === undefined
+      ? []
+      : [[{ text: `🔀 Switch to ${next}`, label: `limit:${pause}:plan:${next}` }]]),
     [
       { text: "▶️ Resume now", label: `limit:${pause}:resume` },
       { text: "✖ Cancel", label: `limit:${pause}:cancel` },
@@ -386,6 +420,10 @@ export function pauseButtons(pause: number): AskButton[][] {
 /** What claude is told when a usage limit lifts (or the owner resumes): go on. */
 export const LIMIT_CONTINUE_PROMPT =
   "The usage limit that stopped your last turn has lifted. Continue where you left off.";
+
+/** What claude is told when the owner moved the session to another plan past a usage limit. */
+export const PLAN_CONTINUE_PROMPT =
+  "A usage limit stopped your last turn; the session has moved to another plan since. Continue where you left off.";
 const API_ERROR_HINTS: Record<string, string> = {
   authentication_failed: "Claude's login failed: log in again on this machine (claude /login).",
   oauth_org_not_allowed: "this organisation isn't allowed for the login on this machine.",
@@ -805,6 +843,12 @@ export class Conversation {
   #commandsRequest: string | undefined;
   /** The menu last reported, as JSON. */
   #reportedMenu: string | undefined;
+  /** The custody plan the running claude was started on. */
+  #onPlan: string | undefined;
+  /** A switch to another plan the owner asked for: claude starts again on it between turns. */
+  #switching: string | undefined;
+  /** claude was asked to start again for the switch; nothing goes in meanwhile. */
+  #relaunching = false;
 
   constructor(
     deps: ConversionDeps,
@@ -935,12 +979,27 @@ export class Conversation {
    * wrote the connect command: that turn is the wrapper's own and stays out
    * of Telegram.
    */
-  attach(write: (line: string) => void, options: { connecting: boolean; pid?: number }): void {
+  attach(
+    write: (line: string) => void,
+    options: { connecting: boolean; pid?: number; plan?: string },
+  ): void {
     this.#write = write;
     this.#pid = options.pid;
     // Before anything else, as the Agent SDK does: the new process's commands.
     this.#commandsRequest = undefined;
     this.#askCommands();
+    this.#relaunching = false;
+    this.#onPlan = options.plan;
+    if (this.#switching !== undefined && this.#switching === options.plan) {
+      // Started on the plan switched to: what the old plan's limit said is over.
+      const plan = this.#switching;
+      this.#switching = undefined;
+      this.#usageLimit = undefined;
+      this.#deps.log(`on custody plan ${plan} now`);
+      this.#enqueue(async () => {
+        await this.#deps.out.send(`🔀 On plan ${plan} now.`, { silent: true });
+      });
+    }
     if (options.connecting) {
       this.#submitted = true;
       this.#muteNext = true;
@@ -977,6 +1036,8 @@ export class Conversation {
     this.#submitted = false;
     this.#muteNext = false;
     this.#pid = undefined;
+    this.#onPlan = undefined;
+    this.#relaunching = false;
     this.#continueAfterStop = false;
     // What ran went with claude.
     this.#stall?.reset();
@@ -1122,6 +1183,22 @@ export class Conversation {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event: ButtonPressEvent): void {
+    const plan = /^(?:limit:(\d+):)?plan:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(event.label);
+    if (plan !== null) {
+      const name = plan[2] ?? "";
+      if (plan[1] === undefined) {
+        // One of /plans's buttons.
+        void this.#requestSwitch(name);
+        return;
+      }
+      const pause = this.#pause;
+      if (pause === undefined || pause.n !== Number(plan[1])) {
+        this.#deps.debug("a press under an earlier pause; ignored");
+        return;
+      }
+      void this.#requestSwitch(name, pause.plan);
+      return;
+    }
     const limit = /^limit:(\d+):(resume|cancel)$/.exec(event.label);
     if (limit !== null) {
       const pause = this.#pause;
@@ -1180,6 +1257,18 @@ export class Conversation {
   async onOwnerMessage(message: OwnerMessage): Promise<void> {
     if (message.command?.name === "stop") {
       this.#stop();
+      return;
+    }
+    if (message.command?.name === "plans" && this.#deps.plans !== undefined) {
+      // The wrapper's own command, only for a session on custody plans: never claude's.
+      const args = message.command.args.trim().split(/\s+/).filter(Boolean);
+      if (args.length === 0) {
+        this.#showPlans();
+      } else if (args.length === 1 && args[0] !== undefined) {
+        void this.#requestSwitch(args[0]);
+      } else {
+        this.#notify("/plans shows the session's plans; /plans <name> switches to one of them.");
+      }
       return;
     }
     if (
@@ -1459,7 +1548,14 @@ export class Conversation {
 
   /** Writes the next queued message when claude is free. */
   #pump(): void {
-    if (this.busy || this.#write === undefined || this.#holding || this.#cut !== undefined) {
+    if (
+      this.busy ||
+      this.#write === undefined ||
+      this.#holding ||
+      this.#cut !== undefined ||
+      // Waiting to start again on another plan: the next turn runs there.
+      this.#switching !== undefined
+    ) {
       return;
     }
     const next = this.#queue.shift();
@@ -1522,7 +1618,14 @@ export class Conversation {
    */
   #offerRecovery(): void {
     const cut = this.#cut;
-    if (cut === undefined || this.#offer !== undefined || this.#write === undefined || this.busy) {
+    if (
+      cut === undefined ||
+      this.#offer !== undefined ||
+      this.#write === undefined ||
+      this.busy ||
+      // Asked once claude is up on the plan switched to.
+      this.#switching !== undefined
+    ) {
       return;
     }
     const offer = this.#nextOffer++;
@@ -1743,6 +1846,8 @@ export class Conversation {
       // A turn went through: the usage the reading showed was real.
       this.#liftedEarly = false;
     }
+    // A turn boundary: a switch of plans waiting for it goes now.
+    this.#relaunchForSwitch();
     // The wrapper's own turn (the connect) is done: claude is up.
     this.#offerRecovery();
     this.#pump();
@@ -1756,6 +1861,13 @@ export class Conversation {
    * retrying wouldn't help.
    */
   #onApiError(kind: string): void {
+    if (kind === "rate_limit" && this.#usageLimit !== undefined && this.#switching !== undefined) {
+      // The plan ran out while a switch waited for the turn's end: it goes on on the new one.
+      this.#usageLimit = undefined;
+      this.#queue.unshift(PLAN_CONTINUE_PROMPT);
+      this.#save();
+      return;
+    }
     if (kind === "rate_limit" && this.#usageLimit !== undefined) {
       // A usage limit, not a plain 429: wait for its reset (#225, step 6).
       this.#startPause(this.#usageLimit.resetsAt);
@@ -1828,10 +1940,23 @@ export class Conversation {
     this.#pause?.check?.cancel();
     const early = !this.#liftedEarly;
     this.#liftedEarly = false;
-    const pause: Pause = { n: this.#nextPause++, until, startedAt: this.#deps.now(), early };
+    // On custody plans: the one that ran out, and the next of the session's to offer.
+    const plans = this.#deps.plans;
+    const ranOut = plans === undefined ? undefined : (this.#onPlan ?? plans.chosen());
+    const next =
+      plans === undefined || ranOut === undefined ? undefined : nextPlan(plans.list(), ranOut);
+    const pause: Pause = {
+      n: this.#nextPause++,
+      until,
+      startedAt: this.#deps.now(),
+      early,
+      ...(ranOut !== undefined && { plan: ranOut }),
+    };
     this.#pause = pause;
     const when = this.#untilText(until);
-    const watched = early && this.#deps.readBudget !== undefined;
+    // Not on a custody plan: the budget reading is the account-wide login's, not the plan's
+    // (`/usage` can't read a setup-token's usage). The turns' own readings still count.
+    const watched = early && this.#deps.readBudget !== undefined && plans === undefined;
     const by =
       until === undefined
         ? watched
@@ -1845,8 +1970,8 @@ export class Conversation {
     );
     this.#enqueue(async () => {
       const ids = await this.#deps.out.send(
-        `⏸ Paused${when} (usage limit). Your messages wait; Claude goes on by itself${by}.`,
-        { silent: true, buttons: pauseButtons(pause.n) },
+        `⏸ Paused${when} (usage limit${ranOut === undefined ? "" : ` on plan ${ranOut}`}). Your messages wait; Claude goes on by itself${by}.`,
+        { silent: true, buttons: pauseButtons(pause.n, next) },
       );
       pause.statusId = ids?.[ids.length - 1];
     });
@@ -1895,7 +2020,7 @@ export class Conversation {
    * The pause ends: at the reset, when a usage reading shows usage available,
    * on Resume now (these go on), or on Cancel (or /stop).
    */
-  #endPause(pause: Pause, how: "reset" | "available" | "resume" | "cancel"): void {
+  #endPause(pause: Pause, how: "reset" | "available" | "resume" | "cancel" | "switch"): void {
     if (this.#pause !== pause) {
       return;
     }
@@ -1905,7 +2030,7 @@ export class Conversation {
     this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = undefined;
-      this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
+      this.#queue.unshift(how === "switch" ? PLAN_CONTINUE_PROMPT : LIMIT_CONTINUE_PROMPT);
       this.#save();
     }
     this.#deps.log(`the usage-limit pause ended (${how})`);
@@ -1917,7 +2042,9 @@ export class Conversation {
           ? "▶️ Usage is available again: going on."
           : how === "resume"
             ? "▶️ Resumed before the usage limit's reset."
-            : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+            : how === "switch"
+              ? `🔀 Going on on plan ${this.#switching ?? "another plan"}.`
+              : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       // Read here: the notice may still have been on its way.
       const statusId = pause.statusId;
@@ -1928,6 +2055,139 @@ export class Conversation {
       }
     });
     this.#pump();
+  }
+
+  /**
+   * Another session of the wrapper switched off plan `from`, which ran out, to `to` (the owner's
+   * press there): this one follows when it is on `from` and has `to` in its list. Whether it does.
+   */
+  followSwitch(from: string, to: string): boolean {
+    const plans = this.#deps.plans;
+    if (plans === undefined || !plans.list().includes(to)) {
+      return false;
+    }
+    const on = this.#switching ?? this.#onPlan ?? plans.chosen();
+    if (on !== from) {
+      return false;
+    }
+    void this.#requestSwitch(to, from, true);
+    return true;
+  }
+
+  /** `/plans`: the plan the session is on, and a button per other plan of its list. */
+  #showPlans(): void {
+    const plans = this.#deps.plans;
+    if (plans === undefined) {
+      return;
+    }
+    const on = this.#onPlan ?? plans.chosen();
+    const list = plans.list();
+    const buttons = planButtons(list, on);
+    const text = planText(list, on, this.#switching);
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text, {
+        silent: true,
+        ...(buttons.length > 0 && { buttons }),
+      });
+    });
+  }
+
+  /**
+   * The owner picked `plan` for the session (`/plans`, a button; `ranOut`: the plan a usage
+   * limit stopped, from the pause's button): claude starts again on it at the next turn
+   * boundary, at once when none runs. A pause ends, going on there. Only the session's own
+   * plans, and only one the custodian can serve now. `follow`: the switch another session's
+   * press made.
+   */
+  async #requestSwitch(plan: string, ranOut?: string, follow = false): Promise<void> {
+    const plans = this.#deps.plans;
+    if (plans === undefined) {
+      return;
+    }
+    const list = plans.list();
+    if (!list.includes(plan)) {
+      this.#notify(`${plan} isn't one of this session's plans (${list.join(", ")}).`);
+      return;
+    }
+    const on = this.#onPlan ?? plans.chosen();
+    if (plan === on) {
+      plans.choose(plan);
+      if (this.#switching !== undefined) {
+        this.#switching = undefined;
+        this.#deps.log(`staying on custody plan ${plan}`);
+        this.#notify(`Staying on plan ${plan}.`);
+        this.#pump();
+      } else if (!follow) {
+        this.#notify(`Already on plan ${plan}.`);
+      }
+      return;
+    }
+    let problem: string | undefined;
+    try {
+      problem = await plans.problem(plan);
+    } catch (error) {
+      problem = `the custodian can't be asked (${(error as Error).message})`;
+    }
+    if (problem !== undefined) {
+      this.#deps.log(`not switching to custody plan ${plan}: ${problem}`);
+      this.#notify(`⚠️ Can't switch to plan ${plan}: ${problem}. Still on ${on}.`);
+      return;
+    }
+    plans.choose(plan);
+    this.#switching = plan;
+    this.#deps.log(
+      `switching to custody plan ${plan}${ranOut === undefined ? "" : ` (${ranOut} ran out)`}`,
+    );
+    const pause = this.#pause;
+    const others = ranOut !== undefined && !follow ? (plans.ranOut?.(ranOut, plan) ?? []) : [];
+    const also = others.length === 0 ? "" : ` (also: ${others.join(", ")})`;
+    if (pause !== undefined) {
+      // The way out of the limit: the notice says so, and claude goes on there.
+      this.#endPause(pause, "switch");
+      if (follow || others.length > 0) {
+        this.#notify(
+          follow
+            ? `🔀 Plan ${ranOut} ran out: switching to ${plan}.`
+            : `🔀 Switching to ${plan}${also}.`,
+        );
+      }
+    } else {
+      const when = this.busy || this.#asks.waiting ? " at the end of the turn" : "";
+      this.#notify(
+        follow
+          ? `🔀 Plan ${ranOut} ran out: switching to ${plan}${when}.`
+          : `🔀 Switching to plan ${plan}${when}${also}.`,
+      );
+    }
+    this.#relaunchForSwitch();
+  }
+
+  /**
+   * Starts claude again for a switch of plans, at a turn boundary: nothing runs or waits for
+   * the owner. With no claude running, a back-off before its next start is cut short.
+   */
+  #relaunchForSwitch(): void {
+    const plans = this.#deps.plans;
+    if (plans === undefined || this.#switching === undefined || this.#relaunching) {
+      return;
+    }
+    if (this.#write === undefined) {
+      plans.relaunch();
+      return;
+    }
+    if (this.busy || this.#asks.waiting || this.#holding) {
+      return;
+    }
+    this.#relaunching = true;
+    this.#deps.log(`starting claude again on custody plan ${this.#switching}`);
+    plans.relaunch();
+  }
+
+  /** A short silent note for the owner. */
+  #notify(text: string): void {
+    this.#enqueue(async () => {
+      await this.#deps.out.send(text, { silent: true });
+    });
   }
 
   /** " until 14:05", or nothing when the time is unknown. */

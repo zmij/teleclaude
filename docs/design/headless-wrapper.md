@@ -459,7 +459,8 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   (`reload-plugins`, `reload-skills`, `plugin`, `plugins`; `WRAPPER_TWINS`), its `h_` twin is
   never listed, and typed, it is the wrapper's command with the same arguments (`/h_plugin list`
   is `/plugin list`; arguments the wrapper's command doesn't take get its usage), whether or not
-  claude lists it: never a pass-through.
+  claude lists it: never a pass-through. `/plans` (custody) is the wrapper's own and no Claude
+  Code command, so it has no twin; Claude Code's `/plan` is `/h_plan`, and goes to claude.
 - **The `h_` menu:** the wrapper sends the list (`wrap-commands`: one-line descriptions, cut at
   100 characters) once linked, again after a reconnect and whenever it changes. The sidecar takes
   it only from the session's own wrapper on its own connection, one that takes the harness commands

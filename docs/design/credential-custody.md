@@ -1,7 +1,7 @@
 # LLM provider credential custody: design
 
-Status: step 2 built (the custodian, `custody.yaml`, the wrapper's launch on a plan; see
-[Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
+Status: steps 2 and 3 built (the custodian, `custody.yaml`, the wrapper's launch on a plan,
+switching; see [Steps](#steps)); the rest is a sketch; sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
 [Open questions](#open-questions). Builds on [the headless wrapper](headless-wrapper.md),
@@ -232,6 +232,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
 - **Any session, any time:** the owner picks another plan for a session from Telegram; it switches
   at its next turn boundary.
 - Which plans the prompt offers, and when, is a [follow-up](#follow-ups); the switch comes first.
+- Built (step 3) for the sessions of one wrapper; sessions of the same plan in other wrappers
+  are a [follow-up](#follow-ups).
 
 ## Adding plans
 
@@ -312,6 +314,29 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    keys; the keys are left as they are. Seams for later: the request names a plan (switching picks another), the
    protocol has room for Codex credentials, and the wrapper knows each session's plan to report.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
+   Built, in the wrapper:
+   - **The switch:** the wrapper ends the running `claude`'s input between turns (no turn runs, no
+     question waits), and the supervisor starts it again at once, `--resume`d, asking the
+     custodian for the plan chosen by then (a back-off waiting on missing credentials is cut
+     short). The owner's messages meanwhile wait for the new process. `claude` gets the plan's
+     name in `TELECLAUDE_PLAN`.
+   - **Any session, any time:** `/plans` in the session's topic (the wrapper's command, only in a
+     session on plans; elsewhere it goes to the session) shows the plan and a button per other plan
+     of the session's list; `/plans <name>` or a button switches. Only plans in the session's own
+     list, and only one the custodian lists as ready (its `plans` answer, no secret); otherwise the
+     owner is told why and the session stays.
+   - **A plan runs out:** the usage-limit pause names the plan and offers 🔀 Switch to the next
+     plan of the session's list after it (going round), beside Resume now and Cancel. The owner's
+     press (only the owner's counts) ends the pause, switches the session, and every other session
+     of the same wrapper on that plan that has the new plan in its list; each goes on with the
+     usage-limit continue prompt (worded for a switch). A switch asked during a turn that then hits
+     the limit goes on on the new plan with no pause.
+   - **Persistence:** the chosen plan is kept in the session's wrapper state (`plan`), used while it
+     is still in the list; `custody.yaml` and the wrapper config are never written.
+   - **Budget on a plan:** the bridge's `/usage` poll is skipped for a session with
+     `TELECLAUDE_PLAN` or `CLAUDE_CODE_OAUTH_TOKEN` (its reading, cached per config folder, was the
+     account-wide login's), and a plan's pause never ends early on it; the session's own
+     `rate_limit_event` readings still go to the sidecar and can end the pause.
 4. **Plan facts** in the sidecar, from the sessions' readings; sessions report their plan.
 5. **Adding Claude plans** through Telegram.
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
@@ -364,6 +389,12 @@ The owner's answers:
 ## Follow-ups
 
 - The switch offer: which plans, when, across providers (after the switch itself).
+- Switching the sessions of other wrappers of the same OS user when a plan runs out (step 3
+  switches the sessions of the wrapper whose notice the owner pressed). A small way: the custodian
+  records "plan X ran out, the owner chose Y" with a time, and each wrapper asks for it at its own
+  sessions' next pause on X (or polls while one is paused).
+- `/plans` in the chat's command menu: the menu is the sidecar's, one list for every wrapped
+  session, and `/plans` means something only in sessions on plans.
 - Logins through the sidecar (callback, paste page).
 - Codex sign-in through Telegram.
 - API-key plans.
@@ -386,8 +417,10 @@ The owner's answers:
 5. The wrapper talks to it over a socket in the user's runtime folder.
 6. The custodian runs `claude setup-token` in a throwaway config folder, so nothing touches
    `~/.claude`.
-7. A switch prompt names the plan that ran out; one press switches all its sessions.
-8. The owner picks a session's plan from its topic (`/plan`) and sees plans in `/plans`.
+7. A switch prompt names the plan that ran out; one press switches all its sessions (step 3: those
+   of the same wrapper).
+8. The owner sees and picks a session's plan from its topic with `/plans` (built in step 3; not
+   `/plan`, which is Claude Code's plan mode and still goes to the session).
 9. The custodian's Telegram traffic (commands, prompts, replies) goes through the sidecar like any
    client's; the owner's reply with a code is deleted at once.
 10. The wrapper passes each turn's `rate_limit_event` reading to the custodian; a plan's next poll
