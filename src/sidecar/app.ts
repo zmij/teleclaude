@@ -329,14 +329,37 @@ async function publishMenus(
           {
             commands: [...ownerBase, ...harness],
             scope: { type: "chat", chat_id: bot.ownerId } as const,
+            trimmable: harness.length,
           },
         ]),
   ];
-  for (const { commands, scope } of menus) {
-    try {
-      await telegram.setCommands(commands, scope);
-    } catch (error) {
-      log(`publishing the ${scope.type} command menu failed: ${(error as Error).message}`);
+  for (const menu of menus) {
+    const { scope } = menu;
+    // Telegram can refuse a menu under 100 commands as too much (its whole
+    // size counts too): then the wrapper's entries are cut from the end, a
+    // quarter at a time, until it takes the menu.
+    let commands = menu.commands;
+    let trimmable = "trimmable" in menu ? menu.trimmable : 0;
+    for (;;) {
+      try {
+        await telegram.setCommands(commands, scope);
+        if (commands.length < menu.commands.length) {
+          log(
+            `menu: Telegram took ${commands.length} of the owner's ${menu.commands.length} commands; the last wrapper ones are left out`,
+          );
+        }
+        break;
+      } catch (error) {
+        const message = (error as Error).message;
+        if (/BOT_COMMANDS_TOO_MUCH/.test(message) && trimmable > 0) {
+          const cut = Math.max(1, Math.ceil(trimmable / 4));
+          trimmable -= cut;
+          commands = commands.slice(0, commands.length - cut);
+          continue;
+        }
+        log(`publishing the ${scope.type} command menu failed: ${message}`);
+        break;
+      }
     }
   }
 }

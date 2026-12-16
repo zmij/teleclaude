@@ -494,11 +494,17 @@ class FakeTelegram implements TelegramPort {
     };
   }
 
+  /** Menus longer than this are refused as Telegram does when a menu is too big. */
+  menuLimit: number | undefined;
+
   async setCommands(
     commands: { command: string; description: string; ephemeral?: boolean }[],
     scope?: { type: string; chat_id?: number },
   ) {
     const name = scope?.type === "chat" ? `chat:${scope.chat_id}` : (scope?.type ?? "default");
+    if (this.menuLimit !== undefined && commands.length > this.menuLimit) {
+      throw new Error("Call to 'setMyCommands' failed! (400: Bad Request: BOT_COMMANDS_TOO_MUCH)");
+    }
     this.menus.push({ scope: name, commands: commands.map((c) => c.command) });
     this.ephemeralMenus.set(
       name,
@@ -1749,6 +1755,30 @@ describe("sidecar with Telegram, store and sessions", () => {
     // They leave with the wrapper.
     wrapper.close();
     await vi.waitFor(() => expect(ownerMenu()).not.toContain("h_teleclaude_telegram"));
+  });
+
+  it("cuts the wrapper's entries from the owner's menu until Telegram takes it", async () => {
+    await attachedSession("a");
+    const ownerMenu = () =>
+      telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands ?? [];
+    const wrapper = await SidecarConnection.connect(socketPath);
+    connections.push(wrapper);
+    await wrapper.request({ type: "wrap", sessionId: "a", name: "a", harness: true });
+    await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
+    const base = ownerMenu().length;
+    // Telegram refuses anything over five more than the menu without h_ commands.
+    telegram.menuLimit = base + 5;
+    const commands = Array.from({ length: 20 }, (_, i) => ({
+      command: `h_skill_${i}`,
+      description: `Skill ${i}`,
+    }));
+    await wrapper.request({ type: "wrap-commands", sessionId: "a", commands });
+    await vi.waitFor(() => expect(ownerMenu()).toContain("h_skill_0"));
+    expect(ownerMenu().length).toBeLessThanOrEqual(base + 5);
+    // The first ones stay, the last ones go.
+    expect(ownerMenu()).not.toContain("h_skill_19");
+    expect(ownerMenu().slice(0, base)).toContain("reload_plugins");
+    telegram.menuLimit = undefined;
   });
 
   it("deletes the owner's message with a secret for the session's wrapper, and blanks it in the store", async () => {
