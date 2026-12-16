@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Telegram /commands — teleclaude</title>
-<meta name="description" content="How a teleclaude bot answers its Telegram commands: fixed answers and your own programs, run by the sidecar with no model, or routed to a session, a role's holder or its helpers.">
+<meta name="description" content="How a teleclaude bot answers its Telegram commands: fixed answers and your own programs, run by the sidecar, or routed to a session, a role's holder or its helpers.">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://zmij.github.io/teleclaude/commands.html">
@@ -60,8 +60,8 @@
         <g class="node"><rect x="330" y="170" width="220" height="50" rx="10"/><text x="440" y="191">your program</text><text x="440" y="210" class="s">handler:</text></g>
         <g class="node hot"><rect x="330" y="240" width="220" height="50" rx="10"/><text x="440" y="261">a session</text><text x="440" y="280" class="s">routed</text></g>
       </svg>
-      <figcaption>The top three never reach a session and spend no tokens. Only the last one goes
-        through routing to a session, or to a role's holder.</figcaption>
+      <figcaption>Fixed answers and app links use no model. A program uses one only if it asks.
+        Only the last one goes through routing to a session, or to a role's holder.</figcaption>
     </figure>
     <div class="shape-chat">
       <div class="phone small" aria-label="Illustration: three commands, answered three ways">
@@ -81,7 +81,8 @@
       </div>
       <p class="chat-note">An illustration. <code>/dice</code> is a program, <code>/hours</code> a
         fixed answer; neither reached a session. <code>/deploy</code>, typed in the api session's
-        topic, went to that session.</p>
+        topic, went to that session. A wrapped session's own topic is its terminal: there, a slash
+        command runs in the session as Claude Code's own.</p>
     </div>
   </div>
 </section>
@@ -114,7 +115,7 @@
     </li>
     <li>
       <h3>Its own buttons, its own limits</h3>
-      <p>A button the program sends runs it again when pressed, and the press never reaches a
+      <p>A callback button the program sends runs it again when pressed, and the press never reaches a
         session. Each command has a rate per person (10 a minute by default), a timeout (60 s) and a
         storage cap (5 MiB), and <code>access</code> can narrow it to you or a list of people. At most
         8 runs go at once.</p>
@@ -153,7 +154,8 @@
       <p>A command with none of those answers goes to a session: the one whose topic it's typed in,
         else the one whose message it replies to, else the session its <code>session:</code> names
         or a holder of its <code>role:</code>, else the front desk. It arrives marked as a command of
-        the Telegram bot, never as a Claude Code command.</p>
+        the Telegram bot, not as a Claude Code command. The exception is a wrapped session's own
+        topic, its terminal: what you type there runs in the session, slash commands included.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#commands">Routing: commands</a><a href="routing.html">routing.html</a></span>
     </li>
     <li>
@@ -201,6 +203,10 @@
   <ul class="facts">
     <li><b>A project command goes to the front desk</b> unless it's typed in its session's topic or
       names its session with <code>session:</code>. Declaring it in a project doesn't send it there.</li>
+    <li><b>A routed command has no lock.</b> Anyone with access to the bot can send it.
+      <code>access: owner</code> works only on commands with a handler; for a session, put the rule
+      in <code>CLAUDE.md</code>, or don't offer the command. A <code>CLAUDE.md</code> rule is
+      guidance, not a lock.</li>
     <li>A session that hasn't been told what a command means says it's not supported.</li>
     <li>Config changes need a sidecar restart; project file changes, a new
       <code>/teleclaude connect</code>.</li>
@@ -209,7 +215,7 @@
       up to date.</li>
     <li>A <code>push</code> to a model fails at once when no session is attached: the helpers run in
       one.</li>
-    <li>Command names are Telegram's: letters, digits and <code>_</code>, nothing else.</li>
+    <li>Command names are Telegram's: 1 to 32 lowercase letters, digits or <code>_</code>.</li>
   </ul>
 </section>
 
@@ -231,11 +237,11 @@ telegram:
     roles:
       reviewer: { dispatch: first-available }
 
-<span class="c"># .claude/teleclaude.md in a project: commands it brings while attached</span>
----
-commands:
-  deploy: { description: "Deploy the staging build", session: api }
----</code></pre>
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># then restart the sidecar, from a session</span>
+/teleclaude restart</code></pre>
 <pre><code><span class="c">// ~/bots/dice/main.mjs</span>
 const { run } = await import(process.env.TELECLAUDE_SDK);
 
@@ -245,10 +251,21 @@ await run(async (tc) => {
     buttons: [[{ text: "Again", label: "again" }]],
   });
 });</code></pre>
-    <p>Restart the sidecar with <code>/teleclaude restart</code>, then check the bot's menu and
-      <code>/teleclaude status</code>.
+    <p>Then check the bot's menu and <code>/teleclaude status</code>.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/commands.md">Commands handled by code</a>
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#telegram-commands">Configuration</a></p>
+<pre><code><span class="c"># .claude/teleclaude.md in a project: a separate file, read when the session attaches</span>
+---
+commands:
+  deploy: { description: "Deploy the staging build", session: api }
+---
+
+<span class="c"># after changing it, in that project's session</span>
+/teleclaude connect</code></pre>
+    <p>Anyone with access to the bot can send <code>/deploy</code>. <code>access: owner</code> works
+      only on commands with a handler; for a session, put the rule in <code>CLAUDE.md</code>, or
+      don't offer the command.
+      <a href="https://github.com/zmij/teleclaude/blob/master/docs/delegation.md#the-project-file">The project file</a></p>
   </details>
   <p class="closing">A command that needs no model costs no tokens. It also never has an opinion.</p>
 </section>

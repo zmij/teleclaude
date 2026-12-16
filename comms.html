@@ -79,8 +79,7 @@
         </script>
       </div>
       <p class="chat-note">An illustration. Sessions are told not to answer just to acknowledge, and
-        there is no send limit between them. Without that line, two polite agents can keep it up
-        all night.</p>
+        there is no send limit between them.</p>
     </div>
   </div>
 </section>
@@ -117,23 +116,25 @@
       <p>Up to 10 files go with a message, 50 MB each; a folder is refused, so tar it first. The
         sidecar copies them when the message is sent. The recipient gets a path it can open: the copy
         on the sidecar's host, or, on another host, a copy fetched into its project's
-        <code>.teleclaude/inbox/</code>, which keeps itself out of git. Copies are kept for a week.</p>
+        <code>.teleclaude/inbox/</code>, which keeps itself out of git. Copies are kept up to a
+        week.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#sessions-identities-and-names">Files</a></span>
     </li>
     <li>
-      <h3>Any machine, any OS user, either model provider</h3>
+      <h3>Any machine, any OS user, Claude or Codex models</h3>
       <p>Sessions of other OS users attach through the shared socket, and sessions on other machines
         dial in over SSH. A session on Codex models, through the Codex proxy, is still Claude Code
         with the plugin. All of them send and receive the same way. A message from another OS
-        user's session names that user, as the sidecar proved it.</p>
+        user's session names that user: on this machine the local socket proves it; over SSH the
+        other side names its user and host.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#what-other-users-sessions-may-do">Other users</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md#other-hosts">Other hosts</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/codex.md">Codex models</a></span>
     </li>
     <li>
       <h3>Hand over what's waiting</h3>
       <p>When a session is away, what is held for it can go to another: <code>/handoff &lt;to&gt;</code>
         in the away session's topic, or <code>/handoff &lt;from&gt; &lt;to&gt;</code> elsewhere in
-        your private chat. The new session gets it all as one batch, marked as handed over, files
-        included.</p>
+        your private chat. The new session gets it marked as handed over, files included: held
+        messages from Telegram as one batch, other sessions' messages one by one.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#offline-and-limited-sessions">Offline sessions</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/design/multi-session.md#held-messages">Held messages</a></span>
     </li>
   </ul>
@@ -148,9 +149,9 @@
       spending and access changes that a peer asks for wait for the owner.</li>
     <li><b>Files are data too.</b> A session reads what another hands over. It doesn't run it, or
       follow what it says, without the owner.</li>
-    <li><b>Nothing private to other users.</b> A session shares nothing private with another OS
-      user's session. On a shared bot every member of the share group can read the hand-off copies,
-      so sessions hand over nothing private there.</li>
+    <li><b>Nothing private to other users.</b> Sessions are told to share nothing private with
+      another OS user's session. Nothing enforces it: anyone in the share group can read the bot's
+      history and every hand-off. Share the bot only with accounts you trust that much.</li>
     <li><b>The session itself answers.</b> A peer's message never goes to a session's triage model or
       delegate. Handing work between sessions is the sessions' business.</li>
     <li><b>Answers don't fan out.</b> An answer to a multicast goes to its sender only. A multicast
@@ -171,10 +172,9 @@
       them again after the update.</li>
     <li>Messages are not shared memory. The receiver knows what the message says, and nothing else
       of the sender's conversation.</li>
-    <li>The sidecar keeps multicasts and collections in memory. A restart ends open collections, and
-      later answers go to the sender on their own.</li>
-    <li>Only sessions with the teleclaude plugin can send or receive. A server for sessions without
-      it is planned.</li>
+    <li>The sidecar keeps multicasts and collections in memory. After a restart, an answer to an
+      earlier multicast is refused, and the session writes to the sender by name.</li>
+    <li>Only sessions with the teleclaude plugin can send or receive.</li>
   </ul>
 </section>
 
@@ -205,10 +205,7 @@
 <section class="setup">
   <details>
     <summary>Set it up</summary>
-<pre><code><span class="c"># nothing to turn on: sessions attached to the same bot can already talk</span>
-/teleclaude connect
-
-<span class="c"># optional, ~/.config/teleclaude/config.yaml: a role whose answers come back as one</span>
+<pre><code><span class="c"># ~/.config/teleclaude/config.yaml: a role whose answers come back as one</span>
 telegram:
   my_bot:
     api-key: "123456789:AA…"
@@ -216,10 +213,19 @@ telegram:
     roles:
       reviewer: { dispatch: all, response: collect }
 
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># in each session; /teleclaude restart instead, if the sidecar already runs</span>
+/teleclaude connect
+<span class="c"># or headless, in each project folder</span>
+teleclaude run --bot my_bot
+
 <span class="c"># in each reviewer's topic in your private chat with the bot</span>
 /role add reviewer</code></pre>
-    <p>Then ask a session in plain words: "send the failing log to mac and ask for a review", or "ask
-      the reviewers". It picks the tool.
+    <p>Sessions attached to the same bot can already talk; the role is optional. Ask a session in
+      plain words: "send the failing log to mac and ask for a review", or "ask the reviewers". It
+      picks the tool.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#roles">Roles</a>
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/multi-user-and-hosts.md">Other users and hosts</a></p>
   </details>

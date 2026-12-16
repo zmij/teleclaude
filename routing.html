@@ -106,7 +106,8 @@
       topics and replies: <code>dms:</code> names a session, else the front desk, whatever it replies
       to. The front desk is told which session it concerned.</span></li>
     <li><span class="k">A command</span><span class="d">the sidecar's own, and yours with a fixed
-      answer or a program, never reach a session; the rest go by topic, reply,
+      answer or a program, are the sidecar's (a program asks a model only if it chooses); the rest
+      go by topic, reply,
       <code>session:</code> or <code>role:</code>, else the front desk. <a href="commands.html">commands.html</a></span></li>
     <li><span class="k">A press, a vote</span><span class="d">button presses, poll votes and widget
       requests → the session that made them. A code command's buttons run the command again.</span></li>
@@ -116,9 +117,9 @@
     <li><span class="k">A watch</span><span class="d">watched tags, topics and GitHub events → the
       route's <code>session:</code> or <code>role:</code>; a watch a session set itself stays with
       that session; else the front desk.</span></li>
-    <li><span class="k">Never delivered</span><span class="d">inline queries (answered by the
-      sidecar), forwarded messages (kept as data), and other bots, unless you allowed them as
-      peers.</span></li>
+    <li><span class="k">Not delivered</span><span class="d">inline queries (answered by the
+      sidecar), forwarded messages (kept as data, unless they carry a watched tag: then delivered,
+      as data), and other bots, unless you allowed them as peers.</span></li>
   </ol>
   <p class="aside">The order, in short: topic, reply, target, creator, watch, front desk.
     <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#how-an-update-is-routed">How an update is routed</a></p>
@@ -130,13 +131,16 @@
     <li>
       <h3>The gate</h3>
       <p>Your messages, and those of people you granted access, go on. Everyone else gets the
-        sidecar's answer, or nothing, and never reaches a session. Default deny.</p>
+        sidecar's answer, or nothing. It never reaches a session, though a watched tag or topic can
+        hand it to a triage model; a tag's <code>stranger: off</code> prevents that. Default
+        deny.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/messages.md#people-without-access">People without access</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/security.md">Security</a></span>
     </li>
     <li>
       <h3>The front desk</h3>
       <p>One session takes what nothing else claims. It's a holder of the <code>front-desk</code>
-        role, one with usage left first. When it leaves or runs out, another holder takes over;
+        role, one with usage left first; until someone holds the role, a session stands in, and a
+        lone session is the desk. When it leaves or runs out, another holder takes over;
         <code>/frontdesk</code> in a session's topic moves it by hand.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#the-front-desk">The front desk</a></span>
     </li>
@@ -158,7 +162,8 @@
       <h3>Away sessions</h3>
       <p>What's routed to an away session is held, and arrives together when it's back. With
         <code>offline: front-desk</code> it goes to the front desk instead, marked. Presses, votes and
-        app events always wait for their maker. <code>/handoff</code> gives what's held to another
+        app events always wait for their maker, unless a route names the session with
+        <code>session:</code>. <code>/handoff</code> gives what's held to another
         session.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#offline-and-limited-sessions">Offline and limited sessions</a></span>
     </li>
@@ -221,14 +226,22 @@ telegram:
       bug: { route: triage, instructions: "Thank the reporter.", role: coder }
     dms:                                <span class="c"># other people's private chats</span>
       route: triage
-      instructions: "Answer questions about the project; pass the rest on."</code></pre>
-    <p>In Telegram, <code>/role add coder</code> in a session's topic, and <code>/frontdesk</code>
-      where the front desk should be.
+      instructions: "Answer questions about the project; pass the rest on."
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># in each session; /teleclaude restart instead, if the sidecar already runs</span>
+/teleclaude connect</code></pre>
+    <p>Then, in Telegram, <code>/role add coder</code> in a session's topic, and
+      <code>/frontdesk</code> where the front desk should be. Headless, a session runs with
+      <code>teleclaude run --bot my_bot</code>, and <code>teleclaude service install --config
+      &lt;file&gt;</code> makes it a service.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/routing.md#examples">Examples</a>
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#target-sessions">Target sessions</a></p>
   </details>
-  <p class="closing">Somebody always answers. The rules make sure it's the right somebody, most of
-    the time.</p>
+  <p class="closing">The rules pick the right somebody, most of the time. When there's nobody, the
+    work waits, and Status says so.</p>
 </section>
 
 <section class="pager-s">

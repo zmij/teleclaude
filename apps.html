@@ -75,7 +75,7 @@
   { "from": "bot", "who": "api", "kind": "draft", "text": "Writing index.html and app.js, then publishing" },
   { "from": "bot", "who": "api", "text": "Published `board`, for the group's members.", "buttons": ["Open", "Open in browser"] },
   { "from": "me", "text": "Show who's reviewing each one." },
-  { "from": "bot", "who": "api", "text": "Published again. Your open page reloads by itself." }
+  { "from": "bot", "who": "api", "text": "Published again. Your open page reloads by itself: it has auto-reload on." }
 ]
         </script>
       </div>
@@ -126,15 +126,16 @@
     <li>
       <h3>The bot's web listener</h3>
       <p>Apps are served by one bot's web listener, the same one that takes GitHub's webhooks. It
-        listens on <code>127.0.0.1:8470</code> by default, loopback only unless you set
-        <code>public: true</code>. One bot per machine hosts it.</p>
+        listens on <code>127.0.0.1:8470</code>. Leave it there and point your HTTPS tunnel at it;
+        you don't need <code>public: true</code> or an open port. One bot per machine hosts it.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#setting-it-up">Setting it up</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/watch.md#webhooks">The listener</a></span>
     </li>
     <li>
       <h3>A tunnel in front</h3>
       <p>A tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, …) gives the listener a public
-        address. <code>public-url</code> is what the tunnel serves the listener's base path as, and
-        must be HTTPS. Restart the sidecar after changing either.</p>
+        address, and makes what it forwards reachable from the internet. <code>public-url</code> is
+        what the tunnel serves the listener's base path as, and must be HTTPS. Restart the sidecar
+        after changing either.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#mini-apps-and-github-routes">Configuration</a></span>
     </li>
     <li>
@@ -152,7 +153,7 @@
   <ul class="grid cases">
     <li>
       <h3>Entry links</h3>
-      <p>An app's URL alone opens nothing. <code>app_link</code> sends a person a link that works
+      <p>A private app's URL alone opens nothing. <code>app_link</code> sends a person a link that works
         once, for 10 minutes, for them and that app only, and never reaches the session. Opening it
         signs that browser in for a day of use, a week at most.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#opening-an-app-entry-links">Entry links</a></span>
@@ -179,9 +180,10 @@
     </li>
     <li>
       <h3>Who may open it</h3>
-      <p>Only you, by default. An app can let in listed people, everyone with access, or a group's
-        members, and a permanent app can be public. An app never widens the bot's allowlist, and
-        access is checked on every request.</p>
+      <p>Private by default: only you. An app can let in listed people, everyone with access, or a
+        group's members. A permanent app can be made public: then anyone with the URL can read its
+        files. Publish only what you mean to share, and don't pass on a sandboxed app's page
+        address. Access is checked on every request.</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#who-may-open-an-app">Who may open an app</a></span>
     </li>
   </ul>
@@ -207,8 +209,8 @@
     <li>
       <h3>Live events</h3>
       <p>Open pages get a stream of events: what the session pushes with <code>app_push</code>,
-        storage changes, async answers, and a new version, which pages can reload into by
-        themselves.</p>
+        storage changes, async answers, and a new version. A page reloads into it by itself only
+        with auto-reload on (<code>reload: "auto"</code>).</p>
       <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#live-events">Live events</a></span>
     </li>
     <li>
@@ -236,7 +238,8 @@
       <code>apps:</code>, then restart the sidecar.</span></li>
     <li><span class="k">Or /newapp</span><span class="d">Instead: <code>/newapp</code>, pick the bot,
       give a title, a short description and a 640×360 photo, send the launcher as the Web App URL,
-      choose a short name, and set <code>direct-link: &lt;short name&gt;</code>.</span></li>
+      choose a short name, and set <code>direct-link: &lt;short name&gt;</code>. Restart the sidecar
+      after this one too.</span></li>
     <li><span class="k">An app's own link</span><span class="d">Optional: a <code>/newapp</code> Mini
       App whose URL is <code>&lt;public-url&gt;/_tc/launch/&lt;app&gt;</code> opens that one app. The
       session gives you the steps and records the short name you send back.</span></li>
@@ -253,6 +256,9 @@
     <li><b>One origin.</b> Without the sandbox, apps are kept apart by accident, not against a hostile
       script in another app.</li>
     <li>Model routes answer 503 while no session is attached; files and storage keep working.</li>
+    <li><b>Without a manifest, every allowed file is published,</b> <code>.json</code>,
+      <code>.txt</code> and <code>.map</code> included. Keep what you don't mean to serve out of the
+      folder, or list the files.</li>
     <li>Scratch apps nobody opens or publishes again are discarded after 7 days by default, and
       you're told a day before.</li>
     <li><b>The code is yours.</b> An app's pages and the packages they load are yours to keep up to
@@ -274,11 +280,15 @@ telegram:
     apps:
       public-url: https://example.com/tlc   <span class="c"># what your tunnel serves /tlc as</span>
       direct-link: main-app                 <span class="c"># after the BotFather steps</span>
-      permanent:
-        board: { mount: /board/, dir: ~/sites/board, title: Board }</code></pre>
-    <p>Restart the sidecar, then ask a session for an app. It writes the files and calls
-      <code>app_publish</code>; two tested examples, <code>hello</code> and <code>dice</code>, are in
-      the examples repository.
+
+<span class="c"># yours alone: teleclaude refuses to start otherwise</span>
+chmod 600 ~/.config/teleclaude/config.yaml
+
+<span class="c"># then restart the sidecar, from a session</span>
+/teleclaude restart</code></pre>
+    <p>Then ask a session to publish <code>board</code> for the group's members, and to send the group
+      an Open button. It writes the files and calls <code>app_publish</code>; two tested examples,
+      <code>hello</code> and <code>dice</code>, are in the examples repository.
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#quick-start-from-a-folder-to-a-button-in-a-group">Quick start</a>
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/apps.md#security">Security</a></p>
   </details>
