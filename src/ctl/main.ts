@@ -41,7 +41,10 @@
 //       [--notify-reactions] [--to-user <id> [--reply-to-ephemeral <id>]]
 //       [--buttons <JSON rows> [--once] [--who owner|access]] [--format plain|markdown|html]
 //       [--link-preview false|true|<JSON {url,above,large}>] [--pin] [--silent]
-//       [--via <helper, e.g. "triage for #question">] [--fan-out <id: answers the owner's @all>]  < text
+//       [--via <helper, e.g. "triage for #question">] [--fan-out <id: answers the owner's @all>]
+//       [--reply-to-message <id>|latest|none [--quote <text>]]  < text
+//       (without --reply-to-message it replies to the message being answered there, if any;
+//       docs/messages.md#replies)
 //   node ctl.mjs edit --session <id> [--bot <name>] [--chat <id>]
 //       < {"messageId":42 | "ephemeralId":7, "text"|"caption":"…", "format":"markdown",
 //          "buttons":[[…]], "who":"owner" | "removeButtons":true, "linkPreview":false}
@@ -78,10 +81,12 @@
 //        --ephemeral <id>) --for=30d|forever|default
 //   node ctl.mjs pins --session <id> [--bot <name>] [--action list|refresh|release|delete]
 //       [--chat <id>] [--ids 1,2,3] [--before 30d|ISO] [--limit N]   (release/delete: the store only)
-//   node ctl.mjs poll --session <id> [--bot <name>]  < poll tool input (JSON)
+//   node ctl.mjs poll --session <id> [--bot <name>] [--reply-to-message <id>|latest|none]
+//       < poll tool input (JSON)
 //   node ctl.mjs admin --session <id> [--bot <name>] [--chat <id>]  < admin action (JSON, such as
 //       {"kind":"pin","messageId":42}; see src/shared/admin.ts)
-//   node ctl.mjs widget --session <id> [--bot <name>] [--chat <id>]  < widget action (JSON, such as
+//   node ctl.mjs widget --session <id> [--bot <name>] [--chat <id>]
+//       [--reply-to-message <id>|latest|none]  < widget action (JSON, such as
 //       {"kind":"create","layoutPath":"/abs/w.html","publicData":"{}"}; see src/shared/widgets.ts)
 //   node ctl.mjs widget-settings [--project <dir>] [--bot <name>]   (who handles widget requests)
 //   node ctl.mjs permission --session <id> [--bot <name>]  < relay action (JSON: {"kind":"ask","tool":"Bash",
@@ -95,7 +100,7 @@
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
-//       [--to-user <id> [--reply-to-ephemeral <id>]]
+//       [--to-user <id> [--reply-to-ephemeral <id>]] [--reply-to-message <id>|latest|none]
 //       < {"files":[{"path":"/abs/file.png","kind":"photo"}],"caption":"…","silent":false,"spoiler":false,
 //          "buttons":[[{"text":"Looks good","label":"ok"}]],"once":true}
 //   node ctl.mjs transcription status|install|uninstall|models [--bot <name>]   (no sidecar needed)
@@ -193,6 +198,7 @@ import {
   parseLogsQuery,
   parseMeter,
   parseSendTarget,
+  type ReplyChoice,
   type RequestBody,
   type ResumableBot,
   SESSION_FEATURES,
@@ -272,6 +278,10 @@ const options = {
   "custom-emoji": { type: "string" },
   "to-user": { type: "string" },
   "reply-to-ephemeral": { type: "string" },
+  // send, send-media, poll, widget: the message it replies to (an id, latest or none; not
+  // session-send's --reply-to, which names a multicast), and send's quote of it.
+  "reply-to-message": { type: "string" },
+  quote: { type: "string" },
   "notify-reactions": { type: "boolean" },
   silent: { type: "boolean" },
   buttons: { type: "string" },
@@ -460,6 +470,28 @@ function buttonOptions(): { buttons?: ButtonRows; once?: true; who?: ButtonWho }
     ...(values.once === true && { once: true }),
     ...(who !== undefined && { who }),
   };
+}
+
+/**
+ * `--reply-to-message` (a message id, `latest` or `none`) and, for a text,
+ * `--quote`: which message a post replies to (docs/messages.md#replies).
+ */
+function replyOptions(quoting: boolean): { reply?: ReplyChoice; quote?: string } {
+  const raw = values["reply-to-message"];
+  if (values.quote !== undefined && !quoting) {
+    throw new Error("--quote goes only with send");
+  }
+  if (raw === undefined) {
+    if (values.quote !== undefined) {
+      throw new Error("--quote needs --reply-to-message");
+    }
+    return {};
+  }
+  const reply = raw === "latest" || raw === "none" ? raw : integer("reply-to-message", raw);
+  if (reply === undefined || (typeof reply === "number" && reply <= 0)) {
+    throw new Error("--reply-to-message must be a message id, latest or none");
+  }
+  return { reply, ...(values.quote !== undefined && { quote: values.quote }) };
 }
 
 /** `--to-user` and `--reply-to-ephemeral`: an ephemeral send to one user in a group. */
@@ -879,6 +911,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         ...(threadId !== undefined && { threadId }),
         ...ephemeralOptions(),
+        ...replyOptions(false),
       } as RequestBody;
     }
     case "poll": {
@@ -897,6 +930,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         sessionId,
         poll: pollSpecFromTool(settings),
         ...(notify === true && { notifyReactions: true }),
+        ...replyOptions(false),
       };
     }
     case "poll-close":
@@ -1024,6 +1058,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(values.silent === true && { silent: true }),
         ...(values.via !== undefined && { via: values.via }),
         ...(values["fan-out"] !== undefined && { fanOut: values["fan-out"] }),
+        ...replyOptions(true),
       };
     }
     case "session-send": {
@@ -1303,6 +1338,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         sessionId,
         ...(chatId !== undefined && { chatId }),
         action: parseWidgetAction(action),
+        ...replyOptions(false),
       };
     }
     case "permission": {

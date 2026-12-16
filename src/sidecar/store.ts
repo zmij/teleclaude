@@ -1094,6 +1094,22 @@ export class MessageStore {
   }
 
   /** When the sidecar received an ephemeral message in a chat (ms since epoch), if it did. */
+  /**
+   * Whether the chat (and thread: none is the chat itself) holds a message
+   * newer than `messageId`, from anyone, the bot's own included: the
+   * conversation went on after it (docs/messages.md#replies). Ephemeral and
+   * deleted messages don't count.
+   */
+  hasNewerMessage(chatId: number, threadId: number | undefined, messageId: number): boolean {
+    const row = this.#db
+      .prepare(
+        `SELECT 1 FROM messages WHERE chat_id = ? AND thread_id IS ? AND message_id > ?
+         AND ephemeral_id IS NULL AND receiver_id IS NULL AND deleted_at IS NULL LIMIT 1`,
+      )
+      .get(chatId, threadId ?? null, messageId);
+    return row !== undefined;
+  }
+
   ephemeralReceivedAt(chatId: number, ephemeralId: number): number | undefined {
     const row = this.#db
       .prepare(

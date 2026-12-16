@@ -349,6 +349,30 @@ describe("SidecarLink", () => {
     await running;
   });
 
+  it("sends the session's h_ commands for the menu, again after a reconnect", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7 }, 0, true);
+    const menu = [{ command: "h_compact", description: "Free up context" }];
+    link.reportMenu(menu);
+    link.setSession("s1");
+    const sent = (index: number) =>
+      connections[index]?.requests.find((r) => r.type === "wrap-commands");
+    await vi.waitFor(() =>
+      expect(sent(0)).toEqual({ type: "wrap-commands", sessionId: "s1", commands: menu }),
+    );
+    connections[0]?.close();
+    await vi.waitFor(() => expect(sent(1)).toEqual(sent(0)));
+    link.reportMenu([]);
+    await vi.waitFor(() =>
+      expect(connections[1]?.requests.at(-1)).toEqual({
+        type: "wrap-commands",
+        sessionId: "s1",
+        commands: [],
+      }),
+    );
+    controller.abort();
+    await running;
+  });
+
   it("links again when the connection drops, and wraps a new session afresh", async () => {
     const { link, connections, controller, running } = setup();
     link.setSession("s1");

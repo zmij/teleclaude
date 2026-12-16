@@ -70,6 +70,7 @@ import {
   type PinInfo,
   type PinsAction,
   parseRequest,
+  type ReplyChoice,
   type ReplyToOption,
   type Request,
   type Response,
@@ -88,6 +89,7 @@ import {
   type UsageBy,
   type UsageRange,
   type UsageReport,
+  type WrapCommand,
   type WrapStatus,
 } from "../shared/protocol.js";
 import { customReaction } from "../shared/reactions.js";
@@ -258,6 +260,8 @@ export interface RetentionHandlers {
 /** The message a send replies to (the sidecar's own replies, such as a fan-out's recipients line). */
 export interface ReplyOption {
   replyTo?: number;
+  /** A part of the replied message's text to quote (Telegram's partial quote). */
+  quote?: string;
 }
 
 /** The attribution line a post starts with, in italics (docs/design/fan-out.md). */
@@ -647,11 +651,17 @@ export interface SidecarServerOptions {
   transcribe?: (request: TranscribeRequest & { chatId: number }) => Promise<TranscribeResult>;
   /** Sends, closes and reports polls. */
   polls?: {
-    create(spec: PollSpec, chatId: number): Promise<PollState>;
+    create(spec: PollSpec, chatId: number, replyTo?: number): Promise<PollState>;
     close(id: string): Promise<PollState>;
     results(id: string): PollState;
     list(openOnly: boolean): PollSummary[];
   };
+  /**
+   * Whether the store holds a message of the chat and thread newer than
+   * `messageId`, from anyone: in a private chat the default reply goes only
+   * then (docs/messages.md#replies). Without it, private chats get none.
+   */
+  newerMessage?: (chatId: number, threadId: number | undefined, messageId: number) => boolean;
   /** Answers history requests from the message store. */
   history?: (query: HistoryLookup) => Promise<{ messages: HistoryMessage[]; truncated: boolean }>;
   /** Counts what a history request would return, unread forwards apart; marks nothing read. */
@@ -684,9 +694,11 @@ export interface SidecarServerOptions {
   onCommandsChange?: (commands: Record<string, CommandConfig>) => void;
   /**
    * Called when whether a linked wrapper takes the harness commands changes
-   * (the owner's chat's menu lists them only then).
+   * (the owner's chat's menu lists them only then), or the wrapped sessions'
+   * own `h_` commands do (`wrap-commands`: every such wrapper's, in the order
+   * they linked, each name once).
    */
-  onWrapperCommandsChange?: (offered: boolean) => void;
+  onWrapperCommandsChange?: (offered: boolean, session: readonly WrapCommand[]) => void;
   /**
    * Deletes the owner's message in their private chat (in a topic, when
    * `threadId`) from Telegram and blanks its text in the store: it held a
@@ -1146,6 +1158,15 @@ export class SidecarServer {
    * (`<chat>:<thread>`): a post there answers it (attribution's `reply`).
    */
   readonly #deliveredTo = new Map<string, Set<string>>();
+  /**
+   * The latest message handed to each session in each place (`<chat>:<thread>`),
+   * for the default reply (docs/messages.md#replies): its id (none when it was
+   * ephemeral), when it came, and whether the session posted there since.
+   */
+  readonly #latestDelivered = new Map<
+    string,
+    Map<string, { messageId: number | undefined; at: number; posted: boolean }>
+  >();
   /** The attribution line of each attributed post (`<chat>:<message>`), so an edit keeps it. */
   readonly #attributed = new Map<string, string>();
   /**
@@ -1164,10 +1185,12 @@ export class SidecarServer {
       spawnDefault?: SpawnLifetime;
       /** It takes the harness commands (`wrap` with `harness`). */
       harness?: boolean;
+      /** The session's own `h_` commands for the menu (`wrap-commands`). */
+      commands?: readonly WrapCommand[];
     }
   >();
-  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported. */
-  #reportedWrapperCommands = false;
+  /** What {@link SidecarServerOptions.onWrapperCommandsChange} last reported, as JSON. */
+  #reportedWrapperCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that wrappers sent, newest last: whose a Stop press is. */
   readonly #wrapperDrafts = new Map<number, ConnectionId>();
   /** Messages with buttons that wrappers sent (`chat:message`), newest last: whose a press is. */
@@ -3951,8 +3974,28 @@ export class SidecarServer {
       places = new Set();
       this.#deliveredTo.set(sessionId, places);
     }
+    let latest = this.#latestDelivered.get(sessionId);
+    if (latest === undefined) {
+      latest = new Map();
+      this.#latestDelivered.set(sessionId, latest);
+    }
     for (const message of messages) {
-      places.add(placeKey(message.chat.id, message.chat.threadId));
+      const place = placeKey(message.chat.id, message.chat.threadId);
+      places.add(place);
+      // Moved to the end, so the oldest places go first.
+      latest.delete(place);
+      latest.set(place, {
+        messageId: message.ephemeral === undefined ? message.messageId : undefined,
+        at: Date.now(),
+        posted: false,
+      });
+    }
+    while (latest.size > MAX_DELIVERED_PLACES) {
+      const oldest = latest.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      latest.delete(oldest);
     }
     // Bounded: the oldest places go first.
     while (places.size > MAX_DELIVERED_PLACES) {
@@ -3961,6 +4004,66 @@ export class SidecarServer {
         break;
       }
       places.delete(oldest);
+    }
+  }
+
+  /**
+   * The message a session's post in a place replies to (docs/messages.md#replies):
+   * the one it names, the latest handed to the session there (`latest`, or by
+   * default while that one is being answered: within REPLY_WINDOW_MS and no
+   * post of the session's there since; in a private chat only when the
+   * conversation went on after it), or none. An error when `latest` has
+   * nothing to reply to.
+   */
+  #replyFor(
+    sessionId: string,
+    chatId: number,
+    threadId: number | undefined,
+    choice: ReplyChoice | undefined,
+  ): { replyTo?: number } | { error: string } {
+    if (choice === "none") {
+      return {};
+    }
+    if (typeof choice === "number") {
+      return { replyTo: choice };
+    }
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
+    if (choice === "latest") {
+      const where = `chat ${chatId}${threadId === undefined ? "" : ` (thread ${threadId})`}`;
+      if (latest === undefined) {
+        return {
+          error: `no message was handed to this session in ${where}: give reply_to a message id, or leave it out`,
+        };
+      }
+      if (latest.messageId === undefined) {
+        return {
+          error: `the latest message in ${where} was ephemeral: answer it without reply_to (it goes back ephemerally)`,
+        };
+      }
+      return { replyTo: latest.messageId };
+    }
+    if (
+      latest === undefined ||
+      latest.messageId === undefined ||
+      latest.posted ||
+      Date.now() - latest.at > REPLY_WINDOW_MS
+    ) {
+      return {};
+    }
+    // In a private chat (a session's topic there too) an answer that follows
+    // its message needs no reply; one after other messages (the person's, the
+    // bot's, another session's) does, or it reads as answering the wrong one.
+    if (chatId > 0 && this.#options.newerMessage?.(chatId, threadId, latest.messageId) !== true) {
+      return {};
+    }
+    return { replyTo: latest.messageId };
+  }
+
+  /** Notes a public post of a session's in a place: the default reply there is used up. */
+  #notePosted(sessionId: string, chatId: number, threadId: number | undefined): void {
+    const latest = this.#latestDelivered.get(sessionId)?.get(placeKey(chatId, threadId));
+    if (latest !== undefined) {
+      latest.posted = true;
     }
   }
 
@@ -4669,12 +4772,36 @@ export class SidecarServer {
     return [...this.#wrappers.values()].some((wrapper) => wrapper.harness === true);
   }
 
-  /** Reports a change of {@link wrapperCommandsOffered}. */
+  /**
+   * The wrapped sessions' own `h_` commands for the owner's menu: those of
+   * every linked wrapper that takes the harness commands, in the order they
+   * linked, each name once (the first wrapper's description).
+   */
+  get wrapperSessionCommands(): readonly WrapCommand[] {
+    const seen = new Set<string>();
+    const list: WrapCommand[] = [];
+    for (const wrapper of this.#wrappers.values()) {
+      if (wrapper.harness !== true) {
+        continue;
+      }
+      for (const entry of wrapper.commands ?? []) {
+        if (!seen.has(entry.command)) {
+          seen.add(entry.command);
+          list.push(entry);
+        }
+      }
+    }
+    return list;
+  }
+
+  /** Reports a change of {@link wrapperCommandsOffered} or {@link wrapperSessionCommands}. */
   #checkWrapperCommands(): void {
     const offered = this.wrapperCommandsOffered;
-    if (offered !== this.#reportedWrapperCommands) {
-      this.#reportedWrapperCommands = offered;
-      this.#options.onWrapperCommandsChange?.(offered);
+    const session = this.wrapperSessionCommands;
+    const key = JSON.stringify([offered, session]);
+    if (key !== this.#reportedWrapperCommands) {
+      this.#reportedWrapperCommands = key;
+      this.#options.onWrapperCommandsChange?.(offered, session);
     }
   }
 
@@ -5708,6 +5835,26 @@ export class SidecarServer {
         this.#write(connection, { type: "response", id, ok: true });
         return;
       }
+      case "wrap-commands": {
+        const wrapper = this.#wrappers.get(sessionId);
+        if (wrapper === undefined || wrapper.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the session's wrapper sets these");
+          return;
+        }
+        if (wrapper.harness !== true) {
+          this.#respond(
+            connection,
+            id,
+            "bad-request",
+            "only a wrapper that takes the harness commands sets these",
+          );
+          return;
+        }
+        wrapper.commands = request.commands;
+        this.#checkWrapperCommands();
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
       case "wrap-check": {
         const wrapper = this.#wrappers.get(sessionId);
         if (wrapper === undefined || wrapper.connection !== connection) {
@@ -6287,7 +6434,13 @@ export class SidecarServer {
               );
               return;
             }
-            const poll = await polls.create(request.poll, chatId);
+            const reply = this.#replyFor(sessionId, chatId, request.poll.threadId, request.reply);
+            if ("error" in reply) {
+              this.#respond(connection, id, "poll-failed", reply.error);
+              return;
+            }
+            const poll = await polls.create(request.poll, chatId, reply.replyTo);
+            this.#notePosted(sessionId, chatId, request.poll.threadId);
             this.#noteCreated(sessionId, [
               `poll:${poll.id}`,
               createdKey(poll.chatId, poll.messageId),
@@ -6690,13 +6843,23 @@ export class SidecarServer {
                   ...(file.kind !== undefined && { kind: file.kind }),
                 },
           );
+          if (fanOut === undefined && request.toUserId === undefined) {
+            // As asked, or by default the message being answered here.
+            const reply = this.#replyFor(sessionId, chatId, threadId, request.reply);
+            if ("error" in reply) {
+              this.#respond(connection, id, "send-failed", reply.error);
+              return;
+            }
+            replyTo = reply.replyTo;
+          }
           const attribution = this.#attributionFor(sessionId, chatId, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== undefined,
           });
-          const { caption: _inCombined, fanOut: _answered, ...rest } = request;
+          const { caption: _inCombined, fanOut: _answered, reply: _reply, ...rest } = request;
+          const { reply: _choice, ...plain } = request;
           const sent = await media.send({
-            ...(collecting === undefined ? request : rest),
+            ...(collecting === undefined ? plain : rest),
             files,
             chatId,
             ...(threadId !== undefined && { threadId }),
@@ -6707,6 +6870,9 @@ export class SidecarServer {
             sent.collected = collected;
           }
           this.#noteAttributed(chatId, sent.messageIds, attribution);
+          if (sent.messageIds.length > 0) {
+            this.#notePosted(sessionId, chatId, threadId);
+          }
           if (request.notifyReactions === true) {
             for (const messageId of sent.messageIds) {
               this.#options.reactions?.subscribe(chatId, messageId);
@@ -7010,8 +7176,22 @@ export class SidecarServer {
           this.#respond(connection, id, "widget-failed", "this sidecar cannot send widgets");
           return;
         }
+        const widgetChat = request.chatId ?? this.#options.ownerChatId;
+        let action = request.action;
+        if (action.kind === "create") {
+          // As asked, or by default the message being answered here.
+          const reply = this.#replyFor(sessionId, widgetChat, action.threadId, request.reply);
+          if ("error" in reply) {
+            this.#respond(connection, id, "widget-failed", reply.error);
+            return;
+          }
+          action = { ...action, ...(reply.replyTo !== undefined && { replyTo: reply.replyTo }) };
+        }
         try {
-          const widget = await run(request.chatId ?? this.#options.ownerChatId, request.action);
+          const widget = await run(widgetChat, action);
+          if (action.kind === "create") {
+            this.#notePosted(sessionId, widgetChat, action.threadId);
+          }
           if (request.action.kind === "create" && widget.widget !== undefined) {
             // Its requests go to the session that made it (creator routing, #225).
             this.#noteCreated(sessionId, [
@@ -7153,12 +7333,30 @@ export class SidecarServer {
         const threadId = toOrigin
           ? (request.threadId ?? fanOut.threadId)
           : this.#ownThread(sessionId, chatId, request);
+        // An answer in the chat a fan-out came from replies to the owner's @all;
+        // an ephemeral one replies its own way; any other one as asked, or by
+        // default. The wrapper's own notices are no answers: never a reply by
+        // default, and they leave the session's default reply as it was.
+        const fromWrapper = this.#wrappers.get(sessionId)?.connection === connection;
+        const reply =
+          fanOut !== undefined || request.toUserId !== undefined
+            ? {}
+            : this.#replyFor(
+                sessionId,
+                chatId,
+                threadId,
+                request.reply ?? (fromWrapper ? "none" : undefined),
+              );
+        if ("error" in reply) {
+          this.#respond(connection, id, "send-failed", reply.error);
+          return;
+        }
         let sent: SendOutcome;
         let attribution: string | undefined;
         try {
           const messenger = this.#options.messenger;
-          // An answer in the chat a fan-out came from replies to the owner's @all.
-          const replyTo = toOrigin && request.toUserId === undefined ? fanOut.messageId : undefined;
+          const replyTo =
+            toOrigin && request.toUserId === undefined ? fanOut.messageId : reply.replyTo;
           attribution = this.#attributionFor(sessionId, chatId, threadId, {
             answersFanOut: toOrigin,
             ephemeral: request.toUserId !== undefined,
@@ -7168,6 +7366,8 @@ export class SidecarServer {
             ...(request.silent === true && { silent: true }),
             ...(request.via !== undefined && { via: request.via }),
             ...(replyTo !== undefined && { replyTo }),
+            ...(reply.replyTo !== undefined &&
+              request.quote !== undefined && { quote: request.quote }),
           };
           if (messenger.sendStyled !== undefined) {
             sent = await messenger.sendStyled(
@@ -7210,6 +7410,9 @@ export class SidecarServer {
           return;
         }
         this.#noteAttributed(chatId, sent.messageIds, attribution);
+        if (sent.messageIds.length > 0 && !fromWrapper) {
+          this.#notePosted(sessionId, chatId, threadId);
+        }
         // Reactions are only on public messages (ephemeral ones take none).
         if (request.notifyReactions === true) {
           for (const messageId of sent.messageIds) {
@@ -9528,6 +9731,12 @@ function withDefaultChat(action: StickersAction, chatId: number): StickersAction
 /**
 /** The places a session was handed messages in that it keeps (see #deliveredTo). */
 const MAX_DELIVERED_PLACES = 64;
+
+/**
+ * How long after a message was handed to a session its answers there reply
+ * to it by default (docs/messages.md#replies); later, they go as plain messages.
+ */
+export const REPLY_WINDOW_MS = 10 * 60_000;
 
 /** The attributed posts whose line an edit keeps (see #attributed). */
 const MAX_ATTRIBUTED = 2000;

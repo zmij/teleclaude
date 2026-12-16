@@ -16,7 +16,7 @@ import {
   widgetTypeOf,
 } from "../shared/widgets.js";
 import type { Access } from "./routing.js";
-import type { TgWidgetQuery } from "./telegram.js";
+import { checkReplyLink, type TgWidgetQuery } from "./telegram.js";
 import { type StoredWidget, type WidgetStore, widgetInfo } from "./widget-store.js";
 
 /** How long before Telegram's 15 s the sidecar answers a request nobody answered. */
@@ -408,10 +408,17 @@ export class WidgetService {
       // Telegram doesn't let this change after sending.
       allow_queries: interactive,
       ...(action.silent === true && { disable_notification: true }),
+      ...(action.replyTo !== undefined && {
+        reply_parameters: { message_id: action.replyTo, allow_sending_without_reply: true },
+      }),
     })) as { message_id?: number };
     if (typeof sent?.message_id !== "number") {
       throw new WidgetError("Telegram did not return the widget's message");
     }
+    let replyFallback: string | undefined;
+    checkReplyLink(sent, action.replyTo, (reason) => {
+      replyFallback = reason;
+    });
     const now = this.#now();
     const id = this.#deps.store.add({
       chatId,
@@ -448,8 +455,12 @@ export class WidgetService {
     return {
       summary:
         `sent widget ${id} of type ${widget.type} (message #${sent.message_id}; ${sizes.bytes} bytes, ` +
-        `${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}`,
+        `${sizes.compressed} compressed)${interactive ? "" : "; display-only: it sends no requests"}` +
+        (action.replyTo !== undefined && replyFallback === undefined
+          ? `; a reply to message #${action.replyTo}`
+          : ""),
       widget: widgetInfo(widget),
+      ...(replyFallback !== undefined && { replyFallback }),
     };
   }
 

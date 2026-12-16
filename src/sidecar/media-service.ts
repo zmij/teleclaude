@@ -69,7 +69,12 @@ export async function downloadMedia(
 /** Checks the files and sends them; returns the sent message ids. */
 export async function sendMedia(
   telegram: Pick<TelegramPort, "sendMedia">,
-  request: SendMediaRequest & { chatId: number; replyTo?: number },
+  request: SendMediaRequest & {
+    chatId: number;
+    replyTo?: number;
+    /** Told why, when the files were to reply but went without the reply link. */
+    onReplyFallback?: (reason: string) => void;
+  },
   ephemeral?: EphemeralSend,
   replyMarkup?: InlineKeyboard,
   captionEntities?: TgEntity[],
@@ -121,6 +126,9 @@ export async function sendMedia(
     ...(ephemeral !== undefined && { ephemeral }),
     ...(replyMarkup !== undefined && { replyMarkup }),
     ...(captionEntities !== undefined && { captionEntities }),
-    ...(request.replyTo !== undefined && { replyTo: request.replyTo }),
+    ...(request.replyTo !== undefined && {
+      replyTo: request.replyTo,
+      onReplyFallback: request.onReplyFallback,
+    }),
   });
 }

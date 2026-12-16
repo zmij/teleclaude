@@ -165,6 +165,29 @@ who has no access status.
 
 - `send` answers the chat (and thread) of the latest message by default; pass `chat_id` and
   `thread_id` for another permitted chat. Plain text by default; long texts are split.
+- **Answers reply by default.** In a group (forum topics too), a `send`, `send_media`,
+  `poll` or `widget_create` that goes to the chat and thread of the latest message delivered to
+  you is sent as a Telegram reply to that message, while it is the one you are answering:
+  delivered within the last 10 minutes, and you have not posted there since. So only your first
+  post after a message replies to it; a send to another chat or thread, or to a chat where nothing
+  was delivered to you, is a plain message. In private chats (the owner's, its session topics,
+  anyone else's) the same holds, but only when the conversation interleaved: other messages (the
+  person's, the bot's, another session's) came after the one you answer. An answer right after
+  its message stays plain. This matters in busy groups and topics, and for peer
+  bots, which often react only when mentioned or replied to: the reply link alone is enough for
+  them. `reply_to` changes it, in any chat:
+  - `reply_to: false` for a post that answers nothing: a new topic, a status or progress post, an
+    announcement. Use it for a "working on it" note, so your real answer gets the reply.
+  - `reply_to: <message id>` replies to that message of the target chat (anyone's, a peer bot's
+    too; in a forum the post stays in the topic you send to). Use it to answer an earlier
+    message, or one among several in a busy thread, rather than the latest.
+  - `reply_to: true` replies to the latest message delivered to you there even when the default
+    would not (after your first post, or after 10 minutes); refused when there is none.
+  - `quote` (on `send`): the exact part of the replied message to quote, for a long message where
+    you answer one point. If Telegram refuses the quote, the reply goes without it.
+  - If the message is gone, the post still goes out, as a plain message, and the result says so.
+  - Ephemeral answers and `fan_out` answers keep their own replies: no `reply_to` with them. Only
+    replies in the same chat: not to another chat's message.
 - Formatting: `format: "markdown"` (**bold**, _italic_, `code`, fenced code, [links](https://…),
   > quotes, ~~strike~~, ||spoiler||) or `"html"` (Telegram's tags). Use it for structure, not
   decoration. If it isn't valid the text goes out plain and the result says so.
@@ -218,7 +241,8 @@ terminal: as the front desk (the session that gets what no rule routes elsewhere
 General and the owner's messages outside any topic arrive as teleclaude events too. The owner's `/stop` interrupts your current turn.
 The owner's `/plugin` (installed plugins, marketplaces, installing one), `/reload_plugins` and
 `/reload_skills` are the wrapper's and never reach you; when the owner asks to install or manage
-plugins from the chat, point them there.
+plugins from the chat, point them there. The owner's `/h_<name>` is Claude Code's command or your
+skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
 
 ## On another OS user's sidecar
 

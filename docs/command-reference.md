@@ -127,6 +127,24 @@ and `/reload_skills` (after the other commands, and never in place of one of the
 leave the menu when no wrapper runs. The menu is the chat's, so they show in every topic of it, but
 only the wrapped session's topic takes them.
 
+#### Claude Code's commands and skills (`/h_`)
+
+In the wrapped session's own chat or topic, `/h_<name> [args]` is Claude Code's own command or the
+session's skill `<name>`, written to the session as `/<name> [args]`: `/h_compact` is `/compact`,
+`/h_teleclaude_telegram` is `/teleclaude:telegram`. The prefix keeps them apart from the bot's
+commands and the wrapper's. Telegram takes only `a-z`, `0-9` and `_` in a command, at most 32
+characters, so a name is lowercased and anything else (`-`, `:`) becomes `_`.
+
+- The `/` menu lists them after the other commands, with their descriptions, while the wrapper
+  runs. A name too long to fit (over 30 characters), or one two of the session's commands share
+  (`my-skill` and `my_skill`), is left out; typed, the shared one says which commands it could be,
+  and you send the one you mean as it is. Telegram's menu holds 100 commands: when they don't all
+  fit, the last `/h_` ones (in the order Claude Code lists them) are left out, and still work typed.
+- Where the wrapper handles a command itself, its `/h_` twin is not listed, and typed it does what
+  the wrapper's does: `/h_reload_plugins` is `/reload_plugins`, `/h_plugin list` is `/plugin list`.
+- A name the session doesn't have gets a short answer and doesn't reach the session.
+- A plain `/<name>` still goes to the session as before.
+
 The menu is one message, edited as you move through it; its buttons are yours only, and a plugin's
 uninstall and a marketplace's removal ask first. Marketplaces lists the marketplaces with how many
 plugins each offers that aren't installed; a marketplace's page browses them eight at a time, the

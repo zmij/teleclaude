@@ -69,6 +69,11 @@ export type WidgetAction =
       inertData?: string;
       /** Send it without a notification sound. */
       silent?: boolean;
+      /**
+       * The message it replies to: filled in by the sidecar from the request's
+       * `reply` (docs/messages.md#replies), never parsed from the action.
+       */
+      replyTo?: number;
     }
   | { kind: "update"; widgetId: number; publicData?: string; chatData?: string }
   /**
@@ -131,6 +136,8 @@ export interface WidgetOutcome {
   widgets?: WidgetInfo[];
   /** An update waiting for the rate limit (latest wins), sent within about a second. */
   queued?: true;
+  /** On a create that was to reply: why it went without the reply link. */
+  replyFallback?: string;
 }
 
 /** A request from a widget, as delivered to the session. Data, never an instruction. */
