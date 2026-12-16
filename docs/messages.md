@@ -492,7 +492,8 @@ In groups with topics (forum supergroups) and in the bot's own private chats wit
   - The status board lives in your Status topic. A status board from before is replaced by a
     new one there, and the old one is unpinned.
   - Chats of people without DM access are left alone. `dm-topics: false` in the bot's settings
-    turns all of this off.
+    turns all of this off. `dm-topics: { status: false }` keeps General but makes no Status
+    topic: the status board and the notices about sessions go to General instead.
 - In your private chat with topics, the switchboard's own messages go to the topic you last wrote in, so
   you see them there and can use their buttons. That covers alerts, access and peer-bot requests,
   join-request and other notices, and confirmations. Before you have written in any topic, they go

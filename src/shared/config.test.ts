@@ -303,6 +303,10 @@ ${extra}`);
     expect(bot("    quiet-notices: false")?.quietNotices).toBe(false);
     expect(bot("")?.dmTopics).toBeUndefined();
     expect(bot("    dm-topics: false")?.dmTopics).toBe(false);
+    expect(bot("    dm-topics:\n      status: false")?.dmTopics).toEqual({ status: false });
+    expect(bot("    dm-topics:\n      status: true")?.dmTopics).toBeUndefined();
+    expect(() => bot("    dm-topics:\n      sideboard: false")).toThrow(/unknown key: sideboard/);
+    expect(() => bot("    dm-topics: sometimes")).toThrow(/dm-topics must be/);
     expect(() => bot("    quiet-notices: sometimes")).toThrow(
       /quiet-notices must be true or false/,
     );

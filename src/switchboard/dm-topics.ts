@@ -163,6 +163,11 @@ export interface DmTopicsDeps {
   ownerId: number;
   /** Turned off in the config (`dm-topics: false`). */
   disabled?: boolean | undefined;
+  /**
+   * No Status topic in the owner's chat (`dm-topics: { status: false }`): what
+   * would go there (the status board, notices about sessions) goes to General.
+   */
+  noStatus?: boolean | undefined;
   /** Whether the bot's private chats have topics (getMe's has_topics_enabled). */
   topicsEnabled: () => Promise<boolean>;
   /** Whether a private chat's user has DM access (the owner always has). */
@@ -220,9 +225,11 @@ export class DmTopics {
     this.#deps = deps;
   }
 
-  /** The roles a private chat gets: Status only in the owner's. */
+  /** The roles a private chat gets: Status only in the owner's, unless turned off. */
   roles(chatId: number): DmTopicRole[] {
-    return chatId === this.#deps.ownerId ? ["general", "status"] : ["general"];
+    return chatId === this.#deps.ownerId && this.#deps.noStatus !== true
+      ? ["general", "status"]
+      : ["general"];
   }
 
   /** Whether a chat gets standing topics at all (before asking Telegram). */
@@ -381,6 +388,9 @@ export class DmTopics {
    * it failed.
    */
   async thread(chatId: number, role: DmTopicRole): Promise<number | undefined> {
+    if (role === "status" && this.#deps.noStatus === true) {
+      return this.thread(chatId, "general");
+    }
     if (!this.#eligible(chatId) || !this.roles(chatId).includes(role)) {
       return undefined;
     }

@@ -345,9 +345,10 @@ export interface BotConfig {
   /**
    * In private chats with topics, keep a General topic (and a Status topic in
    * the owner's chat, for the status message) and send there what names no
-   * topic (`dm-topics`, default true). `false` turns it off.
+   * topic (`dm-topics`, default true). `false` turns it off; `{ status: false }`
+   * keeps General but no Status topic (what would go there goes to General).
    */
-  dmTopics?: false;
+  dmTopics?: false | { status: false };
   /**
    * What happens to a message for a session that is away, with several
    * sessions attached (#225; `offline`): `hold` (the default) keeps it until
@@ -857,6 +858,32 @@ export interface ManagedTranscribe {
   /** Install NVIDIA's CUDA libraries into the environment: always, never, or when a GPU is found. */
   gpuLibraries: "auto" | boolean;
   language?: string;
+}
+
+/**
+ * A bot's `dm-topics`: true (the default), false, or a map turning off the
+ * owner's Status topic (`status: false`).
+ */
+function parseDmTopics(value: unknown, where: string): boolean | { status: false } {
+  if (value === undefined || value === true) {
+    return true;
+  }
+  if (value === false) {
+    return false;
+  }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      if (key !== "status") {
+        throw new ConfigError(`${where}: dm-topics has an unknown key: ${key}`);
+      }
+      if (typeof item !== "boolean") {
+        throw new ConfigError(`${where}: dm-topics.status must be true or false`);
+      }
+    }
+    return (value as { status?: boolean }).status === false ? { status: false } : true;
+  }
+  throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
 }
 
 /** A command the user installed: an argument list, `{input}` standing for the audio file. */
@@ -1442,10 +1469,7 @@ function parseConfigBody(
         if (typeof quietNotices !== "boolean") {
           throw new ConfigError(`${where}: quiet-notices must be true or false`);
         }
-        const dmTopics = bot["dm-topics"] ?? true;
-        if (typeof dmTopics !== "boolean") {
-          throw new ConfigError(`${where}: dm-topics must be true or false`);
-        }
+        const dmTopics = parseDmTopics(bot["dm-topics"], where);
         const offline = bot.offline ?? "hold";
         if (offline !== "hold" && offline !== "front-desk") {
           throw new ConfigError(`${where}: offline must be hold or front-desk`);
@@ -1615,7 +1639,7 @@ function parseConfigBody(
           pinsFrom: parsePinsFrom(bot["pins-from"], `${where}: pins-from`),
           ...(keepReaction !== undefined && { keepReaction }),
           quietNotices,
-          ...(!dmTopics && { dmTopics: false as const }),
+          ...(dmTopics !== true && { dmTopics }),
           ...(offline === "front-desk" && { offline }),
           ...(streamDrafts && { streamDrafts: true }),
           ...(runner !== undefined && { runner }),

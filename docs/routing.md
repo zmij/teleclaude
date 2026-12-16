@@ -214,7 +214,8 @@ With two or more sessions attached, the switchboard turns on topics in the bot's
 
 - **General:** belongs to the front-desk role, whoever holds it.
 - **Status:** the switchboard's own topic: the status board, and notices about sessions and the
-  front desk. What you write there goes to the front desk.
+  front desk. What you write there goes to the front desk. With `dm-topics: { status: false }`
+  there is no Status topic, and all of that goes to General.
 - **A topic per session,** named after it: what you write there goes to that session, and its
   messages to you land there. Its name ends with a connection dot: 🔴 while the session is
   detached, 🟢 again when it reattaches.

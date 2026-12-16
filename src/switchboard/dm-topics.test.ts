@@ -146,6 +146,16 @@ describe("DmTopics", () => {
     expect(t.creates).toEqual([]);
   });
 
+  it("keeps no Status topic when turned off, sending what goes there to General", async () => {
+    const t = topics({ noStatus: true });
+    await t.dm.ensure(OWNER);
+    expect(t.creates).toEqual([{ chatId: OWNER, name: "General" }]);
+    const general = await t.dm.thread(OWNER, "general");
+    expect(general).toBeDefined();
+    expect(await t.dm.thread(OWNER, "status")).toBe(general);
+    expect(t.creates).toHaveLength(1);
+  });
+
   it("creates a topic once when two sends ask together", async () => {
     const t = topics();
     const [a, b] = await Promise.all([
