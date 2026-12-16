@@ -22,6 +22,8 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Delegation](#delegation)
 - [Voice transcription](#voice-transcription)
 - [Plugin options](#plugin-options)
+- [Claude Code's commands in the menu](#claude-codes-commands-in-the-menu): the `/h_` entries a
+  wrapped session offers, `commands:`
 - [Credential custody](#credential-custody): plans for wrapped sessions, `custody.yaml`
 
 ## The config file
@@ -712,6 +714,34 @@ Set in Claude Code (`/config`, or `pluginConfigs.teleclaude.options` in its sett
   from other sessions, ...) to the session, helper agents and triage models alike as a structured
   `<teleclaude-event>` (see the [skill](../skills/telegram/SKILL.md#structured-envelope)). Set it to
   `prose` for the older plain-text form.
+
+## Claude Code's commands in the menu
+
+A wrapped session's Claude Code commands and skills work typed as `/h_<name>` in its chat or topic
+([command reference](command-reference.md#claude-codes-commands-and-skills-h_)). Which of them your
+`/` menu offers is curated in the session's
+[wrapper config](running-as-a-service.md#the-wrapper-config), by the names Claude Code gives them:
+
+```yaml
+commands:
+  menu: [compact, code-review, teleclaude:telegram] # the menu's h_ entries, in this order
+  sessions: # a session's own list, by its name (the wrapper's session, or a spawn's)
+    research: [compact, usage] # replaces menu: for this session; lists don't merge
+    quiet: [] # none in the menu
+```
+
+- **Without a list the menu offers no `/h_` entries at all**; `commands:` alone, or `menu: []`, is
+  the same. Every command and skill still works typed, listed or not.
+- Names are Claude Code's own (`compact`, `code-review`, `teleclaude:telegram`), without the `/`,
+  not their `h_` forms or aliases. A name repeated counts once. The file is checked when the
+  wrapper starts: a value that isn't a list of names, a name with a `/` or a space, one too long
+  for Telegram's menu (`h_` and 30 characters) or an unknown key stops it, naming the key.
+- A listed name the session doesn't have is just not offered; the wrapper's log says so once, as
+  it does for one that two of the session's commands share (`my-skill`, `my_skill`) and for the
+  commands the wrapper handles itself (`reload-plugins`, `reload-skills`, `plugin`, `plugins`),
+  whose `/h_` twins are never offered.
+- A session takes its own list under `commands.sessions`, else `commands.menu`. Telegram's menu
+  holds 100 commands in all: when they don't fit, the last `/h_` entries are left out.
 
 ## Credential custody
 

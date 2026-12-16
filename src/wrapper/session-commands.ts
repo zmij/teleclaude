@@ -10,6 +10,10 @@
  * from the session's own list (never by reversing the mapping, which loses
  * `-` and `:`), so only what the session has resolves.
  *
+ * The owner's menu offers only the ones the wrapper config lists
+ * (`commands.menu`, or a session's own `commands.sessions.<name>`), in that
+ * order; none without a list. Typed, every one works whether listed or not.
+ *
  * Where the wrapper itself handles a Claude Code command (`/reload-plugins`,
  * `/reload-skills`, `/plugin`), its `h_` twin is left out of the menu and,
  * typed, does what the wrapper's command does: it never passes through.
@@ -41,6 +45,29 @@ export interface SessionCommand {
 export interface MenuEntry {
   command: string;
   description: string;
+}
+
+/**
+ * `commands` in the wrapper config: the Claude Code commands and skills the
+ * owner's menu offers, by Claude Code's names, with a session's own list by
+ * its name.
+ */
+export interface MenuChoice {
+  /** `commands.menu`: every session's, in order. */
+  menu: string[];
+  /** `commands.sessions`: a session's own list, by its name; it replaces `menu`. */
+  sessions: Map<string, string[]>;
+}
+
+/** A session's menu list: its own, else the wrapper's; none without `commands`. */
+export function menuFor(choice: MenuChoice | undefined, name: string): string[] {
+  return choice === undefined ? [] : [...(choice.sessions.get(name) ?? choice.menu)];
+}
+
+/** A listed name the menu doesn't offer, and why. */
+export interface LeftOut {
+  name: string;
+  why: string;
 }
 
 /**
@@ -77,19 +104,21 @@ export type Resolved =
   | { kind: "pending" };
 
 /**
- * The session's commands by menu name, and the menu. Two different commands
- * that map to one name collide: neither is listed, and typed, the name says
- * which they are. An alias resolves too, unless a command's own name or
- * another alias (of another command) takes the same menu name; aliases are
- * not listed.
+ * The session's commands by menu name, and the menu: the ones `listed`
+ * names (`commands.menu`), in its order. Two different commands that map to
+ * one name collide: neither is in the menu, and typed, the name says which
+ * they are. An alias resolves too, unless a command's own name or another
+ * alias (of another command) takes the same menu name; aliases are not in
+ * the menu.
  */
 export class CommandTable {
   readonly #names = new Map<string, string[]>();
   readonly #menu: MenuEntry[] = [];
+  readonly #leftOut: LeftOut[] = [];
   /** The session's command names, to tell whether a later list differs. */
   readonly known: ReadonlySet<string>;
 
-  constructor(commands: readonly SessionCommand[]) {
+  constructor(commands: readonly SessionCommand[], listed: readonly string[] = []) {
     const own = new Map<string, string[]>();
     const add = (map: Map<string, string[]>, key: string, name: string) => {
       const list = map.get(key) ?? [];
@@ -116,20 +145,42 @@ export class CommandTable {
     for (const [key, names] of [...own, ...aliases]) {
       this.#names.set(key, names);
     }
-    const twins = new Set(Object.keys(WRAPPER_TWINS).map((name) => menuName(name) as string));
-    for (const command of commands) {
-      const key = menuName(command.name);
-      if (key === undefined || twins.has(key) || own.get(key)?.length !== 1) {
-        continue;
+    const twins = new Map(
+      Object.entries(WRAPPER_TWINS).map(([name, wrapper]) => [menuName(name) as string, wrapper]),
+    );
+    const byName = new Map(commands.map((command) => [command.name, command]));
+    const offered = new Set<string>();
+    for (const name of listed) {
+      const command = byName.get(name);
+      const key = menuName(name);
+      const same = key === undefined ? [] : (own.get(key) ?? []);
+      if (command === undefined) {
+        this.#leftOut.push({ name, why: "the session has no such command or skill" });
+      } else if (key === undefined) {
+        this.#leftOut.push({ name, why: "its name is too long for Telegram" });
+      } else if (twins.has(key)) {
+        this.#leftOut.push({ name, why: `the wrapper's own /${twins.get(key)} stands for it` });
+      } else if (same.length > 1) {
+        this.#leftOut.push({
+          name,
+          why: `/${key} could be ${same.map((other) => `/${other}`).join(" or ")}`,
+        });
+      } else if (!offered.has(key)) {
+        offered.add(key);
+        this.#menu.push({ command: key, description: menuDescription(command) });
       }
-      this.#menu.push({ command: key, description: menuDescription(command) });
     }
     this.known = new Set(commands.map((command) => command.name));
   }
 
-  /** The `h_` commands for the menu, in the session's order. */
+  /** The `h_` commands for the menu, in the order the list names them. */
   get menu(): readonly MenuEntry[] {
     return this.#menu;
+  }
+
+  /** The listed names the menu doesn't offer, and why. */
+  get leftOut(): readonly LeftOut[] {
+    return this.#leftOut;
   }
 
   /** What a typed command (`h_…`) is, by the session's list (the wrapper's twins aside). */
