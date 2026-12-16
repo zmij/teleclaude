@@ -1,8 +1,9 @@
 # Spawning sessions: design
 
 Status: step 1 built (a runner spawns on the user's request; see [Steps](#steps)), and the first
-part of step 4 (the runner SDK and the GitHub runner part: [Runner
-extensions](runner-extensions.md#step-1-as-built)); the rest designed
+parts of step 4 (the runner SDK and the GitHub runner part: [Runner
+extensions](runner-extensions.md#step-1-as-built); the channel between extension parts, the
+choices exchange and the GitHub lists: [step 2](runner-extensions.md#step-2-as-built)); the rest designed
 ([#266](https://github.com/zmij/teleclaude/issues/266)). The decisions
 here are the owner's, from the comments on #266. Builds on [the runner](headless-runner.md),
 [Roles](roles.md) and [Extensions](extensions.md). The **runner**, **runner config**, **bot
