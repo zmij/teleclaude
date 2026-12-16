@@ -19,10 +19,22 @@
  * new one retires the one before it. For the bot's owner only.
  */
 
+/**
+ * A button as it goes out: callback data, or (no press comes back) a link, a
+ * Mini App page (`web_app`, private chats only) or a text to copy.
+ */
+export interface FormMessageButton {
+  text: string;
+  data?: string;
+  url?: string;
+  webApp?: string;
+  copy?: string;
+}
+
 /** A message of a form: HTML, with rows of buttons (none: the buttons go). */
 export interface FormMessage {
   html: string;
-  rows?: { text: string; data: string }[][];
+  rows?: FormMessageButton[][];
 }
 
 /** Where a picker is: the definition's view id, a page, and data it loaded when it opened. */
@@ -40,6 +52,12 @@ export interface FormButton<S> {
   locked?: string;
   /** A label, not a choice (a page number): a press shows this and runs nothing. */
   toast?: string;
+  /** A link instead of a press (nothing comes back). */
+  url?: string;
+  /** A Mini App page instead of a press (`web_app`; private chats only). */
+  webApp?: string;
+  /** Copies this text instead of a press (`copy_text`). */
+  copy?: string;
 }
 
 /** A picker as the definition draws it. */
@@ -78,7 +96,25 @@ export type FormOutcome =
   /** Done: the form's message becomes this (HTML), without buttons. */
   | { done: string }
   /** Not done, and the owner can fix it: the form comes back with this note. */
-  | { retry: string };
+  | { retry: string }
+  /**
+   * Under way: the form's message shows this view of the definition (the
+   * action's progress, with its own buttons) and stays live; the action's
+   * {@link FormLive} draws it again as things change, and a view's button
+   * ends it ({@link FormContext.finish}) or brings the form back.
+   */
+  | { view: ViewRef };
+
+/** A live form, as an action that goes on after it returned holds it. */
+export interface FormLive<S> {
+  /**
+   * Runs a step in turn with the presses (none: just draw the view again);
+   * false when the form is gone (cancelled, finished, or replaced by a newer one).
+   */
+  update(step?: (ctx: FormContext<S>) => void | Promise<void>): boolean;
+  /** Whether the form is still live. */
+  readonly live: boolean;
+}
 
 /** What a form is made of. */
 export interface FormDefinition<S, I> {
@@ -95,8 +131,15 @@ export interface FormDefinition<S, I> {
   view: (ref: ViewRef, ctx: FormContext<S>) => FormView<S>;
   action: {
     button: string;
-    /** Runs it; `progress` shows a line in the form's message meanwhile. */
-    run: (state: S, progress: (html: string) => Promise<void>) => Promise<FormOutcome>;
+    /**
+     * Runs it; `progress` shows a line in the form's message meanwhile, and
+     * `live` lets an action that goes on (an outcome with a view) update it later.
+     */
+    run: (
+      state: S,
+      progress: (html: string) => Promise<void>,
+      live: FormLive<S>,
+    ) => Promise<FormOutcome>;
   };
   /**
    * The form's start, from what the command was given: its state, a note, the
@@ -130,6 +173,8 @@ export interface FormContext<S> {
   /** Runs the action. */
   act(): void;
   cancel(): void;
+  /** Ends the form: its message becomes this (HTML), without buttons. */
+  finish(html: string): void;
   /** Runs a step later, in turn with the presses (a late answer): the view is shown again after it. */
   later(step: (ctx: FormContext<S>) => void | Promise<void>): void;
 }
@@ -254,7 +299,8 @@ type Effect<S> =
   | { kind: "show" }
   | { kind: "ask"; field: TypedField<S> }
   | { kind: "act" }
-  | { kind: "cancel" };
+  | { kind: "cancel" }
+  | { kind: "finish"; html: string };
 
 const HOME: ViewRef = { id: "form" };
 
@@ -270,6 +316,11 @@ export class FormEngine<S, I> {
   constructor(definition: FormDefinition<S, I>, port: FormPort) {
     this.#definition = definition;
     this.#port = port;
+  }
+
+  /** The form's name (its command's, and its callback prefix). */
+  get name(): string {
+    return this.#definition.name;
   }
 
   /** The dialogue's command name. */
@@ -485,6 +536,9 @@ export class FormEngine<S, I> {
       cancel: () => {
         effect.value = { kind: "cancel" };
       },
+      finish: (html) => {
+        effect.value = { kind: "finish", html };
+      },
       later: (step) => {
         void this.#enqueue(live, () => this.#run(live, step, false));
       },
@@ -516,6 +570,10 @@ export class FormEngine<S, I> {
         return;
       case "cancel":
         await this.#retire(this.#definition.cancelled ?? "Cancelled: nothing was done.");
+        return;
+      case "finish":
+        this.#close(live);
+        await this.#update(live, { html: effect.value.html });
         return;
       default:
         if (live.awaiting === undefined) {
@@ -603,9 +661,23 @@ export class FormEngine<S, I> {
     }
     live.busy = true;
     let outcome: FormOutcome;
+    const handle: FormLive<S> = {
+      update: (step) => {
+        if (live.closed) {
+          return false;
+        }
+        void this.#enqueue(live, () => this.#run(live, step ?? (() => {}), false));
+        return true;
+      },
+      get live() {
+        return !live.closed;
+      },
+    };
     try {
-      outcome = await this.#definition.action.run(live.state, (html) =>
-        this.#update(live, { html }),
+      outcome = await this.#definition.action.run(
+        live.state,
+        (html) => this.#update(live, { html }),
+        handle,
       );
     } catch (error) {
       outcome = { retry: (error as Error).message };
@@ -615,6 +687,12 @@ export class FormEngine<S, I> {
     if ("done" in outcome) {
       this.#close(live);
       await this.#update(live, { html: outcome.done });
+      return;
+    }
+    if ("view" in outcome) {
+      live.note = undefined;
+      live.stack = [HOME, outcome.view];
+      await this.#show(live);
       return;
     }
     live.note = outcome.retry;
@@ -660,7 +738,18 @@ export class FormEngine<S, I> {
     const render = ++live.render;
     const rows = built.rows
       .map((row) =>
-        row.map((button) => {
+        row.map((button): FormMessageButton => {
+          if (button.locked === undefined) {
+            if (button.url !== undefined) {
+              return { text: button.text, url: button.url };
+            }
+            if (button.webApp !== undefined) {
+              return { text: button.text, webApp: button.webApp };
+            }
+            if (button.copy !== undefined) {
+              return { text: button.text, copy: button.copy };
+            }
+          }
           buttons.push(button);
           return {
             text:
@@ -718,5 +807,52 @@ export class FormEngine<S, I> {
       ],
       back: false,
     };
+  }
+}
+
+/** A form engine as the switchboard's wiring sees it, whatever its state. */
+export interface AnyFormEngine {
+  readonly name: string;
+  readonly dialogName: string;
+  press(data: string | undefined, fromId: number): { handled: boolean; toast?: string };
+  answer(text: string): Promise<void>;
+  dialogEnded(id: number, reason: string): Promise<void>;
+}
+
+/**
+ * The switchboard's forms (`/spawn`, an extension's `/github_app`): one
+ * engine each, sharing the press and dialogue wiring.
+ */
+export class FormRegistry {
+  readonly #engines = new Map<string, AnyFormEngine>();
+
+  /** Adds an engine; a second one of the same name is refused. */
+  add<E extends AnyFormEngine>(engine: E): E {
+    if (this.#engines.has(engine.name)) {
+      throw new Error(`there is a form named ${engine.name} already`);
+    }
+    this.#engines.set(engine.name, engine);
+    return engine;
+  }
+
+  /** A press on any form's buttons; `handled` false when it is none of theirs. */
+  press(data: string | undefined, fromId: number): { handled: boolean; toast?: string } {
+    for (const engine of this.#engines.values()) {
+      const pressed = engine.press(data, fromId);
+      if (pressed.handled) {
+        return pressed;
+      }
+    }
+    return { handled: false };
+  }
+
+  /** The engine whose dialogue this is, by the dialogue's command name. */
+  forDialog(command: string): AnyFormEngine | undefined {
+    for (const engine of this.#engines.values()) {
+      if (engine.dialogName === command) {
+        return engine;
+      }
+    }
+    return undefined;
   }
 }

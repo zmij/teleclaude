@@ -12,6 +12,7 @@
 
 import type { RunnerPeer } from "../shared/extension-channel.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
+import type { FormDefinition } from "../switchboard/form-engine.js";
 
 export {
   CHANNEL_ERRORS,
@@ -20,6 +21,24 @@ export {
   type HeadPeer,
   type RunnerPeer,
 } from "../shared/extension-channel.js";
+/** The switchboard's form engine, for an extension's forms (`sdk.forms`). */
+export {
+  escapeHtml,
+  FORM_PAGE,
+  type FormButton,
+  type FormContext,
+  type FormDefinition,
+  type FormField,
+  type FormLive,
+  type FormOutcome,
+  type FormView,
+  pagedRows,
+  pageOf,
+  pager,
+  pairs,
+  type TypedField,
+  type ViewRef,
+} from "../switchboard/form-engine.js";
 
 /** An extension: its name, how it reads its config section, and what it does when on. */
 export interface ExtensionDefinition<C = unknown> {
@@ -67,6 +86,12 @@ export interface ExtensionSdk<C = unknown> {
      * Absent for a bot that comes from managed-bots.yaml.
      */
     config?: { file: string; section: readonly [string, string] };
+    /**
+     * Restarts the bot's switchboard, as the owner's `/teleclaude restart`
+     * does: sessions are told, and it starts again (the service, or the
+     * sessions' bridges). For a button the owner pressed; never a session's.
+     */
+    restart: (reason: string) => Promise<void>;
   };
   /** Its config section, as `parseConfig` returned it. */
   readonly config: C;
@@ -113,6 +138,17 @@ export interface ExtensionSdk<C = unknown> {
     canOpen: (appId: string, userId: number) => Promise<boolean>;
     /** The app's direct link (`t.me/<bot>/<name>?startapp=<param>`), when it has one. */
     directLink: (appId: string, param?: string) => string | undefined;
+    /** The bot's apps that are live (not discarded). */
+    list: () => AppInfo[];
+  };
+  /**
+   * Pre-filled forms in the owner's private chat, on the switchboard's form
+   * engine (src/switchboard/form-engine.ts), as `/spawn` is: one live form per
+   * definition. The definition's name is a Telegram command name, usually the
+   * command that opens it; its presses and typed answers are the owner's only.
+   */
+  readonly forms: {
+    register: <S, I>(definition: FormDefinition<S, I>) => FormHandle<I>;
   };
   readonly tools: {
     /** A tool for the sessions attached to the bot (an MCP tool in each). */
@@ -200,6 +236,11 @@ export interface ExtensionSdk<C = unknown> {
      */
     ask: (request: HelperAsk) => Promise<HelperAnswer>;
   };
+}
+
+/** A registered form: opens it in a chat (the owner's), retiring the one open before. */
+export interface FormHandle<I> {
+  open: (params: { chatId: number; threadId?: number; input: I }) => Promise<void>;
 }
 
 /** A task for a helper model. */
