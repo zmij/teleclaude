@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { appendFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { SwitchboardConnection } from "./client.js";
 import {
@@ -14,6 +14,7 @@ import {
   warningsFor,
 } from "./config.js";
 import { connectOrStart } from "./launcher.js";
+import { stopLegacySidecar } from "./legacy-names.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
 import { parseProjectFile } from "./project.js";
 import { canUseScope, switchboardScopeUnit } from "./scope.js";
@@ -289,12 +290,24 @@ export function switchboardScript(): string {
  * runs: in its own systemd scope where that works (unless the config turns it
  * off), with only the environment it needs.
  */
-export function connectOrStartSwitchboard(
+export async function connectOrStartSwitchboard(
   target: SwitchboardTarget,
 ): Promise<SwitchboardConnection> {
   if (target.bot.remote !== undefined) {
     // Another user's switchboard: never started (nor restarted, nor stopped) from here.
     return connectToBot(target.bot);
+  }
+  // A sidecar left from before the rename holds the bot's socket and speaks the
+  // old protocol: stopped now, so the switchboard starts below (legacy-names.ts).
+  const replaced = await stopLegacySidecar(target.bot.name, target.paths).catch(
+    (error: Error) => `could not stop the old sidecar of ${target.bot.name}: ${error.message}`,
+  );
+  if (replaced !== undefined) {
+    await appendFile(
+      target.paths.log,
+      `[teleclaude launcher] ${new Date().toISOString()} ${replaced}\n`,
+      { mode: 0o600 },
+    ).catch(() => undefined);
   }
   const useScope = target.bot.switchboardScope && canUseScope();
   return connectOrStart({

@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { defaultConfigPath, invalidBotError, loadConfig, warningsFor } from "../shared/config.js";
 import { detachFromParent } from "../shared/detach.js";
+import { stopLegacySidecar } from "../shared/legacy-names.js";
 import { botPaths, ensureRuntimeDir } from "../shared/paths.js";
 import { ownScope } from "../shared/scope.js";
 import {
@@ -194,6 +195,19 @@ async function main(): Promise<number> {
 
   await ensureRuntimeDir();
   const paths = botPaths(bot.fileKey);
+  // A sidecar left from before the rename would keep the lock (and poll Telegram):
+  // stopped before the lock is taken (legacy-names.ts).
+  try {
+    const replaced = await stopLegacySidecar(bot.name, paths);
+    if (replaced !== undefined) {
+      logger.info("switchboard.handover", replaced);
+    }
+  } catch (error) {
+    logger.warn(
+      "switchboard.handover",
+      `could not stop the old sidecar: ${(error as Error).message}`,
+    );
+  }
   const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
   if (lock === undefined) {
     logger.info("switchboard.duplicate", "another switchboard serves this bot; exiting");

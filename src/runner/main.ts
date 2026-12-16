@@ -40,6 +40,7 @@ import {
   type RunnerStall,
   type Secret,
 } from "../shared/config.js";
+import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import type { SettingsReport } from "../shared/settings.js";
@@ -584,11 +585,15 @@ async function runRunner(run: RunArgs): Promise<number> {
       void catalog.refresh();
     }
   };
+  if (await adoptLegacyStateFile(stateFile(cwd)).catch(() => false)) {
+    log("took over the state file of the wrapper (the runner's old name)");
+  }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
-  const updatedFrom = process.env[UPDATED_FROM_ENV];
+  const updatedFrom = process.env[UPDATED_FROM_ENV] ?? process.env[LEGACY_UPDATED_FROM_ENV];
   // Not passed on to claude, nor to the next update.
   delete process.env[UPDATED_FROM_ENV];
+  delete process.env[LEGACY_UPDATED_FROM_ENV];
   // Every session's supervisor stops when this aborts: a signal, or an update.
   const controller = new AbortController();
   const onSignal = (name: string) => () => {
@@ -650,6 +655,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   // A spawn's first message is the owner's words (they asked for the session), so it goes in as
   // they wrote it.
   const startSpawn = async (record: SpawnRecord, first?: string): Promise<void> => {
+    await adoptLegacyStateFile(stateFile(record.cwd, record.name)).catch(() => false);
     const spawnState = new StateFile(stateFile(record.cwd, record.name), record.cwd);
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
     const provider = record.provider ?? effective.provider ?? "anthropic";
