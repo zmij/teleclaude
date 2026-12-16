@@ -1085,7 +1085,7 @@ export async function loadClientConfig(
   file = defaultConfigPath(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Config> {
-  if (env.TELECLAUDE_SOCKET) {
+  if (env.TELECLAUDE_SOCKET || (env.TELECLAUDE_SANDBOX && env.TELECLAUDE_SSH)) {
     try {
       await stat(file);
     } catch {
@@ -2378,14 +2378,25 @@ function parseFacts(value: unknown, where: string): FactsConfig | undefined {
 /**
  * The bot `TELECLAUDE_SOCKET` and `TELECLAUDE_BOT` name, as a remote bot
  * (it replaces a configured one of that name), added to the config; the
- * config as it is without them.
+ * config as it is without them. With `TELECLAUDE_SANDBOX` (a profile's name),
+ * the socket is that sandbox profile's (docs/design/sandboxes.md): a client in
+ * the profile's container, which proves nothing on it.
  */
 export function withRemoteFromEnv(
   config: Config | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Config {
   const socket = env.TELECLAUDE_SOCKET;
-  if (socket === undefined || socket === "") {
+  const sandbox = env.TELECLAUDE_SANDBOX;
+  if (sandbox !== undefined && sandbox !== "" && !/^[a-z][a-z0-9-]{0,31}$/.test(sandbox)) {
+    throw new ConfigError("TELECLAUDE_SANDBOX must name a sandbox profile");
+  }
+  // A sandbox profile's runner on another host: its sessions reach the profile over SSH.
+  const ssh =
+    sandbox === undefined || sandbox === "" || (socket !== undefined && socket !== "")
+      ? undefined
+      : env.TELECLAUDE_SSH;
+  if ((socket === undefined || socket === "") && (ssh === undefined || ssh === "")) {
     if (config === undefined) {
       throw new ConfigError("no config file, and TELECLAUDE_SOCKET is not set");
     }
@@ -2393,16 +2404,26 @@ export function withRemoteFromEnv(
   }
   const named = env.TELECLAUDE_BOT;
   if (named === undefined || named === "") {
-    throw new ConfigError("TELECLAUDE_SOCKET needs TELECLAUDE_BOT, the bot's name");
+    throw new ConfigError(
+      `${ssh === undefined ? "TELECLAUDE_SOCKET" : "TELECLAUDE_SSH"} needs TELECLAUDE_BOT, the bot's name`,
+    );
   }
   const environment: BotEnvironment = named.startsWith("test:") ? "test" : "production";
   const name = environment === "test" ? named.slice(5) : named;
   if (!BOT_NAME.test(name)) {
     throw new ConfigError("TELECLAUDE_BOT: bot names may contain only letters, digits, _ and -");
   }
-  const bot = remoteBot(environment, name, {
-    socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
-  });
+  const remote: RemoteConfig =
+    ssh !== undefined && ssh !== ""
+      ? {
+          ssh: parseSshRemote(ssh, env.TELECLAUDE_SSH_COMMAND || undefined, "TELECLAUDE_SSH"),
+          sandbox: sandbox as string,
+        }
+      : {
+          socket: parseSocketPath(socket, "TELECLAUDE_SOCKET"),
+          ...(sandbox !== undefined && sandbox !== "" && { sandbox }),
+        };
+  const bot = remoteBot(environment, name, remote);
   const bots = new Map(config?.bots ?? []);
   bots.set(bot.name, bot);
   return {

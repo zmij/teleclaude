@@ -1199,12 +1199,6 @@ type RequestKind =
        * and is taken to have none of them.
        */
       features?: string[];
-      /**
-       * On a sandbox link (docs/design/sandboxes.md): the creator this session
-       * is for, as the runner named it (TELECLAUDE_CREATOR). The switchboard
-       * checks the creator belongs to the link's profile; it can't change later.
-       */
-      creator?: number;
     }
   /** The attached session's model changed (or is reported late): for the attribution of its posts. */
   | { id: number; type: "session-model"; sessionId: string; model: string }
@@ -1410,6 +1404,11 @@ type RequestKind =
    * as an `owner-answer` event. Sandbox sessions only.
    */
   | { id: number; type: "owner-request"; sessionId: string; text: string }
+  /**
+   * The runner of a sandbox profile (`teleclaude run --sandbox`; docs/design/sandboxes.md),
+   * on that profile's socket only ({@link SandboxRunnerAction}).
+   */
+  | { id: number; type: "sandbox-runner"; sessionId: string; action: SandboxRunnerAction }
   /** Sends to `chatId` (in `threadId`, if given), or to the owner's private chat when omitted. */
   | ({
       id: number;
@@ -2727,6 +2726,8 @@ export type Response =
       commandAnswer?: { summary: string };
       /** On an owner-request: the request the owner was asked, by id. */
       ownerRequest?: { requestId: number };
+      /** On a sandbox-runner request: the profile it claimed, or the plan's credentials. */
+      sandboxRunner?: SandboxRunnerResult;
       runner?: RunnerResult;
       /** `runner-check`: whether the runner session has attached to the bot. */
       attached?: boolean;
@@ -3599,15 +3600,10 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         record.identity === undefined ? undefined : parseIdentityClaim(record.identity);
       const model = record.model === undefined ? undefined : parseModelName(record.model);
       const features = record.features === undefined ? undefined : parseFeatures(record.features);
-      const creator = optionalInteger(record, "creator");
-      if (creator !== undefined && creator <= 0) {
-        throw new ProtocolError("creator must be a Telegram user id");
-      }
       return {
         id,
         type,
         sessionId,
-        ...(creator !== undefined && { creator }),
         ...(model !== undefined && { model }),
         ...(features !== undefined && features.length > 0 && { features }),
         ...(ifUnattached === true && { ifUnattached }),
@@ -4276,6 +4272,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     }
     case "owner-request":
       return { id, type, sessionId, text: field(record, "text", MAX_OWNER_REQUEST) };
+    case "sandbox-runner":
+      return { id, type, sessionId, action: parseSandboxRunnerAction(record.action) };
     case "permission": {
       try {
         return { id, type, sessionId, action: parsePermissionAction(record.action) };
@@ -4949,6 +4947,86 @@ export function parseLogsQuery(value: unknown): LogsQuery {
     out.toDir = q.toDir;
   }
   return out;
+}
+
+/**
+ * What a sandbox profile's runner asks on the profile's socket (docs/design/sandboxes.md):
+ *
+ * - `claim`: the connection becomes the profile's runner, while it lives (one at a time); the
+ *   answer is what the profile serves ({@link SandboxRunnerProfile}).
+ * - `session`: names the creator of a harness session it runs (none in a `per: profile`
+ *   profile), before the session attaches. A sandbox session attaches only once named, and
+ *   only as the creator its runner named.
+ * - `credentials`: the token of the custody plan the profile names (`plan:`), for claude's
+ *   environment; never another plan.
+ * - `token`: a GitHub token for one of the profile's repositories (its shared ones and the
+ *   creator's), from the profile's or the creator's App, to clone and fetch it.
+ */
+export type SandboxRunnerAction =
+  | { kind: "claim" }
+  | { kind: "session"; session: string; creator?: number }
+  | { kind: "credentials" }
+  | { kind: "token"; repo: string; creator?: number };
+
+/** A sandbox profile as its runner needs it: nothing secret, no chats. */
+export interface SandboxRunnerProfile {
+  bot: string;
+  profile: string;
+  per: "creator" | "profile";
+  frontDesk: boolean;
+  /** Its runner runs in a container: the sessions may run without permission prompts. */
+  container: boolean;
+  /** The shared repositories (`owner/name`). */
+  repos: string[];
+  /** The creators it serves, with their own repositories. */
+  creators: { id: number; name: string; repos: string[] }[];
+  /** The model its sessions start on. */
+  model?: string;
+  /** The models its sessions may run on (globs; deny wins). */
+  models?: { allow?: string[]; deny?: string[] };
+  /** The custody plan its sessions run on, when it names one. */
+  plan?: string;
+}
+
+export interface SandboxRunnerResult {
+  /** On a claim. */
+  profile?: SandboxRunnerProfile;
+  /** On credentials: the plan's token (a secret: into claude's environment only). */
+  credentials?: { plan: string; token: string };
+  /** On a token: the GitHub extension's answer (`data.token`). */
+  token?: ExtensionAnswer;
+}
+
+function parseSandboxRunnerAction(value: unknown): SandboxRunnerAction {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new ProtocolError("action must be an object");
+  }
+  const record = value as Record<string, unknown>;
+  const creator = optionalInteger(record, "creator");
+  if (creator !== undefined && creator <= 0) {
+    throw new ProtocolError("creator must be a Telegram user id");
+  }
+  switch (record.kind) {
+    case "claim":
+      return { kind: "claim" };
+    case "credentials":
+      return { kind: "credentials" };
+    case "session":
+      return {
+        kind: "session",
+        session: field(record, "session", LIMITS.sessionId),
+        ...(creator !== undefined && { creator }),
+      };
+    case "token": {
+      const repo = field(record, "repo", 201);
+      if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
+        throw new ProtocolError("repo must be a repository, owner/name");
+      }
+      return { kind: "token", repo, ...(creator !== undefined && { creator }) };
+    }
+    default:
+      throw new ProtocolError("action.kind must be claim, session, credentials or token");
+  }
 }
 
 /** The longest text a sandbox session puts to the owner (`owner-request`). */

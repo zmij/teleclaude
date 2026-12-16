@@ -1679,7 +1679,9 @@ async function main(): Promise<number> {
         message:
           target.bot.remote.ssh !== undefined
             ? `${target.bot.name}'s switchboard runs on another host (${target.bot.remote.ssh.destination}): restart it there`
-            : `${target.bot.name}'s switchboard is another user's: only they restart it`,
+            : target.bot.remote.sandbox !== undefined
+              ? `${target.bot.name}'s switchboard is the owner's: a sandbox never restarts it`
+              : `${target.bot.name}'s switchboard is another user's: only they restart it`,
       });
       return 1;
     }
@@ -1781,7 +1783,11 @@ async function main(): Promise<number> {
     // read (and none from another host): the rest travel as contents.
     const downloadDir = body.type === "download" ? body.dir : undefined;
     const original = body;
-    const sameHost = target.bot.remote !== undefined && target.bot.remote.ssh === undefined;
+    // A sandbox's socket is no other user's on this host: it names no files at all.
+    const sameHost =
+      target.bot.remote !== undefined &&
+      target.bot.remote.ssh === undefined &&
+      target.bot.remote.sandbox === undefined;
     if (target.bot.remote !== undefined) {
       body = await asContents(connection, body, sameHost);
     }
@@ -1812,7 +1818,10 @@ async function main(): Promise<number> {
         path: await fetchDownload(connection, body.sessionId, transfer, downloadDir, download.path),
       };
     }
-    if (target.bot.remote?.ssh !== undefined && reply.handOff !== undefined) {
+    if (
+      (target.bot.remote?.ssh !== undefined || target.bot.remote?.sandbox !== undefined) &&
+      reply.handOff !== undefined
+    ) {
       // The switchboard's copies are on another host: their contents come here, into the project's inbox.
       reply.handOff = await fetchHandOff(
         connection,

@@ -354,12 +354,12 @@ function harnessOf(env: FactSources["env"]): string | undefined {
 
 /**
  * How the session runs: the teleclaude runner marks its sessions
- * (`TELECLAUDE_RUNNER=1`); a remote-control session's processes run in
+ * (`TELECLAUDE_RUNNER=1`, or `sandbox` for a sandbox profile's); a remote-control session's processes run in
  * Claude Code's bridge environment (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`);
  * any other Claude Code session is interactive.
  */
 function modeOf(env: FactSources["env"]): SessionMode | undefined {
-  if (env.TELECLAUDE_RUNNER === "1") {
+  if (env.TELECLAUDE_RUNNER === "1" || env.TELECLAUDE_RUNNER === "sandbox") {
     return "headless";
   }
   if (env.CLAUDE_CODE_ENVIRONMENT_KIND === "bridge") {

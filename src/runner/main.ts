@@ -3,7 +3,7 @@
 // and keeps it running (see docs/design/headless-runner.md).
 
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import {
   chmod,
@@ -45,8 +45,9 @@ import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/ext
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import { ensureRuntimeDir } from "../shared/paths.js";
 import type { ExtensionAnswer } from "../shared/protocol.js";
+import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
-import { groupId, ownGroups } from "../shared/share.js";
+import { DEFAULT_RELAY_COMMAND, groupId, ownGroups } from "../shared/share.js";
 import {
   type BusyReport,
   type OtherBusyFolder,
@@ -57,6 +58,7 @@ import {
   type SpawnLifetime,
 } from "../shared/spawn.js";
 import type { SpawnQueryEvent } from "../shared/spawn-query.js";
+import { connectOverSsh } from "../shared/ssh-relay.js";
 import {
   connectOrStartSwitchboard,
   connectToBot,
@@ -108,8 +110,10 @@ import {
   effectiveRun,
   findRunnerConfig,
   type ModelProvider,
+  type RunnerConfig,
   RunnerConfigError,
 } from "./runner-config.js";
+import { SandboxRunner, shellWord } from "./sandbox.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
 import { settings } from "./settings.js";
@@ -484,6 +488,12 @@ async function runRunner(run: RunArgs): Promise<number> {
   try {
     const config = findRunnerConfig(run.config, process.cwd(), homedir(), readIfFile);
     configFile = config?.file;
+    if (run.sandbox !== undefined || config?.sandbox !== undefined) {
+      return await runSandbox(run, config);
+    }
+    if (run.socket !== undefined || run.workspace !== undefined) {
+      throw new RunnerConfigError("--socket and --workspace go with --sandbox");
+    }
     effective = effectiveRun(run, config, process.cwd());
   } catch (error) {
     if (error instanceof RunnerConfigError) {
@@ -978,6 +988,153 @@ async function runRunner(run: RunArgs): Promise<number> {
   }
   log("stopped");
   return 0;
+}
+
+/**
+ * `teleclaude run --sandbox <profile>` (docs/design/sandboxes.md): a sandbox profile's
+ * sessions, over its socket (the config's `socket:` or `--socket`, else the profile's own
+ * on this host from the bot config) or over SSH (`ssh:`). The profile, not the config, says
+ * what its sessions run with: the config holds only where things are.
+ */
+async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promise<number> {
+  const given = config?.sandbox;
+  const profile = run.sandbox ?? given?.profile;
+  if (profile === undefined) {
+    throw new RunnerConfigError("name the sandbox profile: --sandbox, or sandbox: in the config");
+  }
+  if (run.extraArgs.length > 0 || run.roles.length > 0 || run.codex) {
+    throw new RunnerConfigError(
+      "a sandbox's sessions run as its profile says: no claude arguments, --role or --codex",
+    );
+  }
+  if (
+    config !== undefined &&
+    (config.dir !== undefined ||
+      config.addDirs.length > 0 ||
+      config.plugins.length > 0 ||
+      config.settings !== undefined ||
+      config.allowTools.length > 0 ||
+      config.denyTools.length > 0 ||
+      config.args.length > 0 ||
+      config.model !== undefined ||
+      config.bots.size > 0 ||
+      config.custody !== undefined ||
+      config.extensions.size > 0 ||
+      config.menu !== undefined)
+  ) {
+    throw new RunnerConfigError(
+      `${config.file}: a sandbox runner's config holds sandbox, bot, socket (or ssh), workspace and claude; the profile says the rest`,
+    );
+  }
+  const bot = run.bot ?? given?.bot;
+  const script = fileURLToPath(import.meta.url);
+  let socket = run.socket ?? given?.socket;
+  const ssh = run.socket === undefined ? given?.ssh : undefined;
+  if (socket === undefined && ssh === undefined) {
+    // On the switchboard's own host: the profile's socket, from the bot config.
+    const target = await resolveTarget(undefined, bot);
+    const entry = target.bot.sandboxes?.profiles.get(profile);
+    if (entry === undefined || target.bot.remote !== undefined) {
+      throw new RunnerConfigError(
+        `${target.bot.name} has no sandbox profile ${profile} here: give its socket (--socket, socket:)`,
+      );
+    }
+    socket = sandboxSocketPath(target.bot.fileKey, entry, path.dirname(target.paths.socket));
+  }
+  if (ssh !== undefined && bot === undefined) {
+    throw new RunnerConfigError("over ssh, name the bot (bot: in the config, or --bot)");
+  }
+  const controller = new AbortController();
+  const onSignal = (name: string) => () => {
+    if (!controller.signal.aborted) {
+      log(`${name}: stopping`);
+      controller.abort();
+    }
+  };
+  process.once("SIGTERM", onSignal("SIGTERM"));
+  process.once("SIGINT", onSignal("SIGINT"));
+  const clientEnv: Record<string, string> =
+    ssh !== undefined
+      ? {
+          TELECLAUDE_SSH: ssh.destination,
+          ...(ssh.command !== undefined && { TELECLAUDE_SSH_COMMAND: ssh.command }),
+          TELECLAUDE_SANDBOX: profile,
+        }
+      : { TELECLAUDE_SOCKET: socket as string, TELECLAUDE_SANDBOX: profile };
+  const shell = resolveShell(run);
+  const runner = new SandboxRunner(
+    {
+      connect: async () =>
+        ssh !== undefined
+          ? connectOverSsh(
+              { destination: ssh.destination, command: ssh.command ?? DEFAULT_RELAY_COMMAND },
+              bot as string,
+              { sandbox: profile },
+            )
+          : SwitchboardConnection.connect(socket as string),
+      sleep: (ms, signal) => delay(ms, undefined, { signal }).catch(() => undefined),
+      log,
+      debug: run.debug ? log : () => {},
+      files: {
+        mkdir: async (dir) => {
+          await mkdir(dir, { recursive: true, mode: 0o700 });
+        },
+        isDirectory: async (dir) =>
+          (await stat(dir).catch(() => undefined))?.isDirectory() ?? false,
+        readJson: async (file) => {
+          try {
+            return JSON.parse(await readFile(file, "utf8")) as unknown;
+          } catch {
+            return undefined;
+          }
+        },
+        writeJson: async (file, value) => {
+          const temp = `${file}.${process.pid}.tmp`;
+          await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+          await rename(temp, file);
+        },
+      },
+      git: (args, options) =>
+        new Promise((resolve) => {
+          const child = spawn("git", args, {
+            cwd: options.cwd,
+            env: { ...process.env, ...options.env },
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let output = "";
+          const keep = (chunk: Buffer): void => {
+            output = (output + chunk.toString("utf8")).slice(-8192);
+          };
+          child.stdout.on("data", keep);
+          child.stderr.on("data", keep);
+          child.once("error", (error) => resolve({ code: 127, output: error.message }));
+          child.once("close", (code) => resolve({ code: code ?? 1, output }));
+        }),
+      supervise,
+      spawn: spawnClaude,
+      now: Date.now,
+      newId: () => randomUUID(),
+    },
+    {
+      profile,
+      ...(bot !== undefined && { bot }),
+      workspace: run.workspace ?? given?.workspace ?? path.join(process.cwd(), "workspace"),
+      claude: resolveClaude(run.claude ?? config?.claude),
+      pluginDir: path.resolve(path.dirname(script), ".."),
+      credentialHelper: (name) =>
+        `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`,
+      ...(shell !== undefined && { shell }),
+      clientEnv,
+      ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
+      signal: controller.signal,
+    },
+  );
+  log(
+    `${readBuild().version}: running sandbox ${profile} over ${ssh === undefined ? socket : `ssh ${ssh.destination}`}`,
+  );
+  const code = await runner.run();
+  log("stopped");
+  return code;
 }
 
 /** What the runner's sessions share: the harness, the bots, the settings. */

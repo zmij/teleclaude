@@ -150,6 +150,38 @@ describe("share: and remote: in the config", () => {
     );
     expect(() => withRemoteFromEnv(undefined, {})).toThrow(ConfigError);
   });
+
+  it("takes a sandbox profile's socket, or its SSH, from TELECLAUDE_SANDBOX", () => {
+    const socket = withRemoteFromEnv(undefined, {
+      TELECLAUDE_SOCKET: "/run/teleclaude/p.sock",
+      TELECLAUDE_BOT: "mybot",
+      TELECLAUDE_SANDBOX: "playground",
+    });
+    expect(socket.bots.get("mybot")?.remote).toEqual({
+      socket: "/run/teleclaude/p.sock",
+      sandbox: "playground",
+    });
+    const ssh = withRemoteFromEnv(undefined, {
+      TELECLAUDE_SSH: "me@host",
+      TELECLAUDE_BOT: "mybot",
+      TELECLAUDE_SANDBOX: "playground",
+    });
+    expect(ssh.bots.get("mybot")?.remote).toEqual({
+      ssh: { destination: "me@host", command: "~/.local/bin/teleclaude" },
+      sandbox: "playground",
+    });
+    // SSH alone is no remote bot: only a sandbox's runner hands it to its sessions.
+    expect(() =>
+      withRemoteFromEnv(undefined, { TELECLAUDE_SSH: "me@host", TELECLAUDE_BOT: "b" }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      withRemoteFromEnv(undefined, {
+        TELECLAUDE_SOCKET: "/s.sock",
+        TELECLAUDE_BOT: "b",
+        TELECLAUDE_SANDBOX: "Not One",
+      }),
+    ).toThrow(/TELECLAUDE_SANDBOX/);
+  });
 });
 
 describe("shareDirProblems", () => {

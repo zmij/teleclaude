@@ -19,6 +19,7 @@ function profile(extra: Partial<SandboxProfile> = {}): SandboxProfile {
     talksTo: ["playground"],
     ownerTerminal: false,
     frontDesk: false,
+    container: true,
     ...extra,
   };
 }

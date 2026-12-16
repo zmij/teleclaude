@@ -1,7 +1,9 @@
 # Creators and sandboxes: design
 
 Status: step 1 built (the creator level, the sandbox link and its limits, creator routing, requests
-waiting for the owner, instructions); steps 2 to 4 to do. The owner's answers are under
+waiting for the owner, instructions); step 2 built but for publishing apps as contents (the
+runner's sandbox mode, the direct client, workspaces, repositories, plans and models; see
+[Step 2, as built](#step-2-as-built)); steps 3 and 4 to do. The owner's answers are under
 [Decided](#decided). Uses the names of the rename
 ([#361](https://github.com/zmij/teleclaude/pull/361)): **switchboard** (was the sidecar) and
 **runner** (was the wrapper). Builds on [roles](roles.md), [multi-session](multi-session.md),
@@ -327,6 +329,27 @@ workspace: /workspace # a folder per creator under it
 3. **Oversight:** `escalate` to the owner from sandboxes, the digest, `sandbox-transcript` and the
    owner's skill.
 4. **Apps:** the per-profile prefix and quotas; then live servers behind the tunnel.
+
+### Step 2, as built
+
+- **The runner names the creator.** The profile's runner claims the profile on its link (the
+  `sandbox-runner` request; one runner per profile at a time) and names each session and its
+  creator before the harness starts, with a session id it chose (`--session-id`). A sandbox
+  session attaches only under a name its runner gave; the `TELECLAUDE_CREATOR` stopgap is gone.
+- **No terminal.** A sandbox runner takes no topic in the owner's DM (the runner's terminal
+  requests stay refused); creators reach their sessions through their DMs, as in step 1. Its
+  sessions run with `TELECLAUDE_RUNNER=sandbox`, so the plugin relays their permission prompts to
+  the owner, and `AskUserQuestion` is disallowed.
+- **`container: true`** on the profile picks `bypassPermissions`; without it the harness's sandbox
+  is on (`sandbox.enabled`, no unsandboxed commands) with the working folder as its root.
+- **Models:** `models` needs `model`. The runner starts sessions with `--model` and stops one whose
+  init reports a model `models` refuses; creators have no `/model`. The plan's token is in the
+  container, so this binds the runner, not a hostile program beside it.
+- **Repositories:** cloned with a token the switchboard mints for that repository alone (the
+  creator's App, else the profile's), then git is pointed at `teleclaude git-credential`, which asks
+  as the session. Commits carry the creator's name and `<profile>-<id>@sandbox.invalid`.
+- **Over ssh,** `relay --sandbox` takes the link as the profile without `auth-remote`.
+- **Not built:** `app_publish` as contents from a sandbox; it is still refused.
 
 ## Follow-ups
 

@@ -19,7 +19,7 @@ import type {
   PickInvocation,
   PickWork,
 } from "../shared/code-commands.js";
-import type { CommandConfig } from "../shared/config.js";
+import type { CommandConfig, Secret } from "../shared/config.js";
 import type { Formatted } from "../shared/format.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
@@ -78,6 +78,7 @@ import {
   type RoutedEvent,
   type RunnerCommand,
   type RunnerStatus,
+  type SandboxRunnerAction,
   type SenderRef,
   type SendMediaRequest,
   type SendOutcome,
@@ -111,7 +112,13 @@ import {
   type SessionGuidance,
 } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
-import { type SandboxesConfig, type SandboxProfile, sandboxChats } from "../shared/sandboxes.js";
+import {
+  type SandboxesConfig,
+  type SandboxProfile,
+  sandboxChats,
+  sandboxGithubApp,
+  sandboxRepos,
+} from "../shared/sandboxes.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
   type RoleFitIssue,
@@ -216,7 +223,12 @@ import { type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import { dispatchRole, type RoleHolder, type RoleState } from "./role-dispatch.js";
 import { type ChannelLink, type HeadSide, peerLinks, RunnerChannel } from "./runner-channel.js";
-import { type SandboxContext, sandboxVerdict } from "./sandbox-policy.js";
+import {
+  GITHUB_TOKEN_TOOL,
+  type SandboxContext,
+  sandboxRunnerProfile,
+  sandboxVerdict,
+} from "./sandbox-policy.js";
 import { describeCandidates, type PeerTarget, resolvePeer } from "./session-messages.js";
 import {
   decideRoute,
@@ -427,6 +439,14 @@ export interface SwitchboardServerOptions {
    * sandbox links may do, and where creators' DMs go.
    */
   sandboxes?: SandboxesConfig;
+  /**
+   * The token of the owner's custody plan `plan`, for a sandbox profile's
+   * runner (docs/design/sandboxes.md): asked of the owner's custodian, and only
+   * for the plan the profile names.
+   */
+  sandboxPlan?: (plan: string) => Promise<Secret>;
+  /** The bot's name, as a sandbox profile's runner is told it. */
+  botName?: string;
   /**
    * A sandbox session asks the owner (`owner-request`): put to the owner in
    * their DM with Allow and Deny, shown waiting in `terminal` (the creator's
@@ -1160,6 +1180,8 @@ function sandboxHeldKey(profile: string, creator: number | undefined): string {
 /** What a sandbox link may ask before it registered a session (its connection's own business). */
 const SANDBOX_BEFORE_REGISTER: ReadonlySet<string> = new Set([
   "register",
+  // The profile's runner: it runs sessions, and is none itself.
+  "sandbox-runner",
   "upload",
   "fetch",
   "bot-settings",
@@ -1243,6 +1265,14 @@ export class SwitchboardServer {
    * their profile and creator, fixed by their first attach.
    */
   readonly #sandboxSessions = new Map<string, { profile: string; creator?: number }>();
+  /**
+   * The harness sessions sandbox profiles' runners named (`sandbox-runner`
+   * `session`), by id: their profile and creator. A sandbox session attaches
+   * only once named, and as the creator named.
+   */
+  readonly #sandboxNamed = new Map<string, { profile: string; creator?: number }>();
+  /** Each sandbox profile's runner: the connection that claimed it, while it lives. */
+  readonly #sandboxRunners = new Map<string, ConnectionId>();
   /** The sandbox profiles' sockets, while listening. */
   readonly #sandboxServers = new Map<string, { server: Server; socket: string }>();
   /** The shared socket, when the bot shares its switchboard. */
@@ -5317,6 +5347,12 @@ export class SwitchboardServer {
           }
         }
       }
+      for (const [profile, runner] of [...this.#sandboxRunners]) {
+        if (runner === connection) {
+          this.#sandboxRunners.delete(profile);
+          this.#log(`sandbox ${profile}: its runner disconnected`);
+        }
+      }
       this.#toldBusy.delete(connection);
       this.#shareBusy();
       this.#checkRunnerCommands();
@@ -5520,11 +5556,18 @@ export class SwitchboardServer {
     }
     let creator = this.#sandboxSessions.get(sessionId)?.creator;
     if (request.type === "attach") {
-      const why = this.#sandboxCreatorProblem(sessionId, profile, request.creator);
+      // The creator is the one the profile's runner named, never the session's word.
+      const named = this.#sandboxNamed.get(sessionId);
+      if (named === undefined || named.profile !== name) {
+        return refuse(
+          `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}`,
+        );
+      }
+      const why = this.#sandboxCreatorProblem(sessionId, profile, named.creator);
       if (why !== undefined) {
         return refuse(why);
       }
-      creator = request.creator;
+      creator = named.creator;
     }
     // A sandbox names no paths, wherever it runs: its files travel as contents.
     if (request.type === "download" && request.contents !== true) {
@@ -5602,7 +5645,7 @@ export class SwitchboardServer {
         : `sandbox ${profile.name} has one session for everyone it serves: it names no creator`;
     }
     if (creator === undefined) {
-      return `sandbox ${profile.name} has a session per creator: name the creator (TELECLAUDE_CREATOR)`;
+      return `sandbox ${profile.name} has a session per creator: its runner names the creator`;
     }
     const entry = this.#options.sandboxes?.creators.get(creator);
     if (entry === undefined || entry.sandbox !== profile.name) {
@@ -5666,6 +5709,177 @@ export class SwitchboardServer {
       return user === undefined ? undefined : profileOfSandboxUser(user);
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * A sandbox profile's runner (docs/design/sandboxes.md), on the profile's
+   * socket only: it claims the profile (one connection at a time), names the
+   * creator of each session it runs before the session attaches, and asks for
+   * the profile's plan and for GitHub tokens to clone the profile's
+   * repositories. Everything but the claim comes from the claiming connection.
+   */
+  async #sandboxRunner(
+    connection: ConnectionId,
+    id: number,
+    action: SandboxRunnerAction,
+  ): Promise<void> {
+    const principal = this.#principalOf(connection);
+    if (principal.kind !== "sandbox") {
+      this.#respond(
+        connection,
+        id,
+        "bad-request",
+        "sandbox-runner is for a sandbox profile's runner, on the profile's socket",
+      );
+      return;
+    }
+    const name = principal.profile;
+    const config = this.#options.sandboxes;
+    const profile = config?.profiles.get(name);
+    const refuse = (message: string, code: ErrorCode = "sandbox-refused"): void => {
+      this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
+      this.#respond(connection, id, code, message);
+    };
+    if (config === undefined || profile === undefined) {
+      refuse(`sandbox profile ${name} is no longer configured`);
+      return;
+    }
+    const holder = this.#sandboxRunners.get(name);
+    if (action.kind === "claim") {
+      if (holder !== undefined && holder !== connection && this.#connections.has(holder)) {
+        refuse(`sandbox ${name} has a runner already`);
+        return;
+      }
+      this.#sandboxRunners.set(name, connection);
+      this.#log(`sandbox ${name}: its runner linked`);
+      this.#write(connection, {
+        type: "response",
+        id,
+        ok: true,
+        sandboxRunner: {
+          profile: sandboxRunnerProfile(this.#options.botName ?? "", config, profile),
+        },
+      });
+      return;
+    }
+    if (holder !== connection) {
+      refuse(`only sandbox ${name}'s runner asks this: claim the profile first`, "unauthorized");
+      return;
+    }
+    const creator = action.kind === "credentials" ? undefined : action.creator;
+    if (action.kind === "session" || action.kind === "token") {
+      if (profile.per === "profile" && creator !== undefined) {
+        refuse(`sandbox ${name} has one session for everyone it serves: it names no creator`);
+        return;
+      }
+      if (profile.per === "creator") {
+        const entry = creator === undefined ? undefined : config.creators.get(creator);
+        if (entry === undefined || entry.sandbox !== name) {
+          refuse(
+            creator === undefined
+              ? `sandbox ${name} has a session per creator: name one`
+              : `${creator} is not a creator of sandbox ${name}`,
+          );
+          return;
+        }
+      }
+    }
+    switch (action.kind) {
+      case "session": {
+        const known = this.#sandboxNamed.get(action.session);
+        if (
+          (known !== undefined && (known.profile !== name || known.creator !== creator)) ||
+          (this.#sessionOwners.get(action.session) ?? sandboxOwner(name)) !== sandboxOwner(name)
+        ) {
+          refuse(`session ${action.session} is another's: a session's creator never changes`);
+          return;
+        }
+        // The creator's earlier sessions that are gone: no longer named.
+        for (const [other, named] of [...this.#sandboxNamed]) {
+          if (
+            other !== action.session &&
+            named.profile === name &&
+            named.creator === creator &&
+            !this.#attachments.status(other).registered
+          ) {
+            this.#sandboxNamed.delete(other);
+          }
+        }
+        this.#sandboxNamed.set(action.session, {
+          profile: name,
+          ...(creator !== undefined && { creator }),
+        });
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "credentials": {
+        const plan = profile.plan;
+        const ask = this.#options.sandboxPlan;
+        if (plan === undefined) {
+          refuse(`sandbox ${name} names no plan (plan:)`);
+          return;
+        }
+        if (ask === undefined) {
+          refuse("this switchboard can't reach the owner's custodian", "bad-request");
+          return;
+        }
+        let token: Secret;
+        try {
+          token = await ask(plan);
+        } catch (error) {
+          refuse(`plan ${plan}: ${(error as Error).message}`, "bad-request");
+          return;
+        }
+        this.#log(`sandbox ${name}: its runner got plan ${plan}'s credentials`);
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          // Revealed here, onto the profile's own socket: for claude's environment only.
+          sandboxRunner: { credentials: { plan, token: token.reveal() } },
+        });
+        return;
+      }
+      case "token": {
+        const repos = sandboxRepos(config, profile, creator);
+        if (!repos.some((repo) => repo.toLowerCase() === action.repo.toLowerCase())) {
+          refuse(
+            repos.length === 0
+              ? `sandbox ${name} has no repositories`
+              : `a token only for the sandbox's repositories (${repos.join(", ")})`,
+          );
+          return;
+        }
+        const app = sandboxGithubApp(config, profile, creator);
+        if (app === undefined) {
+          refuse(`sandbox ${name} names no GitHub App (github-app)`);
+          return;
+        }
+        const hosted = this.#options.extensions;
+        const user = sandboxUser(name, creator);
+        const answer =
+          hosted === undefined
+            ? { text: "this bot has no extensions", error: true }
+            : await hosted.call(
+                GITHUB_TOKEN_TOOL,
+                { repo: action.repo, app },
+                {
+                  identity: user,
+                  name: user,
+                  roles: [],
+                  owner: false,
+                  maySendTo: () => false,
+                },
+              );
+        this.#write(connection, {
+          type: "response",
+          id,
+          ok: true,
+          sandboxRunner: { token: answer },
+        });
+        return;
+      }
     }
   }
 
@@ -8013,6 +8227,10 @@ export class SwitchboardServer {
         } catch (error) {
           this.#respond(connection, id, "widget-failed", error as Error);
         }
+        return;
+      }
+      case "sandbox-runner": {
+        await this.#sandboxRunner(connection, id, request.action);
         return;
       }
       case "owner-request": {

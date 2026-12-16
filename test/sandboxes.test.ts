@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
+import { remoteBot, Secret } from "../src/shared/config.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { SandboxesConfig, SandboxProfile } from "../src/shared/sandboxes.js";
+import { connectToBot } from "../src/shared/switchboard.js";
 import {
   type IncomingMessage,
   type Messenger,
@@ -49,6 +51,7 @@ function playground(extra: Partial<SandboxProfile> = {}): SandboxProfile {
     talksTo: ["playground"],
     ownerTerminal: false,
     frontDesk: false,
+    container: true,
     ...extra,
   };
 }
@@ -92,11 +95,34 @@ describe("sandbox links", () => {
     answer: (a: boolean) => void;
   }[];
   const open: SwitchboardConnection[] = [];
+  /** The plans the fake custodian was asked for, and the GitHub extension's calls. */
+  let plansAsked: string[];
+  let tokenCalls: { tool: string; input: unknown; identity: string; owner?: boolean }[];
 
   async function start(config: SandboxesConfig = sandboxes()): Promise<void> {
     messenger = new Recorder();
     asked = [];
+    plansAsked = [];
+    tokenCalls = [];
     server = new SwitchboardServer({
+      botName: "mybot",
+      sandboxPlan: async (plan) => {
+        plansAsked.push(plan);
+        return new Secret(`token-of-${plan}`);
+      },
+      extensions: {
+        list: () => ({ tools: [], skill: "", extensions: [] }),
+        call: async (tool, input, caller) => {
+          tokenCalls.push({
+            tool,
+            input,
+            identity: caller.identity,
+            ...(caller.owner !== undefined && { owner: caller.owner }),
+          });
+          return { text: "a token", data: { token: "ghs_fake" } };
+        },
+        command: async () => "",
+      },
       messenger,
       ownerChatId: OWNER,
       canSendTo: () => true,
@@ -123,12 +149,44 @@ describe("sandbox links", () => {
     return connection;
   }
 
-  /** A session registered and attached on a socket; its events. */
+  /** Each socket's runner: the connection that claimed its profile. */
+  const runners = new Map<string, SwitchboardConnection>();
+
+  /** The profile's runner on a socket, claimed on first use. */
+  async function runnerOf(socket: string): Promise<SwitchboardConnection> {
+    let runner = runners.get(socket);
+    if (runner === undefined) {
+      runner = await connect(socket);
+      await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim" },
+      });
+      runners.set(socket, runner);
+    }
+    return runner;
+  }
+
+  /** The profile's runner names a session's creator (none in a per-profile profile). */
+  async function name(socket: string, session: string, creator?: number): Promise<Reply> {
+    return (await runnerOf(socket)).request({
+      type: "sandbox-runner",
+      sessionId: "runner",
+      action: { kind: "session", session, ...(creator !== undefined && { creator }) },
+    });
+  }
+
+  /** A session named by its runner, registered and attached on a socket; its events. */
   async function attach(
     socket: string,
     sessionId: string,
     extra: Record<string, unknown> = {},
   ): Promise<{ connection: SwitchboardConnection; events: SessionEvent[]; reply: Reply }> {
+    const { creator, ...rest } = extra as { creator?: number };
+    extra = rest;
+    if (socket !== ownerSocket) {
+      await name(socket, sessionId, creator);
+    }
     const connection = await connect(socket);
     const events: SessionEvent[] = [];
     connection.onEvent((event) => events.push(event));
@@ -181,6 +239,7 @@ describe("sandbox links", () => {
     for (const connection of open.splice(0)) {
       connection.close();
     }
+    runners.clear();
     await server.close();
     store.close();
     await rm(dir, { recursive: true, force: true });
@@ -206,6 +265,17 @@ describe("sandbox links", () => {
       expect(status?.sandbox).toEqual({ profile: "playground" });
       // Not a session of the owner's: nothing about others.
       expect(status?.attachedSessions).toBeUndefined();
+    });
+
+    it("takes a client in the container straight on the socket, which proves nothing", async () => {
+      const bot = remoteBot("production", "mybot", {
+        socket: sandboxSocket,
+        sandbox: "playground",
+      });
+      const link = await connectToBot(bot);
+      open.push(link);
+      const { status } = await link.request({ type: "status", sessionId: "s" });
+      expect(status?.sandbox).toEqual({ profile: "playground" });
     });
 
     it("asks nothing for a session it did not register", async () => {
@@ -237,19 +307,18 @@ describe("sandbox links", () => {
   });
 
   describe("the creator", () => {
-    it("is named on attach and belongs to the profile", async () => {
+    it("is named by the profile's runner, and belongs to the profile", async () => {
       const link = await connect(sandboxSocket);
       await link.request({ type: "register", sessionId: "a1", label: "a1" });
+      // Not named: no attach, whatever the session says.
       expect(await refusal(link.request({ type: "attach", sessionId: "a1" }))).toBe(
         "sandbox-refused",
       );
-      expect(await refusal(link.request({ type: "attach", sessionId: "a1", creator: CAROL }))).toBe(
-        "sandbox-refused",
-      );
-      expect(await refusal(link.request({ type: "attach", sessionId: "a1", creator: OWNER }))).toBe(
-        "sandbox-refused",
-      );
-      const reply = await link.request({ type: "attach", sessionId: "a1", creator: ALICE });
+      expect(await refusal(name(sandboxSocket, "a1", CAROL))).toBe("sandbox-refused");
+      expect(await refusal(name(sandboxSocket, "a1", OWNER))).toBe("sandbox-refused");
+      expect(await refusal(name(sandboxSocket, "a1"))).toBe("sandbox-refused");
+      await name(sandboxSocket, "a1", ALICE);
+      const reply = await link.request({ type: "attach", sessionId: "a1" });
       expect(reply.roles?.guidance?.sandbox).toMatchObject({
         profile: "playground",
         creator: { id: ALICE, name: "Alice" },
@@ -259,30 +328,158 @@ describe("sandbox links", () => {
       expect(reply.roles?.guidance?.tools.deny).toContain("mcp__teleclaude__spawn");
     });
 
-    it("can't change later", async () => {
-      const { connection } = await attach(sandboxSocket, "a1", { creator: ALICE });
+    it("is named by the runner alone: one claim at a time, and only the claimer names", async () => {
+      await runnerOf(sandboxSocket);
+      const other = await connect(sandboxSocket);
       expect(
-        await refusal(connection.request({ type: "attach", sessionId: "a1", creator: BOB })),
+        await refusal(
+          other.request({ type: "sandbox-runner", sessionId: "x", action: { kind: "claim" } }),
+        ),
       ).toBe("sandbox-refused");
+      expect(
+        await refusal(
+          other.request({
+            type: "sandbox-runner",
+            sessionId: "x",
+            action: { kind: "session", session: "a1", creator: ALICE },
+          }),
+        ),
+      ).toBe("unauthorized");
+      // Not on the owner's socket.
+      const owner = await connect(ownerSocket);
+      expect(
+        await refusal(
+          owner.request({ type: "sandbox-runner", sessionId: "x", action: { kind: "claim" } }),
+        ),
+      ).toBe("bad-request");
+    });
+
+    it("can't change later", async () => {
+      await attach(sandboxSocket, "a1", { creator: ALICE });
+      expect(await refusal(name(sandboxSocket, "a1", BOB))).toBe("sandbox-refused");
+    });
+
+    it("tells the runner what the profile serves", async () => {
+      const runner = await connect(sandboxSocket);
+      const reply = await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "claim" },
+      });
+      expect(reply.sandboxRunner?.profile).toMatchObject({
+        profile: "playground",
+        per: "creator",
+        container: true,
+        repos: ["me/shared"],
+        creators: [
+          { id: ALICE, name: "Alice", repos: [] },
+          { id: BOB, name: "Bob", repos: [] },
+        ],
+      });
+      // Nothing about its chats.
+      expect(JSON.stringify(reply.sandboxRunner)).not.toContain(String(GROUP));
+    });
+
+    it("gives the runner the profile's plan alone", async () => {
+      await server.close();
+      await start(sandboxes({ plan: "main" }));
+      const runner = await runnerOf(sandboxSocket);
+      const reply = await runner.request({
+        type: "sandbox-runner",
+        sessionId: "runner",
+        action: { kind: "credentials" },
+      });
+      expect(reply.sandboxRunner?.credentials).toEqual({ plan: "main", token: "token-of-main" });
+      expect(plansAsked).toEqual(["main"]);
+      // A profile without a plan has none to give; nobody but its runner asks.
+      const solo = await runnerOf(soloSocket);
+      expect(
+        await refusal(
+          solo.request({ type: "sandbox-runner", sessionId: "r", action: { kind: "credentials" } }),
+        ),
+      ).toBe("sandbox-refused");
+      const other = await connect(sandboxSocket);
+      expect(
+        await refusal(
+          other.request({
+            type: "sandbox-runner",
+            sessionId: "r",
+            action: { kind: "credentials" },
+          }),
+        ),
+      ).toBe("unauthorized");
+      expect(plansAsked).toEqual(["main"]);
+    });
+
+    it("gives the runner tokens for the profile's and the creator's repositories, from their App", async () => {
+      await server.close();
+      const config = sandboxes();
+      const creators = new Map(config.creators);
+      creators.set(BOB, {
+        id: BOB,
+        name: "Bob",
+        sandbox: "playground",
+        repos: ["me/bob"],
+        githubApp: "bob-bot",
+      });
+      await start({ ...config, creators });
+      const runner = await runnerOf(sandboxSocket);
+      const token = (action: Record<string, unknown>) =>
+        runner.request({
+          type: "sandbox-runner",
+          sessionId: "runner",
+          action: { kind: "token", ...action } as never,
+        });
+      expect(
+        (await token({ repo: "me/shared", creator: ALICE })).sandboxRunner?.token?.data,
+      ).toEqual({
+        token: "ghs_fake",
+      });
+      await token({ repo: "me/bob", creator: BOB });
+      expect(tokenCalls).toEqual([
+        {
+          tool: "github_token",
+          input: { repo: "me/shared", app: "playground-bot" },
+          identity: "sandbox:playground:2001",
+          owner: false,
+        },
+        {
+          tool: "github_token",
+          input: { repo: "me/bob", app: "bob-bot" },
+          identity: "sandbox:playground:2002",
+          owner: false,
+        },
+      ]);
+      // Bob's repository is not Alice's; nobody's is outside the profile; a creator is named.
+      expect(await refusal(token({ repo: "me/bob", creator: ALICE }))).toBe("sandbox-refused");
+      expect(await refusal(token({ repo: "someone/else", creator: ALICE }))).toBe(
+        "sandbox-refused",
+      );
+      expect(await refusal(token({ repo: "me/shared" }))).toBe("sandbox-refused");
+      expect(await refusal(token({ repo: "me/shared", creator: CAROL }))).toBe("sandbox-refused");
+      expect(tokenCalls).toHaveLength(2);
     });
 
     it("holds one live session in a per-creator profile", async () => {
       await attach(sandboxSocket, "a1", { creator: ALICE });
       const second = await connect(sandboxSocket);
       await second.request({ type: "register", sessionId: "a2", label: "a2" });
-      expect(
-        await refusal(second.request({ type: "attach", sessionId: "a2", creator: ALICE })),
-      ).toBe("sandbox-refused");
+      await name(sandboxSocket, "a2", ALICE);
+      expect(await refusal(second.request({ type: "attach", sessionId: "a2" }))).toBe(
+        "sandbox-refused",
+      );
       // Bob's is his own.
-      await second.request({ type: "attach", sessionId: "a2", creator: BOB });
+      await name(sandboxSocket, "b1", BOB);
+      const third = await connect(sandboxSocket);
+      await third.request({ type: "register", sessionId: "b1", label: "b1" });
+      await third.request({ type: "attach", sessionId: "b1" });
     });
 
     it("is none in a per-profile profile", async () => {
       const link = await connect(soloSocket);
       await link.request({ type: "register", sessionId: "c1", label: "c1" });
-      expect(await refusal(link.request({ type: "attach", sessionId: "c1", creator: CAROL }))).toBe(
-        "sandbox-refused",
-      );
+      expect(await refusal(name(soloSocket, "c1", CAROL))).toBe("sandbox-refused");
+      await name(soloSocket, "c1");
       await link.request({ type: "attach", sessionId: "c1" });
     });
   });

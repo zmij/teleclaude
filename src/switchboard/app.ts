@@ -4,6 +4,7 @@ import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { ExtensionButton } from "../extension-sdk/index.js";
+import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
 import type { AppsAction } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
 import {
@@ -199,6 +200,22 @@ import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unre
 import { WebhookServer } from "./webhook-server.js";
 import { joinSourceOf, type WelcomePost, WelcomeService } from "./welcome.js";
 import { WidgetService } from "./widgets.js";
+
+/**
+ * A Claude plan's token from this OS user's custodian (docs/design/credential-custody.md),
+ * for a sandbox profile's runner; the custodian runs from the runner's bundle beside this one.
+ */
+async function custodianPlan(plan: string): Promise<Secret> {
+  const script = fileURLToPath(new URL("./teleclaude.mjs", import.meta.url));
+  const credentials = await claudeCredentials(plan, (request) =>
+    askCustodian(request, { script, start: true }),
+  );
+  const token = credentials[OAUTH_TOKEN_ENV];
+  if (token === undefined) {
+    throw new Error(`the custodian gave no token for plan ${plan}`);
+  }
+  return token;
+}
 
 /** How many of a group's latest joins `info` shows. */
 const RECENT_JOINS = 5;
@@ -568,6 +585,11 @@ export interface SwitchboardDeps {
   commandSdkPath?: string;
   /** How the shared socket checks its folder and peers (tests replace them). */
   shareDeps?: ShareDeps;
+  /**
+   * A custody plan's token for a sandbox profile's runner (docs/design/sandboxes.md);
+   * default: asked of this OS user's custodian, started when none runs.
+   */
+  sandboxPlan?: (plan: string) => Promise<Secret>;
 }
 
 export interface Switchboard {
@@ -5580,6 +5602,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const server = new SwitchboardServer({
     ...(bot.sandboxes !== undefined && {
       sandboxes: bot.sandboxes,
+      botName: bot.name,
+      sandboxPlan: deps.sandboxPlan ?? custodianPlan,
       sendersIn: (chatIds: readonly number[]) => store.sendersIn(chatIds),
       askOwner: (ask: Parameters<OwnerRequests["ask"]>[0]) => ownerRequests.ask(ask),
     }),
