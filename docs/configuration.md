@@ -641,6 +641,7 @@ telegram:
         access: access # optional: access (default), owner, or a list of user ids
         limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional; defaults 10/min, 60s, 5MiB
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
+        dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues
 ```
 
 - `session:` sends a command that goes to a session to the one it names (see

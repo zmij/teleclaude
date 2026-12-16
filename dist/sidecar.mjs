@@ -26683,6 +26683,7 @@ var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
 
 // src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
 var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
 var DEFAULT_CODE_TIMEOUT_MS = 6e4;
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
@@ -26702,6 +26703,11 @@ var INLINE_RUNS_PER_MINUTE = 60;
 var MAX_INLINE_ANSWER_RESULTS = 50;
 var MAX_INLINE_RESULT_ID = 30;
 var MAX_STASHED_STICKERS = 50;
+var DIALOG_DEFAULT_TIMEOUT_S = 600;
+var DIALOG_MIN_TIMEOUT_S = 10;
+var DIALOG_MAX_TIMEOUT_S = 86400;
+var MAX_DIALOG_STATE = 16 * 1024;
+var MAX_PLACEHOLDER = 64;
 var WIRE_CALLS = [
   "send",
   "edit",
@@ -26715,7 +26721,8 @@ var WIRE_CALLS = [
   "chatAction",
   "log",
   "inline",
-  "pick"
+  "pick",
+  "dialog"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -27247,7 +27254,7 @@ var MAX_INLINE_RESULTS = 50;
 var MAX_INLINE_CACHE_MS = 36e5;
 var INLINE_FEEDBACK_VALUES = [0, 1, 10, 100, 1e3];
 var INLINE_KEYWORD = /^[a-z0-9_-]{1,32}$/;
-var MAX_PLACEHOLDER = 256;
+var MAX_PLACEHOLDER2 = 256;
 var MAX_TITLE = 256;
 var MAX_MESSAGE = 4096;
 var KEYS = [
@@ -27276,8 +27283,8 @@ function parseInlineConfig(value, where, options = {}) {
   const map = expectMap(value, where);
   rejectUnknown(map, KEYS, where);
   const placeholder = map.placeholder;
-  if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER)) {
-    throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER} characters`);
+  if (placeholder !== void 0 && (typeof placeholder !== "string" || placeholder.length > MAX_PLACEHOLDER2)) {
+    throw new Error(`${where}.placeholder must be text of at most ${MAX_PLACEHOLDER2} characters`);
   }
   const feedback = map.feedback;
   if (feedback !== void 0 && (typeof feedback !== "number" || !INLINE_FEEDBACK_VALUES.includes(feedback))) {
@@ -29419,7 +29426,7 @@ function parseCommandEntries(value, where, options = {}) {
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
+        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -29430,8 +29437,10 @@ function parseCommandEntries(value, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0)) {
-      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0 || map.dialog !== void 0)) {
+      throw new ConfigError(
+        `${at}: access, limits, inline and dialog are for commands with a handler`
+      );
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
@@ -29577,12 +29586,31 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes2;
     }
   }
-  return { handler: { type: "code", dir, run: run3, args }, access: access2, limits };
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  return {
+    handler: { type: "code", dir, run: run3, args },
+    access: access2,
+    limits,
+    ...dialog !== void 0 && { dialog }
+  };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function checkDialogMode(value, at) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (value === "shared") {
+    throw new ConfigError(`${at}: shared dialogues are planned, not available yet`);
+  }
+  if (typeof value !== "string" || !DIALOG_MODES.includes(value)) {
+    throw new ConfigError(`${at} must be restart (the default) or concurrent`);
+  }
+  return value;
+}
+__name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map = expectMap2(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path2.isAbsolute(handler.dir)) {
@@ -29597,6 +29625,7 @@ function checkCodeSpec(value, at) {
   if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run: run3, args },
     access: access2,
@@ -29604,7 +29633,8 @@ function checkCodeSpec(value, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
       storageBytes: limits.storageBytes
-    }
+    },
+    ...dialog !== void 0 && { dialog }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -43060,10 +43090,12 @@ var CodeCommands = class {
   }
   /**
    * Runs the handler for one call. Resolves when the process ended (or was
-   * refused before it started: the reason, for the person).
+   * refused before it started: the reason, for the person). A `system` run (a
+   * dialog's end run, which the sidecar starts, not a person) skips the
+   * command's access and rate: it tidies up what the person's runs left.
    */
-  async run(name, spec, call, target) {
-    if (!this.allows(spec, call.user.id)) {
+  async run(name, spec, call, target, options = {}) {
+    if (options.system !== true && !this.allows(spec, call.user.id)) {
       return { ok: false, refused: `/${name} is not for you.` };
     }
     const key = `${name} ${call.user.id}`;
@@ -43071,14 +43103,16 @@ var CodeCommands = class {
     const recent = (this.#recent.get(key) ?? []).filter(
       (at) => now - at < spec.limits.rate.windowMs
     );
-    if (recent.length >= spec.limits.rate.count) {
+    if (options.system !== true && recent.length >= spec.limits.rate.count) {
       this.#recent.set(key, recent);
       return { ok: false, refused: `/${name} was used too often; try again in a moment.` };
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return { ok: false, refused: "Too much is running right now; try again in a moment." };
     }
-    recent.push(now);
+    if (options.system !== true) {
+      recent.push(now);
+    }
     this.#recent.set(key, recent);
     const stateDir = path11.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
@@ -43473,6 +43507,8 @@ var CodeCommands = class {
         return this.#inline(name, invocation, target, args);
       case "send":
         return this.#send(name, invocation, target, args);
+      case "dialog":
+        return this.#dialog(name, spec, invocation, target, args);
       case "edit": {
         const messageId = requireId(args.message, "message");
         const summary = await this.#deps.host.edit(target, messageId, {
@@ -43521,6 +43557,7 @@ var CodeCommands = class {
             ...replyTo !== void 0 && { replyTo }
           })
         );
+        this.#noteSent(name, target, sent.result.messages);
         return withWhere(sent.result, choice, sent.note);
       }
       case "delete": {
@@ -43572,7 +43609,7 @@ var CodeCommands = class {
     }
     const toOwner = args.to === "owner";
     const topic = args.topic === void 0 ? void 0 : topicNameOf(args.topic);
-    const notWith = toOwner ? ["buttons", "reply", "ephemeral", "once"] : topic !== void 0 ? ["ephemeral"] : [];
+    const notWith = toOwner ? ["buttons", "reply", "ephemeral", "once", "forceReply"] : topic !== void 0 ? ["ephemeral"] : [];
     for (const key of notWith) {
       if (args[key] !== void 0 && args[key] !== false) {
         throw new CallError(
@@ -43580,6 +43617,7 @@ var CodeCommands = class {
         );
       }
     }
+    const forceReply = toOwner ? void 0 : forceReplyOf(args);
     const text5 = requireText(args.text, "text", toOwner ? 4096 : 4096 * 4);
     if (toOwner) {
       this.#countOwnerSend(name);
@@ -43600,6 +43638,16 @@ var CodeCommands = class {
     }
     const where = toOwner ? { chatId, threadId, userId: target.userId, replyToEphemeral: void 0, by: target.by } : { ...target, threadId };
     const reply = toOwner ? {} : replyOf(args, invocation);
+    const personal = personalMessageOf(invocation);
+    const group = invocation.chat !== void 0 && invocation.chat.type !== "private";
+    if (forceReply !== void 0 && group && reply.replyTo === void 0 && personal !== void 0) {
+      reply.replyTo = personal;
+    }
+    const selective = forceReply !== void 0 && group;
+    const mention = selective && (personal === void 0 || reply.replyTo !== personal) ? {
+      userId: target.userId,
+      name: invocation.user.name ?? invocation.user.username ?? "you"
+    } : void 0;
     const sent = await this.#replying(
       where,
       target,
@@ -43610,10 +43658,117 @@ var CodeCommands = class {
         ...!toOwner && args.once === true && { once: true },
         ...args.silent === true && { silent: true },
         ...!toOwner && args.ephemeral === true && { ephemeral: true },
-        ...replyTo !== void 0 && { replyTo }
+        ...replyTo !== void 0 && { replyTo },
+        ...forceReply !== void 0 && {
+          forceReply: {
+            ...forceReply.placeholder !== void 0 && { placeholder: forceReply.placeholder },
+            ...selective && { selective: true }
+          }
+        },
+        ...mention !== void 0 && { mention }
       })
     );
+    if (!toOwner) {
+      this.#noteSent(name, target, sent.result.messages);
+    }
+    const promptId = forceReply === void 0 ? void 0 : sent.result.messages.at(-1);
+    if (promptId !== void 0) {
+      target.prompt = promptId;
+      const open8 = this.#runDialog(name, target);
+      if (open8 !== void 0) {
+        this.#deps.dialogs?.prompt(open8.id, promptId);
+      }
+    }
     return withWhere(sent.result, choice, sent.note);
+  }
+  /**
+   * Ties what a run sent in its chat to the run's dialog, so a press on
+   * a button under one of them is that dialog's (`concurrent`).
+   */
+  #noteSent(name, target, messageIds) {
+    const open8 = this.#runDialog(name, target);
+    if (open8 !== void 0) {
+      this.#deps.dialogs?.sent(open8.id, messageIds);
+    }
+  }
+  /**
+   * The run's dialog: the one it is in (a message or end run, or one it
+   * opened), else the command's newest with the run's person here.
+   */
+  #runDialog(name, target) {
+    const dialogs = this.#deps.dialogs;
+    if (dialogs === void 0) {
+      return void 0;
+    }
+    if (target.dialog !== void 0) {
+      const own = dialogs.byId(target.dialog);
+      return own?.command === name && own.userId === target.userId ? own : void 0;
+    }
+    const key = dialogKeyOf(target);
+    return key === void 0 ? void 0 : dialogs.newestOf(name, key);
+  }
+  /**
+   * `dialog`: `{op: "start", state?, timeout?}` opens (or replaces) the
+   * command's dialog with the run's person in its chat and topic;
+   * `{op: "set", state}` replaces its state; `{op: "end"}` ends it, with no
+   * end run.
+   */
+  #dialog(name, spec, invocation, target, args) {
+    const dialogs = this.#deps.dialogs;
+    if (dialogs === void 0) {
+      throw new CallError("this sidecar keeps no dialogues");
+    }
+    const key = dialogKeyOf(target);
+    if (key === void 0 || invocation.chat === void 0 || invocation.kind === "inline" || invocation.kind === "inline-chosen" || invocation.kind === "pick") {
+      throw new CallError("dialogues are for runs in a chat, for a person");
+    }
+    switch (args.op) {
+      case "start": {
+        if (invocation.kind === "dialog-end") {
+          throw new CallError("a dialogue's end run cannot start another one there");
+        }
+        const timeout = args.timeout ?? DIALOG_DEFAULT_TIMEOUT_S;
+        if (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < DIALOG_MIN_TIMEOUT_S || timeout > DIALOG_MAX_TIMEOUT_S) {
+          throw new CallError(
+            `timeout must be whole seconds from ${DIALOG_MIN_TIMEOUT_S} to ${DIALOG_MAX_TIMEOUT_S}`
+          );
+        }
+        const state = stateOf(args);
+        const opened = dialogs.start(name, key, {
+          chatType: invocation.chat.type,
+          user: {
+            ...invocation.user.name !== void 0 && { name: invocation.user.name },
+            ...invocation.user.username !== void 0 && { username: invocation.user.username }
+          },
+          ...state !== void 0 && { state },
+          timeoutMs: timeout * 1e3,
+          ...target.prompt !== void 0 && { prompt: target.prompt },
+          ...spec.dialog !== void 0 && { mode: spec.dialog }
+        });
+        target.dialog = opened.id;
+        return {
+          id: opened.id,
+          started: new Date(opened.startedAt).toISOString(),
+          expires: new Date(opened.expiresAt).toISOString()
+        };
+      }
+      case "set": {
+        if (!("state" in args)) {
+          throw new CallError("give state (any JSON value)");
+        }
+        const open8 = this.#runDialog(name, target);
+        if (open8 === void 0 || !dialogs.set(open8.id, stateOf(args))) {
+          throw new CallError(`no dialogue of /${name} is open here`);
+        }
+        return {};
+      }
+      case "end": {
+        const open8 = this.#runDialog(name, target);
+        return { ended: open8 !== void 0 && dialogs.end(open8.id) };
+      }
+      default:
+        throw new CallError("op must be start, set or end");
+    }
   }
   /**
    * Where a media or sticker send of the run's own chat goes: with `topic`,
@@ -44008,6 +44163,54 @@ function withWhere(result, choice, extra) {
   };
 }
 __name(withWhere, "withWhere");
+function dialogKeyOf(target) {
+  if (target.chatId === 0 || target.userId <= 0) {
+    return void 0;
+  }
+  return { chatId: target.chatId, threadId: target.threadId, userId: target.userId };
+}
+__name(dialogKeyOf, "dialogKeyOf");
+function personalMessageOf(invocation) {
+  return invocation.kind === "command" || invocation.kind === "dialog-message" ? invocation.message : void 0;
+}
+__name(personalMessageOf, "personalMessageOf");
+function forceReplyOf(args) {
+  const value = args.forceReply;
+  if (value === void 0 || value === false) {
+    return void 0;
+  }
+  if (args.buttons !== void 0) {
+    throw new CallError(
+      "forceReply does not go with buttons: Telegram takes one or the other under a message"
+    );
+  }
+  if (args.ephemeral !== void 0 && args.ephemeral !== false) {
+    throw new CallError("forceReply does not go with ephemeral");
+  }
+  if (value === true) {
+    return {};
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new CallError("forceReply must be true or {placeholder}");
+  }
+  const placeholder = value.placeholder;
+  if (placeholder === void 0) {
+    return {};
+  }
+  return { placeholder: requireText(placeholder, "forceReply.placeholder", MAX_PLACEHOLDER) };
+}
+__name(forceReplyOf, "forceReplyOf");
+function stateOf(args) {
+  if (args.state === void 0 || args.state === null) {
+    return void 0;
+  }
+  const json2 = JSON.stringify(args.state);
+  if (Buffer.byteLength(json2) > MAX_DIALOG_STATE) {
+    throw new CallError(`state must be JSON of at most ${MAX_DIALOG_STATE} bytes`);
+  }
+  return args.state;
+}
+__name(stateOf, "stateOf");
 function replyOf(args, invocation) {
   if (args.reply === true) {
     return invocation.message === void 0 ? {} : { replyTo: invocation.message };
@@ -44771,6 +44974,359 @@ function describeScope(scope2) {
   return scope2 === "dm" ? "private-chat" : "group";
 }
 __name(describeScope, "describeScope");
+
+// src/sidecar/dialogs.ts
+var DIALOGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS dialogs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id     INTEGER NOT NULL,
+    thread_id   INTEGER NOT NULL,     -- 0: the chat itself (no topic)
+    user_id     INTEGER NOT NULL,
+    command     TEXT    NOT NULL,
+    chat_type   TEXT    NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    state       TEXT,                 -- JSON, or NULL when none was set
+    prompt      INTEGER,              -- the last prompt's message id
+    timeout_ms  INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,     -- ms since epoch
+    expires_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS dialogs_key ON dialogs (chat_id, thread_id, user_id);
+  CREATE INDEX IF NOT EXISTS dialogs_expiry ON dialogs (expires_at);
+  CREATE TABLE IF NOT EXISTS dialog_messages (
+    chat_id         INTEGER NOT NULL,
+    message_id      INTEGER NOT NULL,
+    kind            TEXT    NOT NULL, -- prompt or sent (the bot's), or taken (the person's)
+    dialog_id INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, message_id, kind)
+  );
+  CREATE INDEX IF NOT EXISTS dialog_messages_of
+    ON dialog_messages (dialog_id);
+`;
+function fromRow(row) {
+  let state;
+  if (row.state !== null) {
+    try {
+      state = JSON.parse(row.state);
+    } catch {
+      state = void 0;
+    }
+  }
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    threadId: row.thread_id === 0 ? void 0 : row.thread_id,
+    userId: row.user_id,
+    command: row.command,
+    chatType: row.chat_type,
+    user: {
+      ...row.user_name !== null && { name: row.user_name },
+      ...row.username !== null && { username: row.username }
+    },
+    ...state !== void 0 && { state },
+    ...row.prompt !== null && { prompt: row.prompt },
+    timeoutMs: row.timeout_ms,
+    startedAt: row.started_at,
+    expiresAt: row.expires_at
+  };
+}
+__name(fromRow, "fromRow");
+var DialogStore = class {
+  static {
+    __name(this, "DialogStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  get(id) {
+    const row = this.#db.prepare("SELECT * FROM dialogs WHERE id = ?").get(id);
+    return row === void 0 ? void 0 : fromRow(row);
+  }
+  /** Those open at a key, oldest first. */
+  at(key) {
+    const rows = this.#db.prepare(
+      "SELECT * FROM dialogs WHERE chat_id = ? AND thread_id = ? AND user_id = ? ORDER BY id"
+    ).all(key.chatId, key.threadId ?? 0, key.userId);
+    return rows.map(fromRow);
+  }
+  /** Stores a new dialog; returns it with its id. */
+  insert(dialog) {
+    const result = this.#db.prepare(
+      `INSERT INTO dialogs (chat_id, thread_id, user_id, command, chat_type, user_name,
+           username, state, prompt, timeout_ms, started_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      dialog.chatId,
+      dialog.threadId ?? 0,
+      dialog.userId,
+      dialog.command,
+      dialog.chatType,
+      dialog.user.name ?? null,
+      dialog.user.username ?? null,
+      dialog.state === void 0 ? null : JSON.stringify(dialog.state),
+      dialog.prompt ?? null,
+      dialog.timeoutMs,
+      dialog.startedAt,
+      dialog.expiresAt
+    );
+    const id = Number(result.lastInsertRowid);
+    if (dialog.prompt !== void 0) {
+      this.note(id, dialog.chatId, dialog.prompt, "prompt");
+    }
+    return { ...dialog, id };
+  }
+  /** Writes a dialog's state, prompt and expiry. */
+  update(dialog) {
+    this.#db.prepare("UPDATE dialogs SET state = ?, prompt = ?, expires_at = ? WHERE id = ?").run(
+      dialog.state === void 0 ? null : JSON.stringify(dialog.state),
+      dialog.prompt ?? null,
+      dialog.expiresAt,
+      dialog.id
+    );
+  }
+  /** Forgets a dialog and the messages tied to it. */
+  delete(id) {
+    this.#db.prepare("DELETE FROM dialogs WHERE id = ?").run(id);
+    this.#db.prepare("DELETE FROM dialog_messages WHERE dialog_id = ?").run(id);
+  }
+  /** Ties a message to a dialog. */
+  note(id, chatId, messageId, kind) {
+    this.#db.prepare(
+      `INSERT OR REPLACE INTO dialog_messages (chat_id, message_id, kind, dialog_id)
+         VALUES (?, ?, ?, ?)`
+    ).run(chatId, messageId, kind, id);
+  }
+  /** The dialog a message is tied to, if it is still open. */
+  byMessage(chatId, messageId, kind) {
+    const row = this.#db.prepare(
+      `SELECT c.* FROM dialog_messages m JOIN dialogs c ON c.id = m.dialog_id
+         WHERE m.chat_id = ? AND m.message_id = ? AND m.kind = ?`
+    ).get(chatId, messageId, kind);
+    return row === void 0 ? void 0 : fromRow(row);
+  }
+  /** Those idle past their expiry at `now`. */
+  expired(now) {
+    const rows = this.#db.prepare("SELECT * FROM dialogs WHERE expires_at <= ? ORDER BY expires_at, id").all(now);
+    return rows.map(fromRow);
+  }
+  /** When the next one expires, if any is open. */
+  nextExpiry() {
+    const row = this.#db.prepare("SELECT min(expires_at) AS at FROM dialogs").get();
+    return row?.at ?? void 0;
+  }
+};
+function dialogView(dialog, reason) {
+  return {
+    id: dialog.id,
+    ...dialog.state !== void 0 && { state: dialog.state },
+    started: new Date(dialog.startedAt).toISOString(),
+    expires: new Date(dialog.expiresAt).toISOString(),
+    ...dialog.prompt !== void 0 && { prompt: dialog.prompt },
+    ...reason !== void 0 && { reason }
+  };
+}
+__name(dialogView, "dialogView");
+var MAX_TIMER_MS = 2147483647;
+var Dialogs = class {
+  static {
+    __name(this, "Dialogs");
+  }
+  #store;
+  #onEnd;
+  #now;
+  #timer;
+  #stopped = false;
+  constructor(deps) {
+    this.#store = deps.store;
+    this.#onEnd = deps.onEnd;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** Ends those that expired (while the sidecar was down too), and sets the timer for the next. */
+  sweep() {
+    if (this.#stopped) {
+      return;
+    }
+    for (const dialog of this.#store.expired(this.#now())) {
+      this.#store.delete(dialog.id);
+      this.#onEnd(dialog, "timeout");
+    }
+    this.#arm();
+  }
+  /** Stops the timer (the sidecar stops); dialogs stay in the store. */
+  stop() {
+    this.#stopped = true;
+    if (this.#timer !== void 0) {
+      clearTimeout(this.#timer);
+      this.#timer = void 0;
+    }
+  }
+  /** Ends the expired ones the timer has not come round to yet. */
+  #expire() {
+    const now = this.#now();
+    if ((this.#store.nextExpiry() ?? Number.POSITIVE_INFINITY) <= now) {
+      this.sweep();
+    }
+  }
+  /** The dialogs open at a key, oldest first. */
+  at(key) {
+    this.#expire();
+    return this.#store.at(key);
+  }
+  /** An open dialog by its id. */
+  byId(id) {
+    this.#expire();
+    return this.#store.get(id);
+  }
+  /** The newest of the command's dialogs at a key. */
+  newestOf(command, key) {
+    return this.at(key).filter((one) => one.command === command).at(-1);
+  }
+  /**
+   * The dialog at a key a message from its person goes to: the one
+   * whose prompt it replies to, else the newest.
+   */
+  forMessage(key, replyTo) {
+    const open8 = this.at(key);
+    if (replyTo !== void 0) {
+      const prompted = this.#store.byMessage(key.chatId, replyTo, "prompt");
+      if (prompted !== void 0 && open8.some((one) => one.id === prompted.id)) {
+        return prompted;
+      }
+    }
+    return open8.at(-1);
+  }
+  /** The open dialog that took a message, if any. */
+  takenBy(chatId, messageId) {
+    this.#expire();
+    return this.#store.byMessage(chatId, messageId, "taken");
+  }
+  /**
+   * Opens a dialog for the command at the key. Another command's open
+   * there end first, with reason `replaced`; the command's own are replaced
+   * silently (`restart`) or stay open beside it (`concurrent`).
+   */
+  start(command, key, options) {
+    for (const open8 of this.at(key)) {
+      if (open8.command !== command) {
+        this.#store.delete(open8.id);
+        this.#onEnd(open8, "replaced");
+      } else if (options.mode !== "concurrent") {
+        this.#store.delete(open8.id);
+      }
+    }
+    const now = this.#now();
+    const dialog = this.#store.insert({
+      chatId: key.chatId,
+      threadId: key.threadId,
+      userId: key.userId,
+      command,
+      chatType: options.chatType,
+      user: options.user,
+      ...options.state !== void 0 && { state: options.state },
+      ...options.prompt !== void 0 && { prompt: options.prompt },
+      timeoutMs: options.timeoutMs,
+      startedAt: now,
+      expiresAt: now + options.timeoutMs
+    });
+    this.#arm();
+    return dialog;
+  }
+  /** Replaces a dialog's state; false when it is not open. */
+  set(id, state) {
+    const dialog = this.byId(id);
+    if (dialog === void 0) {
+      return false;
+    }
+    const { state: _old, ...rest } = dialog;
+    this.#store.update(state === void 0 ? rest : { ...rest, state });
+    return true;
+  }
+  /** Keeps a prompt with a dialog: a reply to it answers this one. */
+  prompt(id, messageId) {
+    const dialog = this.byId(id);
+    if (dialog !== void 0) {
+      this.#store.update({ ...dialog, prompt: messageId });
+      this.#store.note(id, dialog.chatId, messageId, "prompt");
+    }
+  }
+  /** Keeps what a dialog's run sent: a press on a button under one is this one's. */
+  sent(id, messageIds) {
+    const dialog = this.#store.get(id);
+    if (dialog !== void 0) {
+      for (const messageId of messageIds) {
+        this.#store.note(id, dialog.chatId, messageId, "sent");
+      }
+    }
+  }
+  /**
+   * The dialog a press on a button under one of the bot's messages is
+   * for: the open one of the command, with the presser, whose run sent it.
+   */
+  forPress(command, key, messageId) {
+    this.#expire();
+    const owner = this.#store.byMessage(key.chatId, messageId, "sent");
+    return owner !== void 0 && owner.command === command && owner.userId === key.userId && owner.threadId === key.threadId ? owner : void 0;
+  }
+  /** Keeps a message a dialog took: an edit of it goes to this one. */
+  taken(id, messageId) {
+    const dialog = this.#store.get(id);
+    if (dialog !== void 0) {
+      this.#store.note(id, dialog.chatId, messageId, "taken");
+    }
+  }
+  /** Restarts a dialog's idle clock; the dialog, when it is open. */
+  touch(id) {
+    const dialog = this.byId(id);
+    if (dialog === void 0) {
+      return void 0;
+    }
+    const touched = { ...dialog, expiresAt: this.#now() + dialog.timeoutMs };
+    this.#store.update(touched);
+    this.#arm();
+    return touched;
+  }
+  /** Ends a dialog as its command asked (no end run); false when it was not open. */
+  end(id) {
+    if (this.byId(id) === void 0) {
+      return false;
+    }
+    this.#store.delete(id);
+    this.#arm();
+    return true;
+  }
+  /** Ends a dialog for a reason its command did not choose; it gets its end run. */
+  close(id, reason) {
+    const dialog = this.#store.get(id);
+    if (dialog === void 0) {
+      return void 0;
+    }
+    this.#store.delete(id);
+    this.#arm();
+    this.#onEnd(dialog, reason);
+    return dialog;
+  }
+  #arm() {
+    if (this.#timer !== void 0) {
+      clearTimeout(this.#timer);
+      this.#timer = void 0;
+    }
+    if (this.#stopped) {
+      return;
+    }
+    const next = this.#store.nextExpiry();
+    if (next === void 0) {
+      return;
+    }
+    const wait = Math.min(Math.max(0, next - this.#now()), MAX_TIMER_MS);
+    this.#timer = setTimeout(() => {
+      this.#timer = void 0;
+      this.sweep();
+    }, wait);
+    this.#timer.unref();
+  }
+};
 
 // src/sidecar/telegram.ts
 var import_grammy = __toESM(require_mod2(), 1);
@@ -46047,7 +46603,14 @@ var Telegram = class {
     }
   }
   async send(chatId, text5, options = {}) {
-    const { ephemeral, replyMarkup } = options;
+    const { ephemeral } = options;
+    const replyMarkup = options.replyMarkup ?? (options.forceReply === void 0 ? void 0 : {
+      force_reply: true,
+      ...options.forceReply.placeholder !== void 0 && {
+        input_field_placeholder: options.forceReply.placeholder
+      },
+      ...options.forceReply.selective === true && { selective: true }
+    });
     let thread = options.threadId;
     const ids = [];
     let first = true;
@@ -46228,7 +46791,7 @@ var Telegram = class {
   get polling() {
     return this.#bot?.isRunning() ?? false;
   }
-  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped) {
+  startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped, onEdited) {
     if (this.#bot !== void 0) {
       throw new Error("already polling");
     }
@@ -46304,6 +46867,9 @@ var Telegram = class {
       });
     }
     bot.on("message", (ctx) => onMessage(ctx.message));
+    if (onEdited !== void 0) {
+      bot.on("edited_message", (ctx) => onEdited(ctx.editedMessage));
+    }
     if (onPoll !== void 0) {
       bot.on("poll_answer", (ctx) => onPoll({ kind: "answer", answer: ctx.pollAnswer }));
       bot.on("poll", (ctx) => onPoll({ kind: "poll", poll: ctx.poll }));
@@ -46412,7 +46978,9 @@ var Telegram = class {
         // Stop presses under the bot's drafts (Bot API 10.3).
         "stopped_message_generation",
         // Inline mode, only when configured (inline:), so a bot without it gets none.
-        ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"]
+        ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"],
+        // Edits, only when asked for (a code command's dialog takes edits of its answers).
+        ...onEdited === void 0 ? [] : ["edited_message"]
       ]
     }).then(
       () => ({ kind: "stopped" }),
@@ -50179,7 +50747,7 @@ function isUnreachablePollError(error2) {
   return error2 instanceof Error && UNREACHABLE.test(error2.message);
 }
 __name(isUnreachablePollError, "isUnreachablePollError");
-var MAX_TIMER_MS = 2147483647;
+var MAX_TIMER_MS2 = 2147483647;
 var PollManager = class {
   static {
     __name(this, "PollManager");
@@ -50475,7 +51043,7 @@ var PollManager = class {
           void this.#closeQuietly(id, "timer");
         }
       },
-      Math.min(delay2, MAX_TIMER_MS)
+      Math.min(delay2, MAX_TIMER_MS2)
     );
     timer.unref();
     this.#timers.set(id, timer);
@@ -62707,7 +63275,7 @@ var APP_DIRECT_LINKS_SCHEMA = `
     created_at  INTEGER NOT NULL
   );
 `;
-function fromRow(row) {
+function fromRow2(row) {
   return {
     id: row.id,
     kind: row.kind === "config" ? "config" : "scratch",
@@ -62730,7 +63298,7 @@ function fromRow(row) {
     ...row.discard_reason !== null && { discardReason: row.discard_reason }
   };
 }
-__name(fromRow, "fromRow");
+__name(fromRow2, "fromRow");
 var AppStore = class {
   static {
     __name(this, "AppStore");
@@ -62742,7 +63310,7 @@ var AppStore = class {
   /** Every app, discarded ones included (they answer 410 for a while). */
   all() {
     return this.#db.prepare("SELECT * FROM apps ORDER BY id").all().map(
-      fromRow
+      fromRow2
     );
   }
   /** Apps that are served (not discarded). */
@@ -62751,7 +63319,7 @@ var AppStore = class {
   }
   get(id) {
     const row = this.#db.prepare("SELECT * FROM apps WHERE id = ?").get(id);
-    return row === void 0 ? void 0 : fromRow(row);
+    return row === void 0 ? void 0 : fromRow2(row);
   }
   /** Creates or replaces an app's row (a new version, a move, a revival). */
   put(app) {
@@ -63175,7 +63743,7 @@ var STATUSES = [
   "queued",
   "closed"
 ];
-function fromRow2(r) {
+function fromRow3(r) {
   return {
     chatId: r.chat_id,
     userId: r.user_id,
@@ -63192,7 +63760,7 @@ function fromRow2(r) {
     ...r.owner_message_id !== null && { ownerMessageId: r.owner_message_id }
   };
 }
-__name(fromRow2, "fromRow");
+__name(fromRow3, "fromRow");
 var GuardStore = class {
   static {
     __name(this, "GuardStore");
@@ -63238,12 +63806,12 @@ var GuardStore = class {
   }
   get(chatId, userId) {
     const row = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? AND user_id = ?").get(chatId, userId);
-    return row === void 0 ? void 0 : fromRow2(row);
+    return row === void 0 ? void 0 : fromRow3(row);
   }
   /** The group's requests, newest first. */
   recent(chatId, limit = 5) {
     const rows = this.#db.prepare("SELECT * FROM join_requests WHERE chat_id = ? ORDER BY requested_at DESC LIMIT ?").all(chatId, limit);
-    return rows.map(fromRow2);
+    return rows.map(fromRow3);
   }
   /** How many of the group's requests wait for a person (queued). */
   queuedCount(chatId) {
@@ -64132,16 +64700,16 @@ var StickerSetStore = class {
   }
   get(name) {
     const row = this.#get.get(name);
-    return row === void 0 ? void 0 : fromRow3(row);
+    return row === void 0 ? void 0 : fromRow4(row);
   }
   all() {
-    return this.#all.all().map(fromRow3);
+    return this.#all.all().map(fromRow4);
   }
 };
-function fromRow3(row) {
+function fromRow4(row) {
   return { name: row.name, title: row.title, ownerId: row.owner_id, createdAt: row.created_at };
 }
-__name(fromRow3, "fromRow");
+__name(fromRow4, "fromRow");
 var STICKER_STASH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS sticker_stash (
     id          TEXT PRIMARY KEY,   -- opaque, random
@@ -65189,7 +65757,7 @@ function storePath(bot, dir = dataDir()) {
   return path22.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 55;
+var SCHEMA_VERSION = 56;
 var LEGACY_GITHUB_USERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS github_users (
     user_id            INTEGER PRIMARY KEY,
@@ -65471,6 +66039,7 @@ function toHistoryMessage(row) {
     ...row.reply_to_option !== null && { replyToOption: { persistentId: row.reply_to_option } },
     ...row.action === "forward" && { delivered: true },
     ...row.action === "stale" && { stale: true },
+    ...row.action === "dialog" && row.reason !== null && { command: row.reason },
     ...row.action === "collect" && row.read_at === null && { unread: true },
     ...row.kind !== null && { media: toDescription(toMediaInfo(row)) },
     ...row.sent_by !== null && { fromBot: row.sent_by },
@@ -65535,6 +66104,8 @@ var MessageStore = class _MessageStore {
   allWatches;
   /** The budget alerts the owner was sent, so a restart doesn't send them again. */
   budgetAlerts;
+  /** Code commands' open dialogs (docs/design/dialogs.md). */
+  dialogs;
   #insert;
   #insertMedia;
   #forwardedInChat;
@@ -65559,6 +66130,7 @@ var MessageStore = class _MessageStore {
     this.settings = new BotSettingsStore(db);
     this.allWatches = new AllWatchStore(db);
     this.budgetAlerts = new BudgetAlertStore(db);
+    this.dialogs = new DialogStore(db);
     this.#insert = db.prepare(`
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
@@ -65624,6 +66196,9 @@ var MessageStore = class _MessageStore {
     if (version < 55) {
       db.exec(ALL_WATCH_SCHEMA);
     }
+    if (version < 56) {
+      db.exec(DIALOGS_SCHEMA);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
   }
@@ -65645,7 +66220,7 @@ var MessageStore = class _MessageStore {
       senderName(from) ?? null,
       messageText(message) ?? serviceText(message) ?? null,
       route2.action,
-      route2.action === "ignore" ? route2.reason : null,
+      route2.action === "ignore" ? route2.reason : route2.action === "dialog" ? route2.command : null,
       message.is_topic_message ? message.message_thread_id ?? null : null,
       message.forward_origin !== void 0 ? originName(message.forward_origin) : null,
       // A reply to an ephemeral message has no message id to point at (it is 0),
@@ -65898,6 +66473,16 @@ var MessageStore = class _MessageStore {
       `UPDATE messages SET keep_until = ?, keep_reason = 'status'
          WHERE chat_id = ? AND message_id = ? AND sent_by = 'status'`
     ).run(KEEP_FOREVER, chatId, messageId);
+  }
+  /**
+   * A person's edit of a message a code command's dialog took
+   * (docs/design/dialogs.md): the new text, marked edited.
+   */
+  recordDialogEdit(chatId, messageId, text5, at = Date.now()) {
+    this.#db.prepare(
+      `UPDATE messages SET text = ?, edited_at = ?
+         WHERE chat_id = ? AND message_id = ? AND action = 'dialog'`
+    ).run(text5, at, chatId, messageId);
   }
   /** The status message's new text after an edit (no edit history: it changes often). */
   updateStatusText(row, text5, at = Date.now()) {
@@ -66360,8 +66945,8 @@ var MessageStore = class _MessageStore {
     const limit = Math.min(range.kind === "last" ? range.count : query.limit, query.limit);
     const rows = this.#db.prepare(
       `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
-                action, forward_from, reply_to, reply_to_option, read_at, sent_by, bot_reaction,
-                chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
+                action, reason, forward_from, reply_to, reply_to_option, read_at, sent_by,
+                bot_reaction, chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
                 keep_until, pinned_at, pinned_by, pinned_by_username,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
@@ -71265,6 +71850,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     membership.observe(received.chat.id);
     noteUnrecognised(received);
+    const fresh = bot.staleAfterMs <= 0 || Date.now() - received.date * 1e3 <= bot.staleAfterMs;
+    if (fresh && takeByDialog(withMovedReply(received))) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -71668,6 +72257,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         log2(`a press on a button of /${codeButton.command}, which is no longer a code command`);
         return;
       }
+      const pressKey = { chatId: message.chat.id, threadId, userId: press.from.id };
+      const pressed = dialogs.forPress(codeButton.command, pressKey, messageId) ?? dialogs.newestOf(codeButton.command, pressKey);
+      const open8 = pressed === void 0 ? void 0 : dialogs.touch(pressed.id);
       const running = codeCommands.run(
         codeButton.command,
         spec,
@@ -71686,13 +72278,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             ...press.from.username !== void 0 && { username: press.from.username },
             access: accessOf(press.from.id)
           },
-          button: { label: codeButton.label, text: button.text }
+          button: { label: codeButton.label, text: button.text },
+          ...open8 !== void 0 && { dialog: dialogView(open8) }
         },
         {
           chatId: message.chat.id,
           threadId,
           userId: press.from.id,
-          replyToEphemeral: void 0
+          replyToEphemeral: void 0,
+          ...open8 !== void 0 && { dialog: open8.id }
         }
       );
       void running.then((outcome) => {
@@ -71953,6 +72547,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           chat_id: stopped.chatId,
           draft_id: stopped.draftId
         });
+      }
+    },
+    async (edited) => {
+      try {
+        if (!bot.setupMode) {
+          await onEdited(edited);
+        }
+      } catch (error2) {
+        log2(`handling an edited message failed: ${error2.message}`);
       }
     }
   ), "startPolling");
@@ -72528,7 +73131,37 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     remember: /* @__PURE__ */ __name((chatId, threadId, name) => store.updateTopic(chatId, threadId, { name }, now()), "remember"),
     log: log2
   });
+  const dialogs = new Dialogs({
+    store: store.dialogs,
+    now,
+    onEnd: /* @__PURE__ */ __name((dialog, reason) => runDialogEnd(dialog, reason), "onEnd")
+  });
+  const withMention = /* @__PURE__ */ __name((styled, mention) => {
+    if (mention === void 0) {
+      return styled;
+    }
+    const prefix2 = `${mention.name}, `;
+    return {
+      ...styled,
+      formatted: {
+        text: `${prefix2}${styled.formatted.text}`,
+        entities: [
+          {
+            type: "text_mention",
+            offset: 0,
+            length: mention.name.length,
+            user: { id: mention.userId }
+          },
+          ...styled.formatted.entities.map((entity) => ({
+            ...entity,
+            offset: entity.offset + prefix2.length
+          }))
+        ]
+      }
+    };
+  }, "withMention");
   const codeCommands = new CodeCommands({
+    dialogs,
     storage: store.apps,
     ownerId: bot.ownerId,
     stateRoot: deps.commandsDir ?? path25.join(dataDir(), "commands", bot.fileKey),
@@ -72548,7 +73181,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             ...sent.fallback !== void 0 && { note: sent.fallback }
           };
         }
-        const styled = formatFor(text5, options.format);
+        const styled = withMention(formatFor(text5, options.format), options.mention);
         const threadId = await dmThreads.resolve(target.chatId, target.threadId);
         const messageIds = await withButtons2(
           target.chatId,
@@ -72559,6 +73192,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             (entities) => telegram.send(target.chatId, styled.formatted.text, {
               threadId,
               replyMarkup: keyboard,
+              // A prompt (docs/design/dialogs.md): never with buttons, refused earlier.
+              forceReply: options.forceReply,
               entities,
               silent: options.silent,
               replyTo: options.replyTo
@@ -72663,6 +73298,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
     const threadId = threadOf(message);
     const reply = message.reply_to_message?.message_id;
+    const newest = dialogs.newestOf(name, {
+      chatId: message.chat.id,
+      threadId,
+      userId: message.from.id
+    });
+    const open8 = newest === void 0 ? void 0 : dialogs.touch(newest.id);
     const outcome = await codeCommands.run(
       name,
       spec,
@@ -72685,13 +73326,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           ...message.from.username !== void 0 && { username: message.from.username },
           access: accessOf(message.from.id)
         },
-        ...reply !== void 0 && reply !== threadId && { replyTo: reply }
+        ...reply !== void 0 && reply !== threadId && { replyTo: reply },
+        ...open8 !== void 0 && { dialog: dialogView(open8) }
       },
       {
         chatId: message.chat.id,
         threadId,
         userId: message.from.id,
-        replyToEphemeral: message.ephemeral_message_id
+        replyToEphemeral: message.ephemeral_message_id,
+        ...open8 !== void 0 && { dialog: open8.id }
       }
     );
     if (!outcome.ok) {
@@ -72700,6 +73343,173 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await answerIn(message, `/${name} failed. The bot's owner can find why in the logs.`);
     }
   }, "runCodeCommand");
+  const dialogTurns = /* @__PURE__ */ new Map();
+  const inTurn = /* @__PURE__ */ __name((key, work) => {
+    const id = `${key.chatId} ${key.threadId ?? 0} ${key.userId}`;
+    const turn = (dialogTurns.get(id) ?? Promise.resolve()).then(work).catch((error2) => log2(`a dialogue's run failed: ${error2.message}`)).finally(() => {
+      if (dialogTurns.get(id) === turn) {
+        dialogTurns.delete(id);
+      }
+    });
+    dialogTurns.set(id, turn);
+  }, "inTurn");
+  const runDialogEnd = /* @__PURE__ */ __name((dialog, reason) => {
+    events.info("commands.dialog_ended", `a dialogue of /${dialog.command} ended`, {
+      command: dialog.command,
+      chat_id: dialog.chatId,
+      reason
+    });
+    const spec = commands().get(dialog.command)?.code;
+    if (spec === void 0) {
+      log2(`a dialogue of /${dialog.command}, no longer a code command, ended (${reason})`);
+      return;
+    }
+    inTurn(dialog, async () => {
+      const outcome = await codeCommands.run(
+        dialog.command,
+        spec,
+        {
+          kind: "dialog-end",
+          args: "",
+          chat: { id: dialog.chatId, type: dialog.chatType },
+          ...dialog.threadId !== void 0 && { thread: dialog.threadId },
+          user: {
+            id: dialog.userId,
+            ...dialog.user,
+            access: accessOf(dialog.userId)
+          },
+          dialog: dialogView(dialog, reason)
+        },
+        {
+          chatId: dialog.chatId,
+          threadId: dialog.threadId,
+          userId: dialog.userId,
+          replyToEphemeral: void 0,
+          dialog: dialog.id
+        },
+        { system: true }
+      );
+      if (!outcome.ok) {
+        log2(`the end run of a /${dialog.command} dialogue was refused: ${outcome.refused}`);
+      }
+    });
+  }, "runDialogEnd");
+  const runDialogMessage = /* @__PURE__ */ __name((message, open8, spec, edited) => {
+    const from = message.from;
+    if (from === void 0) {
+      return;
+    }
+    const threadId = threadOf(message);
+    const touched = dialogs.touch(open8.id) ?? open8;
+    const reply = message.reply_to_message?.message_id;
+    inTurn(open8, async () => {
+      const current = dialogs.byId(open8.id) ?? touched;
+      const outcome = await codeCommands.run(
+        open8.command,
+        spec,
+        {
+          kind: "dialog-message",
+          args: "",
+          chat: {
+            id: message.chat.id,
+            type: message.chat.type,
+            ...message.chat.title !== void 0 && { title: message.chat.title }
+          },
+          ...threadId !== void 0 && { thread: threadId },
+          message: message.message_id,
+          user: {
+            id: from.id,
+            ...nameOf2(from),
+            ...from.username !== void 0 && { username: from.username },
+            access: accessOf(from.id)
+          },
+          ...reply !== void 0 && reply !== threadId && { replyTo: reply },
+          text: message.text ?? "",
+          ...edited && { edited: true },
+          dialog: dialogView(current)
+        },
+        {
+          chatId: message.chat.id,
+          threadId,
+          userId: from.id,
+          replyToEphemeral: void 0,
+          dialog: open8.id
+        }
+      );
+      if (!outcome.ok) {
+        await answerIn(message, outcome.refused);
+      } else if (outcome.error !== void 0 && outcome.calls === 0) {
+        await answerIn(
+          message,
+          `/${open8.command} failed. The bot's owner can find why in the logs.`
+        );
+      }
+    });
+  }, "runDialogMessage");
+  const dialogSpec = /* @__PURE__ */ __name((open8, message, userId) => {
+    const spec = commands().get(open8.command)?.code;
+    if (spec === void 0 || !allowedIn(message.chat.type, userId) || !codeCommands.allows(spec, userId)) {
+      dialogs.close(open8.id, "refused");
+      return void 0;
+    }
+    return spec;
+  }, "dialogSpec");
+  const takeByDialog = /* @__PURE__ */ __name((message) => {
+    const from = message.from;
+    if (from === void 0 || from.is_bot === true || message.chat.type === "channel" || message.text === void 0 || message.forward_origin !== void 0 || message.message_id <= 0) {
+      return false;
+    }
+    const key = {
+      chatId: message.chat.id,
+      threadId: threadOf(message),
+      userId: from.id
+    };
+    const open8 = dialogs.forMessage(key, message.reply_to_message?.message_id);
+    if (open8 === void 0) {
+      return false;
+    }
+    const command = addressedCommand(message, identity);
+    const startsWithCommand = message.entities?.some(
+      (entity) => entity.offset === 0 && entity.type === "bot_command"
+    );
+    if (startsWithCommand === true && command?.name !== "cancel") {
+      return false;
+    }
+    const spec = dialogSpec(open8, message, from.id);
+    if (spec === void 0) {
+      return false;
+    }
+    store.record(
+      message,
+      { action: "dialog", command: open8.command },
+      void 0,
+      hashtagsOf(message)
+    );
+    telemetry.routed("dialog");
+    if (command?.name === "cancel") {
+      dialogs.close(open8.id, "cancelled");
+      return true;
+    }
+    dialogs.taken(open8.id, message.message_id);
+    runDialogMessage(message, open8, spec, false);
+    return true;
+  }, "takeByDialog");
+  const onEdited = /* @__PURE__ */ __name(async (message) => {
+    const from = message.from;
+    if (from === void 0 || message.text === void 0 || message.message_id <= 0) {
+      return;
+    }
+    const open8 = dialogs.takenBy(message.chat.id, message.message_id);
+    if (open8 === void 0 || open8.userId !== from.id) {
+      return;
+    }
+    const spec = dialogSpec(open8, message, from.id);
+    if (spec === void 0) {
+      return;
+    }
+    store.recordDialogEdit(message.chat.id, message.message_id, message.text);
+    runDialogMessage(message, open8, spec, true);
+  }, "onEdited");
   const webhooks = bot.webhooks === void 0 ? void 0 : new WebhookServer({
     config: bot.webhooks,
     events: events.child("webhook"),
@@ -73563,6 +74373,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   updateMenus();
   await menus;
   polls.restore();
+  dialogs.sweep();
   startPolling();
   server.allWatchReport().catch((error2) => {
     events.warn("all_watch.check_failed", "the group watch could not be checked", {
@@ -73627,6 +74438,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       guard.stop();
       await extensions.stop();
       apps?.stop();
+      dialogs.stop();
       codeCommands.stop();
       await webhooks?.close();
       await statusBoard?.close();

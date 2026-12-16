@@ -8971,6 +8971,7 @@ var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 
 // src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
 var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
 var DEFAULT_CODE_TIMEOUT_MS = 6e4;
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
@@ -8981,6 +8982,7 @@ var MAX_WIRE_LINE = 1024 * 1024;
 var CODE_STORAGE_MAX_VALUE = 256 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
+var MAX_DIALOG_STATE = 16 * 1024;
 function parseTimeout(value2) {
   if (typeof value2 !== "string") {
     return void 0;
@@ -10678,7 +10680,7 @@ function parseCommandEntries(value2, where, options = {}) {
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline"],
+        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -10689,8 +10691,10 @@ function parseCommandEntries(value2, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0)) {
-      throw new ConfigError(`${at}: access, limits and inline are for commands with a handler`);
+    if (code === void 0 && (map.access !== void 0 || map.limits !== void 0 || map.inline !== void 0 || map.dialog !== void 0)) {
+      throw new ConfigError(
+        `${at}: access, limits, inline and dialog are for commands with a handler`
+      );
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
@@ -10836,12 +10840,31 @@ function parseCodeCommand(map, at, baseDir) {
       limits.storageBytes = bytes;
     }
   }
-  return { handler: { type: "code", dir, run: run2, args }, access, limits };
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  return {
+    handler: { type: "code", dir, run: run2, args },
+    access,
+    limits,
+    ...dialog !== void 0 && { dialog }
+  };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function checkDialogMode(value2, at) {
+  if (value2 === void 0) {
+    return void 0;
+  }
+  if (value2 === "shared") {
+    throw new ConfigError(`${at}: shared dialogues are planned, not available yet`);
+  }
+  if (typeof value2 !== "string" || !DIALOG_MODES.includes(value2)) {
+    throw new ConfigError(`${at} must be restart (the default) or concurrent`);
+  }
+  return value2;
+}
+__name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value2, at) {
   const map = expectMap2(value2, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap2(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -10856,6 +10879,7 @@ function checkCodeSpec(value2, at) {
   if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
+  const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args },
     access,
@@ -10863,7 +10887,8 @@ function checkCodeSpec(value2, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
       storageBytes: limits.storageBytes
-    }
+    },
+    ...dialog !== void 0 && { dialog }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");

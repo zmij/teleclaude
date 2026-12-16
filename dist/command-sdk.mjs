@@ -107,6 +107,13 @@ function connect(input = process.stdin, output = process.stdout) {
       pick: /* @__PURE__ */ __name(async (holder) => {
         await call("pick", { holder });
       }, "pick"),
+      dialog: {
+        start: /* @__PURE__ */ __name((options = {}) => call("dialog", { op: "start", ...options }), "start"),
+        set: /* @__PURE__ */ __name(async (state) => {
+          await call("dialog", { op: "set", state });
+        }, "set"),
+        end: /* @__PURE__ */ __name(() => call("dialog", { op: "end" }), "end")
+      },
       call,
       close: /* @__PURE__ */ __name(() => {
         closed = true;
@@ -125,7 +132,9 @@ var HANDLER_OF = {
   button: "button",
   inline: "inline",
   "inline-chosen": "inlineChosen",
-  pick: "pick"
+  pick: "pick",
+  "dialog-message": "dialogMessage",
+  "dialog-end": "dialogEnd"
 };
 async function dispatch(client, handler) {
   if (typeof handler === "function") {
