@@ -8,6 +8,7 @@
  * is tested with fakes. Nothing here logs what people or Claude wrote.
  */
 
+import type { BudgetFact } from "../shared/budget.js";
 import { clockText } from "../shared/clock.js";
 import type { WrapperProgress } from "../shared/config.js";
 import type { LimitWindow, SessionEvent } from "../shared/protocol.js";
@@ -90,6 +91,13 @@ export interface ConversionDeps {
   };
   /** The `claude plugin` CLI, for the owner's plugin commands (harness-commands.ts). */
   plugins?: PluginCli;
+  /**
+   * The account's budget (src/bridge/budget.ts: the cached `/usage` reading
+   * the session's bridges share, or a new one when it is stale): while a usage
+   * limit pauses the session, a reading that shows usage available ends the
+   * pause before the reset (the login moved to another subscription, say).
+   */
+  readBudget?(): Promise<BudgetFact | undefined>;
 }
 
 /**
@@ -325,12 +333,32 @@ export function usageLimitOf(record: Record<string, unknown>): { resetsAt?: numb
 /** Waiting past a usage limit's reset before going on, for clocks that differ a little. */
 export const LIMIT_RESUME_SLACK_MS = 30_000;
 
+/**
+ * How often a pause looks at the account's budget. Mostly a read of the
+ * bridges' cached reading: `/usage` itself runs at most once per `budget-every`.
+ */
+export const LIMIT_CHECK_MS = 60_000;
+
 /** A pause for a usage limit: its number (for the buttons), the reset, the notice and the timer. */
 interface Pause {
   n: number;
   until: number | undefined;
+  /** When it started: only a reading taken after it may end it. */
+  startedAt: number;
+  /** Whether a usage reading may end it before the reset. */
+  early: boolean;
   statusId?: number | undefined;
   timer?: Timer;
+  /** The next look at the budget. */
+  check?: Timer | undefined;
+}
+
+/**
+ * Whether a usage reading shows the account can work again: no window full,
+ * and at least one window read (a reading of credits alone says nothing).
+ */
+export function usageAvailable(fact: BudgetFact): boolean {
+  return !fact.limited && fact.windows.length > 0;
 }
 
 /** The buttons under the "paused until" notice of a usage limit. */
@@ -750,6 +778,12 @@ export class Conversation {
   /** Paused by a usage limit: nothing goes to claude until it lifts or the owner decides. */
   #pause: Pause | undefined;
   #nextPause = 1;
+  /**
+   * A reading ended the last pause early and no turn has gone through since:
+   * if the limit stops the next turn, the readings were wrong, and that pause
+   * waits for the reset (or the owner), so the two can't take turns.
+   */
+  #liftedEarly = false;
   readonly #onLimits: ((reading: LimitsReading) => void) | undefined;
 
   constructor(
@@ -954,6 +988,11 @@ export class Conversation {
             : { resetsAt: reading.resetsAt }
           : undefined;
         this.#onLimits?.(reading);
+        // Nothing goes to claude while paused: a reading now is newer than the pause.
+        const pause = this.#pause;
+        if (pause?.early === true && !reading.limited) {
+          this.#endPause(pause, "available");
+        }
       }
       return;
     }
@@ -1581,6 +1620,10 @@ export class Conversation {
         }
       }
     }
+    if (turn !== undefined && turn.apiError === undefined && !turn.interrupted) {
+      // A turn went through: the usage the reading showed was real.
+      this.#liftedEarly = false;
+    }
     // The wrapper's own turn (the connect) is done: claude is up.
     this.#offerRecovery();
     this.#pump();
@@ -1663,15 +1706,27 @@ export class Conversation {
     this.#retries = 0;
     this.#retryStatusId = undefined;
     this.#pause?.timer?.cancel();
-    const pause: Pause = { n: this.#nextPause++, until };
+    this.#pause?.check?.cancel();
+    const early = !this.#liftedEarly;
+    this.#liftedEarly = false;
+    const pause: Pause = { n: this.#nextPause++, until, startedAt: this.#deps.now(), early };
     this.#pause = pause;
     const when = this.#untilText(until);
+    const watched = early && this.#deps.readBudget !== undefined;
+    const by =
+      until === undefined
+        ? watched
+          ? " once usage is available again, or when you resume"
+          : " when you resume"
+        : watched
+          ? " at the reset, or sooner once usage is available again"
+          : " at the reset";
     this.#deps.log(
       `paused by a usage limit${until === undefined ? "" : ` for ${formatSpan(Math.max(0, until - this.#deps.now()))}`}`,
     );
     this.#enqueue(async () => {
       const ids = await this.#deps.out.send(
-        `⏸ Paused${when} (usage limit). Your messages wait; Claude goes on by itself${until === undefined ? " when you resume" : " at the reset"}.`,
+        `⏸ Paused${when} (usage limit). Your messages wait; Claude goes on by itself${by}.`,
         { silent: true, buttons: pauseButtons(pause.n) },
       );
       pause.statusId = ids?.[ids.length - 1];
@@ -1680,15 +1735,55 @@ export class Conversation {
       const wait = Math.max(0, until - this.#deps.now()) + LIMIT_RESUME_SLACK_MS;
       pause.timer = this.#deps.setTimer(wait, () => this.#endPause(pause, "reset"));
     }
+    if (watched) {
+      this.#armBudgetCheck(pause);
+    }
   }
 
-  /** The pause ends: at the reset, on Resume now (both go on), or on Cancel (or /stop). */
-  #endPause(pause: Pause, how: "reset" | "resume" | "cancel"): void {
+  #armBudgetCheck(pause: Pause): void {
+    pause.check = this.#deps.setTimer(LIMIT_CHECK_MS, () => {
+      pause.check = undefined;
+      void this.#checkBudget(pause);
+    });
+  }
+
+  /**
+   * Looks at the account's budget while paused: a reading taken after the
+   * pause started that shows usage available ends it; otherwise it looks again.
+   */
+  async #checkBudget(pause: Pause): Promise<void> {
+    const read = this.#deps.readBudget;
+    if (read === undefined || this.#pause !== pause) {
+      return;
+    }
+    let fact: BudgetFact | undefined;
+    try {
+      fact = await read();
+    } catch (error) {
+      this.#deps.log(`reading the usage budget failed: ${(error as Error).message}`);
+    }
+    if (this.#pause !== pause) {
+      return;
+    }
+    if (fact !== undefined && fact.at > pause.startedAt && usageAvailable(fact)) {
+      this.#endPause(pause, "available");
+      return;
+    }
+    this.#armBudgetCheck(pause);
+  }
+
+  /**
+   * The pause ends: at the reset, when a usage reading shows usage available,
+   * on Resume now (these go on), or on Cancel (or /stop).
+   */
+  #endPause(pause: Pause, how: "reset" | "available" | "resume" | "cancel"): void {
     if (this.#pause !== pause) {
       return;
     }
     this.#pause = undefined;
     pause.timer?.cancel();
+    pause.check?.cancel();
+    this.#liftedEarly = how === "available";
     if (how !== "cancel") {
       this.#usageLimit = undefined;
       this.#queue.unshift(LIMIT_CONTINUE_PROMPT);
@@ -1699,9 +1794,11 @@ export class Conversation {
     const text =
       how === "reset"
         ? "▶️ The usage limit lifted: going on."
-        : how === "resume"
-          ? "▶️ Resumed before the usage limit's reset."
-          : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
+        : how === "available"
+          ? "▶️ Usage is available again: going on."
+          : how === "resume"
+            ? "▶️ Resumed before the usage limit's reset."
+            : `✖ Not going on after the usage limit.${waiting > 0 ? ` ${waiting} waiting message(s) go now.` : ""}`;
     this.#enqueue(async () => {
       // Read here: the notice may still have been on its way.
       const statusId = pause.statusId;

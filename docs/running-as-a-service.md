@@ -406,7 +406,11 @@ Under the wrapper, your private chat with the bot is the session's terminal:
   way. Errors retrying can't fix (sign-in, billing) are reported and left to you.
 - **Usage limits** (the subscription's five-hour or weekly window) pause the session: a silent
   "⏸ Paused until 14:05 (usage limit)" with ▶️ Resume now and ✖ Cancel. Your messages wait
-  meanwhile; at the reset the session is told to continue, then your messages follow. Resume now
+  meanwhile; at the reset the session is told to continue, then your messages follow. It goes on
+  sooner when a usage reading taken during the pause shows room again (you moved the machine's
+  Claude login to another subscription, say): the notice then says "▶️ Usage is available again".
+  The wrapper reads the same `/usage` reading the session's budget fact comes from, so this can
+  take up to `facts.budget-every` (15 min by default). Resume now
   goes on at once (if the limit has really lifted); Cancel, or `/stop`, doesn't go on, and your
   waiting messages go. The wrapper also reports the session's usage to the sidecar, so with
   several sessions the front desk fails over to one with headroom (below).
