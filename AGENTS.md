@@ -62,6 +62,10 @@ and report the real results.
   see `docs/commands.md`.
 - `src/runner-sdk/` — the SDK of extensions' runner parts (`extensions/<name>/runner.ts`,
   bundled into the runner through `src/runner/parts.ts`); see `docs/design/runner-extensions.md`.
+- `src/runner/migrate.ts` (`teleclaude migrate`) and `src/shared/legacy-names.ts` (stopping an old
+  sidecar, the runner's old state file names) — the move from the old names (sidecar, wrapper);
+  self-contained, to be removed about 50 releases after the rename, with `RENAMED_KEYS` in
+  `src/shared/config.ts`.
 - `src/shared/` — code shared between them (config, IPC framing, protocol, client, history ranges,
   the managed transcription environment).
 - `test/` — integration tests spanning several modules.

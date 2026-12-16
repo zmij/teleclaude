@@ -43,19 +43,19 @@ for `connect`, `disconnect`, `restart` and `status`.
 The plugin's executable (on `PATH` in Claude Code sessions; elsewhere after
 `/teleclaude install-cli`). `teleclaude --help` lists every option.
 
-| Command                                                      | What it does                                                                                                                       |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `teleclaude run [options] [-- <claude arguments>]`           | Run a headless session ([the runner](running-as-a-service.md#the-teleclaude-runner))                                               |
-| `teleclaude service install --config <file>`                 | Run the runner as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service)) |
-| `teleclaude service install --remote-control --dir <folder>` | The same for `claude remote-control`                                                                                               |
-| `teleclaude service list`                                    | The services it installed, with their state                                                                                        |
-| `teleclaude service status\|restart\|uninstall <name>`       | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                           |
-| `teleclaude service --help`                                  | The service commands and options (`--path`, `--dry-run`, ...)                                                                      |
-| `teleclaude proxy install\|login\|status\|uninstall`         | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                          |
-| `teleclaude custodian status\|stop\|run`                     | The custodian of your plans for runner sessions ([credential custody](configuration.md#credential-custody))                        |
-| `teleclaude share <bot>` / `teleclaude join <bot>`           | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                  |
-| `teleclaude git-credential` / `teleclaude github-token`      | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                   |
-| `teleclaude settings [save] --bot=<bot> [--yes]`             | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))   |
+| Command                                                        | What it does                                                                                                                                                         |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teleclaude run [options] [-- <claude arguments>]`             | Run a headless session ([the runner](running-as-a-service.md#the-teleclaude-runner))                                                                                 |
+| `teleclaude service install --config <file>`                   | Run the runner as a systemd user unit or launchd agent ([the short way](running-as-a-service.md#the-short-way-teleclaude-service))                                   |
+| `teleclaude service install --remote-control --dir <folder>`   | The same for `claude remote-control`                                                                                                                                 |
+| `teleclaude service list`                                      | The services it installed, with their state                                                                                                                          |
+| `teleclaude service status\|restart\|uninstall <name>`         | A service's state and last log lines, a graceful restart, or removing it (its logs stay)                                                                             |
+| `teleclaude service --help`                                    | The service commands and options (`--path`, `--dry-run`, ...)                                                                                                        |
+| `teleclaude proxy install\|login\|status\|uninstall`           | The Codex proxy for sessions with Codex models ([Codex models](codex.md))                                                                                            |
+| `teleclaude custodian status\|stop\|run`                       | The custodian of your plans for runner sessions ([credential custody](configuration.md#credential-custody))                                                          |
+| `teleclaude share <bot>` / `teleclaude join <bot>`             | Share a switchboard with other OS users, or use another's ([multi-user](multi-user-and-hosts.md))                                                                    |
+| `teleclaude git-credential` / `teleclaude github-token`        | GitHub tokens for git and gh ([GitHub tokens](github-tokens.md))                                                                                                     |
+| `teleclaude settings [save] --bot=<bot> [--yes]`               | The bot's runtime settings over its config; save: write them into it ([Configuration](configuration.md#saving-runtime-settings))                                     |
 | `teleclaude migrate [--dry-run] [--no-stop] [<runner config>]` | Rewrite configs from before the switchboard and runner names, stop an old sidecar ([Troubleshooting](troubleshooting.md#after-the-rename-to-switchboard-and-runner)) |
 
 ## In Telegram: the bot's own commands
