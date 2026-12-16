@@ -124,6 +124,26 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   `exp`.
 - **Device login:** CLIProxyAPI's `-codex-device-login` (what `teleclaude proxy login` runs today)
   and Codex's `codex login --device-auth`, both once turned on in ChatGPT's security settings.
+- **Tried on macOS (2026-12-16; codex-cli 0.172.0, CLIProxyAPI 8.1.25 from Homebrew):**
+  - **Device login** (`cliproxyapi -config <throwaway> -codex-device-login -no-browser`) prints
+    "Codex device URL: https://auth.openai.com/codex/device" and "Codex device code: XXXX-XXXXX" on
+    stdout without a terminal, waits, then "Codex device authentication successful!". It writes
+    `codex-<8 hex>-<email>-<plan>.json` (mode 600); the access token lasts 10 days. The printed path
+    holds the e-mail: mask it before relaying. A second sign-in coexists with the user's own proxy.
+  - **Conversion** of a Codex-format `auth.json` (built from that device login, not the CLI's own)
+    into the proxy's file works as mapped above: the proxy loaded it and served a request. On load it
+    rewrites the file, adding `disabled: false` (tokens and `last_refresh` unchanged): write it in the
+    conversion, and judge a refresh by `last_refresh` or the tokens, not by the file changing. The
+    file name is free. The auth folder also holds `<name>.json.lock` and `kv.db`: list only sign-ins.
+  - **The proxy refreshes in the background** ("core auth auto-refresh started (interval=15m0s)"),
+    not only on requests; when it refreshes wasn't seen.
+  - **`codex app-server` without a refresh token:** with `refresh_token` left out,
+    `account/rateLimits/read` answers "codex account authentication required to read rate limits";
+    with `refresh_token: ""` it answers the windows (5h primary, 1-week secondary, credits, plan)
+    and leaves `auth.json` byte for byte as it was. Not tried: an expired access token or an old
+    `last_refresh`.
+  - **Version:** the release pin (8.1.27) is Linux-only; on macOS `teleclaude proxy install` takes
+    Homebrew's version (8.1.25 there), so the proxy's version isn't pinned on macOS.
 
 ## What wrapped sessions lose on a `setup-token`
 
@@ -237,7 +257,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   (`/usage` can't read a `setup-token`'s usage; [above](#claude-code-usage-with-a-setup-token)).
 - **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does today,
   run with a throwaway `CODEX_HOME` whose `auth.json` the custodian writes from the proxy's current
-  sign-in **without the refresh token** (and `last_refresh` now), so it can't refresh and become a
+  sign-in with an **empty refresh token** (`refresh_token: ""`; left out, the read is refused) and
+  `last_refresh` now, so it can't refresh and become a
   second refresher. If the access token has just expired, the read fails and the next poll, after
   the proxy refreshed, succeeds. Whether `codex app-server` accepts such a file is to check.
 - The bridge's own budget poll is skipped for a session on a plan.
@@ -259,8 +280,11 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    pseudo-terminal with a pasted code (the code typed, then Enter on its own: typed together they
    arrive as a paste and nothing is submitted), and the token is parsed from its output; `/usage`
    can't read a `setup-token`'s usage (`user:profile` scope), a minimal request's
-   `rate_limit_event` can. Still to check: `codex app-server` on an `auth.json` without a refresh token; a converted
-   `~/.codex/auth.json` loaded by the pinned CLIProxyAPI (8.1.27).
+   `rate_limit_event` can. Done for Codex on macOS (2026-12-16,
+   [above](#codex-chatgpt)): the device login, the conversion, `codex app-server` with an empty
+   refresh token. On macOS a session started with only `CLAUDE_CODE_OAUTH_TOKEN` (fake token) wrote
+   no Keychain item and no credentials file. Left: a real `setup-token` turn on macOS; Codex usage
+   with an expired access token; the conversion on the Linux-pinned CLIProxyAPI (8.1.27).
 2. **The custodian:** opt-in service, `custody.yaml`, the wrapper's launch with a plan's token,
    plans in the wrapper config.
 3. **Switching:** per plan when it runs out, per session at a turn boundary, confirmed in Telegram.
@@ -321,7 +345,8 @@ The owner's answers:
 - API-key plans.
 - Logins started by sessions.
 - Moving and sharing plans between custodians.
-- macOS: passing credentials to the harness, to try on a Mac.
+- macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
+  fake token); pinning the proxy's version there.
 - Unwrapped sessions.
 
 ## Assumptions for review
@@ -348,7 +373,8 @@ The owner's answers:
 13. One CLIProxyAPI per Codex plan replaces the user-wide `proxy` service and `teleclaude proxy`.
 14. Credentials never cross hosts; one account on several hosts is a token (or proxy sign-in) on
     each.
-15. The Codex usage read runs on a throwaway `CODEX_HOME` with the access token only.
+15. The Codex usage read runs on a throwaway `CODEX_HOME` with the access token and an empty refresh
+    token.
 16. Converting `~/.codex/auth.json` removes the original (the user's `codex` signed out), so the
     proxy is the only refresher.
 
