@@ -95,6 +95,12 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
     `status`, `rateLimitType`, `resetsAt`, `overageStatus`, `isUsingOverage` and `unifiedWindows`
     (that run: `seven_day` at 0.06, resetting 2026-12-22 05:00 UTC, the same as the account's own
     `/usage`). Its cost was about $0.0013 of the plan.
+  - Two more plans, read the same way: one at 0.01 of its week (`status: allowed`); one used up.
+    On the used-up plan the request is refused (the result is an error, "You've hit your weekly
+    limit · resets …") but the `rate_limit_event` still comes: `status: rejected`, `seven_day` at
+    1 with `surpassedThreshold: 1`, and its `resetsAt`. So the read also works, at no cost, on an
+    exhausted plan, and tells when it comes back. Both reported `overageStatus: rejected`
+    (`overageDisabledReason: org_level_disabled`).
 - **So the custodian reads a Claude plan's usage** with a minimal model request on the plan's
   token and its `rate_limit_event`; between polls, its sessions' `rate_limit_event`s.
 
